@@ -292,19 +292,26 @@ export const RepuestosPage: React.FC = () => {
       sortable: true,
       width: '140px',
       cell: (row) => {
-        const esEntrada = row.tipoMovimiento === 'ENTRADA_COMPRA';
+        const tipo = String(row.tipoMovimiento || '').toUpperCase();
+        const esEntrada = tipo === 'ENTRADA_COMPRA';
+        const esAjuste = tipo.includes('AJUSTE');
+        const bg = esEntrada ? '#ecfdf5' : esAjuste ? '#eff6ff' : '#fef2f2';
+        const color = esEntrada ? '#059669' : esAjuste ? '#1d4ed8' : '#dc2626';
+        const border = esEntrada ? '#a7f3d0' : esAjuste ? '#bfdbfe' : '#fecaca';
+        const icon = esEntrada ? 'fa-arrow-down' : esAjuste ? 'fa-sliders' : 'fa-arrow-up';
+        const label = esEntrada ? 'Compra / Ingreso' : esAjuste ? 'Ajuste de Inventario' : 'Salida a Camión';
         return (
           <span
             className="badge"
             style={{
-              background: esEntrada ? '#ecfdf5' : '#fef2f2',
-              color: esEntrada ? '#059669' : '#dc2626',
-              border: `1px solid ${esEntrada ? '#a7f3d0' : '#fecaca'}`,
+              background: bg,
+              color,
+              border: `1px solid ${border}`,
               fontWeight: 800,
             }}
           >
-            <i className={`fa-solid ${esEntrada ? 'fa-arrow-down' : 'fa-arrow-up'}`} style={{ marginRight: '4px' }}></i>
-            {esEntrada ? 'Compra / Ingreso' : 'Salida a Camión'}
+            <i className={`fa-solid ${icon}`} style={{ marginRight: '4px' }}></i>
+            {label}
           </span>
         );
       },

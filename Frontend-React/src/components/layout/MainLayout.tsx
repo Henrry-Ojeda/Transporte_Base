@@ -1,12 +1,14 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Outlet } from 'react-router-dom';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
+import { Outlet, useLocation } from 'react-router-dom';
 import { Header } from './Header';
 import { Sidebar } from './Sidebar';
 import { ChatAssistantWidget } from '../common/ChatAssistantWidget';
+import { ErrorBoundary } from '../common/ErrorBoundary';
 import { useAuthStore } from '@/stores/authStore';
 
 export const MainLayout: React.FC = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const location = useLocation();
   const refreshPermissions = useAuthStore((s) => s.refreshPermissions);
   const lastSyncRef = useRef<number>(0);
 
@@ -65,7 +67,20 @@ export const MainLayout: React.FC = () => {
           id="mainContainer"
           style={{ background: 'transparent', color: 'var(--t-text)' }}
         >
-          <Outlet />
+          <ErrorBoundary key={location.pathname} fallbackTitle="Error al cargar el módulo">
+            <Suspense
+              fallback={
+                <div className="flex items-center justify-center min-h-[55vh]">
+                  <div className="flex flex-col items-center gap-3 text-slate-500">
+                    <div className="w-8 h-8 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin" />
+                    <span className="text-xs font-semibold tracking-wide uppercase">Cargando módulo...</span>
+                  </div>
+                </div>
+              }
+            >
+              <Outlet key={location.pathname} />
+            </Suspense>
+          </ErrorBoundary>
         </main>
       </div>
 

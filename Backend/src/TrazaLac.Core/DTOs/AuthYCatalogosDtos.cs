@@ -624,6 +624,9 @@ namespace TrazaLac.Core.DTOs
         public int? DiferenciaLitros { get; set; }
         public decimal? PorcentajeMerma { get; set; }
         public bool EsTanqueReceptoria { get; set; }
+        public bool MezcladaConVaca { get; set; }
+        public string? TipoLecheDespacho { get; set; }
+        public string EstadoDestinoBufala { get; set; } = string.Empty;
         public string? DestinosFinales { get; set; }
         public string? EstadoViaje { get; set; }
         public string? Observacion { get; set; }
@@ -636,6 +639,7 @@ namespace TrazaLac.Core.DTOs
         public int TotalLitrosTransporte { get; set; }
         public int TotalLitrosEntregados { get; set; }
         public int TotalLitrosTanques { get; set; }
+        public int TotalLitrosMezcladaConVaca { get; set; }
         public int TotalLitrosCompaniasDirectas { get; set; }
         public int TotalCompaniasDirectasRuta { get; set; }
         public int TotalCompaniasDirectasTransporte { get; set; }

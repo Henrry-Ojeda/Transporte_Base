@@ -3,8 +3,10 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import Swal from 'sweetalert2';
 import { finanzasApi } from '@/api/finanzas.api';
+import { catalogosApi } from '@/api/catalogos.api';
 import { sistemaApi } from '@/api/sistema.api';
 import { useAuthStore } from '@/stores/authStore';
+import { useModulePermissions } from '@/hooks/useModulePermissions';
 import { DataTable, type ColumnDef } from '@/components/common/DataTable';
 import { SearchableSelect } from '@/components/common/SearchableSelect';
 import type { PreliquidacionFincaDto, CicloSemanalDto } from '@/types';
@@ -12,7 +14,14 @@ import type { PreliquidacionFincaDto, CicloSemanalDto } from '@/types';
 export const LiquidacionesPage: React.FC = () => {
   const queryClient = useQueryClient();
   const { user } = useAuthStore();
-  const empresaNombre = user?.empresaNombre || 'Sistema de Transporte';
+  const { canEdit } = useModulePermissions('LIQUIDACIONES');
+  const { data: empresaConfig } = useQuery({
+    queryKey: ['empresa-config'],
+    queryFn: () => catalogosApi.getEmpresaConfig(),
+    staleTime: 1000 * 60 * 10,
+  });
+  const empresaNombre = empresaConfig?.nombreEmpresa || (empresaConfig as any)?.nombre || user?.empresaNombre || 'Sistema de Transporte';
+  const empresaRif = empresaConfig?.rif || (empresaConfig as any)?.Rif || '';
 
   const [cicloSeleccionadoId, setCicloSeleccionadoId] = useState<number | undefined>(undefined);
   const [modalPagar, setModalPagar] = useState(false);
@@ -109,9 +118,14 @@ export const LiquidacionesPage: React.FC = () => {
   });
 
   const handleRevertirPago = async (row: PreliquidacionFincaDto) => {
+    if (!canEdit) return;
+    const fincasARevertir: PreliquidacionFincaDto[] =
+      Array.isArray((row as any)._fincasAgrupadas) && (row as any)._fincasAgrupadas.length > 0
+        ? (row as any)._fincasAgrupadas.filter((f: PreliquidacionFincaDto) => f.pagado)
+        : [row];
     const confirm = await Swal.fire({
       title: '¿Revertir Pago?',
-      html: `Se revertirá el pago de <strong>${row.fincaNombre}</strong> y la cuota de adelanto volverá a estar pendiente.`,
+      html: `Se revertirá el pago de <strong>${row.fincaNombre}</strong>${fincasARevertir.length > 1 ? ` (${fincasARevertir.length} fincas)` : ''} y la cuota de adelanto volverá a estar pendiente.`,
       icon: 'warning',
       showCancelButton: true,
       confirmButtonText: 'Sí, Revertir Pago',
@@ -120,10 +134,24 @@ export const LiquidacionesPage: React.FC = () => {
       cancelButtonColor: '#64748b',
     });
     if (!confirm.isConfirmed) return;
-    revertirMutation.mutate({
-      fincaId: row.fincaId,
-      cicloId: cicloSeleccionadoId || cicloActivo?.id || 0,
-    });
+    const cicloId = cicloSeleccionadoId || cicloActivo?.id || 0;
+    if (fincasARevertir.length <= 1) {
+      revertirMutation.mutate({
+        fincaId: (fincasARevertir[0] || row).fincaId,
+        cicloId,
+      });
+      return;
+    }
+    try {
+      for (const f of fincasARevertir) {
+        await finanzasApi.revertirPagoPreliquidacion({ fincaId: f.fincaId, cicloId });
+      }
+      toast.success(`Se revirtieron ${fincasARevertir.length} pagos consolidados exitosamente`);
+      queryClient.invalidateQueries({ queryKey: ['preliquidacion'] });
+      queryClient.invalidateQueries({ queryKey: ['adelantos'] });
+    } catch (err: any) {
+      toast.error(err.response?.data?.mensaje || err.response?.data?.message || 'Error al revertir pagos consolidados');
+    }
   };
 
   // Bancos únicos para filtro
@@ -339,7 +367,7 @@ export const LiquidacionesPage: React.FC = () => {
     }
 
     // Agrupación Consolidada por Productor
-    const map = new Map<string, PreliquidacionFincaDto>();
+    const map = new Map<string, PreliquidacionFincaDto & { _fincasAgrupadas?: PreliquidacionFincaDto[] }>();
     filtrados.forEach((item) => {
       const key = item.propietarioNombre || 'Sin Productor';
       if (!map.has(key)) {
@@ -351,6 +379,7 @@ export const LiquidacionesPage: React.FC = () => {
           totalAdelantosUSD: item.totalAdelantosUSD,
           totalNetoUSD: item.totalNetoUSD,
           totalNetoBs: item.totalNetoBs,
+          _fincasAgrupadas: [item],
         });
       } else {
         const exist = map.get(key)!;
@@ -361,6 +390,7 @@ export const LiquidacionesPage: React.FC = () => {
         exist.totalNetoUSD += item.totalNetoUSD;
         exist.totalNetoBs += item.totalNetoBs;
         exist.pagado = exist.pagado && item.pagado;
+        exist._fincasAgrupadas = [...(exist._fincasAgrupadas || []), item];
       }
     });
 
@@ -996,16 +1026,18 @@ export const LiquidacionesPage: React.FC = () => {
               <label style={{ whiteSpace: 'nowrap' }}>
                 <i className="fa-solid fa-filter" style={{ color: '#10b981', marginRight: '4px' }}></i> Estado:
               </label>
-              <select
-                value={filtroEstado}
-                onChange={(e) => setFiltroEstado(e.target.value)}
-                className="form-input"
-                style={{ height: '36px', padding: '0 8px', fontSize: '12.5px', fontWeight: 700, borderRadius: '6px', minWidth: '120px' }}
-              >
-                <option value="TODOS">Todos</option>
-                <option value="PENDIENTE">⏳ Pendientes</option>
-                <option value="PAGADO">✅ Pagados</option>
-              </select>
+              <div style={{ minWidth: '145px' }}>
+                <SearchableSelect
+                  value={filtroEstado}
+                  onChange={(val) => setFiltroEstado(String(val || 'TODOS'))}
+                  options={[
+                    { value: 'TODOS', label: 'Todos' },
+                    { value: 'PENDIENTE', label: '⏳ Pendientes' },
+                    { value: 'PAGADO', label: '✅ Pagados' },
+                  ]}
+                  placeholder="Todos"
+                />
+              </div>
             </div>
 
             {/* Filtro Banco */}
@@ -1014,19 +1046,17 @@ export const LiquidacionesPage: React.FC = () => {
                 <label style={{ whiteSpace: 'nowrap' }}>
                   <i className="fa-solid fa-building-columns" style={{ color: '#0284c7', marginRight: '4px' }}></i> Banco:
                 </label>
-                <select
-                  value={filtroBanco}
-                  onChange={(e) => setFiltroBanco(e.target.value)}
-                  className="form-input"
-                  style={{ height: '36px', padding: '0 8px', fontSize: '12.5px', fontWeight: 700, borderRadius: '6px', minWidth: '140px' }}
-                >
-                  <option value="TODOS">Todos los Bancos</option>
-                  {listaBancos.map((b) => (
-                    <option key={b} value={b}>
-                      {b}
-                    </option>
-                  ))}
-                </select>
+                <div style={{ minWidth: '170px' }}>
+                  <SearchableSelect
+                    value={filtroBanco}
+                    onChange={(val) => setFiltroBanco(String(val || 'TODOS'))}
+                    options={[
+                      { value: 'TODOS', label: 'Todos los Bancos' },
+                      ...listaBancos.map((b) => ({ value: b, label: b })),
+                    ]}
+                    placeholder="Todos los Bancos"
+                  />
+                </div>
               </div>
             )}
 
@@ -1678,7 +1708,7 @@ export const LiquidacionesPage: React.FC = () => {
                           {empresaNombre}
                         </h2>
                         <div style={{ fontSize: '11px', color: '#64748b', fontWeight: 600, marginTop: '2px' }}>
-                          RIF: J-50000000-0 • Recolección &amp; Transporte de Leche
+                          {empresaRif ? `RIF: ${empresaRif} • ` : ''}Recolección &amp; Transporte de Leche
                         </div>
                       </div>
                       <div style={{ textAlign: 'right' }}>
@@ -2145,11 +2175,41 @@ export const LiquidacionesPage: React.FC = () => {
               </div>
 
               <form
-                onSubmit={(e) => {
+                onSubmit={async (e) => {
                   e.preventDefault();
+                  if (!canEdit) return;
+                  const cicloId = cicloSeleccionadoId || cicloActivo?.id || 0;
+                  const agrupadas: PreliquidacionFincaDto[] =
+                    Array.isArray((fincaPago as any)._fincasAgrupadas) && (fincaPago as any)._fincasAgrupadas.length > 1
+                      ? (fincaPago as any)._fincasAgrupadas.filter((f: PreliquidacionFincaDto) => !f.pagado)
+                      : [];
+                  if (agrupadas.length > 0) {
+                    try {
+                      for (const f of agrupadas) {
+                        const fNetoUSD = Number(f.totalNetoUSD ?? 0);
+                        const fTasa = Number(f.tasaBCV || tasa || 0);
+                        const fNetoBs = Number(f.totalNetoBs || (fNetoUSD * fTasa));
+                        await finanzasApi.pagarPreliquidacion({
+                          fincaId: f.fincaId,
+                          cicloId,
+                          referenciaPago,
+                          montoUSD: fNetoUSD,
+                          montoBs: fNetoBs,
+                          tasaBCV: fTasa,
+                        });
+                      }
+                      toast.success(`Pago consolidado registrado para ${agrupadas.length} fincas`);
+                      queryClient.invalidateQueries({ queryKey: ['preliquidacion'] });
+                      setModalPagar(false);
+                      setReferenciaPago('');
+                    } catch (err: any) {
+                      toast.error(err.response?.data?.message || 'Error al registrar pago consolidado');
+                    }
+                    return;
+                  }
                   pagarMutation.mutate({
                     fincaId: fincaPago.fincaId,
-                    cicloId: cicloSeleccionadoId || cicloActivo?.id || 0,
+                    cicloId,
                     referenciaPago,
                     montoUSD: netoUSD,
                     montoBs: netoBs,

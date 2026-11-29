@@ -392,7 +392,9 @@ export const FincasPage: React.FC = () => {
       cell: (row) => (
         <button
           type="button"
+          disabled={!canEdit}
           onClick={async () => {
+            if (!canEdit) return;
             const nuevoEstado = !row.activo;
             try {
               await catalogosApi.actualizarFinca(row.id, {
@@ -400,10 +402,14 @@ export const FincasPage: React.FC = () => {
                 nombre: row.nombre,
                 propietarioId: row.propietarioId,
                 rutaId: nuevoEstado ? row.rutaId : undefined,
-                precioLitroUSD: row.precioLitroUSD ?? 0.35,
+                tipoServicioId: row.tipoServicioId ?? 1,
+                companiaId: row.companiaId,
+                latitud: row.latitud,
+                longitud: row.longitud,
+                precioLitroUSD: row.precioLitroUSD ?? 0,
                 precioLitroAcidaUSD: row.precioLitroAcidaUSD ?? 0,
                 tieneDosTiposLeche: Boolean(row.tieneDosTiposLeche),
-                precioBufalaLitroUSD: row.precioBufalaLitroUSD ?? 0.4,
+                precioBufalaLitroUSD: row.precioBufalaLitroUSD ?? 0,
                 tipoLeche: row.tipoLeche || 'VACA',
                 telefono: row.telefono || '',
                 ubicacion: row.ubicacion || '',
@@ -420,13 +426,14 @@ export const FincasPage: React.FC = () => {
               toast.error('No se pudo cambiar el estado de la finca');
             }
           }}
-          title="Clic para cambiar entre Activo / Inactivo"
+          title={canEdit ? 'Clic para cambiar entre Activo / Inactivo' : 'Sin permiso para cambiar estado'}
           className="badge"
           style={{
             background: row.activo ? '#ecfdf5' : '#fff1f2',
             color: row.activo ? '#047857' : '#e11d48',
             border: `1.5px solid ${row.activo ? '#a7f3d0' : '#fecdd3'}`,
-            cursor: 'pointer',
+            cursor: canEdit ? 'pointer' : 'not-allowed',
+            opacity: canEdit ? 1 : 0.75,
             display: 'inline-flex',
             alignItems: 'center',
             gap: '5px',
@@ -915,32 +922,23 @@ export const FincasPage: React.FC = () => {
                       <i className="fa-solid fa-truck-ramp-box" style={{ color: '#2563eb' }}></i> Tipo de Servicio{' '}
                       <span style={{ color: '#e11d48' }}>*</span>
                     </label>
-                    <select
-                      value={form.tipoServicioId || 1}
-                      onChange={(e) => {
-                        const val = parseInt(e.target.value) || 1;
+                    <SearchableSelect
+                      options={[
+                        { value: '1', label: 'RUTA' },
+                        { value: '2', label: 'TRANSPORTE' },
+                      ]}
+                      value={String(form.tipoServicioId || 1)}
+                      onChange={(val) => {
+                        const num = Number(val) || 1;
                         setForm({
                           ...form,
-                          tipoServicioId: val,
-                          companiaId: val === 2 ? form.companiaId : undefined,
+                          tipoServicioId: num,
+                          companiaId: num === 2 ? form.companiaId : undefined,
                         });
                       }}
-                      className="form-input"
-                      style={{
-                        width: '100%',
-                        height: '42px',
-                        fontSize: '13.5px',
-                        fontWeight: 700,
-                        color: '#0f172a',
-                        borderRadius: '8px',
-                        border: '1.5px solid #cbd5e1',
-                        background: '#ffffff',
-                      }}
+                      allowClear={false}
                       required
-                    >
-                      <option value={1}>RUTA</option>
-                      <option value={2}>TRANSPORTE</option>
-                    </select>
+                    />
                   </div>
 
                   {Number(form.tipoServicioId) === 2 && (
@@ -962,7 +960,7 @@ export const FincasPage: React.FC = () => {
                       <CompaniaSelect
                         value={form.companiaId}
                         onChange={(val) => setForm({ ...form, companiaId: val })}
-                        placeholder="-- Seleccionar Compañía (ej. COLONA) --"
+                        placeholder="-- Seleccionar Compañía Destino --"
                         required
                       />
                     </div>

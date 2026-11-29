@@ -113,7 +113,7 @@ export const MantenimientoPage: React.FC = () => {
       setFormNuevaTarea({ camionId: '', urgencia: 'ALTA', titulo: '', descripcion: '', odometroKm: '' });
       queryClient.invalidateQueries({ queryKey: ['mantenimientos-incidentes'] });
       queryClient.invalidateQueries({ queryKey: ['mantenimientos'] });
-      queryClient.invalidateQueries({ queryKey: ['camiones-mant'] });
+      queryClient.invalidateQueries({ queryKey: ['camiones-mantenimiento'] });
     },
     onError: (err: any) => {
       toast.error(err?.response?.data?.message || 'Error al notificar la tarea al mecánico');
@@ -563,7 +563,7 @@ export const MantenimientoPage: React.FC = () => {
         const est = (row.estado || '').toUpperCase();
         return (
           <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-            {est !== 'EN_TALLER' && est !== 'RESUELTO' && (
+            {canEdit && est !== 'EN_TALLER' && est !== 'RESUELTO' && (
               <button
                 type="button"
                 className="btn btn-sm btn-outline"
@@ -602,7 +602,7 @@ export const MantenimientoPage: React.FC = () => {
               </button>
             )}
 
-            {est !== 'RESUELTO' && (
+            {canEdit && est !== 'RESUELTO' && (
               <button
                 type="button"
                 className="btn btn-sm btn-outline"
@@ -775,6 +775,7 @@ export const MantenimientoPage: React.FC = () => {
             className="btn btn-outline"
             onClick={() => {
               refetchMants();
+              refetchIncidentes();
               queryClient.invalidateQueries({ queryKey: ['mantenimientos-alertas'] });
             }}
             style={{ display: 'flex', alignItems: 'center', gap: '8px' }}
@@ -1072,25 +1073,27 @@ export const MantenimientoPage: React.FC = () => {
                     <div style={{ fontSize: '12px', color: '#64748b', marginBottom: '10px' }}>
                       Odómetro: <strong>{a.odometroActualKm?.toLocaleString()} Km</strong> | Límite: <strong>{a.proximoKmSugerido?.toLocaleString()} Km</strong>
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-primary"
-                        onClick={() => {
-                          setModoEdicionId(null);
-                          setForm({
-                            ...initialForm,
-                            camionId: a.camionId,
-                            titulo: `Servicio preventivo: ${a.titulo || a.tipoEvento}`,
-                            odometroKm: a.odometroActualKm,
-                          });
-                          setModalAbierto(true);
-                        }}
-                        style={{ fontSize: '12px', padding: '4px 12px' }}
-                      >
-                        <i className="fa-solid fa-wrench"></i> Programar Taller
-                      </button>
-                    </div>
+                    {canCreate && (
+                      <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          onClick={() => {
+                            setModoEdicionId(null);
+                            setForm({
+                              ...initialForm,
+                              camionId: a.camionId,
+                              titulo: `Servicio preventivo: ${a.titulo || a.tipoEvento}`,
+                              odometroKm: a.odometroActualKm,
+                            });
+                            setModalAbierto(true);
+                          }}
+                          style={{ fontSize: '12px', padding: '4px 12px' }}
+                        >
+                          <i className="fa-solid fa-wrench"></i> Programar Taller
+                        </button>
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -1285,7 +1288,7 @@ export const MantenimientoPage: React.FC = () => {
                   <input
                     type="text"
                     className="form-input"
-                    placeholder="Ej: Taller Central El Vigía"
+                    placeholder="Ej: Taller Mecánico Central"
                     value={form.tallerOMecanico || ''}
                     onChange={(e) => setForm({ ...form, tallerOMecanico: e.target.value })}
                     style={{ height: '38px' }}

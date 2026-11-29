@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import Swal from 'sweetalert2';
 import { confirmDeleteOrDeactivate } from '@/lib/sweetalert';
@@ -8,6 +9,15 @@ import { DataTable, type ColumnDef } from '@/components/common/DataTable';
 import { operacionesApi } from '@/api/operaciones.api';
 import { catalogosApi } from '@/api/catalogos.api';
 import { useAuthStore } from '@/stores/authStore';
+import { useModulePermissions } from '@/hooks/useModulePermissions';
+
+const escapeHtml = (value: unknown): string =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 import type {
   PlanificacionRutaChoferDto,
   GuardarPlanificacionRutaChoferDto,
@@ -49,9 +59,11 @@ export const PlanificacionRutasChoferesPage: React.FC<PlanificacionRutasChoferes
   onVerTicket,
   esIntegrado = false,
 }) => {
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { user, isAdmin, isSupervisor } = useAuthStore();
-  const puedePlanificarFuturo = isAdmin() || isSupervisor() || (user?.rol || '').toUpperCase() === 'SUPERVISOR';
+  const { isAdmin, isSupervisor } = useAuthStore();
+  const { canCreate, canEdit } = useModulePermissions('RUTAS-PLANIFICACION');
+  const puedePlanificarFuturo = canCreate || canEdit || isAdmin() || isSupervisor();
   const hoyStr = new Date().toISOString().split('T')[0];
 
   // Fecha operativa (por defecto hoy en YYYY-MM-DD o fecha inicial provista)
@@ -406,7 +418,7 @@ export const PlanificacionRutasChoferesPage: React.FC<PlanificacionRutasChoferes
           const fObj = fincasPromedios.find((f) => getFincaId(f) === fId);
           const asig = fincasAsignadasEnFecha.get(fId)!;
           const nom = fObj?.fincaNombre || (fObj as any)?.FincaNombre || `Finca #${fId}`;
-          return `<li><strong>${nom}</strong>: ya está asignada a <em>${asig.camionPlaca} (${asig.choferNombre})</em></li>`;
+          return `<li><strong>${escapeHtml(nom)}</strong>: ya está asignada a <em>${escapeHtml(asig.camionPlaca)} (${escapeHtml(asig.choferNombre)})</em></li>`;
         })
         .join('');
 
@@ -1048,7 +1060,7 @@ export const PlanificacionRutasChoferesPage: React.FC<PlanificacionRutasChoferes
                       if (onVerTicket && tId) {
                         onVerTicket(tId, fechaOperativa);
                       } else {
-                        window.location.href = `/recoleccion-rutas?fecha=${fechaOperativa}&ticket=${tId}`;
+                        navigate(`/rutas?fecha=${encodeURIComponent(fechaOperativa)}&ticket=${encodeURIComponent(String(tId || ''))}`);
                       }
                     }}
                     className="w-full mt-2 py-2 px-3 rounded-xl bg-slate-100 hover:bg-blue-50 hover:text-blue-700 text-slate-700 font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer border border-slate-200"
@@ -1447,7 +1459,7 @@ export const PlanificacionRutasChoferesPage: React.FC<PlanificacionRutasChoferes
                 <textarea
                   value={formObservacion}
                   onChange={(e) => setFormObservacion(e.target.value)}
-                  placeholder="Ej: Comenzar por el sector norte, recoger canecas adicionales en finca Guasimales..."
+                  placeholder="Ej: Comenzar por el sector norte, recoger canecas adicionales..."
                   rows={2}
                   className="w-full p-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:border-blue-500 outline-none"
                 />

@@ -27,6 +27,15 @@ import { SearchableSelect, type SelectOption } from '@/components/common/Searcha
 import { CamionSelect, ChoferSelect } from '@/components/selectors';
 import { LeafletMapPicker } from '@/components/maps/LeafletMapPicker';
 import { useAuthStore } from '@/stores/authStore';
+import { useModulePermissions } from '@/hooks/useModulePermissions';
+
+const escapeHtml = (value: unknown): string =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 
 const formatHoy = () => {
   const d = new Date();
@@ -123,6 +132,7 @@ export const MapaRutasPage: React.FC = () => {
     enabled: hasTenantModule('MOD_MAPA_RUTAS'),
   });
 
+  const { canEdit } = useModulePermissions('RUTAS-PLANIFICACION');
   const guardarCoordsMutation = useMutation({
     mutationFn: ({ id, lat, lng }: { id: number; lat: number; lng: number }) =>
       mapaRutasApi.actualizarCoordenadasFinca(id, { latitud: lat, longitud: lng }),
@@ -197,14 +207,14 @@ export const MapaRutasPage: React.FC = () => {
           const latlng: [number, number] = [Number(f.latitud), Number(f.longitud)];
           bounds.push(latlng);
           const color = f.rutaColor || '#0d9488';
-          const marker = L.marker(latlng, { icon: createCircleMarkerIcon(color, f.nombre) });
+          const marker = L.marker(latlng, { icon: createCircleMarkerIcon(color, escapeHtml(f.nombre)) });
           marker.bindPopup(`
             <div style="min-width:190px;font-family:sans-serif;">
-              <div style="font-weight:800;font-size:13px;color:#0f172a;">${f.nombre}</div>
-              <div style="font-size:11px;color:#475569;margin-top:2px;">Propietario: <b>${f.propietario || '-'}</b></div>
-              <div style="font-size:11px;color:#475569;">Ruta: <b style="color:${color}">${f.rutaNombre || 'Sin ruta'}</b></div>
-              <div style="font-size:11px;color:#475569;">Promedio: <b>${f.promedioLitrosDiarios} L/día</b></div>
-              <div style="font-size:10px;color:#64748b;margin-top:4px;">${f.latitud}, ${f.longitud}</div>
+              <div style="font-weight:800;font-size:13px;color:#0f172a;">${escapeHtml(f.nombre)}</div>
+              <div style="font-size:11px;color:#475569;margin-top:2px;">Propietario: <b>${escapeHtml(f.propietario || '-')}</b></div>
+              <div style="font-size:11px;color:#475569;">Ruta: <b style="color:${escapeHtml(color)}">${escapeHtml(f.rutaNombre || 'Sin ruta')}</b></div>
+              <div style="font-size:11px;color:#475569;">Promedio: <b>${Number(f.promedioLitrosDiarios || 0)} L/día</b></div>
+              <div style="font-size:10px;color:#64748b;margin-top:4px;">${Number(f.latitud)}, ${Number(f.longitud)}</div>
             </div>
           `);
           marker.addTo(group);
@@ -225,10 +235,10 @@ export const MapaRutasPage: React.FC = () => {
         });
         poly.bindPopup(`
           <div style="font-family:sans-serif;">
-            <div style="font-weight:800;font-size:13px;">Ticket #${v.controlRutaId} (${v.estado})</div>
-            <div style="font-size:11px;">Chofer: <b>${v.choferNombre}</b></div>
-            <div style="font-size:11px;">Camión: <b>${v.camionPlaca || 'N/A'}</b></div>
-            <div style="font-size:11px;">Distancia GPS: <b>${v.distanciaEstimadaKm} km</b> • ${v.duracionMinutos} min</div>
+            <div style="font-weight:800;font-size:13px;">Ticket #${Number(v.controlRutaId)} (${escapeHtml(v.estado)})</div>
+            <div style="font-size:11px;">Chofer: <b>${escapeHtml(v.choferNombre)}</b></div>
+            <div style="font-size:11px;">Camión: <b>${escapeHtml(v.camionPlaca || 'N/A')}</b></div>
+            <div style="font-size:11px;">Distancia GPS: <b>${Number(v.distanciaEstimadaKm || 0)} km</b> • ${Number(v.duracionMinutos || 0)} min</div>
           </div>
         `);
         poly.addTo(group);
@@ -244,9 +254,9 @@ export const MapaRutasPage: React.FC = () => {
           });
           circle.bindPopup(`
             <div style="font-family:sans-serif;font-size:11px;">
-              <b>Ticket #${v.controlRutaId}</b> — ${p.evento}<br/>
-              ${p.fincaNombre ? `Finca: <b>${p.fincaNombre}</b><br/>` : ''}
-              Hora: ${new Date(p.fechaHoraDispositivo).toLocaleString()}
+              <b>Ticket #${Number(v.controlRutaId)}</b> — ${escapeHtml(p.evento)}<br/>
+              ${p.fincaNombre ? `Finca: <b>${escapeHtml(p.fincaNombre)}</b><br/>` : ''}
+              Hora: ${escapeHtml(new Date(p.fechaHoraDispositivo).toLocaleString())}
             </div>
           `);
           circle.addTo(group);
@@ -262,7 +272,7 @@ export const MapaRutasPage: React.FC = () => {
         m.bindPopup(`
           <div style="font-family:sans-serif;">
             <div style="font-weight:800;color:#b45309;font-size:12px;">Punto de Cruce entre Rutas</div>
-            <div style="font-size:11px;margin-top:3px;">${c.descripcion}</div>
+            <div style="font-size:11px;margin-top:3px;">${escapeHtml(c.descripcion)}</div>
           </div>
         `);
         m.addTo(group);
@@ -277,12 +287,12 @@ export const MapaRutasPage: React.FC = () => {
       puntosSimulador.forEach((p, idx) => {
         const iconSim = L.divIcon({
           className: 'custom-sim-marker',
-          html: `<div style="display:flex;align-items:center;gap:4px;"><div style="width:24px;height:24px;border-radius:50%;background:#9333ea;border:2.5px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:900;font-size:11px;">${idx + 1}</div><span style="background:rgba(88,28,135,.9);color:#fff;font-size:10px;font-weight:700;padding:1px 6px;border-radius:4px;white-space:nowrap;">${p.nombre}</span></div>`,
+          html: `<div style="display:flex;align-items:center;gap:4px;"><div style="width:24px;height:24px;border-radius:50%;background:#9333ea;border:2.5px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:900;font-size:11px;">${idx + 1}</div><span style="background:rgba(88,28,135,.9);color:#fff;font-size:10px;font-weight:700;padding:1px 6px;border-radius:4px;white-space:nowrap;">${escapeHtml(p.nombre)}</span></div>`,
           iconSize: [26, 26],
           iconAnchor: [13, 13],
         });
         L.marker([p.latitud, p.longitud], { icon: iconSim })
-          .bindPopup(`<b>Parada #${idx + 1}: ${p.nombre}</b><br/>${p.detalle}`)
+          .bindPopup(`<b>Parada #${idx + 1}: ${escapeHtml(p.nombre)}</b><br/>${escapeHtml(p.detalle)}`)
           .addTo(group);
       });
     }
@@ -460,20 +470,23 @@ export const MapaRutasPage: React.FC = () => {
     {
       header: 'Ubicar',
       accessorKey: 'id',
-      cell: (row) => (
-        <button
-          type="button"
-          onClick={() => {
-            setFincaEditando(row);
-            setEditLat(row.latitud ?? null);
-            setEditLng(row.longitud ?? null);
-          }}
-          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-50 text-teal-700 border border-teal-200 text-xs font-semibold hover:bg-teal-100"
-        >
-          <Edit3 className="w-3.5 h-3.5" />
-          Fijar en Mapa
-        </button>
-      ),
+      cell: (row) =>
+        canEdit ? (
+          <button
+            type="button"
+            onClick={() => {
+              setFincaEditando(row);
+              setEditLat(row.latitud ?? null);
+              setEditLng(row.longitud ?? null);
+            }}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-50 text-teal-700 border border-teal-200 text-xs font-semibold hover:bg-teal-100"
+          >
+            <Edit3 className="w-3.5 h-3.5" />
+            Fijar en Mapa
+          </button>
+        ) : (
+          <span className="text-xs text-slate-400">Solo lectura</span>
+        ),
     },
   ];
 

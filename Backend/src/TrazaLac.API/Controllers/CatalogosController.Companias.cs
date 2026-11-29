@@ -111,6 +111,16 @@ namespace TrazaLac.API.Controllers
             return Ok(new { id, message = "Abono de compañía registrado exitosamente." });
         }
 
+        [HttpPut("companias/abonos/{id:int}")]
+        [HttpPut("/api/companias/abonos/{id:int}")]
+        [RequirePermission("ABONOS_COMPANIAS_CREAR", "ABONOS_COMPANIAS_EDITAR", "ABONOS_COMPANIAS_ELIMINAR")]
+        public async Task<IActionResult> ActualizarAbonoCompania([FromRoute] int id, [FromBody] GuardarAbonoCompaniaDto dto)
+        {
+            var ok = await _catalogosRepository.ActualizarAbonoCompaniaAsync(id, dto);
+            if (!ok) return NotFound(new { message = "Abono no encontrado." });
+            return Ok(new { success = true, message = "Abono actualizado correctamente." });
+        }
+
         [HttpDelete("companias/abonos/{id:int}")]
         [HttpDelete("/api/companias/abonos/{id:int}")]
         [RequirePermission("ABONOS_COMPANIAS_ELIMINAR")]

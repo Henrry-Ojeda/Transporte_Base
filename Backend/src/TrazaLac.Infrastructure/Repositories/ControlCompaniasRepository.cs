@@ -861,31 +861,48 @@ namespace TrazaLac.Infrastructure.Repositories
                     cr.Id AS ControlRutaId,
                     cc.Id AS ControlCompaniaId,
                     cc.CompaniaId AS CompaniaId,
-                    ISNULL(comp.Nombre, CASE WHEN cc.CompaniaId IS NOT NULL THEN 'compañía #' + CAST(cc.CompaniaId AS VARCHAR) ELSE 'Sin Asignar' END) AS CompaniaNombre,
-                    CASE WHEN ISNULL(comp.EsPrincipal, 0) = 1 OR UPPER(comp.Nombre) LIKE '%RECEPTORIA%' THEN 1 ELSE 0 END AS EsTanqueReceptoria,
+                    ISNULL(comp.Nombre, CASE WHEN cc.CompaniaId IS NOT NULL THEN 'Compañía #' + CAST(cc.CompaniaId AS VARCHAR) WHEN ISNULL(cr.LitrosRecibidosReceptoria, 0) > 0 OR ISNULL(cr.ProcesoActualId, 0) = 1 OR UPPER(ISNULL(cr.TipoDestino, '')) = 'RECEPTORIA' THEN 'Silos / Receptoría' ELSE 'En Ruta / Sin Destino' END) AS CompaniaNombre,
+                    CASE 
+                        WHEN ISNULL(comp.EsPrincipal, 0) = 1 
+                          OR UPPER(ISNULL(comp.Nombre, '')) LIKE '%RECEPTOR%'
+                          OR (cc.Id IS NULL AND (ISNULL(cr.LitrosRecibidosReceptoria, 0) > 0 OR ISNULL(cr.ProcesoActualId, 0) = 1 OR UPPER(ISNULL(cr.TipoDestino, '')) = 'RECEPTORIA'))
+                        THEN 1 ELSE 0 
+                    END AS EsTanqueReceptoria,
+                    CASE 
+                        WHEN (cc.Id IS NOT NULL AND UPPER(ISNULL(cc.TipoLeche, 'VACA')) <> 'BUFALA')
+                          OR UPPER(ISNULL(cc.Observacion, '')) LIKE '%UNIFIC%'
+                          OR UPPER(ISNULL(cc.Observacion, '')) LIKE '%MEZCL%'
+                          OR UPPER(ISNULL(cr.Observacion, '')) LIKE '%UNIFIC%'
+                          OR UPPER(ISNULL(cr.Observacion, '')) LIKE '%MEZCL%'
+                          OR (cr.Id IS NOT NULL AND (ISNULL(cr.LitrosRecibidosReceptoria, 0) > 0 OR ISNULL(comp.EsPrincipal, 0) = 1) AND EXISTS (
+                              SELECT 1 FROM TB_RUTAS_RECOLECCION rv 
+                              WHERE rv.ControlRutaId = cr.Id AND UPPER(ISNULL(rv.TipoLeche, 'VACA')) <> 'BUFALA' AND rv.Litros > 0
+                          ))
+                        THEN 1 ELSE 0
+                    END AS MezcladaConVaca,
+                    ISNULL(cc.TipoLeche, CASE WHEN ISNULL(cr.LitrosRecibidosReceptoria, 0) > 0 THEN 'RECEPTORIA' ELSE NULL END) AS TipoLecheDespacho,
                     (
-                        SELECT STRING_AGG(c_sal.Nombre + ' (' + CAST(cc_sal.LitrosDespachados AS VARCHAR) + ' L)', ', ')
+                        SELECT STRING_AGG(c_sal.Nombre + ' (' + CAST(cc_sal.LitrosDespachados AS VARCHAR) + ' L' + CASE WHEN UPPER(ISNULL(cc_sal.TipoLeche, 'VACA')) <> 'BUFALA' THEN ' - ' + UPPER(ISNULL(cc_sal.TipoLeche, 'VACA')) ELSE '' END + ')', ', ')
                         FROM TB_CONTROL_COMPANIAS cc_sal
                         JOIN TB_COMPANIAS c_sal ON cc_sal.CompaniaId = c_sal.Id
-                        WHERE (cc_sal.ControlRutaId = cr.Id AND ISNULL(c_sal.EsPrincipal, 0) = 0)
-                           OR (cc_sal.ControlRutaId IS NULL AND cc_sal.Fecha = r.Fecha AND ISNULL(c_sal.EsPrincipal, 0) = 0)
+                        WHERE cr.Id IS NOT NULL AND cc_sal.ControlRutaId = cr.Id AND ISNULL(c_sal.EsPrincipal, 0) = 0
                     ) AS DestinosFinales,
                     cc.LitrosDespachados AS LitrosDespachadosCompania,
                     cc.LitrosRecibidosCompania AS LitrosRecibidosCompania,
                     cc.DiferenciaLitros AS DiferenciaLitros,
                     cc.PorcentajeMerma AS PorcentajeMerma,
                     ISNULL(cc.Estado, ISNULL(cr.Estado, 'FINALIZADO')) AS EstadoViaje,
-                    ISNULL(r.Observacion, cc.Observacion) AS Observacion
+                    ISNULL(NULLIF(r.Observacion, ''), ISNULL(NULLIF(cc.Observacion, ''), cr.Observacion)) AS Observacion
                 FROM TB_RUTAS_RECOLECCION r
                 INNER JOIN TB_FINCAS f ON r.FincaId = f.Id
                 LEFT JOIN TB_TIPO_SERVICIO ts ON f.TipoServicioId = ts.Id
                 LEFT JOIN TB_CONTROL_RUTAS cr ON r.ControlRutaId = cr.Id
                 INNER JOIN TB_USUARIOS u ON r.UsuarioId = u.Id
                 OUTER APPLY (
-                    SELECT TOP 1 cc2.Id, cc2.CompaniaId, cc2.LitrosDespachados, cc2.LitrosRecibidosCompania, cc2.DiferenciaLitros, cc2.PorcentajeMerma, cc2.Estado, cc2.Observacion
+                    SELECT TOP 1 cc2.Id, cc2.CompaniaId, cc2.LitrosDespachados, cc2.LitrosRecibidosCompania, cc2.DiferenciaLitros, cc2.PorcentajeMerma, cc2.Estado, cc2.Observacion, cc2.TipoLeche
                     FROM TB_CONTROL_COMPANIAS cc2
-                    WHERE (cc2.ControlRutaId = cr.Id AND (cc2.TipoLeche = 'BUFALA' OR cc2.Observacion LIKE '%BUFAL%' OR NOT EXISTS (SELECT 1 FROM TB_CONTROL_COMPANIAS cc3 WHERE cc3.ControlRutaId = cr.Id AND cc3.TipoLeche = 'BUFALA')))
-                       OR (cc2.ControlRutaId IS NULL AND cc2.UsuarioId = r.UsuarioId AND cc2.Fecha = r.Fecha AND (cc2.TipoLeche = 'BUFALA' OR cc2.Observacion LIKE '%BUFAL%'))
+                    WHERE (cr.Id IS NOT NULL AND cc2.ControlRutaId = cr.Id)
+                       OR (cc2.ControlRutaId IS NULL AND cc2.UsuarioId = r.UsuarioId AND CAST(cc2.Fecha AS DATE) = CAST(r.Fecha AS DATE) AND (cc2.TipoLeche = 'BUFALA' OR cc2.Observacion LIKE '%BUFAL%'))
                     ORDER BY CASE WHEN cc2.TipoLeche = 'BUFALA' THEN 1 ELSE 2 END, cc2.Id DESC
                 ) cc
                 LEFT JOIN TB_COMPANIAS comp ON cc.CompaniaId = comp.Id
@@ -920,6 +937,8 @@ namespace TrazaLac.Infrastructure.Repositories
                     e.CompaniaId AS CompaniaId,
                     ISNULL(comp.Nombre, 'compañía #' + CAST(e.CompaniaId AS VARCHAR)) AS CompaniaNombre,
                     0 AS EsTanqueReceptoria,
+                    0 AS MezcladaConVaca,
+                    'BUFALA' AS TipoLecheDespacho,
                     comp.Nombre + ' (' + CAST(e.Litros AS VARCHAR) + ' L)' AS DestinosFinales,
                     e.Litros AS LitrosDespachadosCompania,
                     e.Litros AS LitrosRecibidosCompania,
@@ -957,53 +976,62 @@ namespace TrazaLac.Infrastructure.Repositories
                 tipoServicio
             })).ToList();
 
+            foreach (var item in list)
+            {
+                bool tieneDestinoExterno = !string.IsNullOrWhiteSpace(item.DestinosFinales)
+                    || (item.CompaniaId.HasValue && !item.EsTanqueReceptoria);
+
+                if (tieneDestinoExterno && !item.EsTanqueReceptoria)
+                {
+                    item.EstadoDestinoBufala = item.MezcladaConVaca
+                        ? "DESPACHADA (Unificada con Vaca)"
+                        : "DESPACHADA A COMPAÑÍA";
+                }
+                else if (item.EsTanqueReceptoria)
+                {
+                    item.EstadoDestinoBufala = item.MezcladaConVaca
+                        ? "EN SILOS / TANQUES (Mezclada con Vaca)"
+                        : "EN SILOS / TANQUES";
+                }
+                else
+                {
+                    item.EstadoDestinoBufala = "EN RUTA / PENDIENTE";
+                }
+            }
+
             var totalFincas = list.Sum(x => x.LitrosFinca);
             var totalLitrosRuta = list.Where(x => (x.TipoServicio ?? "RUTA").ToUpper() == "RUTA").Sum(x => x.LitrosFinca);
             var totalLitrosTransporte = list.Where(x => (x.TipoServicio ?? "RUTA").ToUpper() == "TRANSPORTE").Sum(x => x.LitrosFinca);
-            
-            // Total entregado consolidado por viaje/despacho para no duplicar sumas si varias fincas van al mismo ticket de entrega
-            var despachosConControl = list
-                .Where(x => x.ControlCompaniaId.HasValue && x.LitrosRecibidosCompania.HasValue)
-                .GroupBy(x => x.ControlCompaniaId!.Value)
-                .Select(g => g.First())
-                .ToList();
+            var totalLitrosMezclada = list.Where(x => x.MezcladaConVaca).Sum(x => x.LitrosFinca);
 
-            var entregasDirectas = list
-                .Where(x => !x.ControlCompaniaId.HasValue && x.LitrosRecibidosCompania.HasValue)
-                .ToList();
+            var totalLitrosTanques = list
+                .Where(x => x.EsTanqueReceptoria)
+                .Sum(x => x.LitrosFinca);
 
-            var despachosUnicos = despachosConControl.Concat(entregasDirectas).ToList();
+            var totalLitrosCompaniasDirectas = list
+                .Where(x => !x.EsTanqueReceptoria && (x.CompaniaId.HasValue || !string.IsNullOrWhiteSpace(x.DestinosFinales)))
+                .Sum(x => x.LitrosFinca);
 
-            var totalLitrosTanques = despachosUnicos
-                .Where(x => x.EsTanqueReceptoria || (x.CompaniaNombre != null && x.CompaniaNombre.ToUpper().Contains("RECEPTOR")))
-                .Sum(x => x.LitrosRecibidosCompania ?? 0);
+            var totalCompaniasDirectasRuta = list
+                .Where(x => !x.EsTanqueReceptoria && (x.CompaniaId.HasValue || !string.IsNullOrWhiteSpace(x.DestinosFinales)) && (x.TipoServicio ?? "RUTA").ToUpper() == "RUTA")
+                .Sum(x => x.LitrosFinca);
 
-            var totalLitrosCompaniasDirectas = despachosUnicos
-                .Where(x => !x.EsTanqueReceptoria && (x.CompaniaNombre == null || !x.CompaniaNombre.ToUpper().Contains("RECEPTOR")))
-                .Sum(x => x.LitrosRecibidosCompania ?? 0);
+            var totalCompaniasDirectasTransporte = list
+                .Where(x => !x.EsTanqueReceptoria && (x.CompaniaId.HasValue || !string.IsNullOrWhiteSpace(x.DestinosFinales)) && (x.TipoServicio ?? "RUTA").ToUpper() == "TRANSPORTE")
+                .Sum(x => x.LitrosFinca);
 
-            var totalCompaniasDirectasRuta = despachosUnicos
-                .Where(x => !x.EsTanqueReceptoria && (x.CompaniaNombre == null || !x.CompaniaNombre.ToUpper().Contains("RECEPTOR")) && (x.TipoServicio ?? "RUTA").ToUpper() == "RUTA")
-                .Sum(x => x.LitrosRecibidosCompania ?? 0);
-
-            var totalCompaniasDirectasTransporte = despachosUnicos
-                .Where(x => !x.EsTanqueReceptoria && (x.CompaniaNombre == null || !x.CompaniaNombre.ToUpper().Contains("RECEPTOR")) && (x.TipoServicio ?? "RUTA").ToUpper() == "TRANSPORTE")
-                .Sum(x => x.LitrosRecibidosCompania ?? 0);
-
-            var totalEntregado = despachosUnicos.Sum(x => x.LitrosRecibidosCompania ?? 0);
-            if (totalEntregado == 0 && despachosUnicos.Count == 0)
-            {
-                // Fallback si no hay desgloses finales creados aÃºn
-                totalEntregado = totalFincas;
-            }
-
-            var totalEntregadosRuta = despachosUnicos.Where(x => (x.TipoServicio ?? "RUTA").ToUpper() == "RUTA").Sum(x => x.LitrosRecibidosCompania ?? 0);
-            var totalEntregadosTransporte = despachosUnicos.Where(x => (x.TipoServicio ?? "RUTA").ToUpper() == "TRANSPORTE").Sum(x => x.LitrosRecibidosCompania ?? 0);
+            var totalEntregado = totalLitrosTanques + totalLitrosCompaniasDirectas;
+            var totalEntregadosRuta = list
+                .Where(x => (x.EsTanqueReceptoria || x.CompaniaId.HasValue || !string.IsNullOrWhiteSpace(x.DestinosFinales)) && (x.TipoServicio ?? "RUTA").ToUpper() == "RUTA")
+                .Sum(x => x.LitrosFinca);
+            var totalEntregadosTransporte = list
+                .Where(x => (x.EsTanqueReceptoria || x.CompaniaId.HasValue || !string.IsNullOrWhiteSpace(x.DestinosFinales)) && (x.TipoServicio ?? "RUTA").ToUpper() == "TRANSPORTE")
+                .Sum(x => x.LitrosFinca);
 
             var totalDif = totalFincas - totalEntregado;
             var pctMerma = totalFincas > 0 ? Math.Round((Math.Abs(totalDif) * 100.0m) / totalFincas, 2) : 0;
 
-            var fincasActivas = list.Select(x => x.FincaId).Distinct().Count();
+            var fincasActivas = list.Select(x => x.FincaId).Where(id => id > 0).Distinct().Count();
             var viajesCount = list.Where(x => x.ControlRutaId.HasValue).Select(x => x.ControlRutaId!.Value).Distinct().Count();
             var companiasCount = list.Where(x => x.CompaniaId.HasValue).Select(x => x.CompaniaId!.Value).Distinct().Count();
 
@@ -1014,6 +1042,7 @@ namespace TrazaLac.Infrastructure.Repositories
                 TotalLitrosTransporte = totalLitrosTransporte,
                 TotalLitrosEntregados = totalEntregado,
                 TotalLitrosTanques = totalLitrosTanques,
+                TotalLitrosMezcladaConVaca = totalLitrosMezclada,
                 TotalLitrosCompaniasDirectas = totalLitrosCompaniasDirectas,
                 TotalCompaniasDirectasRuta = totalCompaniasDirectasRuta,
                 TotalCompaniasDirectasTransporte = totalCompaniasDirectasTransporte,

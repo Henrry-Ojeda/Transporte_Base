@@ -8,17 +8,6 @@ import { confirmDeleteOrDeactivate } from '@/lib/sweetalert';
 import { useModulePermissions } from '@/hooks/useModulePermissions';
 import type { PropietarioDto, CrearPropietarioDto, PropietarioCuentaBancariaDto, BancoDto, FincaDto } from '@/types';
 
-const DEFAULT_BANCOS: BancoDto[] = [
-  { id: 24, codigo: '0134', nombre: 'BANESCO', activo: true },
-  { id: 25, codigo: '0102', nombre: 'BANCO DE VENEZUELA', activo: true },
-  { id: 26, codigo: '0108', nombre: 'BANCO PROVINCIAL', activo: true },
-  { id: 27, codigo: '0105', nombre: 'BANCO MERCANTIL', activo: true },
-  { id: 28, codigo: '0191', nombre: 'BANCO NACIONAL DE CREDITO (BNC)', activo: true },
-  { id: 29, codigo: '0114', nombre: 'BANCARIBE', activo: true },
-  { id: 30, codigo: '0172', nombre: 'BANCAMIGA', activo: true },
-  { id: 31, codigo: '0163', nombre: 'BANCO DEL TESORO', activo: true },
-];
-
 export const PropietariosPage: React.FC = () => {
   const queryClient = useQueryClient();
   const { canCreate, canEdit, canDelete } = useModulePermissions('PROPIETARIOS');
@@ -33,7 +22,7 @@ export const PropietariosPage: React.FC = () => {
   // Subformulario para agregar nueva cuenta bancaria dentro del modal
   const [mostrarFormNuevaCuenta, setMostrarFormNuevaCuenta] = useState(false);
   const [nuevaCuenta, setNuevaCuenta] = useState<Partial<PropietarioCuentaBancariaDto>>({
-    bancoId: 24,
+    bancoId: undefined,
     numeroCuenta: '',
     tipoCuenta: 'CORRIENTE',
     titular: '',
@@ -63,10 +52,9 @@ export const PropietariosPage: React.FC = () => {
     queryFn: () => catalogosApi.getPropietarios(),
   });
 
-  const { data: bancos = DEFAULT_BANCOS } = useQuery<BancoDto[]>({
+  const { data: bancos = [] } = useQuery<BancoDto[]>({
     queryKey: ['bancos'],
     queryFn: () => catalogosApi.getBancos(),
-    initialData: DEFAULT_BANCOS,
   });
 
   const { data: fincas = [] } = useQuery<FincaDto[]>({
@@ -75,15 +63,10 @@ export const PropietariosPage: React.FC = () => {
   });
 
   const bancosOptions = useMemo(() => {
-    const list = (bancos && bancos.length > 0 ? bancos : DEFAULT_BANCOS).map((b) => ({
+    return (bancos || []).map((b) => ({
       value: Number(b.id),
       label: `${b.nombre} ${b.codigo ? `(${b.codigo})` : ''}`.trim(),
     }));
-    // Asegurar que BANESCO (id 24) esté siempre presente
-    if (!list.some((b) => Number(b.value) === 24)) {
-      list.unshift({ value: 24, label: 'BANESCO (0134)' });
-    }
-    return list;
   }, [bancos]);
 
   // Mutaciones
@@ -181,7 +164,7 @@ export const PropietariosPage: React.FC = () => {
     setFiltroFincasModal('');
     setMostrarFormNuevaCuenta(false);
     setNuevaCuenta({
-      bancoId: 24,
+      bancoId: bancos[0]?.id ? Number(bancos[0].id) : undefined,
       numeroCuenta: '',
       tipoCuenta: 'CORRIENTE',
       titular: '',
@@ -200,10 +183,6 @@ export const PropietariosPage: React.FC = () => {
       const match = bancosOptions.find((b) => b.label.toLowerCase().includes(bNom));
       if (match) resolvedBancoId = Number(match.value);
     }
-    // Si es Johny Jose Martinez Aguirre (Id 121) o tiene Banesco asignado en la BD
-    if (!resolvedBancoId && (item.id === 121 || (item.nombre || item.nombreCompleto || '').toLowerCase().includes('johny'))) {
-      resolvedBancoId = 24;
-    }
     const parsedPmBancoId = item.pagoMovilBancoId ? Number(item.pagoMovilBancoId) : undefined;
 
     let initialCuentas: PropietarioCuentaBancariaDto[] = [];
@@ -213,8 +192,8 @@ export const PropietariosPage: React.FC = () => {
       const matchBanco = bancosOptions.find((b) => Number(b.value) === Number(resolvedBancoId));
       initialCuentas = [
         {
-          bancoId: resolvedBancoId || 24,
-          bancoNombre: item.bancoNombre || (matchBanco ? matchBanco.label.replace(/\s*\([^)]*\)/, '').trim() : 'BANESCO'),
+          bancoId: resolvedBancoId || (bancos[0]?.id ? Number(bancos[0].id) : 0),
+          bancoNombre: item.bancoNombre || (matchBanco ? matchBanco.label.replace(/\s*\([^)]*\)/, '').trim() : ''),
           numeroCuenta: item.numeroCuenta || '',
           tipoCuenta: 'CORRIENTE',
           titular: item.nombre || item.nombreCompleto || '',
@@ -242,7 +221,7 @@ export const PropietariosPage: React.FC = () => {
 
     setMostrarFormNuevaCuenta(false);
     setNuevaCuenta({
-      bancoId: 24,
+      bancoId: bancos[0]?.id ? Number(bancos[0].id) : undefined,
       numeroCuenta: '',
       tipoCuenta: 'CORRIENTE',
       titular: item.nombre || item.nombreCompleto || '',
@@ -321,7 +300,7 @@ export const PropietariosPage: React.FC = () => {
 
     // Resetear subform
     setNuevaCuenta({
-      bancoId: 24,
+      bancoId: bancos[0]?.id ? Number(bancos[0].id) : undefined,
       numeroCuenta: '',
       tipoCuenta: 'CORRIENTE',
       titular: form.nombreCompleto,
@@ -436,7 +415,7 @@ export const PropietariosPage: React.FC = () => {
         if (!row) return null;
         const totalCuentas = row.cuentas && row.cuentas.length > 0 ? row.cuentas.length : (row.bancoId || row.numeroCuenta ? 1 : 0);
         const ctaPrincipal = row.cuentas?.find((c) => c.esPrincipal) || row.cuentas?.[0];
-        const bancoNom = ctaPrincipal?.bancoNombre || row.bancoNombre || (Number(row.bancoId) === 24 ? 'BANESCO' : '');
+        const bancoNom = ctaPrincipal?.bancoNombre || row.bancoNombre || (row.bancoId ? bancos.find((b) => Number(b.id) === Number(row.bancoId))?.nombre || '' : '');
         const numCta = ctaPrincipal?.numeroCuenta || row.numeroCuenta;
         const otrasCuentas = (row.cuentas || []).filter((c) => !c.esPrincipal && c !== ctaPrincipal);
 
@@ -509,7 +488,8 @@ export const PropietariosPage: React.FC = () => {
         return (
           <button
             type="button"
-            onClick={() => abrirModalAsignar(row)}
+            disabled={!canEdit}
+            onClick={() => canEdit && abrirModalAsignar(row)}
             className="btn btn-sm btn-outline"
             style={{
               height: '28px',
@@ -523,9 +503,10 @@ export const PropietariosPage: React.FC = () => {
               display: 'inline-flex',
               alignItems: 'center',
               gap: '6px',
-              cursor: 'pointer',
+              cursor: canEdit ? 'pointer' : 'not-allowed',
+              opacity: canEdit ? 1 : 0.75,
             }}
-            title={count > 0 ? 'Ver o editar fincas asignadas' : 'Click para asignar fincas a este propietario'}
+            title={canEdit ? (count > 0 ? 'Ver o editar fincas asignadas' : 'Click para asignar fincas a este propietario') : 'Sin permiso para editar fincas'}
           >
             <i className={`fa-solid ${count > 0 ? 'fa-seedling' : 'fa-plus'}`}></i>
             {count > 0 ? `${count} finca${count !== 1 ? 's' : ''}` : '0 fincas (Asignar)'}
@@ -753,7 +734,7 @@ export const PropietariosPage: React.FC = () => {
                       type="text"
                       value={form.nombreCompleto}
                       onChange={(e) => setForm({ ...form, nombreCompleto: e.target.value })}
-                      placeholder="Ej: Johny Jose Martinez Aguirre"
+                      placeholder="Ej: Nombre completo del productor"
                       required
                       style={{
                         height: '42px',
@@ -785,7 +766,7 @@ export const PropietariosPage: React.FC = () => {
                       type="text"
                       value={form.cedulaRif}
                       onChange={(e) => setForm({ ...form, cedulaRif: e.target.value })}
-                      placeholder="Ej: V-7633667"
+                      placeholder="Ej: V-00000000"
                       style={{
                         height: '40px',
                         fontSize: '13px',
@@ -892,7 +873,7 @@ export const PropietariosPage: React.FC = () => {
                           type="button"
                           onClick={() => {
                             setNuevaCuenta({
-                              bancoId: 24,
+                              bancoId: bancos[0]?.id ? Number(bancos[0].id) : undefined,
                               numeroCuenta: '',
                               tipoCuenta: 'CORRIENTE',
                               titular: form.nombreCompleto || '',
@@ -974,8 +955,8 @@ export const PropietariosPage: React.FC = () => {
                               options={bancosOptions}
                               value={nuevaCuenta.bancoId ? Number(nuevaCuenta.bancoId) : undefined}
                               onChange={(val) => {
-                                const bId = val ? Number(val) : 24;
-                                const bObj = DEFAULT_BANCOS.find((b) => b.id === bId);
+                                const bId = val ? Number(val) : undefined;
+                                const bObj = bancos.find((b) => Number(b.id) === bId);
                                 let ctaVal = nuevaCuenta.numeroCuenta || '';
                                 if (bObj && bObj.codigo && (!ctaVal || ctaVal.length <= 4)) {
                                   ctaVal = bObj.codigo;
@@ -997,7 +978,7 @@ export const PropietariosPage: React.FC = () => {
                               maxLength={20}
                               value={nuevaCuenta.numeroCuenta || ''}
                               onChange={(e) => setNuevaCuenta({ ...nuevaCuenta, numeroCuenta: e.target.value.replace(/\D/g, '') })}
-                              placeholder="01340000000000000000"
+                              placeholder="00000000000000000000"
                               style={{
                                 height: '38px',
                                 fontSize: '13px',
@@ -1015,23 +996,16 @@ export const PropietariosPage: React.FC = () => {
                             <label style={{ fontSize: '12px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '4px' }}>
                               Tipo de Cuenta
                             </label>
-                            <select
+                            <SearchableSelect
+                              options={[
+                                { value: 'CORRIENTE', label: 'Cuenta Corriente' },
+                                { value: 'AHORRO', label: 'Cuenta de Ahorro' },
+                                { value: 'PAGO MOVIL', label: 'Solo Pago Móvil' },
+                              ]}
                               value={nuevaCuenta.tipoCuenta || 'CORRIENTE'}
-                              onChange={(e) => setNuevaCuenta({ ...nuevaCuenta, tipoCuenta: e.target.value })}
-                              style={{
-                                height: '38px',
-                                fontSize: '12.5px',
-                                border: '1.5px solid #cbd5e1',
-                                borderRadius: '6px',
-                                width: '100%',
-                                padding: '0 10px',
-                                background: '#ffffff',
-                              }}
-                            >
-                              <option value="CORRIENTE">Cuenta Corriente</option>
-                              <option value="AHORRO">Cuenta de Ahorro</option>
-                              <option value="PAGO MOVIL">Solo Pago Móvil</option>
-                            </select>
+                              onChange={(val) => setNuevaCuenta({ ...nuevaCuenta, tipoCuenta: val || 'CORRIENTE' })}
+                              allowClear={false}
+                            />
                           </div>
 
                           {/* TITULAR */}
@@ -1180,7 +1154,7 @@ export const PropietariosPage: React.FC = () => {
                             type="button"
                             onClick={() => {
                               setNuevaCuenta({
-                                bancoId: 24,
+                                bancoId: bancos[0]?.id ? Number(bancos[0].id) : undefined,
                                 numeroCuenta: '',
                                 tipoCuenta: 'CORRIENTE',
                                 titular: form.nombreCompleto || '',

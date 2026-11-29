@@ -165,7 +165,8 @@ export const useAuthStore = create<AuthState>()(
             const changed =
               nextPerms.length !== prevPerms.length ||
               nextPerms.some((p: string) => !prevPerms.includes(p)) ||
-              (profile.rol && profile.rol !== user.rol);
+              (profile.rol && profile.rol !== user.rol) ||
+              (typeof profile.esSuperAdmin === 'boolean' && profile.esSuperAdmin !== user.esSuperAdmin);
             if (changed) {
               set((state) => ({
                 user: state.user

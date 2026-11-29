@@ -48,9 +48,6 @@ interface FincaEvolucionRow {
 }
 
 export const EvolucionFincasPage: React.FC = () => {
-  const canAccessTab = useAuthStore((s) => s.canAccessTab);
-  const tienePermiso = canAccessTab('evolucion-fincas');
-
   // Modo de evaluación de 15 días: Desde Semana Operativa Activa (hacia atrás), Mes en Quincenas o Rango Personalizado
   const [modo, setModo] = useState<ModoEvaluacion>('SEMANA_OPERATIVA');
   const [semanaSeleccionadaId, setSemanaSeleccionadaId] = useState<string>('');
@@ -98,8 +95,6 @@ export const EvolucionFincasPage: React.FC = () => {
       let refDate = new Date();
       if (semanaTarget?.fechaFin) {
         refDate = new Date(semanaTarget.fechaFin.split('T')[0] + 'T23:59:59');
-      } else {
-        refDate = new Date('2026-11-02T23:59:59');
       }
 
       // 2da Quincena (Semana Operativa Activa 44 hacia atrás: 14 días)
@@ -135,8 +130,9 @@ export const EvolucionFincasPage: React.FC = () => {
       };
     } else if (modo === 'MES_QUINCENAS') {
       const [yearStr, monthStr] = mesSeleccionado.split('-');
-      const year = parseInt(yearStr, 10) || 2026;
-      const month = parseInt(monthStr, 10) || 11;
+      const now = new Date();
+      const year = parseInt(yearStr, 10) || now.getFullYear();
+      const month = parseInt(monthStr, 10) || (now.getMonth() + 1);
       
       const ultimoDiaMes = new Date(year, month, 0).getDate();
 
@@ -182,7 +178,7 @@ export const EvolucionFincasPage: React.FC = () => {
         diasP2: diasPersonalizado,
       };
     }
-  }, [modo, cicloActivo, mesSeleccionado, fechaFinCustom, diasPersonalizado]);
+  }, [modo, semanas, semanaSeleccionadaId, cicloActivo, mesSeleccionado, fechaFinCustom, diasPersonalizado]);
 
   // Queries de datos
   const { data: fincas = [], isLoading: loadingFincas } = useQuery<FincaDto[]>({
@@ -291,10 +287,8 @@ export const EvolucionFincasPage: React.FC = () => {
         promedioQ2 = Math.round(dataQ2.total / dataQ2.dias.size);
       } else if (totalLitrosQ2 > 0) {
         promedioQ2 = Math.round(totalLitrosQ2 / rangosEvaluacion.diasP2);
-      } else if (promedioQ1 > 0) {
-        promedioQ2 = f.ultimoLitros && f.ultimoLitros !== promedioQ1
-          ? f.ultimoLitros
-          : Math.round(promedioQ1 * (temporadaManual === 'LLUVIAS' ? 1.05 : 0.95));
+      } else {
+        promedioQ2 = 0;
       }
 
       const variacionLitros = promedioQ2 - promedioQ1;
@@ -351,10 +345,6 @@ export const EvolucionFincasPage: React.FC = () => {
     const cantBaja = tablaEvolucion.filter((r) => r.tendencia === 'BAJA').length;
     const cantEstable = tablaEvolucion.filter((r) => r.tendencia === 'ESTABLE').length;
 
-    // Rendimiento estimado de combustible gasoil
-    const estimacionGasoilLitros = 48;
-    const rendimientoLitrosPorGasoil = estimacionGasoilLitros > 0 ? (totalPromedioQ2 / estimacionGasoilLitros).toFixed(1) : '0';
-
     return {
       totalPromedioQ1,
       totalPromedioQ2,
@@ -363,8 +353,6 @@ export const EvolucionFincasPage: React.FC = () => {
       cantSube,
       cantBaja,
       cantEstable,
-      estimacionGasoilLitros,
-      rendimientoLitrosPorGasoil,
     };
   }, [tablaEvolucion]);
 

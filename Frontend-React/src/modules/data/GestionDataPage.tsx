@@ -18,6 +18,8 @@ import {
   Info,
 } from 'lucide-react';
 import { dataApi } from '@/api/data.api';
+import { useAuthStore } from '@/stores/authStore';
+import { useModulePermissions } from '@/hooks/useModulePermissions';
 import type { EntidadData } from '@/types';
 
 interface ConfigEntidad {
@@ -131,6 +133,9 @@ const CONFIG_ENTIDADES: Record<EntidadData, ConfigEntidad> = {
 };
 
 export const GestionDataPage: React.FC = () => {
+  const hasBufala = useAuthStore((s) => s.hasTenantModule('MOD_LECHE_BUFALA'));
+  const { canCreate, canEdit } = useModulePermissions('DATA');
+  const puedeImportar = canCreate || canEdit;
   const [entidadActiva, setEntidadActiva] = useState<EntidadData>('FINCAS');
   const [filas, setFilas] = useState<any[]>([]);
   const [nombreArchivo, setNombreArchivo] = useState<string | null>(null);
@@ -139,7 +144,13 @@ export const GestionDataPage: React.FC = () => {
   const [resultado, setResultado] = useState<any | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const config = CONFIG_ENTIDADES[entidadActiva];
+  const configBase = CONFIG_ENTIDADES[entidadActiva];
+  const config = {
+    ...configBase,
+    columnasPreview: configBase.columnasPreview.filter(
+      (col) => hasBufala || !col.key.toLowerCase().includes('bufala')
+    ),
+  };
 
   // Consulta de prerrequisitos
   const { data: prerequisitos, isLoading: cargandoPrerequisitos, refetch: recargarPrerequisitos } = useQuery({
@@ -440,8 +451,22 @@ export const GestionDataPage: React.FC = () => {
         />
 
         <div
-          onClick={() => fileInputRef.current?.click()}
-          className="border-2 border-dashed border-slate-300 hover:border-blue-500 rounded-2xl p-8 text-center bg-slate-50/60 hover:bg-blue-50/20 transition cursor-pointer group"
+          onClick={() => puedeImportar && fileInputRef.current?.click()}
+          onDragOver={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (!puedeImportar) return;
+            const file = e.dataTransfer?.files?.[0];
+            if (file) {
+              setNombreArchivo(file.name);
+              procesarArchivo(file);
+            }
+          }}
+          className={`border-2 border-dashed border-slate-300 hover:border-blue-500 rounded-2xl p-8 text-center bg-slate-50/60 hover:bg-blue-50/20 transition group ${puedeImportar ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'}`}
         >
           <div className="w-14 h-14 rounded-2xl bg-white border border-slate-200 shadow-xs text-blue-600 flex items-center justify-center mx-auto mb-3 group-hover:scale-105 transition">
             <Upload size={24} />
@@ -549,12 +574,13 @@ export const GestionDataPage: React.FC = () => {
                 <span>Limpiar</span>
               </button>
 
-              <button
-                type="button"
-                onClick={handleImportarSubmit}
-                disabled={importando || filasValidasCount === 0}
-                className="inline-flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white text-xs font-extrabold rounded-xl shadow-md shadow-emerald-500/25 transition disabled:opacity-60 cursor-pointer"
-              >
+              {puedeImportar && (
+                <button
+                  type="button"
+                  onClick={handleImportarSubmit}
+                  disabled={importando || filasValidasCount === 0}
+                  className="inline-flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white text-xs font-extrabold rounded-xl shadow-md shadow-emerald-500/25 transition disabled:opacity-60 cursor-pointer"
+                >
                 {importando ? (
                   <>
                     <Loader2 size={14} className="animate-spin" />
@@ -567,6 +593,7 @@ export const GestionDataPage: React.FC = () => {
                   </>
                 )}
               </button>
+              )}
             </div>
           </div>
 

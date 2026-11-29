@@ -2,10 +2,12 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import Swal from 'sweetalert2';
 import { catalogosApi } from '@/api/catalogos.api';
+import { useModulePermissions } from '@/hooks/useModulePermissions';
 import type { EmpresaConfigDto } from '@/types';
 
 export const EmpresaPage: React.FC = () => {
   const queryClient = useQueryClient();
+  const { canEdit } = useModulePermissions('EMPRESA');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [form, setForm] = useState<EmpresaConfigDto>({
@@ -67,6 +69,7 @@ export const EmpresaPage: React.FC = () => {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canEdit) return;
     const nombreLimpio = (form.nombreEmpresa || form.nombre || '').trim();
     if (!nombreLimpio || !form.rif?.trim()) {
       Swal.fire({
@@ -331,6 +334,24 @@ export const EmpresaPage: React.FC = () => {
               />
             </div>
 
+            <div style={{ marginBottom: '16px' }}>
+              <label style={{ fontSize: '13px', fontWeight: 800, color: '#1e293b', display: 'block', marginBottom: '6px' }}>
+                Tolerancia de Merma (%)
+              </label>
+              <input
+                type="number"
+                step="0.1"
+                min="0"
+                max="100"
+                value={form.toleranciaMermaPct ?? 0}
+                onChange={(e) => setForm({ ...form, toleranciaMermaPct: parseFloat(e.target.value) || 0 })}
+                placeholder="Ej: 1.5"
+                disabled={!canEdit}
+                className="form-input"
+                style={{ width: '100%', height: '44px', fontSize: '13.5px', borderRadius: '8px' }}
+              />
+            </div>
+
             <div style={{ marginBottom: '24px' }}>
               <label style={{ fontSize: '13px', fontWeight: 800, color: '#1e293b', display: 'block', marginBottom: '6px' }}>
                 Dirección Fiscal & Operativa
@@ -340,28 +361,31 @@ export const EmpresaPage: React.FC = () => {
                 value={form.direccion}
                 onChange={(e) => setForm({ ...form, direccion: e.target.value })}
                 placeholder="Dirección completa del centro de operaciones o planta"
+                disabled={!canEdit}
                 className="form-input"
                 style={{ width: '100%', padding: '10px 14px', fontSize: '13px', borderRadius: '8px', resize: 'vertical' }}
               />
             </div>
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', borderTop: '1.5px solid #f1f5f9', paddingTop: '16px' }}>
-              <button
-                type="submit"
-                disabled={guardarMutation.isPending}
-                className="btn btn-primary"
-                style={{
-                  background: 'linear-gradient(135deg, #059669, #10b981)',
-                  border: 'none',
-                  fontWeight: 800,
-                  padding: '10px 24px',
-                  borderRadius: '8px',
-                  boxShadow: '0 4px 12px rgba(16,185,129,0.35)',
-                }}
-              >
-                <i className="fa-solid fa-floppy-disk" style={{ marginRight: '6px' }}></i>
-                {guardarMutation.isPending ? 'Guardando...' : 'Guardar Configuración'}
-              </button>
+              {canEdit && (
+                <button
+                  type="submit"
+                  disabled={guardarMutation.isPending}
+                  className="btn btn-primary"
+                  style={{
+                    background: 'linear-gradient(135deg, #059669, #10b981)',
+                    border: 'none',
+                    fontWeight: 800,
+                    padding: '10px 24px',
+                    borderRadius: '8px',
+                    boxShadow: '0 4px 12px rgba(16,185,129,0.35)',
+                  }}
+                >
+                  <i className="fa-solid fa-floppy-disk" style={{ marginRight: '6px' }}></i>
+                  {guardarMutation.isPending ? 'Guardando...' : 'Guardar Configuración'}
+                </button>
+              )}
             </div>
           </form>
         </div>
@@ -469,7 +493,7 @@ export const EmpresaPage: React.FC = () => {
                 Ubicación / Dirección Fiscal:
               </div>
               <div style={{ fontSize: '12.5px', color: '#1e293b', fontWeight: 600, marginTop: '2px' }}>
-                {form.direccion || 'Carretera Nacional, Sector El Cruce, Estado Zulia, Venezuela'}
+                {form.direccion || 'Sin dirección fiscal registrada'}
               </div>
             </div>
 

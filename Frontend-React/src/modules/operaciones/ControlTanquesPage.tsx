@@ -12,17 +12,20 @@ import {
   Droplets,
   Scale,
   Calendar,
-  ArrowDownLeft,
-  ArrowUpRight,
-  HelpCircle,
-  Clock,
+  ChevronLeft,
+  ChevronRight,
+  Save,
   ExternalLink,
 } from 'lucide-react';
 import { catalogosApi } from '@/api/catalogos.api';
 import { operacionesApi } from '@/api/operaciones.api';
+import { finanzasApi } from '@/api/finanzas.api';
 import { useAuth } from '@/hooks/useAuth';
+import { useModulePermissions } from '@/hooks/useModulePermissions';
+import { useAuthStore } from '@/stores/authStore';
 import { DataTable, type ColumnDef } from '@/components/common/DataTable';
-import type { ControlTanquesDiarioDto } from '@/types';
+import { SearchableSelect } from '@/components/common/SearchableSelect';
+import type { ControlTanquesDiarioDto, CicloSemanalDto } from '@/types';
 
 interface MovimientoTanqueFila {
   id: number;
@@ -34,13 +37,23 @@ interface MovimientoTanqueFila {
   diferencias: number;
   porTipoLeche: string;
   detalle?: string;
+  saldoTanque?: number;
 }
 
-export const ControlTanquesPage: React.FC = () => {
-  const { user, isAdmin } = useAuth();
+interface ControlTanquesPageProps {
+  onVerBalance?: () => void;
+}
+
+export const ControlTanquesPage: React.FC<ControlTanquesPageProps> = ({ onVerBalance }) => {
+  const { isAdmin } = useAuth();
+  const { canEdit, canDelete } = useModulePermissions('BALANCE');
+  const hasBufala = useAuthStore((s) => s.hasTenantModule('MOD_LECHE_BUFALA'));
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [fechaDocumento, setFechaDocumento] = useState<string>(() => new Date().toISOString().split('T')[0]);
+  const [filtroMov, setFiltroMov] = useState<'TODOS' | 'ENTRADA' | 'SALIDA'>('TODOS');
+  const [filtroTipoLeche, setFiltroTipoLeche] = useState<'TODOS' | 'VACA' | 'BUFALA' | 'ACIDA'>('TODOS');
+  const [estadoGuardado, setEstadoGuardado] = useState<'idle' | 'saving' | 'saved'>('idle');
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isInitialLoadRef = useRef<boolean>(true);
 
@@ -73,22 +86,54 @@ export const ControlTanquesPage: React.FC = () => {
     queryFn: () => catalogosApi.getEmpresaConfig(),
   });
 
-  const esSupervisorOAdmin = useMemo(() => {
-    const rol = (user?.rol || '').toUpperCase();
-    return rol.includes('ADMIN') || rol === 'SUPERVISOR' || rol === 'GERENTE';
-  }, [user]);
+  const { data: ciclos = [] } = useQuery<CicloSemanalDto[]>({
+    queryKey: ['ciclos-semanales'],
+    queryFn: () => finanzasApi.getCiclos(),
+  });
+
+  const cicloActualId = useMemo(() => {
+    const match = ciclos.find((c) => {
+      const ini = String(c.fechaInicio || '').split('T')[0];
+      const fin = String(c.fechaFin || '').split('T')[0];
+      return ini && fin && fechaDocumento >= ini && fechaDocumento <= fin;
+    });
+    return match ? String(match.id) : '';
+  }, [ciclos, fechaDocumento]);
+
+  const navegarDia = (delta: number) => {
+    if (delta === 0) {
+      setFechaDocumento(new Date().toISOString().split('T')[0]);
+      return;
+    }
+    const [y, m, d] = fechaDocumento.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, (m || 1) - 1, (d || 1) + delta));
+    setFechaDocumento(dt.toISOString().split('T')[0]);
+  };
+
+  const puedeConfirmar = isAdmin || canEdit;
+  const puedeAnularBloqueo = isAdmin || canDelete;
 
   const puedeModificar = useMemo(() => {
-    if (isAdmin) return true;
+    if (puedeAnularBloqueo) return true;
+    if (!canEdit) return false;
     if (controlTanques?.puedeModificar === false) return false;
     if (controlTanques?.cierreConfirmado) return false;
     return true;
-  }, [isAdmin, controlTanques]);
+  }, [puedeAnularBloqueo, canEdit, controlTanques]);
 
   const aperturaBloqueada = useMemo(() => {
-    if (isAdmin) return false;
+    if (puedeAnularBloqueo) return false;
     return !!controlTanques?.aperturaConfirmada;
-  }, [isAdmin, controlTanques]);
+  }, [puedeAnularBloqueo, controlTanques]);
+
+  useEffect(() => {
+    return () => {
+      if (autoSaveTimerRef.current) {
+        clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+    };
+  }, [fechaDocumento]);
 
   // Cargar datos recibidos de backend al cambiar fecha o respuesta
   useEffect(() => {
@@ -251,16 +296,22 @@ export const ControlTanquesPage: React.FC = () => {
       return { res, silent };
     },
     onSuccess: ({ res, silent }) => {
+      setEstadoGuardado('saved');
       if (!silent) {
         toast.success(res.message || 'Control de tanques guardado correctamente');
       }
       queryClient.invalidateQueries({ queryKey: ['control-tanques-diario'] });
       queryClient.invalidateQueries({ queryKey: ['balance-receptoria'] });
+      queryClient.invalidateQueries({ queryKey: ['balance-volumetrico-api'] });
+    },
+    onError: () => {
+      setEstadoGuardado('idle');
     },
   });
 
   const triggerAutoSave = () => {
     if (!puedeModificar || isInitialLoadRef.current) return;
+    setEstadoGuardado('saving');
     if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
     autoSaveTimerRef.current = setTimeout(() => {
       guardarMutation.mutate(true);
@@ -282,6 +333,7 @@ export const ControlTanquesPage: React.FC = () => {
       });
       queryClient.invalidateQueries({ queryKey: ['control-tanques-diario'] });
       queryClient.invalidateQueries({ queryKey: ['balance-receptoria'] });
+      queryClient.invalidateQueries({ queryKey: ['balance-volumetrico-api'] });
     },
     onError: (err: any) => {
       toast.error(err?.response?.data?.message || 'Error al confirmar apertura');
@@ -305,6 +357,7 @@ export const ControlTanquesPage: React.FC = () => {
       });
       queryClient.invalidateQueries({ queryKey: ['control-tanques-diario'] });
       queryClient.invalidateQueries({ queryKey: ['balance-receptoria'] });
+      queryClient.invalidateQueries({ queryKey: ['balance-volumetrico-api'] });
     },
     onError: (err: any) => {
       toast.error(err?.response?.data?.message || 'Error al confirmar cierre');
@@ -370,11 +423,51 @@ export const ControlTanquesPage: React.FC = () => {
     { key: 't5' as const, label: 'Silo' },
   ];
 
-  // Definición de Columnas para <DataTable /> (Regla Maestra #2)
+  // Calcular saldo corrido en tanque fila por fila (1:1 V2_3_11_26) y aplicar filtros rápidos
+  const filasConSaldo = useMemo<MovimientoTanqueFila[]>(() => {
+    let saldoCorrido = totalTanquesIniciales;
+    return filasMovimientos.map((m) => {
+      saldoCorrido += m.tipoMovimiento === 'ENTRADA' ? (Number(m.litros) || 0) : -(Number(m.litros) || 0);
+      return { ...m, saldoTanque: saldoCorrido };
+    });
+  }, [filasMovimientos, totalTanquesIniciales]);
+
+  const filasFiltradas = useMemo(() => {
+    return filasConSaldo.filter((m) => {
+      if (filtroMov !== 'TODOS' && m.tipoMovimiento !== filtroMov) return false;
+      if (filtroTipoLeche !== 'TODOS') {
+        const t = String(m.tipoLeche || 'VACA').toUpperCase();
+        if (filtroTipoLeche === 'BUFALA' && !t.includes('BUFAL')) return false;
+        if (filtroTipoLeche === 'ACIDA' && !t.includes('ACID') && !t.includes('ÁCID')) return false;
+        if (filtroTipoLeche === 'VACA' && (t.includes('BUFAL') || t.includes('ACID') || t.includes('ÁCID'))) return false;
+      }
+      return true;
+    });
+  }, [filasConSaldo, filtroMov, filtroTipoLeche]);
+
+  const resumenPorLeche = useMemo(() => {
+    let entVaca = 0, entBufala = 0, entAcida = 0;
+    let salVaca = 0, salBufala = 0, salAcida = 0;
+    for (const m of filasMovimientos) {
+      const l = Number(m.litros) || 0;
+      const t = String(m.tipoLeche || 'VACA').toUpperCase();
+      const esEnt = m.tipoMovimiento === 'ENTRADA';
+      if (t.includes('BUFAL')) {
+        if (esEnt) entBufala += l; else salBufala += l;
+      } else if (t.includes('ACID') || t.includes('ÁCID')) {
+        if (esEnt) entAcida += l; else salAcida += l;
+      } else {
+        if (esEnt) entVaca += l; else salVaca += l;
+      }
+    }
+    return { entVaca, entBufala, entAcida, salVaca, salBufala, salAcida };
+  }, [filasMovimientos]);
+
+  // Definición de Columnas para <DataTable /> (Regla Maestra #2 + 1:1 V2_3_11_26)
   const columns = useMemo<ColumnDef<MovimientoTanqueFila>[]>(
     () => [
       {
-        header: 'CHOFER',
+        header: 'CHOFER / DETALLE',
         accessorKey: 'chofer',
         sortable: true,
         cell: (row: MovimientoTanqueFila) => (
@@ -391,55 +484,14 @@ export const ControlTanquesPage: React.FC = () => {
         ),
       },
       {
-        header: 'LITROS',
-        accessorKey: 'litros',
-        sortable: true,
-        className: 'text-right',
-        cell: (row: MovimientoTanqueFila) => (
-          <span className="font-black text-slate-900 text-sm font-mono">
-            {row.litros.toLocaleString('es-VE')} <small className="text-[11px] text-slate-500 font-bold">Lts</small>
-          </span>
-        ),
-      },
-      {
-        header: 'ENTRADA / SALIDA',
-        accessorKey: 'tipoMovimiento',
-        sortable: true,
-        className: 'text-center',
-        cell: (row: MovimientoTanqueFila) => {
-          const isEntrada = row.tipoMovimiento === 'ENTRADA';
-          return (
-            <span
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-black tracking-wide border shadow-xs ${
-                isEntrada
-                  ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
-                  : 'bg-rose-50 text-rose-700 border-rose-300'
-              }`}
-            >
-              {isEntrada ? (
-                <>
-                  <span className="text-sm leading-none">🟢 ⬇️</span>
-                  <span>ENTRADA</span>
-                </>
-              ) : (
-                <>
-                  <span className="text-sm leading-none">🔴 ⬆️</span>
-                  <span>SALIDA</span>
-                </>
-              )}
-            </span>
-          );
-        },
-      },
-      {
-        header: 'TIPOS DE LECHE',
+        header: 'TIPO LECHE',
         accessorKey: 'tipoLeche',
         sortable: true,
         className: 'text-center',
         cell: (row: MovimientoTanqueFila) => {
           const t = (row.tipoLeche || 'VACA').toUpperCase();
           let badgeClass = 'bg-blue-50 text-blue-800 border-blue-200';
-          if (t.includes('BUFALA') || t.includes('BÚFALA')) badgeClass = 'bg-amber-50 text-amber-900 border-amber-300';
+          if (t.includes('BUFALA') || t.includes('BÚFALA')) badgeClass = 'bg-teal-50 text-teal-800 border-teal-300';
           if (t.includes('ACIDA') || t.includes('ÁCIDA')) badgeClass = 'bg-rose-50 text-rose-800 border-rose-300';
           return (
             <span className={`px-2.5 py-0.5 rounded text-[11px] font-extrabold uppercase border ${badgeClass}`}>
@@ -449,7 +501,35 @@ export const ControlTanquesPage: React.FC = () => {
         },
       },
       {
-        header: 'DIFERENCIAS',
+        header: 'ENTRADA (+)',
+        accessorKey: 'litros',
+        sortable: true,
+        className: 'text-right',
+        cell: (row: MovimientoTanqueFila) =>
+          row.tipoMovimiento === 'ENTRADA' ? (
+            <span className="font-black text-emerald-700 text-sm font-mono bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+              +{row.litros.toLocaleString('es-VE')} <small className="text-[10px]">L</small>
+            </span>
+          ) : (
+            <span className="text-slate-300 font-mono text-xs">—</span>
+          ),
+      },
+      {
+        header: 'SALIDA (-)',
+        accessorKey: 'tipoMovimiento',
+        sortable: true,
+        className: 'text-right',
+        cell: (row: MovimientoTanqueFila) =>
+          row.tipoMovimiento === 'SALIDA' ? (
+            <span className="font-black text-rose-700 text-sm font-mono bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
+              -{row.litros.toLocaleString('es-VE')} <small className="text-[10px]">L</small>
+            </span>
+          ) : (
+            <span className="text-slate-300 font-mono text-xs">—</span>
+          ),
+      },
+      {
+        header: 'DIFERENCIA',
         accessorKey: 'diferencias',
         sortable: true,
         className: 'text-right',
@@ -458,28 +538,28 @@ export const ControlTanquesPage: React.FC = () => {
           if (d > 0) {
             return (
               <span className="font-extrabold text-emerald-700 text-xs bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                +{d.toLocaleString('es-VE')} Lts
+                +{d.toLocaleString('es-VE')} L
               </span>
             );
           }
           if (d < 0) {
             return (
               <span className="font-extrabold text-rose-700 text-xs bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
-                {d.toLocaleString('es-VE')} Lts
+                {d.toLocaleString('es-VE')} L
               </span>
             );
           }
-          return <span className="text-slate-400 font-semibold text-xs">0 Lts</span>;
+          return <span className="text-slate-400 font-semibold text-xs">0 L</span>;
         },
       },
       {
-        header: 'POR TIPO DE LECHE',
-        accessorKey: 'porTipoLeche',
+        header: 'SALDO TANQUE',
+        accessorKey: 'saldoTanque',
         sortable: true,
-        className: 'text-center',
-        cell: () => (
-          <span className="inline-flex items-center px-2 py-0.5 rounded bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-black uppercase tracking-wide">
-            ES EN GENERAL
+        className: 'text-right',
+        cell: (row: MovimientoTanqueFila) => (
+          <span className="inline-flex items-center px-2.5 py-0.5 rounded bg-slate-900 text-sky-300 text-xs font-black font-mono">
+            {Number(row.saldoTanque ?? 0).toLocaleString('es-VE')} L
           </span>
         ),
       },
@@ -489,57 +569,126 @@ export const ControlTanquesPage: React.FC = () => {
 
   return (
     <div className="space-y-6 max-w-6xl mx-auto pb-12">
-      {/* 1. BARRA SUPERIOR DE ACCIONES Y NAVEGACIÓN */}
-      <div className="print:hidden bg-white px-5 py-4 rounded-2xl shadow-sm border border-slate-200 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-blue-600/10 text-blue-700 flex items-center justify-center font-black">
-            <Droplets className="w-6 h-6 text-blue-600" />
+      {/* 1. BARRA SUPERIOR DE ACCIONES Y NAVEGACIÓN (1:1 V2_3_11_26) */}
+      <div className="print:hidden bg-white px-5 py-4 rounded-2xl shadow-sm border border-slate-200 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-blue-600/10 text-blue-700 flex items-center justify-center font-black">
+              <Droplets className="w-6 h-6 text-blue-600" />
+            </div>
+            <div>
+              <h1 className="text-lg font-black text-slate-900 tracking-tight leading-tight">
+                Formulario Silos-01 — Control Diario de Tanques
+              </h1>
+              <p className="text-xs font-semibold text-slate-500">
+                {(empresaConfig as any)?.nombreEmpresa || 'Receptoría'} • Apertura matutina, movimientos con saldo corrido y cuadre de cierre
+              </p>
+            </div>
           </div>
-          <div>
-            <h1 className="text-lg font-black text-slate-900 tracking-tight leading-tight">
-              Control Diario de Tanques y Recepción
-            </h1>
-            <p className="text-xs font-semibold text-slate-500">
-              Apertura matutina, entradas/salidas de ruta automáticas y cuadre de cierre
-            </p>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {puedeModificar && (
+              <button
+                type="button"
+                onClick={() => guardarMutation.mutate(false)}
+                disabled={guardarMutation.isPending}
+                className="h-9 px-3.5 text-xs font-black flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl shadow-xs transition-colors cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>
+                  {guardarMutation.isPending || estadoGuardado === 'saving'
+                    ? 'Guardando...'
+                    : estadoGuardado === 'saved'
+                    ? '✓ Guardado'
+                    : 'Guardar'}
+                </span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => (onVerBalance ? onVerBalance() : navigate('/balance'))}
+              className="h-9 px-3.5 text-xs font-bold flex items-center gap-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl transition-colors cursor-pointer"
+              title="Volver a la vista de Balance Volumétrico Integral"
+            >
+              <Scale className="w-4 h-4 text-indigo-600" />
+              <span>Ver Balance Volumétrico</span>
+              <ExternalLink className="w-3 h-3 text-indigo-400" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="h-9 px-3 text-xs font-bold flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 rounded-xl transition-colors cursor-pointer"
+              title="Imprimir formato para bitácora física"
+            >
+              <Printer className="w-4 h-4" />
+              <span>Imprimir / PDF</span>
+            </button>
           </div>
         </div>
 
-        {/* SELECTOR DE FECHA Y ACCIONES */}
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center gap-1.5 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-300">
-            <Calendar className="w-4 h-4 text-blue-600" />
-            <input
-              type="date"
-              value={fechaDocumento}
-              onChange={(e) => setFechaDocumento(e.target.value)}
-              className="text-xs font-black text-slate-800 bg-transparent border-none outline-none cursor-pointer"
-              title="Cambiar fecha para consultar o registrar"
-            />
+        {/* NAVEGACIÓN DE SEMANA Y FECHA (1:1 V2_3_11_26) */}
+        <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <div style={{ minWidth: '230px' }}>
+              <SearchableSelect
+                options={ciclos.map((c) => ({
+                  value: String(c.id),
+                  label: `Semana #${c.numeroSemana || c.id} (${String(c.fechaInicio || '').split('T')[0]} al ${String(c.fechaFin || '').split('T')[0]})`,
+                }))}
+                value={cicloActualId}
+                onChange={(val) => {
+                  const found = ciclos.find((c) => String(c.id) === String(val));
+                  if (found?.fechaInicio) {
+                    setFechaDocumento(String(found.fechaInicio).split('T')[0]);
+                  }
+                }}
+                placeholder="Ir a semana..."
+                searchPlaceholder="Buscar semana..."
+                allowClear={false}
+              />
+            </div>
+
+            <div className="flex items-center gap-1.5 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-300 h-9">
+              <Calendar className="w-4 h-4 text-blue-600" />
+              <input
+                type="date"
+                value={fechaDocumento}
+                onChange={(e) => setFechaDocumento(e.target.value)}
+                className="text-xs font-black text-slate-800 bg-transparent border-none outline-none cursor-pointer"
+                title="Cambiar fecha para consultar o registrar"
+              />
+            </div>
+
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => navegarDia(-1)}
+                className="h-9 px-2.5 text-xs font-bold flex items-center gap-1 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-xl cursor-pointer"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" /> Día Anterior
+              </button>
+              <button
+                type="button"
+                onClick={() => navegarDia(0)}
+                className="h-9 px-3 text-xs font-extrabold bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-xl cursor-pointer"
+              >
+                Hoy
+              </button>
+              <button
+                type="button"
+                onClick={() => navegarDia(1)}
+                className="h-9 px-2.5 text-xs font-bold flex items-center gap-1 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-xl cursor-pointer"
+              >
+                Día Siguiente <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
 
-          {/* BOTÓN ENLACE A BALANCE (ASOCIACIÓN DIRECTA) */}
-          <button
-            type="button"
-            onClick={() => navigate('/balance')}
-            className="h-9 px-3.5 text-xs font-bold flex items-center gap-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl transition-colors cursor-pointer"
-            title="Ir a la vista de Balance Volumétrico Integral"
-          >
-            <Scale className="w-4 h-4 text-indigo-600" />
-            <span>Ver Balance Volumétrico</span>
-            <ExternalLink className="w-3 h-3 text-indigo-400" />
-          </button>
-
-          {/* BOTÓN IMPRIMIR */}
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="h-9 px-3 text-xs font-bold flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 rounded-xl transition-colors cursor-pointer"
-            title="Imprimir formato para bitácora física"
-          >
-            <Printer className="w-4 h-4" />
-            <span>Imprimir</span>
-          </button>
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 text-[11px] font-black uppercase">
+            🚛 Servicio: RUTA (Exclusivo)
+          </span>
         </div>
       </div>
 
@@ -577,7 +726,7 @@ export const ControlTanquesPage: React.FC = () => {
                 <span>Apertura Confirmada ({controlTanques.aperturaConfirmadaPorNombre || 'Supervisor'})</span>
               </div>
             ) : (
-              esSupervisorOAdmin && (
+              puedeConfirmar && (
                 <button
                   type="button"
                   onClick={handleConfirmarApertura}
@@ -678,11 +827,62 @@ export const ControlTanquesPage: React.FC = () => {
           </div>
         </div>
 
-        {/* TABLA PRINCIPAL IMPLEMENTADA CON <DataTable /> REGLA #2 */}
-        <div className="p-5">
+        {/* FILTROS RÁPIDOS + DESGLOSE POR TIPO DE LECHE + TABLA <DataTable /> */}
+        <div className="p-5 space-y-4">
+          <div className="print:hidden flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(['TODOS', 'ENTRADA', 'SALIDA'] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setFiltroMov(m)}
+                  className={`px-3 py-1 rounded-lg text-xs font-extrabold border cursor-pointer transition-colors ${
+                    filtroMov === m
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {m === 'TODOS' ? 'Todos' : m === 'ENTRADA' ? '🟢 Entradas' : '🔴 Salidas'}
+                </button>
+              ))}
+              <span className="mx-1 text-slate-300">|</span>
+              {(['TODOS', 'VACA', ...(hasBufala ? (['BUFALA'] as const) : []), 'ACIDA'] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setFiltroTipoLeche(t)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold border cursor-pointer transition-colors ${
+                    filtroTipoLeche === t
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  {t === 'TODOS' ? 'Toda Leche' : t === 'VACA' ? '🐄 Vaca' : t === 'BUFALA' ? '🐃 Búfala' : '⚠️ Ácida'}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+              <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200">
+                Vaca: +{resumenPorLeche.entVaca.toLocaleString('es-VE')} / -{resumenPorLeche.salVaca.toLocaleString('es-VE')} L
+              </span>
+              {hasBufala && (resumenPorLeche.entBufala > 0 || resumenPorLeche.salBufala > 0) && (
+                <span className="px-2 py-0.5 rounded bg-teal-50 text-teal-800 border border-teal-200">
+                  Búfala: +{resumenPorLeche.entBufala.toLocaleString('es-VE')} / -{resumenPorLeche.salBufala.toLocaleString('es-VE')} L
+                </span>
+              )}
+              {(resumenPorLeche.entAcida > 0 || resumenPorLeche.salAcida > 0) && (
+                <span className="px-2 py-0.5 rounded bg-rose-50 text-rose-800 border border-rose-200">
+                  Ácida: +{resumenPorLeche.entAcida.toLocaleString('es-VE')} / -{resumenPorLeche.salAcida.toLocaleString('es-VE')} L
+                </span>
+              )}
+            </div>
+          </div>
+
           <DataTable
-            data={filasMovimientos}
+            data={filasFiltradas}
             columns={columns}
+            isLoading={isLoading}
             searchPlaceholder="Buscar por chofer, planta o tipo..."
             exportFileName={`movimientos-tanques-ruta-${fechaDocumento}`}
             pageSizeDefault={10}
@@ -715,7 +915,7 @@ export const ControlTanquesPage: React.FC = () => {
                 <span>Cierre Confirmado ({controlTanques.cierreConfirmadoPorNombre || 'Supervisor'})</span>
               </div>
             ) : (
-              esSupervisorOAdmin && (
+              puedeConfirmar && (
                 <button
                   type="button"
                   onClick={handleConfirmarCierre}

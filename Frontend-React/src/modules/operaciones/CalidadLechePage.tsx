@@ -430,16 +430,18 @@ export const CalidadLechePage: React.FC = () => {
       header: 'Parámetro Principal',
       accessorKey: 'esPrincipal',
       cell: (p) => (
-        <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+        <label className={`inline-flex items-center gap-2 select-none ${canEdit ? 'cursor-pointer' : 'cursor-not-allowed opacity-70'}`}>
           <input
             type="checkbox"
             checked={p.esPrincipal}
+            disabled={!canEdit}
             onChange={() => {
+              if (!canEdit) return;
               if (!p.esPrincipal) {
                 marcarPrincipalMutation.mutate(p.id);
               }
             }}
-            className="w-4 h-4 accent-indigo-600 rounded cursor-pointer"
+            className="w-4 h-4 accent-indigo-600 rounded cursor-pointer disabled:cursor-not-allowed"
           />
           {p.esPrincipal ? (
             <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">
@@ -570,7 +572,13 @@ export const CalidadLechePage: React.FC = () => {
           <i className="fa-solid fa-sliders"></i>
           Parámetros de Leche ({parametros.length})
           {parametroPrincipal && (
-            <span className="px-2 py-0.5 rounded-full text-[10px] bg-emerald-500/20 text-emerald-200 border border-emerald-400/30">
+            <span
+              className={`px-2 py-0.5 rounded-full text-[10px] border ${
+                activeTab === 'parametros'
+                  ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/30'
+                  : 'bg-emerald-100 text-emerald-800 border-emerald-300 dark:bg-emerald-900/40 dark:text-emerald-200 dark:border-emerald-700'
+              }`}
+            >
               Principal: {parametroPrincipal.nombre}
             </span>
           )}

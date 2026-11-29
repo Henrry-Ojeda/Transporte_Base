@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import Swal from 'sweetalert2';
 import { sistemaApi } from '@/api/sistema.api';
 import { useAuthStore } from '@/stores/authStore';
+import { SearchableSelect } from '@/components/common/SearchableSelect';
 
 export const ConfiguracionPage: React.FC = () => {
   const queryClient = useQueryClient();
@@ -407,16 +408,16 @@ export const ConfiguracionPage: React.FC = () => {
                 <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
                   Día de Cierre de Ciclo Semanal
                 </label>
-                <select
+                <SearchableSelect
                   value={diaCorteSemana}
-                  onChange={(e) => setDiaCorteSemana(e.target.value)}
-                  className="form-input"
-                  style={{ width: '100%', height: '40px', fontWeight: 700, borderRadius: '8px' }}
-                >
-                  <option value="DOMINGO">Domingo (Corte Oficial Tradicional)</option>
-                  <option value="LUNES">Lunes</option>
-                  <option value="SABADO">Sábado</option>
-                </select>
+                  onChange={(val) => setDiaCorteSemana(String(val || 'DOMINGO'))}
+                  options={[
+                    { value: 'DOMINGO', label: 'Domingo (Corte Oficial Tradicional)' },
+                    { value: 'LUNES', label: 'Lunes' },
+                    { value: 'SABADO', label: 'Sábado' },
+                  ]}
+                  placeholder="Seleccionar día..."
+                />
                 <small style={{ color: '#64748b', fontSize: '11px', marginTop: '4px', display: 'block' }}>
                   Día utilizado como límite de agrupación en nóminas y conciliaciones.
                 </small>
@@ -426,15 +427,15 @@ export const ConfiguracionPage: React.FC = () => {
                 <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
                   Litros Diferidos en Balance de Silos
                 </label>
-                <select
+                <SearchableSelect
                   value={balanceIncluirDiferidos}
-                  onChange={(e) => setBalanceIncluirDiferidos(e.target.value)}
-                  className="form-input"
-                  style={{ width: '100%', height: '40px', fontWeight: 700, borderRadius: '8px' }}
-                >
-                  <option value="false">No sumar diferidos (solo volumen neto del ciclo)</option>
-                  <option value="true">Sí sumar diferidos (volumen físico total)</option>
-                </select>
+                  onChange={(val) => setBalanceIncluirDiferidos(String(val || 'false'))}
+                  options={[
+                    { value: 'false', label: 'No sumar diferidos (solo volumen neto del ciclo)' },
+                    { value: 'true', label: 'Sí sumar diferidos (volumen físico total)' },
+                  ]}
+                  placeholder="Seleccionar..."
+                />
                 <small style={{ color: '#64748b', fontSize: '11px', marginTop: '4px', display: 'block' }}>
                   Define si los litros diferidos al siguiente ciclo se suman o se excluyen del Balance General de Silos.
                 </small>
@@ -758,10 +759,10 @@ export const ConfiguracionPage: React.FC = () => {
                 Empresa Titular
               </div>
               <div style={{ fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
-                {empresaConfig?.nombre || 'Productos Lácteos Campo Verde, C.A.'}
+                {empresaConfig?.nombre || empresaConfig?.nombreEmpresa || 'Empresa no configurada'}
               </div>
               <div style={{ fontSize: '12px', color: '#64748b', fontFamily: 'monospace', marginTop: '4px' }}>
-                RIF: {empresaConfig?.rif || 'J-12345678-9'}
+                RIF: {empresaConfig?.rif || 'Sin RIF registrado'}
               </div>
             </div>
 
@@ -772,9 +773,9 @@ export const ConfiguracionPage: React.FC = () => {
               </div>
               <div style={{ fontSize: '17px', fontWeight: 800, color: '#5b21b6', display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <i className="fa-solid fa-calendar-check" style={{ color: '#7c3aed' }}></i>
-                {empresaConfig?.fechaVencimientoLicencia 
+                {empresaConfig?.fechaVencimientoLicencia
                   ? new Date(empresaConfig.fechaVencimientoLicencia).toLocaleDateString('es-VE', { year: 'numeric', month: 'long', day: 'numeric' })
-                  : '31 de diciembre de 2027'}
+                  : 'Sin fecha configurada'}
               </div>
               <div style={{ fontSize: '11.5px', color: '#6d28d9', marginTop: '4px' }}>
                 {isSuperAdmin ? 'Editable por SuperAdmin' : 'Solo lectura (Consulte a Soporte/SuperAdmin)'}

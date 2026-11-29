@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { User, Lock, Eye, EyeOff, LogIn, AlertTriangle, Loader2, Building2, Hash, Smartphone, KeyRound, QrCode } from 'lucide-react';
-import { QrDescargaAppModal, esTenantVergelCarrillo } from '@/components/common/QrDescargaAppModal';
+import { QrDescargaAppModal, tieneModuloAppMovil } from '@/components/common/QrDescargaAppModal';
 import { useAuthStore } from '@/stores/authStore';
 import { useThemeStore } from '@/stores/themeStore';
 import { authApi } from '@/api/auth.api';
@@ -20,7 +20,7 @@ export const LoginPage: React.FC = () => {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [modalQrApp, setModalQrApp] = useState(false);
-  const mostrarQrVergel = esTenantVergelCarrillo();
+  const [mostrarQrApp, setMostrarQrApp] = useState<boolean>(() => tieneModuloAppMovil());
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [empresaNombre, setEmpresaNombre] = useState<string>(defaultNombre);
@@ -43,10 +43,15 @@ export const LoginPage: React.FC = () => {
     }
 
     authApi.getTenantInfo()
-      .then((info) => {
-        if (mounted && info?.nombre) {
+      .then((info: any) => {
+        if (!mounted) return;
+        if (info?.nombre) {
           setEmpresaNombre(info.nombre);
           updateAppIcon(info.logoUrl, info.nombre);
+        }
+        const mods = info?.modulosHabilitados ?? info?.ModulosHabilitados;
+        if (Array.isArray(mods)) {
+          setMostrarQrApp(tieneModuloAppMovil(mods));
         }
       })
       .catch(() => {
@@ -91,15 +96,22 @@ export const LoginPage: React.FC = () => {
         username: response.username,
         nombreCompleto: response.nombreCompleto,
         rol: response.rol,
+        esSuperAdmin: response.esSuperAdmin === true,
         permisos: Array.isArray(response.permisos) ? response.permisos : [],
         modulosHabilitados: response.modulosHabilitados,
         empresaCodigo: response.empresaCodigo,
         empresaNombre: response.empresaNombre,
       });
 
-      // Si el usuario es CHOFER (o entra desde terminal móvil), sincronizar movil_device_info
+      // Si el usuario tiene camión asignado o acceso móvil, sincronizar movil_device_info
       // para evitar que /movil vuelva a pedir credenciales al redirigir desde /login
-      if ((response.rol || '').toUpperCase() === 'CHOFER') {
+      const permisosArr = Array.isArray(response.permisos) ? response.permisos : [];
+      const esPerfilMovil =
+        Number((response as any).camionId || 0) > 0 ||
+        permisosArr.some((p: string) => String(p).toUpperCase().includes('MOVIL')) ||
+        (response.rol || '').toUpperCase().includes('CHOFER') ||
+        (response.rol || '').toUpperCase().includes('CONDUCTOR');
+      if (esPerfilMovil) {
         const dispData = {
           token: response.token,
           empresaCodigo: response.empresaCodigo,
@@ -108,7 +120,7 @@ export const LoginPage: React.FC = () => {
           username: response.username,
           nombreCompleto: response.nombreCompleto,
           rol: response.rol,
-          permisos: Array.isArray(response.permisos) ? response.permisos : [],
+          permisos: permisosArr,
           camionId: (response as any).camionId,
           placaCamion: (response as any).placaCamion,
           modulosHabilitados: response.modulosHabilitados || [],
@@ -121,7 +133,7 @@ export const LoginPage: React.FC = () => {
       navigate(from, { replace: true });
     } catch (err: any) {
       console.error('Error al iniciar sesión:', err);
-      setError(err.message || 'Usuario o contraseña incorrectos. Verifica tus credenciales.');
+      setError(err?.response?.data?.message || err?.message || 'Usuario o contraseña incorrectos. Verifica tus credenciales.');
     } finally {
       setLoading(false);
     }
@@ -169,6 +181,7 @@ export const LoginPage: React.FC = () => {
         username: res.username,
         nombreCompleto: res.nombreCompleto,
         rol: res.rol,
+        esSuperAdmin: (res as any).esSuperAdmin === true,
         permisos: Array.isArray(res.permisos) ? res.permisos : [],
         modulosHabilitados: res.modulosHabilitados,
         empresaCodigo: res.empresaCodigo,
@@ -345,7 +358,7 @@ export const LoginPage: React.FC = () => {
                 type="text"
                 inputMode="numeric"
                 pattern="[0-9]*"
-                maxLength={7}
+                maxLength={6}
                 value={codigoInput}
                 onChange={(e) => setCodigoInput(e.target.value.replace(/\D/g, ''))}
                 placeholder="000 000"
@@ -421,7 +434,7 @@ export const LoginPage: React.FC = () => {
                 }}
               >
                 <Smartphone className="w-3.5 h-3.5" />
-                <span>¿Estás en un teléfono? Ir a la App Móvil de Rutas</span>
+                <span>App Móvil PWA (En Uso Actual)</span>
               </button>
             </div>
           </form>
@@ -447,7 +460,7 @@ export const LoginPage: React.FC = () => {
                   type="text"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  placeholder="Nombre de usuario exacto (ej: alfredy.4)"
+                  placeholder="Nombre de usuario"
                   autoComplete="username"
                   required
                   disabled={loading}
@@ -557,7 +570,7 @@ export const LoginPage: React.FC = () => {
           </form>
         )}
 
-        {mostrarQrVergel && (
+        {mostrarQrApp && (
           <div style={{ marginTop: '14px', paddingTop: '14px', borderTop: '1px solid #e2e8f0', textAlign: 'center' }}>
             <button
               type="button"
@@ -579,7 +592,7 @@ export const LoginPage: React.FC = () => {
               }}
             >
               <QrCode className="w-4 h-4" />
-              <span>Descargar App Móvil (QR)</span>
+              <span>Apps Móviles: PWA & Expo APK (QR)</span>
             </button>
           </div>
         )}
@@ -589,7 +602,7 @@ export const LoginPage: React.FC = () => {
 
       <div className="relative z-10 mt-6 text-center" style={{ marginTop: '1.5rem', textAlign: 'center' }}>
         <p className="text-xs text-slate-500 font-medium" style={{ fontSize: '0.75rem', color: '#64748b' }}>
-          &copy; {new Date().getFullYear()} Sistema de Transporte &bull; Plataforma Multiempresa SaaS
+          &copy; {new Date().getFullYear()} {empresaNombre} &bull; Plataforma Multiempresa SaaS
         </p>
       </div>
     </div>

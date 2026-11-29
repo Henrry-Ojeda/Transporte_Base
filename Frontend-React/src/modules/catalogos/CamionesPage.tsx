@@ -3,7 +3,6 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { catalogosApi } from '@/api/catalogos.api';
 import { DataTable, type ColumnDef } from '@/components/common/DataTable';
-import { SearchableSelect } from '@/components/common/SearchableSelect';
 import { ChoferSelect } from '@/components/selectors';
 import { confirmDeleteOrDeactivate } from '@/lib/sweetalert';
 import { useModulePermissions } from '@/hooks/useModulePermissions';
@@ -299,7 +298,7 @@ export const CamionesPage: React.FC = () => {
                 boxShadow: '0 4px 12px rgba(37,99,235,0.25)',
               }}
             >
-              <i className="fa-solid fa-plus"></i> + Nuevo Camión
+              <i className="fa-solid fa-plus"></i> Nuevo Camión
             </button>
           )}
         </div>
@@ -314,9 +313,9 @@ export const CamionesPage: React.FC = () => {
         exportFileName="camiones_flota"
         searchFilter={(row, term) =>
           Boolean(
-            row.placa.toLowerCase().includes(term) ||
-            row.marca.toLowerCase().includes(term) ||
-            row.modelo.toLowerCase().includes(term) ||
+            (row.placa || '').toLowerCase().includes(term) ||
+            (row.marca || '').toLowerCase().includes(term) ||
+            (row.modelo || '').toLowerCase().includes(term) ||
             (row.choferNombre && row.choferNombre.toLowerCase().includes(term))
           )
         }

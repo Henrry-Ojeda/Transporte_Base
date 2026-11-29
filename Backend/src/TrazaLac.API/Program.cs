@@ -357,6 +357,64 @@ app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 
+// Telemetría ligera de tráfico API (fire-and-forget hacia DB_SAAS_MASTER para visibilidad SuperAdmin en SaaS Manager)
+app.Use(async (context, next) =>
+{
+    var path = context.Request.Path.Value ?? "";
+    var isTrackedApi =
+        path.StartsWith("/api/", StringComparison.OrdinalIgnoreCase) &&
+        !path.StartsWith("/api/telemetria", StringComparison.OrdinalIgnoreCase) &&
+        !path.StartsWith("/api/notificaciones/mis-notificaciones", StringComparison.OrdinalIgnoreCase) &&
+        !path.Equals("/api/auth/me", StringComparison.OrdinalIgnoreCase) &&
+        !path.Equals("/api/bcv/hoy", StringComparison.OrdinalIgnoreCase);
+
+    if (!isTrackedApi)
+    {
+        await next();
+        return;
+    }
+
+    var sw = System.Diagnostics.Stopwatch.StartNew();
+    await next();
+    sw.Stop();
+
+    var metodo = context.Request.Method;
+    var status = context.Response.StatusCode;
+    // Registrar escrituras (POST/PUT/DELETE), logins, reportes y errores 4xx/5xx para mantener la tabla ágil y útil
+    var shouldLog =
+        !string.Equals(metodo, "GET", StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWith("/api/reportes", StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWith("/api/auth/", StringComparison.OrdinalIgnoreCase) ||
+        status >= 400;
+
+    if (shouldLog)
+    {
+        var tenantCode = context.Request.Headers["X-Tenant-Code"].FirstOrDefault();
+        var origin = context.Request.Headers["Origin"].FirstOrDefault();
+        string? dominio = null;
+        if (!string.IsNullOrWhiteSpace(origin) && Uri.TryCreate(origin, UriKind.Absolute, out var u)) dominio = u.Host;
+        var userName = context.User?.FindFirst(System.Security.Claims.ClaimTypes.Name)?.Value
+            ?? context.User?.FindFirst("unique_name")?.Value;
+        var rol = context.User?.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value
+            ?? context.User?.FindFirst("role")?.Value;
+        var ip = TrazaLac.API.Controllers.SaasTraficoTracker.ExtractClientIp(context);
+        var ua = context.Request.Headers["User-Agent"].FirstOrDefault();
+        var appOrigen = (ua?.Contains("okhttp", StringComparison.OrdinalIgnoreCase) == true ||
+                         ua?.Contains("Expo", StringComparison.OrdinalIgnoreCase) == true)
+            ? "EXPO_APK"
+            : "API";
+        var tipoEvento = path.Contains("/auth/login", StringComparison.OrdinalIgnoreCase) || path.Contains("/vincular-dispositivo", StringComparison.OrdinalIgnoreCase)
+            ? "LOGIN_ACCESO"
+            : (status >= 400 ? "API_ERROR" : "API_FLUJO");
+        var cfg = context.RequestServices.GetRequiredService<IConfiguration>();
+        var elapsed = (int)sw.ElapsedMilliseconds;
+
+        _ = Task.Run(() => TrazaLac.API.Controllers.SaasTraficoTracker.RegistrarAsync(
+            cfg, tenantCode, dominio, tipoEvento, appOrigen, null,
+            userName, rol, path, metodo, status, elapsed, null, ip, ua, null));
+    }
+});
+
 app.MapControllers();
 
 // Endpoint de diagnóstico del Entorno y Base de Datos (solo Admin/SuperAdmin)

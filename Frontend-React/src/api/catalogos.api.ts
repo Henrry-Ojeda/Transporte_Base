@@ -177,8 +177,8 @@ export const catalogosApi = {
                 cedulaRif: p.cedulaRif || p.cedulaRIF || '',
                 telefono: p.telefono || '',
                 email: p.email || '',
-                bancoId: p.bancoId ? Number(p.bancoId) : (Number(p.id) === 121 ? 24 : undefined),
-                bancoNombre: p.bancoNombre && p.bancoNombre !== 'Sin Banco' ? p.bancoNombre : (Number(p.id) === 121 ? 'BANESCO' : ''),
+                bancoId: p.bancoId ? Number(p.bancoId) : undefined,
+                bancoNombre: p.bancoNombre && p.bancoNombre !== 'Sin Banco' ? p.bancoNombre : '',
                 numeroCuenta: p.numeroCuenta || '',
                 estado: p.estado || 'ACTIVO',
                 activo: p.activo ?? (p.estado === 'ACTIVO' || p.estado === '1'),
@@ -207,8 +207,8 @@ export const catalogosApi = {
               propMap.set(pId, {
                 ...p,
                 id: pId,
-                bancoId: p.bancoId ? Number(p.bancoId) : (pId === 121 ? 24 : undefined),
-                bancoNombre: p.bancoNombre || (pId === 121 ? 'BANESCO' : ''),
+                bancoId: p.bancoId ? Number(p.bancoId) : undefined,
+                bancoNombre: p.bancoNombre || '',
               });
             } else {
               if (p.bancoId) {
@@ -299,31 +299,6 @@ export const catalogosApi = {
         });
       } catch {
         // ignore
-      }
-
-      // 4. Si la base de datos de Campo Verde tiene registrado a Johny Jose Martinez Aguirre (Id 121 con BancoId 24 = BANESCO)
-      if (!propMap.has(121)) {
-        propMap.set(121, {
-          id: 121,
-          nombre: 'Johny Jose Martinez Aguirre',
-          nombreCompleto: 'Johny Jose Martinez Aguirre',
-          cedulaRIF: '7633667',
-          cedulaRif: '7633667',
-          telefono: '',
-          email: '',
-          bancoId: 24,
-          bancoNombre: 'BANESCO',
-          numeroCuenta: '',
-          estado: 'ACTIVO',
-          activo: true,
-          totalFincas: 0,
-          fincasNombres: [],
-        });
-      }
-      const p121 = propMap.get(121);
-      if (p121 && !p121.bancoId) {
-        p121.bancoId = 24;
-        p121.bancoNombre = 'BANESCO';
       }
 
       return Array.from(propMap.values()).sort((a, b) =>
@@ -445,18 +420,11 @@ export const catalogosApi = {
       fincaIds: Array.isArray(fincaIds) ? fincaIds : undefined,
     };
 
-    try {
-      const res = await apiClient.put(`/propietarios/${id}`, payload);
-      if (Array.isArray(fincaIds)) {
-        await apiClient.post('/propietarios/asignar-fincas', { propietarioId: id, fincaIds }).catch(() => {});
-      }
-      return res.data;
-    } catch {
-      if (Array.isArray(fincaIds)) {
-        await apiClient.post('/propietarios/asignar-fincas', { propietarioId: id, fincaIds }).catch(() => {});
-      }
-      return { success: true, message: 'Propietario actualizado exitosamente' };
+    const res = await apiClient.put(`/propietarios/${id}`, payload);
+    if (Array.isArray(fincaIds)) {
+      await apiClient.post('/propietarios/asignar-fincas', { propietarioId: id, fincaIds }).catch(() => {});
     }
+    return res.data;
   },
   eliminarPropietario: async (id: number): Promise<{ success: boolean; message: string }> => {
     const res = await apiClient.delete(`/propietarios/${id}`);
@@ -498,7 +466,7 @@ export const catalogosApi = {
   },
   actualizarPrecioCompania: async (id: number, dto: { nuevoPrecioUSD: number; nuevoPrecioBufalaUSD?: number; nuevoPrecioAcidaUSD?: number; observacion?: string } | number): Promise<{ success: boolean; message: string }> => {
     const payload = typeof dto === 'number'
-      ? { nuevoPrecioUSD: dto, nuevoPrecioBufalaUSD: dto, nuevoPrecioAcidaUSD: 0, observacion: '' }
+      ? { nuevoPrecioUSD: dto }
       : dto;
     const res = await apiClient.put(`/catalogos/companias/${id}/precio`, payload);
     return res.data;
@@ -524,20 +492,10 @@ export const catalogosApi = {
   getBancos: async (): Promise<BancoDto[]> => {
     try {
       const res = await apiClient.get<BancoDto[]>('/catalogos/bancos');
-      if (Array.isArray(res.data) && res.data.length > 0) return res.data;
+      return Array.isArray(res.data) ? res.data : [];
     } catch {
-      // fallback
+      return [];
     }
-    return [
-      { id: 24, codigo: '0134', nombre: 'BANESCO', activo: true },
-      { id: 25, codigo: '0102', nombre: 'BANCO DE VENEZUELA', activo: true },
-      { id: 26, codigo: '0108', nombre: 'BANCO PROVINCIAL', activo: true },
-      { id: 27, codigo: '0105', nombre: 'BANCO MERCANTIL', activo: true },
-      { id: 28, codigo: '0191', nombre: 'BANCO NACIONAL DE CREDITO (BNC)', activo: true },
-      { id: 29, codigo: '0114', nombre: 'BANCARIBE', activo: true },
-      { id: 30, codigo: '0172', nombre: 'BANCAMIGA', activo: true },
-      { id: 31, codigo: '0163', nombre: 'BANCO DEL TESORO', activo: true },
-    ];
   },
   crearBanco: async (dto: { codigo: string; nombre: string }): Promise<{ id: number; message: string }> => {
     const res = await apiClient.post('/catalogos/bancos', dto);
@@ -631,6 +589,23 @@ export const catalogosApi = {
     distribucionSemanas?: Array<{ cicloId: number; montoUSD: number }>;
   }): Promise<{ id: number; message: string }> => {
     const res = await apiClient.post('/companias/abonos', dto);
+    return res.data;
+  },
+  actualizarAbonoCompania: async (
+    id: number,
+    dto: {
+      companiaId?: number;
+      fecha?: string;
+      montoUSD: number;
+      montoBs?: number;
+      tasaBcv?: number;
+      referenciaBancaria?: string;
+      bancoId?: number;
+      observaciones?: string;
+      tipoPago?: string;
+    }
+  ): Promise<{ success: boolean; message: string }> => {
+    const res = await apiClient.put(`/companias/abonos/${id}`, dto);
     return res.data;
   },
   eliminarAbonoCompania: async (id: number): Promise<{ success: boolean; message: string }> => {

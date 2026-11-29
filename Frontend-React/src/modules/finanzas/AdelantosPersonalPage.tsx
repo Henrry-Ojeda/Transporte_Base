@@ -44,7 +44,7 @@ export const AdelantosPersonalPage: React.FC = () => {
     queryKey: ['bcv-rate'],
     queryFn: () => bcvApi.getTasaHoy(),
   });
-  const tasaBcv = bcv?.tasa || 36.5;
+  const tasaBcv = bcv?.tasa || 0;
 
   // Normalización
   const adelantos = useMemo(() => {
@@ -492,17 +492,17 @@ export const AdelantosPersonalPage: React.FC = () => {
             marginBottom: '16px',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-            <select
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', minWidth: '210px' }}>
+            <SearchableSelect
               value={filtroEstado}
-              onChange={(e) => setFiltroEstado(e.target.value)}
-              className="form-input"
-              style={{ height: '38px', fontWeight: 600, fontSize: '13px', padding: '0 10px' }}
-            >
-              <option value="">Todos los Estados</option>
-              <option value="ACTIVO">Activos / Pendientes</option>
-              <option value="PAGADO">Pagados / Amortizados</option>
-            </select>
+              onChange={(val) => setFiltroEstado(String(val ?? ''))}
+              options={[
+                { value: '', label: 'Todos los Estados' },
+                { value: 'ACTIVO', label: 'Activos / Pendientes' },
+                { value: 'PAGADO', label: 'Pagados / Amortizados' },
+              ]}
+              placeholder="Todos los Estados"
+            />
           </div>
 
           <button

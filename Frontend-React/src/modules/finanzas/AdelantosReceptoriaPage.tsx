@@ -5,6 +5,7 @@ import { finanzasApi } from '@/api/finanzas.api';
 import { catalogosApi } from '@/api/catalogos.api';
 import { bcvApi } from '@/api/bcv.api';
 import { DataTable, type ColumnDef } from '@/components/common/DataTable';
+import { SearchableSelect } from '@/components/common/SearchableSelect';
 import {
   ModalCrearAdelanto,
   ModalActualizarValorDolar,
@@ -56,7 +57,7 @@ export const AdelantosReceptoriaPage: React.FC = () => {
     queryKey: ['bcv-rate'],
     queryFn: () => bcvApi.getTasaHoy(),
   });
-  const tasaBcv = bcv?.tasa || 36.5;
+  const tasaBcv = bcv?.tasa || 0;
 
   const cicloActivo = useMemo(() => {
     return semanas.find((s) => String(s.estado || '').toUpperCase() === 'ABIERTO') || semanas[0];
@@ -543,52 +544,33 @@ export const AdelantosReceptoriaPage: React.FC = () => {
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-            <div>
-              <select
+            <div style={{ minWidth: '230px' }}>
+              <SearchableSelect
                 value={filtroSemana}
-                onChange={(e) => setFiltroSemana(e.target.value)}
-                className="form-input"
-                style={{
-                  height: '38px',
-                  fontSize: '13px',
-                  fontWeight: 700,
-                  background: '#ffffff',
-                  color: '#0f172a',
-                  border: '1.5px solid #cbd5e1',
-                  borderRadius: '8px',
-                  padding: '0 12px',
-                }}
-              >
-                <option value="">TODOS LOS CICLOS / SEMANAS</option>
-                {semanas.map((s) => (
-                  <option key={s.id} value={String(s.id)}>
-                    {s.codigo || `Semana #${s.id}`} {String(s.estado || '').toUpperCase() === 'ABIERTO' ? '★ (ACTIVA)' : ''}
-                  </option>
-                ))}
-              </select>
+                onChange={(val) => setFiltroSemana(String(val ?? ''))}
+                options={[
+                  { value: '', label: 'TODOS LOS CICLOS / SEMANAS' },
+                  ...semanas.map((s) => ({
+                    value: String(s.id),
+                    label: `${s.codigo || `Semana #${s.id}`} ${String(s.estado || '').toUpperCase() === 'ABIERTO' ? '★ (ACTIVA)' : ''}`,
+                  })),
+                ]}
+                placeholder="TODOS LOS CICLOS / SEMANAS"
+              />
             </div>
 
-            <div>
-              <select
+            <div style={{ minWidth: '210px' }}>
+              <SearchableSelect
                 value={filtroEstado}
-                onChange={(e) => setFiltroEstado(e.target.value)}
-                className="form-input"
-                style={{
-                  height: '38px',
-                  fontSize: '13px',
-                  fontWeight: 700,
-                  background: '#ffffff',
-                  color: '#0f172a',
-                  border: '1.5px solid #cbd5e1',
-                  borderRadius: '8px',
-                  padding: '0 12px',
-                }}
-              >
-                <option value="">TODOS LOS ESTADOS</option>
-                <option value="ACTIVO">SOLO ACTIVOS (PENDIENTES)</option>
-                <option value="PAGADO">SOLO PAGADOS (LIQUIDADOS)</option>
-                <option value="POSPUESTO">CON CUOTAS POSPUESTAS</option>
-              </select>
+                onChange={(val) => setFiltroEstado(String(val ?? ''))}
+                options={[
+                  { value: '', label: 'TODOS LOS ESTADOS' },
+                  { value: 'ACTIVO', label: 'SOLO ACTIVOS (PENDIENTES)' },
+                  { value: 'PAGADO', label: 'SOLO PAGADOS (LIQUIDADOS)' },
+                  { value: 'POSPUESTO', label: 'CON CUOTAS POSPUESTAS' },
+                ]}
+                placeholder="TODOS LOS ESTADOS"
+              />
             </div>
           </div>
 

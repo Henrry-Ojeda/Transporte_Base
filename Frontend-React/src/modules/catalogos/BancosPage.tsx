@@ -197,7 +197,7 @@ export const BancosPage: React.FC = () => {
         searchPlaceholder="Buscar por código (ej: 0102) o nombre de banco..."
         exportFileName="bancos_nacionales"
         searchFilter={(row, term) =>
-          row.nombre.toLowerCase().includes(term) || row.codigo.toLowerCase().includes(term)
+          (row.nombre || '').toLowerCase().includes(term) || (row.codigo || '').toLowerCase().includes(term)
         }
       />
 
@@ -261,6 +261,10 @@ export const BancosPage: React.FC = () => {
                 e.preventDefault();
                 if (!form.codigo.trim() || !form.nombre.trim()) {
                   toast.error('Código y nombre del banco son requeridos');
+                  return;
+                }
+                if (!/^\d{4}$/.test(form.codigo.trim())) {
+                  toast.error('El código bancario debe tener exactamente 4 dígitos numéricos');
                   return;
                 }
                 guardarMutation.mutate(form);

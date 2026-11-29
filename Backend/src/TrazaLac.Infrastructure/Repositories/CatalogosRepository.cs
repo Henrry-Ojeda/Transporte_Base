@@ -28,6 +28,7 @@ namespace TrazaLac.Infrastructure.Repositories
         Task<bool> EliminarCompaniaAsync(int id);
         Task<IEnumerable<dynamic>> ObtenerAbonosCompaniasAsync(int? companiaId = null);
         Task<int> CrearAbonoCompaniaAsync(GuardarAbonoCompaniaDto dto, int? usuarioId = null);
+        Task<bool> ActualizarAbonoCompaniaAsync(int id, GuardarAbonoCompaniaDto dto);
         Task<bool> EliminarAbonoCompaniaAsync(int id);
         Task<IEnumerable<dynamic>> ObtenerResumenCobranzasCompaniasAsync();
         Task<IEnumerable<dynamic>> ObtenerResumenCobranzasPorSemanaAsync(int? companiaId = null, int? cicloId = null);
@@ -779,6 +780,54 @@ namespace TrazaLac.Infrastructure.Repositories
             _ensuredAbonosSchema[dbKey] = true;
         }
 
+        private static int CalcularOffsetDiasSemana(string? diaAperturaSemana)
+        {
+            var dia = (diaAperturaSemana ?? "Martes").Trim().ToUpperInvariant()
+                .Replace("Á", "A").Replace("É", "E").Replace("Í", "I").Replace("Ó", "O").Replace("Ú", "U");
+            return dia switch
+            {
+                "LUNES" => -1,
+                "DOMINGO" => -2,
+                "SABADO" => -3,
+                "MIERCOLES" => 1,
+                "JUEVES" => 2,
+                "VIERNES" => 3,
+                _ => 0, // Martes por defecto
+            };
+        }
+
+        private static string FormatearSemanaCodigoCompania(string? codigoBase, DateTime? fechaInicio, DateTime? fechaFin, int offsetDias)
+        {
+            if (offsetDias == 0 || !fechaInicio.HasValue || !fechaFin.HasValue)
+                return string.IsNullOrWhiteSpace(codigoBase) ? "Sin Semana" : codigoBase;
+
+            var baseName = string.IsNullOrWhiteSpace(codigoBase) ? "Semana" : codigoBase;
+            var idxParen = baseName.IndexOf('(');
+            var prefijo = (idxParen > 0 ? baseName.Substring(0, idxParen) : baseName).Trim();
+            return $"{prefijo} ({fechaInicio.Value:yyyy-MM-dd} al {fechaFin.Value:yyyy-MM-dd})";
+        }
+
+        private static List<dynamic> AplicarSemanaPersonalizada(IEnumerable<dynamic> rows)
+        {
+            var list = rows.ToList();
+            foreach (var row in list)
+            {
+                if (row is IDictionary<string, object> dict)
+                {
+                    var diaAp = dict.TryGetValue("DiaAperturaSemana", out var dObj) ? dObj?.ToString() : null;
+                    var offset = CalcularOffsetDiasSemana(diaAp);
+                    if (offset != 0)
+                    {
+                        DateTime? fIni = dict.TryGetValue("FechaInicio", out var iniObj) && iniObj is DateTime dtIni ? dtIni : null;
+                        DateTime? fFin = dict.TryGetValue("FechaFin", out var finObj) && finObj is DateTime dtFin ? dtFin : null;
+                        var codBase = dict.TryGetValue("SemanaCodigo", out var codObj) ? codObj?.ToString() : null;
+                        dict["SemanaCodigo"] = FormatearSemanaCodigoCompania(codBase, fIni, fFin, offset);
+                    }
+                }
+            }
+            return list;
+        }
+
         public async Task<IEnumerable<dynamic>> ObtenerAbonosCompaniasAsync(int? companiaId = null)
         {
             using var connection = new SqlConnection(_connectionString);
@@ -788,8 +837,12 @@ namespace TrazaLac.Infrastructure.Repositories
                     a.Id,
                     a.CompaniaId,
                     c.Nombre AS CompaniaNombre,
+                    ISNULL(c.DiaAperturaSemana, 'Martes') AS DiaAperturaSemana,
+                    ISNULL(c.DiaCierreSemana, 'Lunes') AS DiaCierreSemana,
                     a.CicloId,
                     cic.Codigo AS SemanaCodigo,
+                    DATEADD(DAY, compOffset.DiasOffset, cic.FechaInicio) AS FechaInicio,
+                    DATEADD(DAY, compOffset.DiasOffset, cic.FechaFin) AS FechaFin,
                     a.Fecha,
                     a.MontoUSD,
                     a.MontoBs,
@@ -805,11 +858,23 @@ namespace TrazaLac.Infrastructure.Repositories
                     a.CreatedAt
                 FROM TB_ABONOS_COMPANIAS a
                 INNER JOIN TB_COMPANIAS c ON a.CompaniaId = c.Id
+                CROSS APPLY (
+                    SELECT CASE 
+                        WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) = 'LUNES' THEN -1
+                        WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) = 'DOMINGO' THEN -2
+                        WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) IN ('SABADO', 'SÁBADO') THEN -3
+                        WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) IN ('MIERCOLES', 'MIÉRCOLES') THEN 1
+                        WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) = 'JUEVES' THEN 2
+                        WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) = 'VIERNES' THEN 3
+                        ELSE 0
+                    END AS DiasOffset
+                ) compOffset
                 LEFT JOIN TB_CICLOS_OPERATIVOS cic ON a.CicloId = cic.Id
                 LEFT JOIN TB_BANCOS b ON a.BancoId = b.Id
                 WHERE (@companiaId IS NULL OR a.CompaniaId = @companiaId)
                 ORDER BY a.Fecha DESC, a.Id DESC";
-            return await connection.QueryAsync(sql, new { companiaId });
+            var rows = await connection.QueryAsync(sql, new { companiaId });
+            return AplicarSemanaPersonalizada(rows);
         }
 
         public async Task<int> CrearAbonoCompaniaAsync(GuardarAbonoCompaniaDto dto, int? usuarioId = null)
@@ -867,6 +932,43 @@ namespace TrazaLac.Infrastructure.Repositories
                 if (primerId == 0) primerId = newId;
             }
             return primerId;
+        }
+
+        public async Task<bool> ActualizarAbonoCompaniaAsync(int id, GuardarAbonoCompaniaDto dto)
+        {
+            using var connection = new SqlConnection(_connectionString);
+            await EnsureAbonosCompaniasSchemaAsync(connection);
+
+            decimal tasa = dto.TasaBcv.HasValue && dto.TasaBcv.Value > 0 ? dto.TasaBcv.Value : 1m;
+            decimal montoBs = dto.MontoBs.HasValue && dto.MontoBs.Value > 0
+                ? dto.MontoBs.Value
+                : Math.Round(dto.MontoUSD * tasa, 2);
+
+            const string sql = @"
+                UPDATE TB_ABONOS_COMPANIAS
+                SET Fecha = ISNULL(@Fecha, Fecha),
+                    MontoUSD = @MontoUSD,
+                    MontoBs = @MontoBs,
+                    TasaBcv = @TasaBcv,
+                    TipoPago = ISNULL(@TipoPago, TipoPago),
+                    BancoId = @BancoId,
+                    ReferenciaBancaria = @ReferenciaBancaria,
+                    Observaciones = @Observaciones
+                WHERE Id = @Id;";
+
+            var rows = await connection.ExecuteAsync(sql, new
+            {
+                Id = id,
+                Fecha = dto.Fecha,
+                MontoUSD = dto.MontoUSD,
+                MontoBs = montoBs,
+                TasaBcv = tasa,
+                TipoPago = string.IsNullOrWhiteSpace(dto.TipoPago) ? null : dto.TipoPago.Trim(),
+                BancoId = dto.BancoId.HasValue && dto.BancoId.Value > 0 ? dto.BancoId : (int?)null,
+                ReferenciaBancaria = string.IsNullOrWhiteSpace(dto.ReferenciaBancaria) ? null : dto.ReferenciaBancaria.Trim(),
+                Observaciones = string.IsNullOrWhiteSpace(dto.Observaciones) ? null : dto.Observaciones.Trim(),
+            });
+            return rows > 0;
         }
 
         public async Task<bool> EliminarAbonoCompaniaAsync(int id)
@@ -932,7 +1034,7 @@ namespace TrazaLac.Infrastructure.Repositories
                 WITH DespachosSem AS (
                     SELECT 
                         cc.CompaniaId,
-                        COALESCE(NULLIF(cc.CicloId, 0), cicFecha.Id, 0) AS CicloId,
+                        COALESCE(cicFecha.Id, NULLIF(cc.CicloId, 0), 0) AS CicloId,
                         SUM(cc.LitrosDespachados) AS LitrosDespachados,
                         SUM(ISNULL(cc.LitrosRecibidosCompania, cc.LitrosDespachados)) AS LitrosRecibidos,
                         SUM(CASE WHEN UPPER(ISNULL(cc.TipoLeche, 'VACA')) NOT IN ('BUFALA', 'ACIDA') THEN ISNULL(cc.LitrosRecibidosCompania, cc.LitrosDespachados) ELSE 0 END) AS LitrosVaca,
@@ -954,17 +1056,28 @@ namespace TrazaLac.Infrastructure.Repositories
                         COUNT(*) AS CantidadDespachos
                     FROM TB_CONTROL_COMPANIAS cc
                     INNER JOIN TB_COMPANIAS c ON cc.CompaniaId = c.Id
+                    CROSS APPLY (
+                        SELECT CASE 
+                            WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) = 'LUNES' THEN -1
+                            WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) = 'DOMINGO' THEN -2
+                            WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) IN ('SABADO', 'SÁBADO') THEN -3
+                            WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) IN ('MIERCOLES', 'MIÉRCOLES') THEN 1
+                            WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) = 'JUEVES' THEN 2
+                            WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) = 'VIERNES' THEN 3
+                            ELSE 0
+                        END AS DiasOffset
+                    ) compOffset
                     OUTER APPLY (
                         SELECT TOP 1 cicF.Id
                         FROM TB_CICLOS_OPERATIVOS cicF
-                        WHERE CAST(cc.Fecha AS DATE) BETWEEN cicF.FechaInicio AND cicF.FechaFin
+                        WHERE CAST(cc.Fecha AS DATE) BETWEEN DATEADD(DAY, compOffset.DiasOffset, cicF.FechaInicio) AND DATEADD(DAY, compOffset.DiasOffset, cicF.FechaFin)
                         ORDER BY cicF.Id DESC
                     ) cicFecha
                     WHERE c.IsDeleted = 0
                       AND ISNULL(c.EsPrincipal, 0) = 0
                       AND (@companiaId IS NULL OR cc.CompaniaId = @companiaId)
-                      AND (@cicloId IS NULL OR COALESCE(NULLIF(cc.CicloId, 0), cicFecha.Id, 0) = @cicloId)
-                    GROUP BY cc.CompaniaId, COALESCE(NULLIF(cc.CicloId, 0), cicFecha.Id, 0)
+                      AND (@cicloId IS NULL OR COALESCE(cicFecha.Id, NULLIF(cc.CicloId, 0), 0) = @cicloId)
+                    GROUP BY cc.CompaniaId, COALESCE(cicFecha.Id, NULLIF(cc.CicloId, 0), 0)
                 ),
                 AbonosSem AS (
                     SELECT 
@@ -985,13 +1098,15 @@ namespace TrazaLac.Infrastructure.Repositories
                 SELECT 
                     p.CompaniaId,
                     c.Nombre AS CompaniaNombre,
+                    ISNULL(c.DiaAperturaSemana, 'Martes') AS DiaAperturaSemana,
+                    ISNULL(c.DiaCierreSemana, 'Lunes') AS DiaCierreSemana,
                     ISNULL(c.PrecioCompraLitroUSD, 0) AS PrecioLitroUSD,
                     ISNULL(c.PrecioBufalaLitroUSD, 0) AS PrecioBufalaLitroUSD,
                     ISNULL(c.PrecioAcidaLitroUSD, 0) AS PrecioAcidaLitroUSD,
                     p.CicloId,
                     ISNULL(cic.Codigo, 'Sin Semana') AS SemanaCodigo,
-                    cic.FechaInicio,
-                    cic.FechaFin,
+                    DATEADD(DAY, compOffset.DiasOffset, cic.FechaInicio) AS FechaInicio,
+                    DATEADD(DAY, compOffset.DiasOffset, cic.FechaFin) AS FechaFin,
                     ISNULL(d.LitrosDespachados, 0) AS LitrosDespachados,
                     ISNULL(d.LitrosRecibidos, 0) AS LitrosRecibidos,
                     ISNULL(d.LitrosVaca, 0) AS LitrosVaca,
@@ -1004,12 +1119,24 @@ namespace TrazaLac.Infrastructure.Repositories
                     a.UltimoAbonoFecha
                 FROM Pares p
                 INNER JOIN TB_COMPANIAS c ON p.CompaniaId = c.Id
+                CROSS APPLY (
+                    SELECT CASE 
+                        WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) = 'LUNES' THEN -1
+                        WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) = 'DOMINGO' THEN -2
+                        WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) IN ('SABADO', 'SÁBADO') THEN -3
+                        WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) IN ('MIERCOLES', 'MIÉRCOLES') THEN 1
+                        WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) = 'JUEVES' THEN 2
+                        WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) = 'VIERNES' THEN 3
+                        ELSE 0
+                    END AS DiasOffset
+                ) compOffset
                 LEFT JOIN TB_CICLOS_OPERATIVOS cic ON p.CicloId = cic.Id
                 LEFT JOIN DespachosSem d ON p.CompaniaId = d.CompaniaId AND p.CicloId = d.CicloId
                 LEFT JOIN AbonosSem a ON p.CompaniaId = a.CompaniaId AND p.CicloId = a.CicloId
                 WHERE ISNULL(c.EsPrincipal, 0) = 0
                 ORDER BY p.CicloId DESC, c.Nombre ASC";
-            return await connection.QueryAsync(sql, new { companiaId, cicloId });
+            var rows = await connection.QueryAsync(sql, new { companiaId, cicloId });
+            return AplicarSemanaPersonalizada(rows);
         }
 
         public async Task<IEnumerable<dynamic>> ObtenerDespachosSemanaCompaniaAsync(int companiaId, int cicloId)
@@ -1049,14 +1176,25 @@ namespace TrazaLac.Infrastructure.Repositories
                     cc.Observacion
                 FROM TB_CONTROL_COMPANIAS cc
                 INNER JOIN TB_COMPANIAS c ON cc.CompaniaId = c.Id
+                CROSS APPLY (
+                    SELECT CASE 
+                        WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) = 'LUNES' THEN -1
+                        WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) = 'DOMINGO' THEN -2
+                        WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) IN ('SABADO', 'SÁBADO') THEN -3
+                        WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) IN ('MIERCOLES', 'MIÉRCOLES') THEN 1
+                        WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) = 'JUEVES' THEN 2
+                        WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) = 'VIERNES' THEN 3
+                        ELSE 0
+                    END AS DiasOffset
+                ) compOffset
                 OUTER APPLY (
                     SELECT TOP 1 cicF.Id
                     FROM TB_CICLOS_OPERATIVOS cicF
-                    WHERE CAST(cc.Fecha AS DATE) BETWEEN cicF.FechaInicio AND cicF.FechaFin
+                    WHERE CAST(cc.Fecha AS DATE) BETWEEN DATEADD(DAY, compOffset.DiasOffset, cicF.FechaInicio) AND DATEADD(DAY, compOffset.DiasOffset, cicF.FechaFin)
                     ORDER BY cicF.Id DESC
                 ) cicFecha
                 WHERE cc.CompaniaId = @companiaId
-                  AND COALESCE(NULLIF(cc.CicloId, 0), cicFecha.Id, 0) = @cicloId
+                  AND COALESCE(cicFecha.Id, NULLIF(cc.CicloId, 0), 0) = @cicloId
                 ORDER BY cc.Fecha ASC, cc.Id ASC";
             return await connection.QueryAsync(sql, new { companiaId, cicloId });
         }

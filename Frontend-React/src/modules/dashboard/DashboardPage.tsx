@@ -165,9 +165,16 @@ export const DashboardPage: React.FC = () => {
     return seccion.activo !== false;
   };
 
-  const cicloSeleccionadoObj = useMemo(() => {
-    return ciclos.find((c: any) => c.id === cicloSeleccionado) || null;
-  }, [ciclos, cicloSeleccionado]);
+  const { data: empresaConfig } = useQuery({
+    queryKey: ['empresa-config'],
+    queryFn: () => catalogosApi.getEmpresaConfig(),
+    staleTime: 1000 * 60 * 5,
+  });
+
+  const toleranciaMermaPct =
+    Number((empresaConfig as any)?.toleranciaMermaPct) > 0
+      ? Number((empresaConfig as any).toleranciaMermaPct)
+      : 1.5;
 
   // Query principal del Dashboard
   const { data: dashboardData, isLoading, refetch } = useQuery({
@@ -957,13 +964,13 @@ export const DashboardPage: React.FC = () => {
             <span
               className="badge"
               style={{
-                background: metricas.mermaRutaPct <= 0.5 ? '#10b981' : metricas.esSobranteRuta ? '#059669' : '#f59e0b',
+                background: metricas.mermaRutaPct <= toleranciaMermaPct ? '#10b981' : metricas.esSobranteRuta ? '#059669' : '#f59e0b',
                 color: 'white',
                 fontWeight: 800,
                 fontSize: '11px',
               }}
             >
-              {metricas.mermaRutaPct <= 0.5
+              {metricas.mermaRutaPct <= toleranciaMermaPct
                 ? '100% Cuadrado'
                 : metricas.esSobranteRuta
                 ? `+${metricas.mermaRutaPct.toFixed(1)}% Sobrante`
@@ -1121,13 +1128,13 @@ export const DashboardPage: React.FC = () => {
             <span
               className="badge"
               style={{
-                background: metricas.mermaTranspPct <= 0.5 ? '#10b981' : metricas.esSobranteTransp ? '#059669' : '#f59e0b',
+                background: metricas.mermaTranspPct <= toleranciaMermaPct ? '#10b981' : metricas.esSobranteTransp ? '#059669' : '#f59e0b',
                 color: 'white',
                 fontWeight: 800,
                 fontSize: '11px',
               }}
             >
-              {metricas.mermaTranspPct <= 0.5
+              {metricas.mermaTranspPct <= toleranciaMermaPct
                 ? '100% Cuadrado'
                 : metricas.esSobranteTransp
                 ? `+${metricas.mermaTranspPct.toFixed(1)}% Sobrante`
@@ -1186,7 +1193,7 @@ export const DashboardPage: React.FC = () => {
                 <div className="kpi-value">
                   {metricas.ltsTotalReceptoriaGlobal.toLocaleString()} <small>Lts</small>
                 </div>
-                <span className="kpi-foot">{metricas.descargasRutaCount} Descargas en Silos</span>
+                <span className="kpi-foot">{metricas.totalPlantasGlobal} Descargas en Silos</span>
               </div>
             </div>
 
@@ -1270,13 +1277,13 @@ export const DashboardPage: React.FC = () => {
             <span
               className="badge"
               style={{
-                background: metricas.mermaGlobalPct <= 0.5 ? '#059669' : metricas.esSobranteGlobal ? '#059669' : '#f59e0b',
+                background: metricas.mermaGlobalPct <= toleranciaMermaPct ? '#059669' : metricas.esSobranteGlobal ? '#059669' : '#f59e0b',
                 color: 'white',
                 fontWeight: 800,
                 fontSize: '11px',
               }}
             >
-              {metricas.mermaGlobalPct <= 0.5
+              {metricas.mermaGlobalPct <= toleranciaMermaPct
                 ? '100% Conciliado'
                 : metricas.esSobranteGlobal
                 ? `+${metricas.mermaGlobalPct.toFixed(1)}% Sobrante`
@@ -1388,26 +1395,21 @@ export const DashboardPage: React.FC = () => {
             <label style={{ fontSize: '12px', fontWeight: 600, color: '#94a3b8', margin: 0 }}>
               <i className="fa-solid fa-filter"></i> Periodo:
             </label>
-            <select
-              className="form-control"
-              style={{
-                width: 'auto',
-                padding: '4px 10px',
-                fontSize: '12px',
-                height: '32px',
-                background: '#f8fafc',
-                border: '1px solid var(--border-color)',
-                color: '#1e293b',
-                borderRadius: '6px',
-              }}
-              value={cantSemanasTendencia}
-              onChange={(e) => setCantSemanasTendencia(Number(e.target.value))}
-            >
-              <option value="4">Últimas 4 Semanas (1 Mes)</option>
-              <option value="8">Últimas 8 Semanas (2 Meses)</option>
-              <option value="12">Últimas 12 Semanas (3 Meses)</option>
-              <option value="16">Últimas 16 Semanas (4 Meses)</option>
-            </select>
+            <div style={{ minWidth: '210px' }}>
+              <SearchableSelect
+                options={[
+                  { value: '4', label: 'Últimas 4 Semanas (1 Mes)' },
+                  { value: '8', label: 'Últimas 8 Semanas (2 Meses)' },
+                  { value: '12', label: 'Últimas 12 Semanas (3 Meses)' },
+                  { value: '16', label: 'Últimas 16 Semanas (4 Meses)' },
+                ]}
+                value={String(cantSemanasTendencia)}
+                onChange={(val) => {
+                  if (val) setCantSemanasTendencia(Number(val));
+                }}
+                allowClear={false}
+              />
+            </div>
             <span
               className="badge"
               style={{
@@ -1622,80 +1624,6 @@ export const DashboardPage: React.FC = () => {
         </div>
       </div>
 
-      {/* TABLA DE RESUMEN DE IMPLEMENTACIÓN SUGERIDA */}
-      <div className="content-card" style={{ padding: '20px', marginBottom: '24px' }}>
-        <div
-          className="card-head"
-          style={{
-            marginBottom: '14px',
-            paddingBottom: '10px',
-            borderBottom: '1px solid var(--border-color)',
-          }}
-        >
-          <h3 className="card-title" style={{ fontSize: '14.5px', margin: 0, fontWeight: 800, color: '#38bdf8' }}>
-            <i className="fa-solid fa-list-check" style={{ marginRight: '8px' }}></i>
-            Resumen de Cuadro de Mando Operativo
-          </h3>
-        </div>
-        <div className="table-responsive">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Objetivo Operativo</th>
-                <th>Gráfico Recomendado</th>
-                <th>Dato Clave a Observar</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td>
-                  <strong>Detectar Mermas</strong>
-                </td>
-                <td>
-                  <span className="badge badge-purple">Líneas (Histórico Semanas)</span>
-                </td>
-                <td>Diferencia Recolectado vs. Entregado</td>
-              </tr>
-              <tr>
-                <td>
-                  <strong>Productividad de Flota</strong>
-                </td>
-                <td>
-                  <span className="badge badge-primary">Barras Agrupadas</span>
-                </td>
-                <td>Litros por Conductor / Viajes Realizados</td>
-              </tr>
-              <tr>
-                <td>
-                  <strong>Control de Calidad</strong>
-                </td>
-                <td>
-                  <span className="badge badge-danger">Barras / Pareto</span>
-                </td>
-                <td>Litros de Leche Ácida por Finca</td>
-              </tr>
-              <tr>
-                <td>
-                  <strong>Logística de Destino</strong>
-                </td>
-                <td>
-                  <span className="badge badge-success">Anillo / Doughnut</span>
-                </td>
-                <td>% de Entrega por Planta Receptoría</td>
-              </tr>
-              <tr>
-                <td>
-                  <strong>Control Finanzas</strong>
-                </td>
-                <td>
-                  <span className="badge badge-warning">Barras Horizontales</span>
-                </td>
-                <td>Saldo de Adelantos Activos en USD</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
         </>
       )}
     </section>

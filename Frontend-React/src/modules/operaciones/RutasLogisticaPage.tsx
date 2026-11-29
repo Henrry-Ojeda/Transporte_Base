@@ -26,10 +26,14 @@ import { operacionesApi } from '@/api/operaciones.api';
 import { sistemaApi } from '@/api/sistema.api';
 import { catalogosApi } from '@/api/catalogos.api';
 import { DataTable, type ColumnDef } from '@/components/common/DataTable';
+import { useModulePermissions } from '@/hooks/useModulePermissions';
+import { useAuthStore } from '@/stores/authStore';
 import type { RutaLogisticaDto, CamionDto, ChoferDto, FincaDto } from '@/types';
 
 export const RutasLogisticaPage: React.FC = () => {
   const queryClient = useQueryClient();
+  const { canCreate, canEdit, canDelete } = useModulePermissions('RUTAS-PLANIFICACION');
+  const hasBufala = useAuthStore((s) => s.hasTenantModule('MOD_LECHE_BUFALA'));
 
   // Modales
   const [modalAbierto, setModalAbierto] = useState(false);
@@ -101,7 +105,7 @@ export const RutasLogisticaPage: React.FC = () => {
 
   const promedioGlobalReferencia = useMemo(() => {
     const valores = Array.from(mapaPromedios15Dias.values()).filter((v) => v > 0);
-    if (valores.length === 0) return 185;
+    if (valores.length === 0) return 0;
     return Math.round(valores.reduce((a, b) => a + b, 0) / valores.length);
   }, [mapaPromedios15Dias]);
 
@@ -142,7 +146,7 @@ export const RutasLogisticaPage: React.FC = () => {
       const lts = getPromedioReal15Dias(fId, f);
       return acc + lts;
     }, 0);
-  }, [fincasSeleccionadas, fincas, fincasAlternas]);
+  }, [fincasSeleccionadas, fincas, fincasAlternas, mapaPromedios15Dias, promedioGlobalReferencia]);
 
   const capacidadCisterna = camionSeleccionado?.capacidadLitros || 0;
   const porcentajeUtilizacion = capacidadCisterna > 0 ? Math.round((totalLitrosRutaEstimados / capacidadCisterna) * 100) : 0;
@@ -374,7 +378,7 @@ export const RutasLogisticaPage: React.FC = () => {
       rutasConCamion,
       porcentajeCobertura,
     };
-  }, [rutas, fincas]);
+  }, [rutas, fincas, mapaPromedios15Dias, promedioGlobalReferencia]);
 
   // Columnas de la tabla de Rutas Logísticas
   const columns: ColumnDef<RutaLogisticaDto>[] = [
@@ -469,24 +473,28 @@ export const RutasLogisticaPage: React.FC = () => {
       className: 'text-right',
       cell: (row) => (
         <div className="flex items-center justify-end gap-1">
-          <button
-            onClick={() => abrirModalEditar(row)}
-            className="p-1.5 text-gray-500 hover:text-blue-600 hover:bg-blue-50 rounded-md transition-colors cursor-pointer"
-            title="Editar Ruta y Fincas"
-          >
-            <Edit2 className="w-4 h-4" />
-          </button>
-          <button
-            onClick={async () => {
-              if (await confirmDeleteOrDeactivate('Eliminar la ruta logística', row.nombre)) {
-                eliminarMutation.mutate(row.id);
-              }
-            }}
-            className="p-1.5 text-gray-500 hover:text-red-600 hover:bg-red-50 rounded-md transition-colors cursor-pointer"
-            title="Eliminar Ruta"
-          >
-            <Trash2 className="w-4 h-4" />
-          </button>
+          {canEdit && (
+            <button
+              onClick={() => abrirModalEditar(row)}
+              className="p-1.5 text-gray-500 hover:text-blue-600 hover:bg-blue-50 rounded-md transition-colors cursor-pointer"
+              title="Editar Ruta y Fincas"
+            >
+              <Edit2 className="w-4 h-4" />
+            </button>
+          )}
+          {canDelete && (
+            <button
+              onClick={async () => {
+                if (await confirmDeleteOrDeactivate('Eliminar la ruta logística', row.nombre)) {
+                  eliminarMutation.mutate(row.id);
+                }
+              }}
+              className="p-1.5 text-gray-500 hover:text-red-600 hover:bg-red-50 rounded-md transition-colors cursor-pointer"
+              title="Eliminar Ruta"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          )}
         </div>
       ),
     },
@@ -528,24 +536,28 @@ export const RutasLogisticaPage: React.FC = () => {
         );
       },
     },
-    {
-      header: 'Tipo de Leche',
-      accessorKey: 'tipoLeche',
-      cell: (row) => (
-        <span
-          className="badge"
-          style={{
-            background: row.tipoLeche === 'BUFALA' ? '#fdf4ff' : '#eff6ff',
-            color: row.tipoLeche === 'BUFALA' ? '#a21caf' : '#1d4ed8',
-            border: `1px solid ${row.tipoLeche === 'BUFALA' ? '#f5d0fe' : '#bfdbfe'}`,
-            fontSize: '11px',
-            fontWeight: 700,
-          }}
-        >
-          {row.tipoLeche === 'BUFALA' ? '🐃 Búfala' : '🐄 Vaca'}
-        </span>
-      ),
-    },
+    ...(hasBufala
+      ? [
+          {
+            header: 'Tipo de Leche',
+            accessorKey: 'tipoLeche' as keyof FincaDto,
+            cell: (row: FincaDto) => (
+              <span
+                className="badge"
+                style={{
+                  background: row.tipoLeche === 'BUFALA' ? '#fdf4ff' : '#eff6ff',
+                  color: row.tipoLeche === 'BUFALA' ? '#a21caf' : '#1d4ed8',
+                  border: `1px solid ${row.tipoLeche === 'BUFALA' ? '#f5d0fe' : '#bfdbfe'}`,
+                  fontSize: '11px',
+                  fontWeight: 700,
+                }}
+              >
+                {row.tipoLeche === 'BUFALA' ? '🐃 Búfala' : '🐄 Vaca'}
+              </span>
+            ),
+          },
+        ]
+      : []),
     {
       header: 'Estado Logístico',
       cell: () => (
@@ -555,24 +567,28 @@ export const RutasLogisticaPage: React.FC = () => {
         </span>
       ),
     },
-    {
-      header: 'Acción',
-      className: 'text-right',
-      cell: (row) => (
-        <button
-          type="button"
-          onClick={() => {
-            setFincaParaAsignarDirecta(row);
-            setRutaDestinoDirectaId(undefined);
-            setModalAsignarFincaDirecta(true);
-          }}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold transition-all shadow-sm cursor-pointer"
-        >
-          <RouteIcon className="w-3.5 h-3.5" />
-          Asignar a Ruta
-        </button>
-      ),
-    },
+    ...(canEdit
+      ? [
+          {
+            header: 'Acción',
+            className: 'text-right',
+            cell: (row: FincaDto) => (
+              <button
+                type="button"
+                onClick={() => {
+                  setFincaParaAsignarDirecta(row);
+                  setRutaDestinoDirectaId(undefined);
+                  setModalAsignarFincaDirecta(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold transition-all shadow-sm cursor-pointer"
+              >
+                <RouteIcon className="w-3.5 h-3.5" />
+                Asignar a Ruta
+              </button>
+            ),
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -643,27 +659,29 @@ export const RutasLogisticaPage: React.FC = () => {
             Planificación Rutas-Choferes
           </Link>
 
-          <button
-            type="button"
-            onClick={abrirModalCrear}
-            className="btn btn-primary"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '8px',
-              fontWeight: 700,
-              borderRadius: '10px',
-              padding: '9px 18px',
-              background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
-              border: 'none',
-              boxShadow: '0 4px 14px rgba(37, 99, 235, 0.35)',
-              color: '#ffffff',
-              cursor: 'pointer',
-            }}
-          >
-            <PlusCircle className="w-4 h-4" />
-            Nueva Ruta
-          </button>
+          {canCreate && (
+            <button
+              type="button"
+              onClick={abrirModalCrear}
+              className="btn btn-primary"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '8px',
+                fontWeight: 700,
+                borderRadius: '10px',
+                padding: '9px 18px',
+                background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
+                border: 'none',
+                boxShadow: '0 4px 14px rgba(37, 99, 235, 0.35)',
+                color: '#ffffff',
+                cursor: 'pointer',
+              }}
+            >
+              <PlusCircle className="w-4 h-4" />
+              Nueva Ruta
+            </button>
+          )}
         </div>
       </div>
 
@@ -889,7 +907,7 @@ export const RutasLogisticaPage: React.FC = () => {
                       type="text"
                       value={form.nombre}
                       onChange={(e) => setForm({ ...form, nombre: e.target.value })}
-                      placeholder="Ej: Ruta 1 - El Palmar / Atarigua"
+                      placeholder="Ej: Ruta 1 - Sector Norte"
                       className="form-input w-full h-10 text-sm"
                       required
                     />

@@ -8,7 +8,7 @@ import type { ChoferDto, CamionDto } from '@/types';
 
 export const ConductoresPage: React.FC = () => {
   const navigate = useNavigate();
-  const { canCreate } = useModulePermissions('CONDUCTORES');
+  const { canCreate, canEdit } = useModulePermissions('CONDUCTORES');
 
   // Modal informativo para Ficha Detallada
   const [modalFicha, setModalFicha] = useState(false);
@@ -304,22 +304,24 @@ export const ConductoresPage: React.FC = () => {
           >
             <i className="fa-solid fa-id-badge"></i> Ver Ficha
           </button>
-          <button
-            type="button"
-            onClick={() => navigate('/usuarios')}
-            className="btn btn-sm btn-outline"
-            style={{
-              height: '32px',
-              padding: '0 10px',
-              fontSize: '12px',
-              fontWeight: 600,
-              borderRadius: '6px',
-              color: '#475569',
-            }}
-            title="Ir a Usuarios para editar credenciales o datos"
-          >
-            <i className="fa-solid fa-user-pen"></i>
-          </button>
+          {canEdit && (
+            <button
+              type="button"
+              onClick={() => navigate('/usuarios')}
+              className="btn btn-sm btn-outline"
+              style={{
+                height: '32px',
+                padding: '0 10px',
+                fontSize: '12px',
+                fontWeight: 600,
+                borderRadius: '6px',
+                color: '#475569',
+              }}
+              title="Ir a Usuarios para editar credenciales o datos"
+            >
+              <i className="fa-solid fa-user-pen"></i>
+            </button>
+          )}
         </div>
       ),
     },
@@ -340,25 +342,27 @@ export const ConductoresPage: React.FC = () => {
         </div>
 
         <div className="view-actions" style={{ display: 'flex', gap: '10px' }}>
-          <button
-            type="button"
-            onClick={() => navigate('/usuarios')}
-            className="btn btn-outline"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '8px',
-              fontWeight: 700,
-              padding: '9px 16px',
-              borderRadius: '8px',
-              background: '#ffffff',
-              border: '1.5px solid #cbd5e1',
-              color: '#1e293b',
-            }}
-          >
-            <i className="fa-solid fa-users-gear" style={{ color: '#2563eb' }}></i>
-            Gestión de Usuarios
-          </button>
+          {(canCreate || canEdit) && (
+            <button
+              type="button"
+              onClick={() => navigate('/usuarios')}
+              className="btn btn-outline"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '8px',
+                fontWeight: 700,
+                padding: '9px 16px',
+                borderRadius: '8px',
+                background: '#ffffff',
+                border: '1.5px solid #cbd5e1',
+                color: '#1e293b',
+              }}
+            >
+              <i className="fa-solid fa-users-gear" style={{ color: '#2563eb' }}></i>
+              Gestión de Usuarios
+            </button>
+          )}
           <button
             type="button"
             onClick={() => navigate('/camiones')}
@@ -422,7 +426,7 @@ export const ConductoresPage: React.FC = () => {
               <strong style={{ cursor: 'pointer', textDecoration: 'underline' }} onClick={() => navigate('/usuarios')}>
                 Configuración ➔ Usuarios
               </strong>{' '}
-              con el rol <strong>CONDUCTOR / CHOFER</strong>. Esta vista consolida su información operativa y de despacho.
+              con rol de conducción asignado. Esta vista consolida su información operativa y de despacho.
             </div>
           </div>
         </div>
@@ -781,7 +785,9 @@ export const ConductoresPage: React.FC = () => {
                   </div>
                   <div>
                     <span style={{ fontSize: '11px', color: '#64748b', display: 'block' }}>Rol en Sistema</span>
-                    <strong style={{ fontSize: '13px', color: '#2563eb' }}>CONDUCTOR / CHOFER</strong>
+                    <strong style={{ fontSize: '13px', color: '#2563eb' }}>
+                      {(choferSeleccionado as any).rolNombre || (choferSeleccionado as any).rol || 'Conductor'}
+                    </strong>
                   </div>
                 </div>
               </div>
@@ -960,25 +966,29 @@ export const ConductoresPage: React.FC = () => {
                 alignItems: 'center',
               }}
             >
-              <button
-                type="button"
-                onClick={() => {
-                  setModalFicha(false);
-                  navigate('/usuarios');
-                }}
-                className="btn btn-outline"
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  fontWeight: 700,
-                  fontSize: '13px',
-                  color: '#2563eb',
-                  borderColor: '#bfdbfe',
-                }}
-              >
-                <i className="fa-solid fa-user-pen"></i> Editar en Módulo de Usuarios
-              </button>
+              {canEdit ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModalFicha(false);
+                    navigate('/usuarios');
+                  }}
+                  className="btn btn-outline"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    fontWeight: 700,
+                    fontSize: '13px',
+                    color: '#2563eb',
+                    borderColor: '#bfdbfe',
+                  }}
+                >
+                  <i className="fa-solid fa-user-pen"></i> Editar en Módulo de Usuarios
+                </button>
+              ) : (
+                <div />
+              )}
 
               <button
                 type="button"

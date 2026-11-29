@@ -1,5 +1,5 @@
 // Service Worker para Rutas Móvil (Offline-First / PWA Ultra-Resiliente)
-const CACHE_NAME = 'trazalac-movil-v3.94.2-mwye9ja6';
+const CACHE_NAME = 'trazalac-movil-v3.94.2-mx1c7yt0';
 const STATIC_ASSETS = [
   "/",
   "/app",
@@ -10,26 +10,26 @@ const STATIC_ASSETS = [
   "/favicon.png",
   "/icon-192.png",
   "/apple-touch-icon.png",
-  "/assets/index-B6fv774R.js",
-  "/assets/index-CKRjNWQ3.css",
+  "/assets/index-CI6AIcXV.js",
+  "/assets/index-BlrYsf9h.css",
   "/assets/rolldown-runtime-XKyaHtl9.js",
-  "/assets/vendor-react-4Y_iiQ3D.js",
-  "/assets/vendor-query-DpLNyWQW.js",
-  "/assets/vendor-ui-FCCJw_Oz.js",
-  "/assets/AppMovilPage-DD-Wn7u5.js",
+  "/assets/vendor-react-DPdpWilE.js",
+  "/assets/vendor-query-CaLwJ_AT.js",
+  "/assets/vendor-ui-Doqqrm34.js",
+  "/assets/AppMovilPage-CH0Ybgdp.js",
   "/assets/html2canvas-DtUBZbwz.js",
-  "/assets/catalogos.api-DuT4Q5SA.js",
-  "/assets/operaciones.api-BllQYJpN.js",
-  "/assets/sistema.api-CXwvmVRA.js",
-  "/assets/mantenimiento.api-V4uDn_ML.js",
-  "/assets/combustible.api-BD89qH0Z.js",
-  "/assets/mapaRutas.api-BEkaRVxF.js",
-  "/assets/finanzas.api-Dfm5_q84.js",
+  "/assets/catalogos.api-C28UkG9E.js",
+  "/assets/operaciones.api-BSX1V82j.js",
+  "/assets/sistema.api-ZsZBUegi.js",
+  "/assets/mantenimiento.api-C9EbSQ0f.js",
+  "/assets/combustible.api-CLfy8qNa.js",
+  "/assets/mapaRutas.api-BB5kjmsa.js",
+  "/assets/finanzas.api-DIq8W8Zb.js",
   "/assets/procesoViaje-BXHymK1A.js",
-  "/assets/SearchableSelect--8TCFuEF.js",
-  "/assets/SemaforoToleranciaBadge-B_mLmxgT.js",
-  "/assets/timelapseUtils-WzvyvG66.js",
-  "/assets/CompaniaSelect-BwNIC4jj.js",
+  "/assets/SearchableSelect-BauJHu0W.js",
+  "/assets/SemaforoToleranciaBadge-B7VqQwXi.js",
+  "/assets/timelapseUtils-BJZlPALh.js",
+  "/assets/CompaniaSelect-Czaiwybu.js",
   "https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css"
 ];
 
@@ -93,13 +93,22 @@ self.addEventListener('fetch', (event) => {
 
   // 2. Assets estáticos versionados de Vite (/assets/*) y librerías externas (CDN)
   if (url.pathname.startsWith('/assets/') || url.hostname.includes('cdnjs') || url.hostname.includes('fonts')) {
+    const extAsset = url.pathname.split('.').pop()?.toLowerCase();
+    const esJsOCss = extAsset === 'js' || extAsset === 'mjs' || extAsset === 'css';
+    const esRespuestaValida = (res) => {
+      if (!res || res.status !== 200) return false;
+      if (esJsOCss) {
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        if (ct.includes('text/html')) return false;
+      }
+      return true;
+    };
     event.respondWith(
       caches.match(req).then(async (cachedRes) => {
-        if (cachedRes) {
-          // Servir desde caché de inmediato y actualizar en segundo plano si hay red
+        if (cachedRes && esRespuestaValida(cachedRes)) {
           if (navigator.onLine) {
             fetch(req).then((netRes) => {
-              if (netRes && netRes.status === 200) {
+              if (esRespuestaValida(netRes)) {
                 const resClone = netRes.clone();
                 caches.open(CACHE_NAME).then((cache) => cache.put(req, resClone));
               }
@@ -107,19 +116,19 @@ self.addEventListener('fetch', (event) => {
           }
           return cachedRes;
         }
-
-        // Si no está en caché, intentar traer de red
         try {
           const networkRes = await fetch(req);
-          if (networkRes && networkRes.status === 200) {
+          if (esRespuestaValida(networkRes)) {
             const resClone = networkRes.clone();
             const cache = await caches.open(CACHE_NAME);
             await cache.put(req, resClone);
+            return networkRes;
           }
+          if (esJsOCss) return Response.error();
           return networkRes;
         } catch (err) {
-          // Fallback ultra-seguro para que el navegador jamás reciba un error 503 text/plain que aborte la app
-          const ext = url.pathname.split('.').pop()?.toLowerCase();
+          if (navigator.onLine && (extAsset === 'js' || extAsset === 'mjs')) return Response.error();
+          const ext = extAsset;
           const cache = await caches.open(CACHE_NAME);
           const allKeys = await cache.keys();
 

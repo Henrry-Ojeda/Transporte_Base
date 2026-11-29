@@ -23,7 +23,7 @@ export const AbonosAmortizacionesPage: React.FC = () => {
   const [adelantoIdAbono, setAdelantoIdAbono] = useState<string>('');
   const [cuotaIdAbono, setCuotaIdAbono] = useState<string>('');
   const [montoUSD, setMontoUSD] = useState<number>(0);
-  const [tasaBcv, setTasaBcv] = useState<number>(36.5);
+  const [tasaBcv, setTasaBcv] = useState<number>(0);
   const [referenciaBancaria, setReferenciaBancaria] = useState<string>('');
   const [observaciones, setObservaciones] = useState<string>('');
   const [loadingAbono, setLoadingAbono] = useState(false);
@@ -43,7 +43,7 @@ export const AbonosAmortizacionesPage: React.FC = () => {
     queryKey: ['bcv-rate'],
     queryFn: () => bcvApi.getTasaHoy(),
   });
-  const tasaBcvActual = bcv?.tasa || 36.5;
+  const tasaBcvActual = bcv?.tasa || 0;
 
   // 2. Abonos registrados
   const { data: abonosRaw = [], isLoading } = useQuery<any[]>({
@@ -184,6 +184,7 @@ export const AbonosAmortizacionesPage: React.FC = () => {
         confirmButtonColor: '#f59e0b',
       });
       queryClient.invalidateQueries({ queryKey: ['abonos-amortizaciones'] });
+      queryClient.invalidateQueries({ queryKey: ['adelantos-fincas-activos'] });
       queryClient.invalidateQueries({ queryKey: ['adelantos-fincas'] });
       setModalAbonoDirectoOpen(false);
       setAdelantoIdAbono('');
@@ -487,33 +488,36 @@ export const AbonosAmortizacionesPage: React.FC = () => {
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', fontWeight: 600, color: '#475569' }}>
               <label>Entidad:</label>
-              <select
-                value={filtroTipoEntidad}
-                onChange={(e) => setFiltroTipoEntidad(e.target.value)}
-                className="form-input"
-                style={{ height: '38px', padding: '0 10px', fontSize: '13px', fontWeight: 700 }}
-              >
-                <option value="">TODAS</option>
-                <option value="FINCA">Fincas</option>
-                <option value="RECEPTORIA">Receptoría</option>
-              </select>
+              <div style={{ minWidth: '150px' }}>
+                <SearchableSelect
+                  value={filtroTipoEntidad}
+                  onChange={(val) => setFiltroTipoEntidad(String(val ?? ''))}
+                  options={[
+                    { value: '', label: 'TODAS' },
+                    { value: 'FINCA', label: 'Fincas' },
+                    { value: 'RECEPTORIA', label: 'Receptoría' },
+                  ]}
+                  placeholder="TODAS"
+                />
+              </div>
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', fontWeight: 600, color: '#475569' }}>
               <label>Semana:</label>
-              <select
-                value={filtroCiclo}
-                onChange={(e) => setFiltroCiclo(e.target.value)}
-                className="form-input"
-                style={{ height: '38px', padding: '0 10px', fontSize: '13px', fontWeight: 700 }}
-              >
-                <option value="">TODAS LAS SEMANAS</option>
-                {ciclos.map((s) => (
-                  <option key={s.id} value={String(s.id)}>
-                    {s.codigo || `Semana #${s.id}`} {String(s.estado || '').toUpperCase() === 'ABIERTO' ? '★ (ACTIVA)' : ''}
-                  </option>
-                ))}
-              </select>
+              <div style={{ minWidth: '210px' }}>
+                <SearchableSelect
+                  value={filtroCiclo}
+                  onChange={(val) => setFiltroCiclo(String(val ?? ''))}
+                  options={[
+                    { value: '', label: 'TODAS LAS SEMANAS' },
+                    ...ciclos.map((s) => ({
+                      value: String(s.id),
+                      label: `${s.codigo || `Semana #${s.id}`} ${String(s.estado || '').toUpperCase() === 'ABIERTO' ? '★ (ACTIVA)' : ''}`,
+                    })),
+                  ]}
+                  placeholder="TODAS LAS SEMANAS"
+                />
+              </div>
             </div>
           </div>
         </div>
@@ -592,26 +596,25 @@ export const AbonosAmortizacionesPage: React.FC = () => {
                 <label style={{ fontSize: '12px', fontWeight: 800, color: '#334155', display: 'block', marginBottom: '6px' }}>
                   Adelanto Activo a Abonar *
                 </label>
-                <select
-                  required
+                <SearchableSelect
                   value={adelantoIdAbono}
-                  onChange={(e) => {
-                    setAdelantoIdAbono(e.target.value);
-                    const sel = adelantosDisponiblesModal.find((a: any) => String(a.id || (a as any).Id) === e.target.value);
+                  onChange={(val) => {
+                    const v = String(val ?? '');
+                    setAdelantoIdAbono(v);
+                    const sel = adelantosDisponiblesModal.find((a: any) => String(a.id || (a as any).Id) === v);
                     if (sel) {
                       setMontoUSD(Number((sel as any).cuotaUSD || (sel as any).montoPendienteUSD || 0));
                     }
                   }}
-                  className="form-input"
-                  style={{ height: '40px', fontWeight: 700 }}
-                >
-                  <option value="">-- Seleccionar Adelanto Activo --</option>
-                  {adelantosDisponiblesModal.map((a: any) => (
-                    <option key={a.id} value={String(a.id)}>
-                      #{a.id} - {a.fincaNombre || a.entidadNombre} (Pendiente: ${Number(a.montoPendienteUSD ?? a.saldoPendienteUSD ?? 0).toFixed(2)})
-                    </option>
-                  ))}
-                </select>
+                  options={[
+                    { value: '', label: '-- Seleccionar Adelanto Activo --' },
+                    ...adelantosDisponiblesModal.map((a: any) => ({
+                      value: String(a.id),
+                      label: `#${a.id} - ${a.fincaNombre || a.entidadNombre} (Pendiente: $${Number(a.montoPendienteUSD ?? a.saldoPendienteUSD ?? 0).toFixed(2)})`,
+                    })),
+                  ]}
+                  placeholder="-- Seleccionar Adelanto Activo --"
+                />
               </div>
 
               {adelantoSeleccionadoModal && (

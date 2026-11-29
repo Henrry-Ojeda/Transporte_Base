@@ -16,7 +16,7 @@ export const HistorialBcvPage: React.FC = () => {
 
   const [form, setForm] = useState({
     fecha: new Date().toISOString().split('T')[0],
-    tasa: 889.25,
+    tasa: 0,
     fuente: 'BANCO CENTRAL DE VENEZUELA (BCV)',
     observacion: 'Registro oficial',
   });

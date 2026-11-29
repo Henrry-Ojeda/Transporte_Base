@@ -1,5 +1,5 @@
 {
-  "version": "1.0.8",
-  "apkUrl": "https://transporte-vergel-carrillo.vercel.app/downloads/transporte-vergel-carrillo.apk",
-  "notas": "v1.0.3: Nuevo icono oficial de Transporte Vergel & Carrillo, tema claro y offline-first."
+  "version": "1.6.1",
+  "apkUrl": "https://transporte-vergel-carrillo.vercel.app/downloads/trazalac-app-movil.apk",
+  "notas": "v1.6.1: TrazaLac Carbono Fleet Pro, paridad PWA 1:1, calendario nativo, semana operativa, notificaciones sincronizadas y regla de ticket único abierto."
 }

@@ -60,10 +60,11 @@ export const RecoleccionRutasPage: React.FC = () => {
   const hasBufala = useAuthStore((state) => state.hasTenantModule('MOD_LECHE_BUFALA'));
   const hasPlanificacion = useAuthStore((state) => state.hasActionPermission('RUTAS_PLANIFICACION', 'VER'));
   const { canCreate: canCreateRutas, canEdit: canEditRutas, canDelete: canDeleteRutas } = useModulePermissions('RUTAS');
+  const isAdminStore = useAuthStore((state) => state.isAdmin());
+  const isSuperAdmin = useAuthStore((state) => state.isSuperAdmin());
   const rol = user?.rol?.toUpperCase() || '';
-  const esAdminOSup = ['ADMIN', 'ADMINISTRADOR', 'SUPERVISOR', 'GERENTE', 'SUPERADMIN', 'SUPER_ADMIN'].includes(rol) || rol.includes('ADMIN');
-  const esChofer = rol === 'CHOFER';
-  const isSuperAdmin = ['SUPERADMIN', 'SUPER_ADMIN'].includes(rol);
+  const esAdminOSup = isAdminStore || canEditRutas || canDeleteRutas || hasPlanificacion;
+  const esChofer = !esAdminOSup && (rol === 'CHOFER' || rol === 'CONDUCTOR');
 
   // Fecha local real (evita saltos al día siguiente por UTC en horario nocturno)
   const hoyStr = (() => {
@@ -301,6 +302,13 @@ export const RecoleccionRutasPage: React.FC = () => {
     fotosEvidencia: [] as FotoEvidenciaItem[],
   });
   const [fotoReciboModal, setFotoReciboModal] = useState<string | null>(null);
+  const [salidaValidarModal, setSalidaValidarModal] = useState<{
+    item: any;
+    litros: string;
+    obs: string;
+    foto: string;
+  } | null>(null);
+  const [validandoSalida, setValidandoSalida] = useState(false);
   const [evidenciasModal, setEvidenciasModal] = useState<{
     fincaNombre: string;
     propietarioNombre?: string;
@@ -2236,6 +2244,7 @@ export const RecoleccionRutasPage: React.FC = () => {
         _litrosEntregados: d.litrosRecibidosCompania || d.litrosConfirmados || 0,
         _conductor: d.choferNombre || d.nombreConductor || 'Chofer Asignado',
         nombreCompania: d.nombreCompania || d.companiaNombre,
+        fotoReciboUrl: d.fotoReciboUrl || (d as any).fotoReciboCompania || '',
         esSalida,
         esConfirmado,
       };
@@ -2648,20 +2657,16 @@ export const RecoleccionRutasPage: React.FC = () => {
     const yaAsignado = item._litrosEntregados || 0;
     const faltante = Math.max(0, totalCamion - yaAsignado);
 
-    // Identificar compañías por defecto para Receptoría y Transporte (ej. COLONA, Campo Verde)
+    // Identificar compañías por defecto para Receptoría y Transporte
     const compRecep = companias.find((c) => {
       const nom = (c.nombre || '').toUpperCase();
       return nom.includes('RECEPTORIA') || nom.includes('RECEPTORÍA') || esReceptoriaPrincipal(c);
     });
 
     const compTranspDefault = companias.find((c) => {
-      const nom = (c.nombre || '').toUpperCase();
       const ts = Number((c as any).tipoServicioId || 1);
-      return ts === 2 || nom.includes('COLONA');
-    }) || companias.find((c) => {
-      const nom = (c.nombre || '').toUpperCase();
-      return !nom.includes('RECEPTORIA') && !nom.includes('RECEPTORÍA');
-    });
+      return ts === 2;
+    }) || companias.find((c) => !esReceptoriaPrincipal(c));
 
     // Detectar si alguna finca del ticket tiene compañía asignada
     let compTicketTranspId: number | undefined = undefined;
@@ -4360,25 +4365,77 @@ export const RecoleccionRutasPage: React.FC = () => {
                           </div>
                         )
                       ) : (
-                        <div>
-                          {!esRuta && !item.esConfirmado && item.estado !== 'FINALIZADO' ? (
-                            <span
-                              className="badge"
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                          {item.fotoReciboUrl && (
+                            <button
+                              type="button"
+                              onClick={() => setFotoReciboModal(item.fotoReciboUrl)}
                               style={{
-                                background: '#fef3c7',
-                                color: '#b45309',
-                                border: '1px solid #fde68a',
-                                fontWeight: 800,
-                                fontSize: '11px',
-                                padding: '5px 12px',
+                                padding: '5px 10px',
                                 borderRadius: '6px',
+                                border: '1px solid #86efac',
+                                background: '#f0fdf4',
+                                color: '#15803d',
+                                fontSize: '11px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
                                 display: 'inline-flex',
                                 alignItems: 'center',
                                 gap: '5px',
                               }}
+                              title="Ver imagen del recibo de entrega"
                             >
-                              <i className="fa-solid fa-clock-rotate-left"></i> RECEPCIONADO
-                            </span>
+                              <i className="fa-solid fa-image"></i> Ver Foto
+                            </button>
+                          )}
+                          {!esRuta && !item.esConfirmado && item.estado !== 'FINALIZADO' ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setSalidaValidarModal({
+                                    item,
+                                    litros: String(Math.round(Number(item._litrosRecogidos || 0))),
+                                    obs: '',
+                                    foto: item.fotoReciboUrl || '',
+                                  })
+                                }
+                                style={{
+                                  padding: '5px 12px',
+                                  borderRadius: '6px',
+                                  border: 'none',
+                                  background: 'linear-gradient(135deg, #059669, #10b981)',
+                                  color: '#ffffff',
+                                  fontSize: '11px',
+                                  fontWeight: 800,
+                                  cursor: 'pointer',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '5px',
+                                  boxShadow: '0 2px 6px rgba(5, 150, 105, 0.25)',
+                                }}
+                                title="Confirmar entrega en planta y adjuntar foto del recibo"
+                              >
+                                <i className="fa-solid fa-camera"></i> Validar Entrega / Foto
+                              </button>
+                              <span
+                                className="badge"
+                                style={{
+                                  background: '#fef3c7',
+                                  color: '#b45309',
+                                  border: '1px solid #fde68a',
+                                  fontWeight: 800,
+                                  fontSize: '11px',
+                                  padding: '5px 12px',
+                                  borderRadius: '6px',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '5px',
+                                }}
+                              >
+                                <i className="fa-solid fa-clock-rotate-left"></i> RECEPCIONADO
+                              </span>
+                            </>
                           ) : (
                             <span
                               className="badge"
@@ -4906,9 +4963,9 @@ export const RecoleccionRutasPage: React.FC = () => {
                   <span className="badge" style={{ background: '#3b82f6', color: '#ffffff', fontWeight: 800, fontSize: '11px' }}>
                     <i className="fa-solid fa-truck"></i> {timelapseData.camion}
                   </span>
-                  <span style={{ fontSize: '13px', color: '#94a3b8' }}>• Chofer: <strong style={{ color: '#ffffff' }}>{timelapseData.chofer}</strong></span>
+                  <span style={{ fontSize: '13px', color: '#cbd5e1' }}>• Chofer: <strong style={{ color: '#ffffff' }}>{timelapseData.chofer}</strong></span>
                 </div>
-                <h3 style={{ margin: 0, fontSize: '19px', fontWeight: 800 }}>
+                <h3 style={{ margin: 0, fontSize: '19px', fontWeight: 800, color: '#ffffff' }}>
                   <i className="fa-solid fa-timeline" style={{ color: '#38bdf8', marginRight: '8px' }}></i>
                   Timelapse de Paradas — {timelapseData.rutaNombre}
                 </h3>
@@ -4972,7 +5029,7 @@ export const RecoleccionRutasPage: React.FC = () => {
                     EN VIVO (Sin Recargar)
                   </span>
                 )}
-                <button type="button" onClick={() => setModalTimelapse(false)} style={{ background: 'none', border: 'none', fontSize: '20px', color: '#94a3b8', cursor: 'pointer' }}>
+                <button type="button" onClick={() => setModalTimelapse(false)} style={{ background: 'none', border: 'none', fontSize: '20px', color: '#e2e8f0', cursor: 'pointer' }}>
                   <i className="fa-solid fa-xmark"></i>
                 </button>
               </div>
@@ -7177,7 +7234,7 @@ export const RecoleccionRutasPage: React.FC = () => {
                     <i className="fa-solid fa-file-excel"></i>
                   </div>
                   <div>
-                    <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 900 }}>
+                    <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 900, color: '#ffffff' }}>
                       Carga Masiva de Tickets desde Excel (Super Admin)
                     </h3>
                     <p style={{ margin: '2px 0 0 0', fontSize: '12px', color: '#d1fae5' }}>
@@ -8078,24 +8135,15 @@ export const RecoleccionRutasPage: React.FC = () => {
                             </div>
                           </td>
                           <td style={{ padding: '8px 6px', verticalAlign: 'middle', textAlign: 'center' }}>
-                            <select
-                              className="form-select"
+                            <SearchableSelect
                               value={fila.tipoLeche}
-                              onChange={(e) => actualizarFilaMasiva(idx, 'tipoLeche', e.target.value)}
-                              style={{
-                                width: '100%',
-                                height: '36px',
-                                fontSize: '12px',
-                                fontWeight: 700,
-                                borderRadius: '7px',
-                                border: '1.5px solid #cbd5e1',
-                                background: fila.tipoLeche === 'BUFALA' ? '#fdf4ff' : '#f0fdf4',
-                                color: fila.tipoLeche === 'BUFALA' ? '#9333ea' : '#15803d',
-                              }}
-                            >
-                              <option value="VACA">🥛 Vaca</option>
-                              <option value="BUFALA">🐃 Búfala</option>
-                            </select>
+                              onChange={(val) => actualizarFilaMasiva(idx, 'tipoLeche', String(val || 'VACA'))}
+                              options={[
+                                { value: 'VACA', label: '🥛 Vaca' },
+                                ...(hasBufala ? [{ value: 'BUFALA', label: '🐃 Búfala' }] : []),
+                              ]}
+                              placeholder="Tipo..."
+                            />
                           </td>
                           <td style={{ padding: '8px 6px', verticalAlign: 'middle' }}>
                             <input
@@ -8282,18 +8330,11 @@ export const RecoleccionRutasPage: React.FC = () => {
                       <label style={{ fontSize: '11px', fontWeight: 700, color: '#475569', display: 'block', marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
                         <i className="fa-solid fa-building" style={{ color: '#10b981', marginRight: '4px' }}></i> Receptoría / Planta Destino *
                       </label>
-                      <select
-                        className="form-input"
+                      <CompaniaSelect
                         value={masivoCompaniaId}
-                        onChange={(e) => setMasivoCompaniaId(Number(e.target.value))}
-                        style={{ height: '38px', borderRadius: '7px', fontWeight: 700, fontSize: '12.5px', border: '1.5px solid #cbd5e1' }}
-                      >
-                        {companias.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.nombre} {(c as any).rif ? `- ${(c as any).rif}` : ''}
-                          </option>
-                        ))}
-                      </select>
+                        onChange={(val) => setMasivoCompaniaId(Number(val || 0))}
+                        placeholder="-- Seleccionar Receptoría / Planta --"
+                      />
                     </div>
 
                     <div>
@@ -9225,17 +9266,17 @@ export const RecoleccionRutasPage: React.FC = () => {
                             />
                           </div>
                           <div>
-                            <select
+                            <SearchableSelect
                               value={fila.tipoLeche}
-                              onChange={(e) => actualizarFila(idx, 'tipoLeche', e.target.value)}
-                              className="form-input"
-                              style={{ height: '40px', fontSize: '12.5px', fontWeight: 700 }}
-                            >
-                              <option value="VACA">🥛 Vaca</option>
-                              {hasBufala && <option value="BUFALA">🐃 Búfala</option>}
-                              <option value="ACIDA">🍋 Ácida</option>
-                              {hasBufala && <option value="BUFALA_ACIDA">🍋🐃 Búfala Ácida</option>}
-                            </select>
+                              onChange={(val) => actualizarFila(idx, 'tipoLeche', String(val || 'VACA'))}
+                              options={[
+                                { value: 'VACA', label: '🥛 Vaca' },
+                                ...(hasBufala ? [{ value: 'BUFALA', label: '🐃 Búfala' }] : []),
+                                { value: 'ACIDA', label: '🍋 Ácida' },
+                                ...(hasBufala ? [{ value: 'BUFALA_ACIDA', label: '🍋🐃 Búfala Ácida' }] : []),
+                              ]}
+                              placeholder="Tipo..."
+                            />
                           </div>
                           <div style={{ position: 'relative' }}>
                             <input
@@ -9470,20 +9511,18 @@ export const RecoleccionRutasPage: React.FC = () => {
                       <label style={{ fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px', display: 'block' }}>
                         <i className="fa-solid fa-ticket-simple" style={{ color: '#0d9488' }}></i> Seleccionar Ticket de Destino *
                       </label>
-                      <select
-                        value={formTraspaso.ticketDestinoId}
-                        onChange={(e) => setFormTraspaso({ ...formTraspaso, ticketDestinoId: Number(e.target.value) })}
-                        className="form-input"
-                        style={{ height: '42px', fontSize: '13px', fontWeight: 700, color: '#0f172a', borderRadius: '8px', border: '1.5px solid #cbd5e1' }}
-                        required
-                      >
-                        <option value="0">-- Seleccione Cisterna / Viaje Destino --</option>
-                        {ticketsDestino.map((t) => (
-                          <option key={t.id} value={t.id}>
-                            Ticket #{t.codigoTicket || t.id} — {t.choferNombre || t.nombreConductor} ({t.camionPlaca || 'Cisterna'})
-                          </option>
-                        ))}
-                      </select>
+                      <SearchableSelect
+                        value={formTraspaso.ticketDestinoId ? String(formTraspaso.ticketDestinoId) : ''}
+                        onChange={(val) => setFormTraspaso({ ...formTraspaso, ticketDestinoId: Number(val || 0) })}
+                        options={[
+                          { value: '', label: '-- Seleccione Cisterna / Viaje Destino --' },
+                          ...ticketsDestino.map((t) => ({
+                            value: String(t.id),
+                            label: `Ticket #${t.codigoTicket || t.id} — ${t.choferNombre || t.nombreConductor} (${t.camionPlaca || 'Cisterna'})`,
+                          })),
+                        ]}
+                        placeholder="-- Seleccione Cisterna / Viaje Destino --"
+                      />
                       <small style={{ fontSize: '11px', color: '#64748b', marginTop: '4px', display: 'block' }}>
                         Selecciona el viaje abierto del chofer receptor que recibirá los litros.
                       </small>
@@ -9947,6 +9986,208 @@ export const RecoleccionRutasPage: React.FC = () => {
           </div>
         );
       })()}
+
+      {/* MODAL VALIDAR ENTREGA DE SALIDA + ADJUNTAR IMAGEN */}
+      {salidaValidarModal && (
+        <div
+          onClick={() => !validandoSalida && setSalidaValidarModal(null)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 9998,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            background: 'rgba(15, 23, 42, 0.72)',
+            backdropFilter: 'blur(4px)',
+            padding: '16px',
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: '480px',
+              background: '#ffffff',
+              borderRadius: '16px',
+              border: '1px solid #e2e8f0',
+              boxShadow: '0 25px 50px -12px rgba(0,0,0,0.25)',
+              overflow: 'hidden',
+            }}
+          >
+            <div
+              style={{
+                background: 'linear-gradient(135deg, #065f46, #059669)',
+                color: '#ffffff',
+                padding: '14px 18px',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+              }}
+            >
+              <div>
+                <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#ffffff' }}>
+                  <i className="fa-solid fa-industry" style={{ marginRight: '8px' }}></i>
+                  Validar Entrega — Salida #{salidaValidarModal.item.id}
+                </h3>
+                <p style={{ margin: '2px 0 0', fontSize: '11.5px', color: '#d1fae5' }}>
+                  Destino: {salidaValidarModal.item.nombreCompania || 'Compañía / Quesera'}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={validandoSalida}
+                onClick={() => setSalidaValidarModal(null)}
+                style={{ background: 'transparent', border: 'none', color: '#fff', fontSize: '18px', cursor: 'pointer' }}
+              >
+                <i className="fa-solid fa-xmark"></i>
+              </button>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const lts = Number(salidaValidarModal.litros || 0);
+                if (!lts || lts <= 0) {
+                  toast.error('Ingresa una cantidad válida de litros recibidos en planta.');
+                  return;
+                }
+                setValidandoSalida(true);
+                try {
+                  await operacionesApi.validarEntregaCompania(Number(salidaValidarModal.item.id), {
+                    litrosConfirmados: lts,
+                    litrosRecibidosCompania: lts,
+                    observaciones: salidaValidarModal.obs.trim(),
+                    observacion: salidaValidarModal.obs.trim(),
+                    fotoReciboUrl: salidaValidarModal.foto || undefined,
+                  });
+                  toast.success(`Entrega de Salida #${salidaValidarModal.item.id} validada exitosamente`);
+                  queryClient.invalidateQueries({ queryKey: ['rutas-despachos-hoy'] });
+                  queryClient.invalidateQueries({ queryKey: ['rutas-viajes-hoy'] });
+                  queryClient.invalidateQueries({ queryKey: ['despachos-companias'] });
+                  setSalidaValidarModal(null);
+                } catch (err: any) {
+                  toast.error(err?.response?.data?.message || 'Error al validar la entrega de salida');
+                } finally {
+                  setValidandoSalida(false);
+                }
+              }}
+              style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: '12px' }}
+            >
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
+                  Litros Confirmados por Medidor / Planta *
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  step="1"
+                  required
+                  value={salidaValidarModal.litros}
+                  onChange={(e) => setSalidaValidarModal((p) => (p ? { ...p, litros: e.target.value } : p))}
+                  className="form-input"
+                  style={{ width: '100%', fontWeight: 800, fontSize: '15px', color: '#059669' }}
+                />
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
+                  Adjuntar Imagen / Foto del Recibo (Opcional)
+                </label>
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    try {
+                      const b64 = await comprimirImagenRecibo(file);
+                      setSalidaValidarModal((p) => (p ? { ...p, foto: b64 } : p));
+                      toast.success('Imagen adjuntada correctamente');
+                    } catch {
+                      toast.error('No se pudo procesar la imagen');
+                    }
+                  }}
+                  style={{ fontSize: '12px', width: '100%' }}
+                />
+                {salidaValidarModal.foto && (
+                  <div style={{ marginTop: '8px', position: 'relative', display: 'inline-block' }}>
+                    <img
+                      src={salidaValidarModal.foto}
+                      alt="Recibo de salida"
+                      style={{ maxHeight: '140px', borderRadius: '8px', border: '1px solid #cbd5e1', display: 'block' }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setSalidaValidarModal((p) => (p ? { ...p, foto: '' } : p))}
+                      style={{
+                        position: 'absolute',
+                        top: '4px',
+                        right: '4px',
+                        width: '24px',
+                        height: '24px',
+                        borderRadius: '999px',
+                        border: 'none',
+                        background: '#e11d48',
+                        color: '#fff',
+                        fontSize: '11px',
+                        cursor: 'pointer',
+                      }}
+                      title="Quitar imagen"
+                    >
+                      <i className="fa-solid fa-trash"></i>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
+                  Observación / Ticket de Pesaje (Opcional)
+                </label>
+                <textarea
+                  rows={2}
+                  value={salidaValidarModal.obs}
+                  onChange={(e) => setSalidaValidarModal((p) => (p ? { ...p, obs: e.target.value } : p))}
+                  className="form-input"
+                  placeholder="Ej: Ticket #5829, recibido conforme..."
+                  style={{ width: '100%', resize: 'none' }}
+                />
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', paddingTop: '8px', borderTop: '1px solid #e2e8f0' }}>
+                <button
+                  type="button"
+                  disabled={validandoSalida}
+                  onClick={() => setSalidaValidarModal(null)}
+                  className="btn btn-outline"
+                  style={{ height: '38px', padding: '0 16px', fontWeight: 600 }}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={validandoSalida}
+                  className="btn btn-success"
+                  style={{
+                    height: '38px',
+                    padding: '0 18px',
+                    fontWeight: 800,
+                    background: 'linear-gradient(135deg, #059669, #10b981)',
+                    border: 'none',
+                    color: '#fff',
+                    borderRadius: '8px',
+                    cursor: 'pointer',
+                  }}
+                >
+                  {validandoSalida ? 'Guardando...' : 'Confirmar Entrega'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* MODAL GALERÍA DE EVIDENCIAS PARA PROPIETARIO */}
       <EvidenciasGaleriaModal

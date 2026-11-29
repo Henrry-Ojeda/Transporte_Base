@@ -544,13 +544,25 @@ export const operacionesApi = {
   },
 
   // TRAZABILIDAD BÚFALA
-  getTrazabilidadBufala: async (fechaInicio?: string, fechaFin?: string): Promise<any[]> => {
+  getTrazabilidadBufala: async (filtros?: {
+    fechaDesde?: string;
+    fechaHasta?: string;
+    cicloId?: number;
+    fincaId?: number;
+    companiaId?: number;
+    usuarioId?: number;
+    tipoServicio?: string;
+  }): Promise<any> => {
     const params: Record<string, any> = {};
-
-    if (fechaInicio) params.fechaInicio = fechaInicio;
-    if (fechaFin) params.fechaFin = fechaFin;
-    const res = await apiClient.get<any[]>('/controlcompanias/trazabilidad-bufala', { params });
-    return Array.isArray(res.data) ? res.data : [];
+    if (filtros?.fechaDesde) params.fechaDesde = filtros.fechaDesde;
+    if (filtros?.fechaHasta) params.fechaHasta = filtros.fechaHasta;
+    if (filtros?.cicloId) params.cicloId = filtros.cicloId;
+    if (filtros?.fincaId) params.fincaId = filtros.fincaId;
+    if (filtros?.companiaId) params.companiaId = filtros.companiaId;
+    if (filtros?.usuarioId) params.usuarioId = filtros.usuarioId;
+    if (filtros?.tipoServicio && filtros.tipoServicio !== 'TODOS') params.tipoServicio = filtros.tipoServicio;
+    const res = await apiClient.get<any>('/controlcompanias/trazabilidad-bufala', { params });
+    return res.data || { detalle: [] };
   },
 
   // RECEPTORIA HOY / ENTREGAS

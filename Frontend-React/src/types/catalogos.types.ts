@@ -109,6 +109,9 @@ export interface CompaniaDto {
   contacto?: string;
   encargado?: string;
   precioLitroUSD: number;
+  precioCompraLitroUSD?: number;
+  diaAperturaSemana?: string;
+  diaCierreSemana?: string;
   activo: boolean;
   esPrincipal?: boolean;
 }
@@ -119,7 +122,11 @@ export interface GuardarCompaniaDto {
   direccion?: string;
   telefono?: string;
   contacto?: string;
+  encargado?: string;
   precioLitroUSD: number;
+  precioCompraLitroUSD?: number;
+  diaAperturaSemana?: string;
+  diaCierreSemana?: string;
   activo: boolean;
   esPrincipal?: boolean;
 }

@@ -5,6 +5,7 @@ import { sistemaApi } from '@/api/sistema.api';
 import { authApi } from '@/api/auth.api';
 import { catalogosApi } from '@/api/catalogos.api';
 import { DataTable, type ColumnDef } from '@/components/common/DataTable';
+import { SearchableSelect } from '@/components/common/SearchableSelect';
 import { confirmDeleteOrDeactivate } from '@/lib/sweetalert';
 import { useAuthStore } from '@/stores/authStore';
 import { useModulePermissions } from '@/hooks/useModulePermissions';
@@ -16,6 +17,12 @@ export const UsuariosPage: React.FC = () => {
   const esHijo = useAuthStore((state) => state.isAppHijo());
   const currentUser = useAuthStore((state) => state.user);
   const { canCreate, canEdit, canDelete } = useModulePermissions('USUARIOS_SEGURIDAD');
+
+  const { data: rolesSistema = [] } = useQuery({
+    queryKey: ['roles-sistema-activos'],
+    queryFn: () => sistemaApi.getRoles(true),
+    staleTime: 1000 * 60 * 5,
+  });
 
   const [modalAbierto, setModalAbierto] = useState(false);
   const [modoEdicionId, setModoEdicionId] = useState<number | null>(null);
@@ -80,6 +87,21 @@ export const UsuariosPage: React.FC = () => {
     permisoCrearViaje: false,
   };
   const [form, setForm] = useState<GuardarUsuarioDto>(initialForm);
+  const opcionesRoles = React.useMemo(() => {
+    const filtered = rolesSistema.filter((r) => {
+      const cod = String(r.codigo || '').toUpperCase();
+      if (cod === 'SUPERADMIN' && (esHijo || !isSuperAdmin)) return false;
+      return true;
+    });
+    const opts = filtered.map((r) => ({
+      value: String(r.codigo || '').toUpperCase(),
+      label: r.nombre ? `${String(r.codigo || '').toUpperCase()} (${r.nombre})` : String(r.codigo || '').toUpperCase(),
+    }));
+    if (form.rol && !opts.some((o) => o.value === String(form.rol).toUpperCase())) {
+      opts.push({ value: String(form.rol).toUpperCase(), label: String(form.rol).toUpperCase() });
+    }
+    return opts;
+  }, [rolesSistema, esHijo, isSuperAdmin, form.rol]);
   const [passwordConfirm, setPasswordConfirm] = useState('');
   const [showPass1, setShowPass1] = useState(false);
   const [showPass2, setShowPass2] = useState(false);
@@ -847,33 +869,12 @@ export const UsuariosPage: React.FC = () => {
                     <label style={{ fontSize: '13px', fontWeight: 700, color: '#1e293b', marginBottom: '6px', display: 'block' }}>
                       Rol / Nivel en Sistema <span style={{ color: '#e11d48' }}>*</span>
                     </label>
-                    <select
-                      value={form.rol}
-                      onChange={(e) => setForm({ ...form, rol: e.target.value })}
-                      required
-                      style={{
-                        height: '42px',
-                        fontSize: '13.5px',
-                        fontWeight: 700,
-                        color: '#1e293b',
-                        borderRadius: '8px',
-                        border: '1.5px solid #cbd5e1',
-                        background: '#ffffff',
-                        width: '100%',
-                        padding: '0 12px',
-                      }}
-                    >
-                      {!esHijo && isSuperAdmin && (
-                        <option value="SUPERADMIN">SUPERADMIN (Super Administrador / Propietario)</option>
-                      )}
-                      <option value="ADMIN">ADMIN (Administrador)</option>
-                      <option value="SUPERVISOR">SUPERVISOR (Supervisor)</option>
-                      <option value="OPERADOR">OPERADOR (Operador)</option>
-                      <option value="FINANZAS">FINANZAS (Finanzas)</option>
-                      <option value="CHOFER">CONDUCTOR / CHOFER</option>
-                      <option value="RECEPTOR">RECEPTOR (Operador Planta)</option>
-                      <option value="MATERA">MATERA (Matera / Encargado Finca)</option>
-                    </select>
+                    <SearchableSelect
+                      value={form.rol || ''}
+                      onChange={(val) => setForm({ ...form, rol: String(val || '') })}
+                      options={opcionesRoles}
+                      placeholder="-- Seleccionar Rol --"
+                    />
                   </div>
 
                   <div>
@@ -1076,27 +1077,18 @@ export const UsuariosPage: React.FC = () => {
                         <label style={{ fontSize: '12px', fontWeight: 700, color: '#1e40af', display: 'block', marginBottom: '4px' }}>
                           Camión / Cisterna Asignada
                         </label>
-                        <select
-                          value={form.camionId || ''}
-                          onChange={(e) => setForm({ ...form, camionId: e.target.value ? Number(e.target.value) : undefined })}
-                          style={{
-                            height: '38px',
-                            fontSize: '13px',
-                            fontWeight: 600,
-                            border: '1.5px solid #93c5fd',
-                            borderRadius: '8px',
-                            background: '#ffffff',
-                            width: '100%',
-                            padding: '0 10px',
-                          }}
-                        >
-                          <option value="">-- Sin Camión Asignado --</option>
-                          {camiones.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.placa} ({c.marca || ''} {c.modelo || ''}) - {c.capacidadLitros?.toLocaleString()} L
-                            </option>
-                          ))}
-                        </select>
+                        <SearchableSelect
+                          value={form.camionId ? String(form.camionId) : ''}
+                          onChange={(val) => setForm({ ...form, camionId: val ? Number(val) : undefined })}
+                          options={[
+                            { value: '', label: '-- Sin Camión Asignado --' },
+                            ...camiones.map((c) => ({
+                              value: String(c.id),
+                              label: `${c.placa} (${c.marca || ''} ${c.modelo || ''}) - ${c.capacidadLitros?.toLocaleString()} L`,
+                            })),
+                          ]}
+                          placeholder="-- Sin Camión Asignado --"
+                        />
                       </div>
 
                       <div>
@@ -1152,24 +1144,16 @@ export const UsuariosPage: React.FC = () => {
                         <label style={{ fontSize: '12px', fontWeight: 700, color: '#1e40af', display: 'block', marginBottom: '4px' }}>
                           Frecuencia de Pago
                         </label>
-                        <select
+                        <SearchableSelect
                           value={form.frecuenciaPago || 'Semanal'}
-                          onChange={(e) => setForm({ ...form, frecuenciaPago: e.target.value })}
-                          style={{
-                            height: '38px',
-                            fontSize: '13px',
-                            fontWeight: 600,
-                            border: '1.5px solid #93c5fd',
-                            borderRadius: '8px',
-                            background: '#ffffff',
-                            width: '100%',
-                            padding: '0 10px',
-                          }}
-                        >
-                          <option value="Semanal">Semanal</option>
-                          <option value="Quincenal">Quincenal</option>
-                          <option value="Mensual">Mensual</option>
-                        </select>
+                          onChange={(val) => setForm({ ...form, frecuenciaPago: String(val || 'Semanal') })}
+                          options={[
+                            { value: 'Semanal', label: 'Semanal' },
+                            { value: 'Quincenal', label: 'Quincenal' },
+                            { value: 'Mensual', label: 'Mensual' },
+                          ]}
+                          placeholder="Semanal"
+                        />
                       </div>
                     </div>
                   </div>

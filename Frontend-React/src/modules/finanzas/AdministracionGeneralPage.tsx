@@ -16,7 +16,8 @@ import {
 } from 'lucide-react';
 import { finanzasApi } from '@/api/finanzas.api';
 import { catalogosApi } from '@/api/catalogos.api';
-import { DataTable } from '@/components/common/DataTable';
+import { SearchableSelect } from '@/components/common/SearchableSelect';
+import { DataTable, type ColumnDef } from '@/components/common/DataTable';
 import apiClient from '@/api/client';
 import { useAuthStore } from '@/stores/authStore';
 import type { CicloSemanalDto } from '@/types';
@@ -61,9 +62,12 @@ export const AdministracionGeneralPage: React.FC = () => {
       let totalCostoFincasUSD = 0;
 
       fincas.forEach((f) => {
-        litrosCompradosVaca += Number(f.litrosVaca || f.totalLitros || 0);
-        litrosCompradosBufala += Number(f.litrosBufala || 0);
-        litrosCompradosAcida += Number(f.litrosAcida || 0);
+        const buf = Number(f.litrosBufala || 0);
+        const aci = Number(f.litrosAcida || 0);
+        const vaca = f.litrosVaca != null ? Number(f.litrosVaca) : Math.max(0, Number(f.totalLitros || 0) - buf - aci);
+        litrosCompradosVaca += vaca;
+        litrosCompradosBufala += buf;
+        litrosCompradosAcida += aci;
         totalCostoFincasUSD += Number(f.totalUSD || f.montoUSD || 0);
       });
 
@@ -74,7 +78,7 @@ export const AdministracionGeneralPage: React.FC = () => {
 
       companias.forEach((c) => {
         totalLitrosVendidos += Number(c.totalLitros || c.litrosEntregados || 0);
-        totalVentasCompaniasUSD += Number(c.totalUSD || c.montoUSD || (Number(c.totalLitros || 0) * Number(c.precioLitroUSD || 0.40)));
+        totalVentasCompaniasUSD += Number(c.totalUSD || c.montoUSD || (Number(c.totalLitros || 0) * Number(c.precioLitroUSD || 0)));
       });
 
       let totalFletesChoferesUSD = 0;
@@ -147,10 +151,11 @@ export const AdministracionGeneralPage: React.FC = () => {
     toast.success('Informe de Administración General exportado a Excel');
   };
 
-  const columnasCompanias = [
+  const columnasCompanias: ColumnDef<any>[] = [
     {
-      key: 'companiaNombre',
+      accessorKey: 'companiaNombre',
       header: 'Compañía / Destino',
+      sortable: true,
       cell: (row: any) => (
         <span className="font-bold text-slate-800 text-xs">
           {row.companiaNombre || row.nombreCompania || row.nombre || 'Compañía'}
@@ -158,8 +163,9 @@ export const AdministracionGeneralPage: React.FC = () => {
       ),
     },
     {
-      key: 'totalLitros',
+      accessorKey: 'totalLitros',
       header: 'Litros Recibidos',
+      sortable: true,
       className: 'text-right',
       cell: (row: any) => (
         <span className="font-mono text-xs font-semibold text-slate-700">
@@ -168,22 +174,24 @@ export const AdministracionGeneralPage: React.FC = () => {
       ),
     },
     {
-      key: 'precioLitroUSD',
+      accessorKey: 'precioLitroUSD',
       header: 'Precio Compra/Lt',
+      sortable: true,
       className: 'text-right',
       cell: (row: any) => (
         <span className="font-mono text-xs text-slate-600">
-          ${Number(row.precioLitroUSD || 0.40).toFixed(4)}
+          ${Number(row.precioLitroUSD || 0).toFixed(4)}
         </span>
       ),
     },
     {
-      key: 'totalUSD',
+      accessorKey: 'totalUSD',
       header: 'Total Facturado USD',
+      sortable: true,
       className: 'text-right',
       cell: (row: any) => (
         <span className="font-mono text-xs font-black text-blue-900">
-          ${Number(row.totalUSD || (Number(row.totalLitros || 0) * Number(row.precioLitroUSD || 0.40))).toFixed(2)}
+          ${Number(row.totalUSD || (Number(row.totalLitros || 0) * Number(row.precioLitroUSD || 0))).toFixed(2)}
         </span>
       ),
     },
@@ -217,19 +225,22 @@ export const AdministracionGeneralPage: React.FC = () => {
       {/* SELECTOR DE PERÍODO / CICLOS */}
       <div className="p-4 bg-white rounded-xl shadow-xs border border-gray-200 flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2">
-            <label className="text-xs font-bold text-gray-700">Semana Predefinida:</label>
-            <select
-              onChange={(e) => handleSeleccionarSemana(e.target.value)}
-              className="form-input text-xs h-9 rounded-lg border border-slate-300 font-medium"
-            >
-              <option value="">Rango Manual / Personalizado</option>
-              {ciclos.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.codigo || `Semana #${c.numeroSemana} (${c.año})`}
-                </option>
-              ))}
-            </select>
+          <div className="flex items-center gap-2 min-w-[240px]">
+            <label className="text-xs font-bold text-gray-700 whitespace-nowrap">Semana Predefinida:</label>
+            <div className="flex-1">
+              <SearchableSelect
+                value=""
+                onChange={(val) => handleSeleccionarSemana(String(val ?? ''))}
+                options={[
+                  { value: '', label: 'Rango Manual / Personalizado' },
+                  ...ciclos.map((c) => ({
+                    value: String(c.id),
+                    label: c.codigo || `Semana #${c.numeroSemana} (${c.año})`,
+                  })),
+                ]}
+                placeholder="Rango Manual / Personalizado"
+              />
+            </div>
           </div>
 
           <div className="flex items-center gap-2">

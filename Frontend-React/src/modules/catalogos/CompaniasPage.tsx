@@ -3,9 +3,30 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { catalogosApi } from '@/api/catalogos.api';
 import { DataTable, type ColumnDef } from '@/components/common/DataTable';
+import { SearchableSelect, type SelectOption } from '@/components/common/SearchableSelect';
 import { confirmDeleteOrDeactivate } from '@/lib/sweetalert';
 import { useModulePermissions } from '@/hooks/useModulePermissions';
 import type { CompaniaDto, GuardarCompaniaDto } from '@/types';
+
+const DIAS_APERTURA_OPTIONS: SelectOption[] = [
+  { value: 'Martes', label: 'Martes (Por defecto)' },
+  { value: 'Miércoles', label: 'Miércoles' },
+  { value: 'Jueves', label: 'Jueves' },
+  { value: 'Viernes', label: 'Viernes' },
+  { value: 'Sábado', label: 'Sábado' },
+  { value: 'Domingo', label: 'Domingo' },
+  { value: 'Lunes', label: 'Lunes' },
+];
+
+const DIAS_CIERRE_OPTIONS: SelectOption[] = [
+  { value: 'Lunes', label: 'Lunes (Por defecto)' },
+  { value: 'Martes', label: 'Martes' },
+  { value: 'Miércoles', label: 'Miércoles' },
+  { value: 'Jueves', label: 'Jueves' },
+  { value: 'Viernes', label: 'Viernes' },
+  { value: 'Sábado', label: 'Sábado' },
+  { value: 'Domingo', label: 'Domingo' },
+];
 
 export const CompaniasPage: React.FC = () => {
   const queryClient = useQueryClient();
@@ -14,7 +35,7 @@ export const CompaniasPage: React.FC = () => {
   const [modalAbierto, setModalAbierto] = useState(false);
   const [modalPrecio, setModalPrecio] = useState(false);
   const [companiaSeleccionada, setCompaniaSeleccionada] = useState<CompaniaDto | null>(null);
-  const [nuevoPrecio, setNuevoPrecio] = useState<number>(0.45);
+  const [nuevoPrecio, setNuevoPrecio] = useState<number>(0);
   const [modoEdicionId, setModoEdicionId] = useState<number | null>(null);
 
   const initialForm: GuardarCompaniaDto = {
@@ -23,7 +44,9 @@ export const CompaniasPage: React.FC = () => {
     direccion: '',
     telefono: '',
     contacto: '',
-    precioLitroUSD: 0.45,
+    precioLitroUSD: 0,
+    diaAperturaSemana: 'Martes',
+    diaCierreSemana: 'Lunes',
     activo: true,
     esPrincipal: false,
   };
@@ -37,11 +60,22 @@ export const CompaniasPage: React.FC = () => {
 
   // Mutaciones
   const guardarMutation = useMutation({
-    mutationFn: (dto: GuardarCompaniaDto) =>
-      modoEdicionId ? catalogosApi.actualizarCompania(modoEdicionId, dto) : catalogosApi.crearCompania(dto),
+    mutationFn: (dto: GuardarCompaniaDto) => {
+      const payload: GuardarCompaniaDto = {
+        ...dto,
+        encargado: dto.contacto || dto.encargado,
+        precioCompraLitroUSD: dto.precioLitroUSD,
+        diaAperturaSemana: dto.diaAperturaSemana || 'Martes',
+        diaCierreSemana: dto.diaCierreSemana || 'Lunes',
+      };
+      return modoEdicionId ? catalogosApi.actualizarCompania(modoEdicionId, payload) : catalogosApi.crearCompania(payload);
+    },
     onSuccess: (data: any) => {
       toast.success(data.message || 'Compañía guardada');
       queryClient.invalidateQueries({ queryKey: ['companias'] });
+      queryClient.invalidateQueries({ queryKey: ['companias-activas-cobranza'] });
+      queryClient.invalidateQueries({ queryKey: ['companias-cobranzas-semanas'] });
+      queryClient.invalidateQueries({ queryKey: ['companias-abonos-historial'] });
       cerrarModal();
     },
     onError: (err: any) => {
@@ -86,8 +120,10 @@ export const CompaniasPage: React.FC = () => {
       rif: item.rif || '',
       direccion: item.direccion || '',
       telefono: item.telefono || '',
-      contacto: item.contacto || '',
-      precioLitroUSD: item.precioLitroUSD || 0.45,
+      contacto: item.contacto || item.encargado || '',
+      precioLitroUSD: item.precioCompraLitroUSD ?? item.precioLitroUSD ?? 0,
+      diaAperturaSemana: item.diaAperturaSemana || 'Martes',
+      diaCierreSemana: item.diaCierreSemana || 'Lunes',
       activo: item.activo,
       esPrincipal: (item as any).esPrincipal ?? false,
     });
@@ -96,7 +132,7 @@ export const CompaniasPage: React.FC = () => {
 
   const abrirModalCambiarPrecio = (item: CompaniaDto) => {
     setCompaniaSeleccionada(item);
-    setNuevoPrecio(item.precioLitroUSD || 0.45);
+    setNuevoPrecio(item.precioCompraLitroUSD ?? item.precioLitroUSD ?? 0);
     setModalPrecio(true);
   };
 
@@ -157,6 +193,27 @@ export const CompaniasPage: React.FC = () => {
             <div style={{ fontSize: '11px', color: '#64748b' }}>
               {row.rif ? `RIF: ${row.rif}` : (row.direccion || 'Planta de acopio')}
             </div>
+            <div style={{ marginTop: '3px' }}>
+              <span
+                style={{
+                  background: '#f8fafc',
+                  color: '#475569',
+                  border: '1px solid #cbd5e1',
+                  fontSize: '10px',
+                  fontWeight: 700,
+                  padding: '1.5px 6px',
+                  borderRadius: '4px',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                }}
+                title="Ciclo operativo de la compañía"
+              >
+                <i className="fa-solid fa-calendar-week" style={{ color: '#0284c7', fontSize: '9px' }}></i>
+                {row.diaAperturaSemana || 'Martes'} a {row.diaCierreSemana || 'Lunes'} (Cierre:{' '}
+                <strong style={{ color: '#e11d48' }}>{row.diaCierreSemana || 'Lunes'}</strong>)
+              </span>
+            </div>
           </div>
         </div>
       ),
@@ -188,7 +245,7 @@ export const CompaniasPage: React.FC = () => {
       sortable: true,
       cell: (row) => (
         <span style={{ fontWeight: 800, color: '#059669', fontSize: '14px', fontFamily: 'monospace' }}>
-          ${Number(row.precioLitroUSD || 0).toFixed(4)}
+          ${Number(row.precioCompraLitroUSD ?? row.precioLitroUSD ?? 0).toFixed(4)}
         </span>
       ),
     },
@@ -318,9 +375,10 @@ export const CompaniasPage: React.FC = () => {
         exportFileName="companias_receptoras"
         searchFilter={(row, term) =>
           Boolean(
-            row.nombre.toLowerCase().includes(term) ||
+            (row.nombre || '').toLowerCase().includes(term) ||
             (row.rif && row.rif.toLowerCase().includes(term)) ||
-            (row.contacto && row.contacto.toLowerCase().includes(term))
+            (row.contacto && row.contacto.toLowerCase().includes(term)) ||
+            (row.direccion && row.direccion.toLowerCase().includes(term))
           )
         }
       />
@@ -480,6 +538,53 @@ export const CompaniasPage: React.FC = () => {
                   className="form-input"
                   style={{ width: '100%', height: '38px', borderRadius: '8px' }}
                 />
+              </div>
+
+              {/* Ciclo Operativo: Día de Apertura y Día de Cierre */}
+              <div
+                style={{
+                  marginBottom: '14px',
+                  padding: '12px 14px',
+                  borderRadius: '10px',
+                  background: '#f8fafc',
+                  border: '1px solid #e2e8f0',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
+                  <span style={{ fontSize: '12px', fontWeight: 800, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <i className="fa-solid fa-calendar-week" style={{ color: '#0284c7' }}></i>
+                    Ciclo Operativo Semanal
+                  </span>
+                  <span style={{ fontSize: '11px', fontWeight: 600, color: '#64748b' }}>Corte y Liquidación</span>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                  <div>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, color: '#1e293b', marginBottom: '5px' }}>
+                      <i className="fa-solid fa-play" style={{ color: '#16a34a', fontSize: '10px' }}></i>
+                      Día Apertura <span style={{ color: '#e11d48' }}>*</span>
+                    </label>
+                    <SearchableSelect
+                      options={DIAS_APERTURA_OPTIONS}
+                      value={form.diaAperturaSemana || 'Martes'}
+                      onChange={(val) => setForm({ ...form, diaAperturaSemana: val || 'Martes' })}
+                      allowClear={false}
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, color: '#1e293b', marginBottom: '5px' }}>
+                      <i className="fa-solid fa-flag-checkered" style={{ color: '#dc2626', fontSize: '10px' }}></i>
+                      Día Cierre de Semana <span style={{ color: '#e11d48' }}>*</span>
+                    </label>
+                    <SearchableSelect
+                      options={DIAS_CIERRE_OPTIONS}
+                      value={form.diaCierreSemana || 'Lunes'}
+                      onChange={(val) => setForm({ ...form, diaCierreSemana: val || 'Lunes' })}
+                      allowClear={false}
+                      required
+                    />
+                  </div>
+                </div>
               </div>
 
               {/* Checkbox Planta Matriz / Receptoría Principal */}

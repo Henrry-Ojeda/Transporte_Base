@@ -1823,6 +1823,8 @@ export const AppMovilPage: React.FC = () => {
   // Usuario autenticado en la plataforma web global
   const authUser = useAuthStore((s) => s.user);
   const authToken = useAuthStore((s) => s.token);
+  const isAdminStore = useAuthStore((s) => s.isAdmin());
+  const canAccessTab = useAuthStore((s) => s.canAccessTab);
   const hasTenantModule = useAuthStore((s) => s.hasTenantModule);
   const syncModulosTenant = useAuthStore((s) => s.syncModulosTenant);
   const tieneModuloBufala = hasTenantModule('MOD_LECHE_BUFALA');
@@ -1894,17 +1896,23 @@ export const AppMovilPage: React.FC = () => {
     return `${d.getFullYear()}-${mm}-${dd}`;
   })();
 
-  // Detección Estricta de Rol y Modo Adaptativo (CHOFER | ADMIN | TALLER | RECEPTORIA)
-  // El rol del dispositivo vinculado manda de forma prioritaria; si no existe dispositivo, se usa el de authUser.
+  // Detección Dinámica de Rol y Modo Adaptativo (prioriza permisos RBAC de BD + rol del dispositivo vinculado)
   const rolEfectivo = (dispositivo ? dispositivo.rol : authUser?.rol || '').trim().toUpperCase();
   const esAdminReal =
+    (!dispositivo && isAdminStore) ||
     rolEfectivo === 'SUPERADMIN' ||
     rolEfectivo === 'ADMINISTRADOR' ||
     rolEfectivo === 'ADMIN' ||
     rolEfectivo === 'SUPERVISOR' ||
-    rolEfectivo.includes('ADMIN');
-  const esTallerReal = !esAdminReal && (rolEfectivo === 'TALLER' || rolEfectivo.includes('MECANICO'));
-  const esReceptoriaReal = !esAdminReal && (rolEfectivo === 'RECEPTORIA' || rolEfectivo === 'RECEPTOR' || rolEfectivo.includes('RECEPT'));
+    rolEfectivo.includes('ADMIN') ||
+    (!dispositivo && canAccessTab('viajes') && canAccessTab('receptoria') && canAccessTab('mantenimiento'));
+  const esTallerReal =
+    !esAdminReal &&
+    (rolEfectivo === 'TALLER' || rolEfectivo.includes('MECANICO') || (!dispositivo && canAccessTab('mantenimiento') && !canAccessTab('rutas')));
+  const esReceptoriaReal =
+    !esAdminReal &&
+    !esTallerReal &&
+    (rolEfectivo === 'RECEPTORIA' || rolEfectivo === 'RECEPTOR' || rolEfectivo.includes('RECEPT') || (!dispositivo && canAccessTab('receptoria') && !canAccessTab('rutas')));
   const esChoferReal = !esAdminReal && !esTallerReal && !esReceptoriaReal;
 
   const [modoActivo, setModoActivo] = useState<ModoMovil>(() => {
@@ -1966,15 +1974,21 @@ export const AppMovilPage: React.FC = () => {
   // Solo el ADMIN puede crearle otro ticket ese mismo día teniendo ya uno activo.
   const choferTieneTicketEnRutaActivo = useMemo(() => {
     if (esAdminReal) return false;
-    const tieneEnLista = viajesChofer.some((v) => {
-      const enRecep = viajeEstaEnviadoAReceptoria(v);
-      const finalizado = v.estado === 'FINALIZADO' || v.estado === 'CERRADO' || Number(v.procesoActualId) === 4;
+    const esAbierto = (v: any) => {
+      if (!v) return false;
+      const enRecep = viajeEstaEnviadoAReceptoria(v) || (v.procesoActualId != null && Number(v.procesoActualId) >= 2);
+      const est = String(v.estado || '').toUpperCase().trim();
+      const finalizado = est === 'FINALIZADO' || est === 'CERRADO' || Number(v.procesoActualId) === 4;
       return !enRecep && !finalizado;
+    };
+    if (esAbierto(viajeActivo)) return true;
+    if (viajesChofer.some(esAbierto)) return true;
+    // Bloquear también si ya existe un ticket local pendiente de sincronizar (esté o no sincronizado)
+    return ticketsLocales.listarPendientes().some((t) => {
+      const uid = Number(t.ticket?.usuarioId || 0);
+      return uid === 0 || uid === Number(choferEfectivoId);
     });
-    if (tieneEnLista) return true;
-    // Bloquear también si ya existe un ticket local pendiente de sincronizar para este chofer
-    return ticketsLocales.listarPendientes().some((t) => Number(t.ticket?.usuarioId) === Number(choferEfectivoId));
-  }, [esAdminReal, viajesChofer, choferEfectivoId]);
+  }, [esAdminReal, viajeActivo, viajesChofer, choferEfectivoId]);
 
   // REGLA MAESTRA CHOFER / INICIO:
   // En menú Inicio solo se muestran turnos que están ABIERTOS O EN RUTA (proceso 1).
@@ -2289,7 +2303,7 @@ export const AppMovilPage: React.FC = () => {
   // ===================================================================
   const [formCombustible, setFormCombustible] = useState({
     litros: '' as number | string,
-    origen: 'BOMBA' as 'BOMBA' | 'MATERA',
+    origen: 'BOMBA' as 'BOMBA' | 'PATIO_INTERNO',
     odometroKm: '' as number | string,
     fotoComprobante: '',
     observaciones: '',
@@ -4310,7 +4324,7 @@ export const AppMovilPage: React.FC = () => {
       return;
     }
     setGuardandoCombustible(true);
-    const origenTexto = formCombustible.origen === 'MATERA' ? 'LA MATERA (Tanque Interno)' : 'BOMBA COMERCIAL';
+    const origenTexto = formCombustible.origen === 'PATIO_INTERNO' ? 'TANQUE INTERNO (Patio)' : 'BOMBA COMERCIAL';
     const tipoComb: 'GASOIL' | 'GASOLINA' = formCombustible.tipoCombustible === 'GASOLINA' ? 'GASOLINA' : 'GASOIL';
     try {
       const obsFinal = `[ORIGEN: ${origenTexto}] ${
@@ -5264,7 +5278,13 @@ export const AppMovilPage: React.FC = () => {
       })
       .forEach((c) => {
         const fId = Number(c.fincaId || 0);
-        const idxExist = lista.findIndex((p) => Number(p.fincaId) === fId);
+        const cTipo = String(c.tipoLeche || 'VACA').toUpperCase();
+        const idxExist = lista.findIndex((p) => {
+          if (Number(p.fincaId) !== fId) return false;
+          const pLts = Number(p.litros || 0);
+          const pTipo = String(p.tipoLeche || 'VACA').toUpperCase();
+          return pLts === 0 || pTipo === cTipo;
+        });
         if (idxExist >= 0) {
           if (!c.synced || Number(lista[idxExist].litros) === 0) {
             lista[idxExist] = {
@@ -5428,27 +5448,19 @@ export const AppMovilPage: React.FC = () => {
     }
 
     return fincasRuta
-      .map((f) => {
+      .flatMap((f) => {
         const paradasDeFinca = todasLasParadas.filter((p) =>
           (Number(p.fincaId) > 0 && Number(p.fincaId) === f.id) ||
           (p.fincaNombre && f.nombre && p.fincaNombre.trim().toLowerCase() === f.nombre.trim().toLowerCase())
         );
-        // Cargas locales que pertenezcan a este viaje (se usan siempre que estén pendientes o si la parada aún tiene 0 L)
-        const cargaLocal = cargas.find((c) => {
+        // Cargas locales que pertenezcan a este viaje (puede haber VACA y BUFALA para la misma finca)
+        const cargasDeFinca = cargas.filter((c) => {
           const cTicket = ticketsLocales.resolverId(Number(c.serverTicketId || 0)) || Number(c.serverTicketId || 0);
           return (
             Number(c.fincaId) === f.id &&
             (!c.serverTicketId || cTicket === idTicketActual || Number(c.serverTicketId) === Number(viajeActivo.id))
           );
         });
-
-        const ltsParadas = paradasDeFinca.reduce((acc, p) => Math.max(acc, Number(p.litros) || 0), 0);
-        let lts = 0;
-        if (cargaLocal && (!cargaLocal.synced || ltsParadas === 0) && Number(cargaLocal.litros) > 0) {
-          lts = Number(cargaLocal.litros);
-        } else if (ltsParadas > 0) {
-          lts = ltsParadas;
-        }
 
         // Revisar recolecciones de hoy por OTRO camión o ticket
         const recOtro = recoleccionesHoy.find(
@@ -5463,60 +5475,108 @@ export const AppMovilPage: React.FC = () => {
           (s: any) => Number(s.fincaId) === f.id && s.estado === 'PENDIENTE'
         );
 
-        // REGLA UNIFICADA (Habituales y Alternas):
-        // Si ya la recogió otro chofer/ticket y NO hay solicitud de emergencia aprobada,
-        // siempre se muestra en la lista con el aviso "LA FINCA X YA FUE RECOGIDA POR EL CHOFER X" en solo lectura.
-        const recogidaPorOtro = Boolean(recOtro && Number(recOtro.litros || 0) > 0 && !solicAprobada && lts === 0);
-        const soloLectura = recogidaPorOtro;
+        const construirTarjeta = (
+          tipoClave: string | null,
+          paradasGrupo: any[],
+          cargaGrupo: any | undefined
+        ) => {
+          const ltsParadas = paradasGrupo.reduce((acc, p) => acc + (Number(p.litros) || 0), 0);
+          let lts = 0;
+          if (cargaGrupo && (!cargaGrupo.synced || ltsParadas === 0) && Number(cargaGrupo.litros) > 0) {
+            lts = Number(cargaGrupo.litros);
+          } else if (ltsParadas > 0) {
+            lts = ltsParadas;
+          }
 
-        const esRec = lts > 0 || (recogidaPorOtro && Number(recOtro.litros) > 0);
-        const ltsFinal = lts > 0 ? lts : (recogidaPorOtro ? Number(recOtro.litros) : 0);
+          const recogidaPorOtro = Boolean(recOtro && Number(recOtro.litros || 0) > 0 && !solicAprobada && lts === 0);
+          const soloLectura = recogidaPorOtro;
 
-        const paradaConLitros = paradasDeFinca.filter((p) => (Number(p.litros) || 0) > 0);
-        const parada = paradaConLitros.length > 0 
-          ? paradaConLitros[paradaConLitros.length - 1] 
-          : (paradasDeFinca.length > 0 ? paradasDeFinca[paradasDeFinca.length - 1] : null);
+          const esRec = lts > 0 || (recogidaPorOtro && Number(recOtro.litros) > 0);
+          const ltsFinal = lts > 0 ? lts : (recogidaPorOtro ? Number(recOtro.litros) : 0);
 
-        const esAcida = cargaLocal ? Boolean(cargaLocal.esAcida) : Boolean(parada?.esAcida || (parada as any)?.EsAcida || recOtro?.esAcida);
-        const esDiferido = cargaLocal 
-          ? Boolean((cargaLocal as any).esDiferido) 
-          : Boolean(parada?.esDiferido || (parada as any)?.EsDiferido);
-        const litrosDiferidos = cargaLocal 
-          ? Number((cargaLocal as any).litrosDiferidos || 0) 
-          : Number(parada?.litrosOriginales || (parada as any)?.LitrosOriginales || 0);
-        const tipoLeche = (cargaLocal?.tipoLeche || parada?.tipoLeche || (parada as any)?.TipoLeche || recOtro?.tipoLeche || (f as any).tipoLeche || 'VACA').toUpperCase();
-        const horaRecogida = cargaLocal?.hora || (parada ? (parada.hora || (parada as any).createdAt || (parada as any).CreatedAt) : (recOtro?.createdAt ? new Date(recOtro.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : null));
+          const paradaConLitros = paradasGrupo.filter((p) => (Number(p.litros) || 0) > 0);
+          const parada = paradaConLitros.length > 0
+            ? paradaConLitros[paradaConLitros.length - 1]
+            : (paradasGrupo.length > 0 ? paradasGrupo[paradasGrupo.length - 1] : null);
 
-        const fotoRecibo =
-          cargaLocal?.fotoRecibo ||
-          parada?.fotoRecibo ||
-          parada?.fotoComprobante ||
-          (parada as any)?.FotoComprobante ||
-          recOtro?.fotoComprobante ||
-          recOtro?.FotoComprobante ||
-          undefined;
+          const esAcida = cargaGrupo ? Boolean(cargaGrupo.esAcida) : Boolean(parada?.esAcida || (parada as any)?.EsAcida || recOtro?.esAcida);
+          const esDiferido = cargaGrupo
+            ? Boolean((cargaGrupo as any).esDiferido)
+            : Boolean(parada?.esDiferido || (parada as any)?.EsDiferido);
+          const litrosDiferidos = cargaGrupo
+            ? Number((cargaGrupo as any).litrosDiferidos || 0)
+            : Number(parada?.litrosOriginales || (parada as any)?.LitrosOriginales || 0);
+          const tipoLeche = (
+            tipoClave ||
+            cargaGrupo?.tipoLeche ||
+            parada?.tipoLeche ||
+            (parada as any)?.TipoLeche ||
+            recOtro?.tipoLeche ||
+            (f as any).tipoLeche ||
+            'VACA'
+          ).toUpperCase();
+          const horaRecogida = cargaGrupo?.hora || (parada ? (parada.hora || (parada as any).createdAt || (parada as any).CreatedAt) : (recOtro?.createdAt ? new Date(recOtro.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : null));
 
-        return {
-          ...f,
-          recolectada: esRec,
-          parada: esRec && !recogidaPorOtro ? parada : null,
-          litrosRecolectados: ltsFinal,
-          fotoRecibo,
-          fotoComprobante: fotoRecibo,
-          esAcida,
-          esDiferido,
-          litrosDiferidos,
-          tipoLeche,
-          horaRecogida,
-          recogidaPorOtro,
-          soloLectura,
-          otroConductorNombre: recOtro?.conductorNombre,
-          otroCamionPlaca: recOtro?.camionPlaca,
-          otroTicketCodigo: recOtro?.ticketCodigo || recOtro?.controlRutaId,
-          solicAprobada: Boolean(solicAprobada),
-          solicPendiente: Boolean(solicPendiente),
-          recOtro,
+          const fotoRecibo =
+            cargaGrupo?.fotoRecibo ||
+            parada?.fotoRecibo ||
+            parada?.fotoComprobante ||
+            (parada as any)?.FotoComprobante ||
+            recOtro?.fotoComprobante ||
+            recOtro?.FotoComprobante ||
+            undefined;
+
+          return {
+            ...f,
+            cardKey: tipoClave ? `${f.id}-${tipoClave}` : String(f.id),
+            recolectada: esRec,
+            parada: esRec && !recogidaPorOtro ? parada : null,
+            litrosRecolectados: ltsFinal,
+            fotoRecibo,
+            fotoComprobante: fotoRecibo,
+            esAcida,
+            esDiferido,
+            litrosDiferidos,
+            tipoLeche,
+            horaRecogida,
+            recogidaPorOtro,
+            soloLectura,
+            otroConductorNombre: recOtro?.conductorNombre,
+            otroCamionPlaca: recOtro?.camionPlaca,
+            otroTicketCodigo: recOtro?.ticketCodigo || recOtro?.controlRutaId,
+            solicAprobada: Boolean(solicAprobada),
+            solicPendiente: Boolean(solicPendiente),
+            recOtro,
+          };
         };
+
+        // Detectar si esta finca tiene múltiples tipos de leche recolectados en el mismo ticket (ej. VACA + BUFALA)
+        const tiposConLitros = new Set<string>();
+        paradasDeFinca.forEach((p) => {
+          if ((Number(p.litros) || 0) > 0) {
+            tiposConLitros.add(String(p.tipoLeche || (p as any).TipoLeche || 'VACA').toUpperCase());
+          }
+        });
+        cargasDeFinca.forEach((c) => {
+          if ((Number(c.litros) || 0) > 0) {
+            tiposConLitros.add(String(c.tipoLeche || 'VACA').toUpperCase());
+          }
+        });
+
+        if (tiposConLitros.size > 1) {
+          return Array.from(tiposConLitros).map((tipoKey) => {
+            const pGrupo = paradasDeFinca.filter(
+              (p) => (Number(p.litros) || 0) > 0 && String(p.tipoLeche || (p as any).TipoLeche || 'VACA').toUpperCase() === tipoKey
+            );
+            const cGrupo = cargasDeFinca.find(
+              (c) => String(c.tipoLeche || 'VACA').toUpperCase() === tipoKey
+            );
+            return construirTarjeta(tipoKey, pGrupo, cGrupo);
+          });
+        }
+
+        const tipoUnico = tiposConLitros.size === 1 ? Array.from(tiposConLitros)[0] : null;
+        return [construirTarjeta(tipoUnico, paradasDeFinca, cargasDeFinca[0])];
       })
       .filter((x): x is NonNullable<typeof x> => x !== null)
       .sort((a, b) => {
@@ -6300,20 +6360,16 @@ export const AppMovilPage: React.FC = () => {
       const yaAsignado = (viajeActivo as any)._litrosEntregados || (viajeActivo as any).litrosEntregadosCompania || viajeActivo.totalLitrosEntregados || 0;
     const faltante = Math.max(0, totalCamion - yaAsignado);
 
-    // Identificar compañía receptoría y transporte por defecto (ej. COLONA, Campo Verde)
+    // Identificar compañía receptoría y transporte por defecto
     const compRecep = (comps || []).find((c) => {
       const nom = (c.nombre || '').toUpperCase();
       return nom.includes('RECEPTORIA') || nom.includes('RECEPTORÍA') || esReceptoriaPrincipal(c);
     });
 
     const compTranspDefault = (comps || []).find((c) => {
-      const nom = (c.nombre || '').toUpperCase();
       const ts = Number((c as any).tipoServicioId || 1);
-      return ts === 2 || nom.includes('COLONA');
-    }) || (comps || []).find((c) => {
-      const nom = (c.nombre || '').toUpperCase();
-      return !nom.includes('RECEPTORIA') && !nom.includes('RECEPTORÍA');
-    });
+      return ts === 2;
+    }) || (comps || []).find((c) => !esReceptoriaPrincipal(c));
 
     // Detectar si alguna finca del ticket tiene compañía asignada
     let compTicketTranspId: number | undefined = undefined;
@@ -7340,7 +7396,7 @@ export const AppMovilPage: React.FC = () => {
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
-                  <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800 }}>
+                  <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#ffffff' }}>
                     📲 Instalar en iPhone / iPad
                   </h3>
                   <button
@@ -8937,7 +8993,7 @@ export const AppMovilPage: React.FC = () => {
                         const estaTitilando = fincaRecienActualizadaId === f.id;
                         return (
                         <div
-                          key={f.id}
+                          key={(f as any).cardKey || f.id}
                           style={{
                             background: f.recolectada ? 'linear-gradient(135deg, #f0fdf4 0%, #ffffff 100%)' : '#f8fafc',
                             borderRadius: '14px',
@@ -9729,7 +9785,7 @@ export const AppMovilPage: React.FC = () => {
                         const estaTitilando = fincaRecienActualizadaId === f.id;
                         return (
                         <div
-                          key={f.id}
+                          key={(f as any).cardKey || f.id}
                           style={{
                             borderRadius: '14px',
                             padding: '11px 13px',
@@ -11755,7 +11811,7 @@ export const AppMovilPage: React.FC = () => {
                           const soloNombreFinca = nomOriginal.split(' - ')[0].split(' (')[0].trim().toUpperCase();
                           const precioBuena = Number(row.precioLitroUSD ?? row.PrecioLitroUSD ?? 0);
                           const tienePrecioAcida = Number(row.precioLitroAcidaUSD || row.PrecioLitroAcidaUSD || 0) > 0;
-                          const precioMala = tienePrecioAcida ? Number(row.precioLitroAcidaUSD || row.PrecioLitroAcidaUSD) : 0.65;
+                          const precioMala = tienePrecioAcida ? Number(row.precioLitroAcidaUSD || row.PrecioLitroAcidaUSD) : 0;
                           const tasaFinca = Number(row.tasaBcv || row.TasaBcv || tasaBcvReporte || 0);
 
                           const usdBuena = totalLitrosBuena * precioBuena;
@@ -11885,7 +11941,7 @@ export const AppMovilPage: React.FC = () => {
                                           {formatearNumeroReporte(totalLitrosMala)}
                                         </td>
                                         <td style={{ fontWeight: 800, color: '#fef08a', textAlign: 'center', padding: '7px 8px', border: '1px solid #000000' }}>
-                                          {tienePrecioAcida ? `$ ${formatearNumeroReporte(precioMala, 2)} / Lt` : 'Sin precio'}
+                                          $ {formatearNumeroReporte(tienePrecioAcida ? precioMala : 0, 2)} / Lt
                                         </td>
                                       </tr>
                                     )}
@@ -12492,7 +12548,9 @@ export const AppMovilPage: React.FC = () => {
               </button>
             </div>
 
-            {/* Logs de Auditoría Móvil */}
+            {/* Logs de Auditoría Móvil (Solo SuperAdmin / Soporte Técnico) */}
+            {(authUser?.esSuperAdmin === true ||
+              String(authUser?.rol || dispositivo?.rol || '').toUpperCase() === 'SUPERADMIN') && (
             <div
               style={{
                 background: '#ffffff',
@@ -12657,6 +12715,7 @@ export const AppMovilPage: React.FC = () => {
                 })()}
               </div>
             </div>
+            )}
 
             {/* Acciones de Sesión y Dispositivo */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '14px' }}>
@@ -13057,7 +13116,7 @@ export const AppMovilPage: React.FC = () => {
                 Registro de Combustible ({formCombustible.tipoCombustible === 'GASOLINA' ? 'Gasolina' : 'Gasoil'})
               </h2>
               <p style={{ margin: 0, fontSize: '12px', color: '#ffe4e6' }}>
-                Registra la recarga de tu camión desde Bomba comercial o patio interno La Matera.
+                Registra la recarga de tu camión desde Bomba comercial o tanque interno de patio.
               </p>
             </div>
 
@@ -13161,13 +13220,13 @@ export const AppMovilPage: React.FC = () => {
 
                   <button
                     type="button"
-                    onClick={() => setFormCombustible((prev) => ({ ...prev, origen: 'MATERA' }))}
+                    onClick={() => setFormCombustible((prev) => ({ ...prev, origen: 'PATIO_INTERNO' }))}
                     style={{
                       padding: '12px 10px',
                       borderRadius: '12px',
-                      border: formCombustible.origen === 'MATERA' ? '2px solid #2563eb' : '1px solid #cbd5e1',
-                      background: formCombustible.origen === 'MATERA' ? '#eff6ff' : '#f8fafc',
-                      color: formCombustible.origen === 'MATERA' ? '#1d4ed8' : '#475569',
+                      border: formCombustible.origen === 'PATIO_INTERNO' ? '2px solid #2563eb' : '1px solid #cbd5e1',
+                      background: formCombustible.origen === 'PATIO_INTERNO' ? '#eff6ff' : '#f8fafc',
+                      color: formCombustible.origen === 'PATIO_INTERNO' ? '#1d4ed8' : '#475569',
                       fontWeight: 800,
                       fontSize: '12.5px',
                       cursor: 'pointer',
@@ -13178,7 +13237,7 @@ export const AppMovilPage: React.FC = () => {
                     }}
                   >
                     <i className="fa-solid fa-warehouse text-base"></i>
-                    <span>La Matera (Patio)</span>
+                    <span>Tanque Interno (Patio)</span>
                   </button>
                 </div>
               </div>
@@ -13473,7 +13532,7 @@ export const AppMovilPage: React.FC = () => {
                           color: '#475569',
                         }}
                       >
-                        {(h.observaciones || '').includes('MATERA') ? 'LA MATERA' : 'BOMBA'}
+                        {((h.observaciones || '').toUpperCase().includes('TANQUE INTERNO') || (h.observaciones || '').toUpperCase().includes('PATIO') || (h.observaciones || '').toUpperCase().includes('MATERA')) ? 'TANQUE INTERNO' : 'BOMBA'}
                       </span>
                     </div>
                   ))}

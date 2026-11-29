@@ -8,10 +8,12 @@ import { sistemaApi } from '@/api/sistema.api';
 import { ControlTanquesPage } from './ControlTanquesPage';
 import { DataTable, type ColumnDef } from '@/components/common/DataTable';
 import { SearchableSelect } from '@/components/common/SearchableSelect';
+import { useModulePermissions } from '@/hooks/useModulePermissions';
 import type { CicloSemanalDto, MovimientoLecheDto, BalanceVolumetricoDto } from '@/types';
 
 export const BalanceLechePage: React.FC = () => {
   const queryClient = useQueryClient();
+  const { canEdit } = useModulePermissions('BALANCE');
 
   // Tab activo: por defecto el Análisis Volumétrico y Balance 1:1
   const [activeTab, setActiveTab] = useState<'auditoria' | 'silos'>('auditoria');
@@ -36,6 +38,7 @@ export const BalanceLechePage: React.FC = () => {
   }, [configParametros]);
 
   const toggleIncluirDiferidos = async () => {
+    if (!canEdit) return;
     const next = !incluirDiferidos;
     setIncluirDiferidos(next);
     try {
@@ -57,16 +60,9 @@ export const BalanceLechePage: React.FC = () => {
     queryFn: () => finanzasApi.getCiclos(),
   });
 
-  // Ciclos ordenados descendente (excluyendo semana 46 en adelante y fechas futuras)
+  // Ciclos ordenados descendente (dinámico sin filtros de fechas/semanas fijas)
   const ciclosOrdenados = useMemo(() => {
-    return [...ciclos]
-      .filter((c) => {
-        const num = Number(c.numeroSemana || c.id || 0);
-        if (num >= 46) return false;
-        if (c.fechaInicio && new Date(c.fechaInicio) > new Date('2026-11-09T23:59:59')) return false;
-        return true;
-      })
-      .sort((a, b) => (b.id || 0) - (a.id || 0));
+    return [...ciclos].sort((a, b) => (b.id || 0) - (a.id || 0));
   }, [ciclos]);
 
   // Ciclo activo por defecto
@@ -555,7 +551,7 @@ export const BalanceLechePage: React.FC = () => {
       </div>
 
       {activeTab === 'silos' ? (
-        <ControlTanquesPage />
+        <ControlTanquesPage onVerBalance={() => setActiveTab('auditoria')} />
       ) : (
         <>
           {/* ========================================================================= */}
@@ -891,26 +887,28 @@ export const BalanceLechePage: React.FC = () => {
                 <span>
                   Stock Inicial: <strong style={{ color: '#38bdf8' }}>{fmtNum(stockInicial)} Lts</strong>
                 </span>
-                <button
-                  className="btn btn-xs"
-                  type="button"
-                  onClick={() => {
-                    setNuevoStockInicialInput(String(stockInicial ?? 0));
-                    setModalStockInicial(true);
-                  }}
-                  style={{
-                    padding: '2px 8px',
-                    fontSize: '10px',
-                    fontWeight: 800,
-                    borderRadius: '6px',
-                    background: 'rgba(56, 189, 248, 0.2)',
-                    color: '#38bdf8',
-                    border: '1px solid rgba(56, 189, 248, 0.4)',
-                    cursor: 'pointer',
-                  }}
-                >
-                  <i className="fa-solid fa-pen-to-square"></i> Ajustar Inicial
-                </button>
+                {canEdit && (
+                  <button
+                    className="btn btn-xs"
+                    type="button"
+                    onClick={() => {
+                      setNuevoStockInicialInput(String(stockInicial ?? 0));
+                      setModalStockInicial(true);
+                    }}
+                    style={{
+                      padding: '2px 8px',
+                      fontSize: '10px',
+                      fontWeight: 800,
+                      borderRadius: '6px',
+                      background: 'rgba(56, 189, 248, 0.2)',
+                      color: '#38bdf8',
+                      border: '1px solid rgba(56, 189, 248, 0.4)',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <i className="fa-solid fa-pen-to-square"></i> Ajustar Inicial
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1403,7 +1401,7 @@ export const BalanceLechePage: React.FC = () => {
                   📤 Receptoría ➔ Compañía
                 </h4>
                 <p style={{ fontSize: '12px', color: '#64748b', margin: '0 0 12px 0', lineHeight: 1.4 }}>
-                  Despacho de leche <strong>directo de tanques de receptoría</strong> hacia plantas (UPACA, GENICA...).
+                  Despacho de leche <strong>directo de tanques de receptoría</strong> hacia plantas o compañías receptoras.
                 </p>
                 <div
                   style={{
@@ -1470,12 +1468,14 @@ export const BalanceLechePage: React.FC = () => {
                 <button
                   type="button"
                   onClick={toggleIncluirDiferidos}
+                  disabled={!canEdit}
                   style={{
                     padding: '4px 10px',
                     fontSize: '11.5px',
                     fontWeight: 800,
                     borderRadius: '8px',
-                    cursor: 'pointer',
+                    cursor: canEdit ? 'pointer' : 'not-allowed',
+                    opacity: canEdit ? 1 : 0.7,
                     display: 'inline-flex',
                     alignItems: 'center',
                     gap: '6px',
@@ -1483,7 +1483,7 @@ export const BalanceLechePage: React.FC = () => {
                     color: incluirDiferidos ? '#1d4ed8' : '#b45309',
                     border: incluirDiferidos ? '1.5px solid #93c5fd' : '1.5px solid #fcd34d',
                   }}
-                  title="Alternar entre excluir o visualizar los litros diferidos en el Balance"
+                  title={canEdit ? 'Alternar entre excluir o visualizar los litros diferidos en el Balance' : 'Sin permiso para modificar esta configuración'}
                 >
                   <i className={incluirDiferidos ? 'fa-solid fa-eye' : 'fa-solid fa-clock-rotate-left'}></i>
                   {incluirDiferidos

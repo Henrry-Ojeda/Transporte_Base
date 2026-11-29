@@ -32,15 +32,17 @@ import { getPermisosTipoLecheFinca } from '@/utils/procesoViaje';
 import { catalogosApi } from '@/api/catalogos.api';
 import { DataTable, type ColumnDef } from '@/components/common/DataTable';
 import { SearchableSelect } from '@/components/common/SearchableSelect';
-import { CamionSelect, ChoferSelect } from '@/components/selectors';
+import { CamionSelect, ChoferSelect, CompaniaSelect } from '@/components/selectors';
 import { useAuth } from '@/hooks/useAuth';
+import { useModulePermissions } from '@/hooks/useModulePermissions';
 import type { ControlRutaDto, CamionDto, RutaLogisticaDto, FincaDto, CompaniaDto } from '@/types';
 import { examenesLecheApi, type ExamenLecheDto } from '@/api/examenesLeche.api';
 import { ExamenLecheModal } from './components/ExamenLecheModal';
 import { ImagenLightboxModal } from './components/ImagenLightboxModal';
 
 export const ViajesTicketsPage: React.FC = () => {
-  const { user, isAdmin, hasTenantModule } = useAuth();
+  const { isAdmin, hasTenantModule } = useAuth();
+  const { canCreate, canEdit, canDelete } = useModulePermissions('VIAJES');
   const hasBufala = hasTenantModule('MOD_LECHE_BUFALA');
   const hasCalidadLeche = hasTenantModule('MOD_CALIDAD_LECHE');
   const queryClient = useQueryClient();
@@ -847,10 +849,11 @@ export const ViajesTicketsPage: React.FC = () => {
       ...ticket,
       fechaEdit: (ticket.fecha || '').split('T')[0],
       choferEditId: ticket.usuarioId || ticket.conductorId || 0,
+      companiaEditId: Number(ticket.companiaId || ticket.companiaDestinoId || 0),
       estadoEdit: ticket.estado || 'ABIERTO',
       litrosRecibidosEdit: ticket.litrosRecibidosReceptoria != null
         ? ticket.litrosRecibidosReceptoria
-        : (Number(ticket.procesoActualId || 1) >= 2 ? (ticket.totalLitrosReceptoria || 0) : 0),
+        : (Number(ticket.procesoActualId || 1) >= 2 ? (ticket.totalLitrosReceptoria || ticket.litrosRecibidosCompania || 0) : 0),
       observacionEdit: ticket.observacion || '',
     });
     setModalEditar(true);
@@ -873,17 +876,24 @@ export const ViajesTicketsPage: React.FC = () => {
           ? 2
           : (ticketParaEditar.procesoActualId || 1);
 
+      const compIdNum = Number(ticketParaEditar.companiaEditId || 0);
       const payload: any = {
         fecha: ticketParaEditar.fechaEdit,
         usuarioId: Number(ticketParaEditar.choferEditId),
         estado: ticketParaEditar.estadoEdit,
         procesoActualId: procesoTarget,
         observacion: ticketParaEditar.observacionEdit,
+        ...(compIdNum > 0
+          ? ticketParaEditar._origen === 'RUTA'
+            ? { companiaDestinoId: compIdNum }
+            : { companiaId: compIdNum }
+          : {}),
         ...(esAbierto
           ? {}
           : {
               litrosRecibidosReceptoria: Number(ticketParaEditar.litrosRecibidosEdit),
               totalLitrosReceptoria: Number(ticketParaEditar.litrosRecibidosEdit),
+              litrosRecibidosCompania: Number(ticketParaEditar.litrosRecibidosEdit),
             }),
       };
 
@@ -895,8 +905,7 @@ export const ViajesTicketsPage: React.FC = () => {
 
       toast.success(`Ticket #${ticketParaEditar.id} actualizado exitosamente`);
       setModalEditar(false);
-      queryClient.invalidateQueries({ queryKey: ['control-rutas'] });
-      queryClient.invalidateQueries({ queryKey: ['control-companias'] });
+      queryClient.invalidateQueries();
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Error al actualizar ticket');
     }
@@ -1303,20 +1312,23 @@ export const ViajesTicketsPage: React.FC = () => {
       header: 'ACCIONES',
       className: 'text-center',
       cell: (row) => {
-        const esAdmin = isAdmin || (user?.rol || '').toUpperCase().includes('ADMIN');
+        const puedeGestionar = isAdmin || canEdit;
+        const puedeEliminar = isAdmin || canDelete;
         const pId = row.procesoActualId || 1;
         const esRuta = row._origen === 'RUTA';
 
         return (
           <div className="flex items-center justify-center gap-1">
-            <button
-              type="button"
-              onClick={() => handleAbrirEditar(row)}
-              className="p-1.5 text-amber-600 hover:bg-amber-50 rounded border border-amber-200 transition-colors"
-              title={`Editar Ticket #${row.id}`}
-            >
-              <Pencil className="w-3.5 h-3.5" />
-            </button>
+            {puedeGestionar && (
+              <button
+                type="button"
+                onClick={() => handleAbrirEditar(row)}
+                className="p-1.5 text-amber-600 hover:bg-amber-50 rounded border border-amber-200 transition-colors"
+                title={`Editar Ticket #${row.id}`}
+              >
+                <Pencil className="w-3.5 h-3.5" />
+              </button>
+            )}
 
             <button
               type="button"
@@ -1336,7 +1348,7 @@ export const ViajesTicketsPage: React.FC = () => {
               <Printer className="w-3.5 h-3.5" />
             </button>
 
-            {esAdmin && pId !== 4 && esRuta && (
+            {puedeGestionar && pId !== 4 && esRuta && (
               <button
                 type="button"
                 onClick={() => handleFinalizarAdmin(row)}
@@ -1347,7 +1359,7 @@ export const ViajesTicketsPage: React.FC = () => {
               </button>
             )}
 
-            {esAdmin && esRuta && (
+            {puedeGestionar && esRuta && (
               <button
                 type="button"
                 onClick={() => handleRevertirAdmin(row)}
@@ -1358,7 +1370,7 @@ export const ViajesTicketsPage: React.FC = () => {
               </button>
             )}
 
-            {esAdmin && (
+            {puedeEliminar && (
               <button
                 type="button"
                 onClick={() => handleEliminarAdmin(row)}
@@ -1498,7 +1510,7 @@ export const ViajesTicketsPage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {(isAdmin || (user?.rol || '').toUpperCase().includes('ADMIN')) && (
+          {(isAdmin || canEdit) && (
             <button
               type="button"
               onClick={() => setModalAuditoriaGlobal(true)}
@@ -1517,13 +1529,15 @@ export const ViajesTicketsPage: React.FC = () => {
             <Printer className="w-4 h-4 text-indigo-600" /> Imprimir
           </button>
 
-          <button
-            type="button"
-            onClick={() => setModalIniciar(true)}
-            className="btn text-xs font-bold h-9 px-4 flex items-center gap-1.5 bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white rounded-lg shadow-sm"
-          >
-            <PlusCircle className="w-4 h-4" /> Iniciar Nuevo Viaje
-          </button>
+          {(isAdmin || canCreate) && (
+            <button
+              type="button"
+              onClick={() => setModalIniciar(true)}
+              className="btn text-xs font-bold h-9 px-4 flex items-center gap-1.5 bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white rounded-lg shadow-sm"
+            >
+              <PlusCircle className="w-4 h-4" /> Iniciar Nuevo Viaje
+            </button>
+          )}
 
           <button
             type="button"
@@ -1733,30 +1747,32 @@ export const ViajesTicketsPage: React.FC = () => {
 
             <div>
               <label className="block font-bold text-slate-600 uppercase mb-1">Origen / Módulo</label>
-              <select
+              <SearchableSelect
                 value={filtroOrigen}
-                onChange={(e) => setFiltroOrigen(e.target.value)}
-                className="form-select w-full h-9 rounded-lg border border-slate-300 px-2 font-bold text-slate-800 bg-white"
-              >
-                <option value="">-- Todos los Orígenes --</option>
-                <option value="RUTA">🚚 Rutas / Recolecciones</option>
-                <option value="RECEPTORIA">🏢 Receptorías / Despachos Salidas</option>
-              </select>
+                onChange={(val) => setFiltroOrigen(String(val ?? ''))}
+                options={[
+                  { value: '', label: '-- Todos los Orígenes --' },
+                  { value: 'RUTA', label: '🚚 Rutas / Recolecciones' },
+                  { value: 'RECEPTORIA', label: '🏢 Receptorías / Despachos Salidas' },
+                ]}
+                placeholder="-- Todos los Orígenes --"
+              />
             </div>
 
             <div>
               <label className="block font-bold text-slate-600 uppercase mb-1">Estado / Proceso</label>
-              <select
+              <SearchableSelect
                 value={filtroProceso}
-                onChange={(e) => setFiltroProceso(e.target.value)}
-                className="form-select w-full h-9 rounded-lg border border-slate-300 px-2 font-bold text-slate-800 bg-white"
-              >
-                <option value="">-- Todos los Estados --</option>
-                <option value="1">1: Abierto (Chofer en ruta)</option>
-                <option value="2">2: Recibido (En Receptoría)</option>
-                <option value="3">3: Entregado (En Quesera / Camino)</option>
-                <option value="4">4: Finalizado (Auditado)</option>
-              </select>
+                onChange={(val) => setFiltroProceso(String(val ?? ''))}
+                options={[
+                  { value: '', label: '-- Todos los Estados --' },
+                  { value: '1', label: '1: Abierto (Chofer en ruta)' },
+                  { value: '2', label: '2: Recibido (En Receptoría)' },
+                  { value: '3', label: '3: Entregado (En Quesera / Camino)' },
+                  { value: '4', label: '4: Finalizado (Auditado)' },
+                ]}
+                placeholder="-- Todos los Estados --"
+              />
             </div>
           </div>
         </div>
@@ -1930,7 +1946,7 @@ export const ViajesTicketsPage: React.FC = () => {
         </div>
       )}
 
-      {/* 5. MODAL EDITAR TICKET POR ADMIN 1:1 CON V2_3_11_26 */}
+      {/* 5. MODAL EDITAR TICKET POR ADMIN (DISEÑO MODERNO + COMPAÑÍA EDITABLE) */}
       {modalEditar && ticketParaEditar && (
         <div
           style={{
@@ -1940,154 +1956,202 @@ export const ViajesTicketsPage: React.FC = () => {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            background: 'rgba(15, 23, 42, 0.75)',
+            background: 'rgba(15, 23, 42, 0.72)',
             backdropFilter: 'blur(4px)',
-            padding: '20px 16px',
+            padding: '16px',
             overflowY: 'auto',
           }}
+          onClick={() => setModalEditar(false)}
         >
           <div
-            className="bg-white rounded-2xl shadow-2xl border border-slate-300 w-full max-w-xl p-6 space-y-4 my-auto"
-            style={{ position: 'relative', maxHeight: '92vh', overflowY: 'auto' }}
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: '620px',
+              background: '#ffffff',
+              color: '#0f172a',
+              borderRadius: '18px',
+              border: '1px solid #cbd5e1',
+              boxShadow: '0 25px 50px -12px rgba(15, 23, 42, 0.35)',
+              overflow: 'hidden',
+              margin: 'auto',
+            }}
           >
-            <div className="flex justify-between items-center border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-2.5">
+            {/* Header Gradiente Limpio */}
+            <div
+              style={{
+                background: ticketParaEditar._origen === 'SALIDAS' || ticketParaEditar._origen === 'SUB_DESPACHO'
+                  ? 'linear-gradient(135deg, #581c87 0%, #7e22ce 100%)'
+                  : 'linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%)',
+                color: '#ffffff',
+                padding: '16px 22px',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
                 <div
                   style={{
-                    width: '32px',
-                    height: '32px',
-                    borderRadius: '8px',
-                    background: '#f0f9ff',
-                    border: '1px solid #bae6fd',
+                    width: '40px',
+                    height: '40px',
+                    borderRadius: '12px',
+                    background: 'rgba(255, 255, 255, 0.16)',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    color: '#0284c7',
-                    fontSize: '15px',
+                    fontSize: '17px',
+                    color: '#ffffff',
                   }}
                 >
-                  <i className="fa-solid fa-pen-to-square"></i>
+                  <i className={`fa-solid ${ticketParaEditar._origen === 'SALIDAS' ? 'fa-truck-fast' : 'fa-pen-to-square'}`}></i>
                 </div>
-                <h3 className="text-base font-extrabold text-slate-900 m-0">
-                  Editar Ticket de {ticketParaEditar._origen === 'SALIDAS' ? 'Salida' : 'Ruta'} #{ticketParaEditar.id}
-                </h3>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '16.5px', fontWeight: 900, color: '#ffffff' }}>
+                    Editar Ticket #{ticketParaEditar.id} • {ticketParaEditar._origen === 'SALIDAS' || ticketParaEditar._origen === 'SUB_DESPACHO' ? 'Salida / Compañía' : 'Ruta'}
+                  </h3>
+                  <p style={{ margin: '2px 0 0', fontSize: '11.5px', color: '#cbd5e1', fontWeight: 600 }}>
+                    Litros Recolectados / Origen: <strong style={{ color: '#ffffff' }}>{Number(ticketParaEditar.totalLitrosFinca || 0).toLocaleString()} Lts</strong>
+                    {ticketParaEditar.nombreCompaniaDestino ? ` • Destino actual: ${ticketParaEditar.nombreCompaniaDestino}` : ''}
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
                 onClick={() => setModalEditar(false)}
-                className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 text-xl transition-colors cursor-pointer"
+                style={{
+                  width: '32px',
+                  height: '32px',
+                  borderRadius: '8px',
+                  border: 'none',
+                  background: 'rgba(255, 255, 255, 0.15)',
+                  color: '#ffffff',
+                  fontSize: '18px',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
                 title="Cerrar ventana"
               >
                 &times;
               </button>
             </div>
 
-            {/* Cabecera Informativa 1:1 con V2_3_11_26 */}
-            <div
-              style={{
-                background: 'linear-gradient(135deg, #f0f9ff 0%, #e0f2fe 100%)',
-                border: '1.5px solid #bae6fd',
-                borderRadius: '12px',
-                padding: '12px 14px',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '12px',
-              }}
-            >
-              <div
-                style={{
-                  width: '42px',
-                  height: '42px',
-                  borderRadius: '10px',
-                  background: '#0284c7',
-                  color: '#ffffff',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  fontSize: '20px',
-                  flexShrink: 0,
-                  boxShadow: '0 4px 10px rgba(2, 132, 199, 0.3)',
-                }}
-              >
-                <i className={`fa-solid ${ticketParaEditar._origen === 'SALIDAS' ? 'fa-truck-fast' : 'fa-route'}`}></i>
-              </div>
-              <div style={{ fontSize: '12.5px', color: '#0369a1', lineHeight: '1.4', fontWeight: 500 }}>
-                Edición de parámetros del <strong>Ticket #{ticketParaEditar.id} ({ticketParaEditar._origen || 'RUTA'})</strong>.<br />
-                Litros Recolectados en Fincas / Origen: <strong style={{ fontSize: '14px', color: '#0284c7' }}>{Number(ticketParaEditar.totalLitrosFinca || 0).toLocaleString()} Lts</strong>.
-              </div>
-            </div>
-
-            <form onSubmit={handleGuardarEdicion} className="space-y-4 text-xs">
-              <div className="grid grid-cols-2 gap-3">
+            <form onSubmit={handleGuardarEdicion} style={{ padding: '20px 22px', display: 'flex', flexDirection: 'column', gap: '14px', maxHeight: '78vh', overflowY: 'auto' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '12px' }}>
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1 text-xs">
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 800, color: '#334155', marginBottom: '5px' }}>
                     <i className="fa-solid fa-calendar-day text-sky-600 mr-1.5"></i> FECHA *
                   </label>
                   <input
                     type="date"
                     value={ticketParaEditar.fechaEdit}
                     onChange={(e) => setTicketParaEditar({ ...ticketParaEditar, fechaEdit: e.target.value })}
-                    className="form-input w-full h-10 rounded-lg border border-slate-300 px-3 font-semibold text-sm"
+                    style={{
+                      width: '100%',
+                      height: '40px',
+                      borderRadius: '10px',
+                      border: '1px solid #cbd5e1',
+                      background: '#f8fafc',
+                      padding: '0 12px',
+                      fontSize: '13.5px',
+                      fontWeight: 700,
+                      color: '#0f172a',
+                    }}
                     required
                   />
                 </div>
 
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1 text-xs">
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 800, color: '#334155', marginBottom: '5px' }}>
                     <i className="fa-solid fa-signal text-sky-600 mr-1.5"></i> ESTADO *
                   </label>
-                  <select
+                  <SearchableSelect
                     value={ticketParaEditar.estadoEdit}
-                    onChange={(e) => setTicketParaEditar({ ...ticketParaEditar, estadoEdit: e.target.value })}
-                    className="form-select w-full h-10 rounded-lg border border-slate-300 px-3 font-bold bg-white text-sm text-slate-800"
-                  >
-                    <option value="ABIERTO">1: EN RUTA (ABIERTO)</option>
-                    <option value="RECEPCIONADO">2: RECEPCIONADO</option>
-                    <option value="CAMINO A COMPAÑIA">3: EN QUESERA / ENTREGADO</option>
-                    <option value="FINALIZADO">4: FINALIZADO</option>
-                  </select>
+                    onChange={(val) => setTicketParaEditar({ ...ticketParaEditar, estadoEdit: String(val || 'ABIERTO') })}
+                    options={[
+                      { value: 'ABIERTO', label: '1: EN RUTA (ABIERTO)' },
+                      { value: 'RECEPCIONADO', label: '2: RECEPCIONADO' },
+                      { value: 'CAMINO A COMPAÑIA', label: '3: EN QUESERA / ENTREGADO' },
+                      { value: 'FINALIZADO', label: '4: FINALIZADO' },
+                    ]}
+                  />
                 </div>
               </div>
 
-              <div>
-                <label className="block font-bold text-slate-700 mb-1 text-xs">
-                  <i className="fa-solid fa-user-gear text-sky-600 mr-1.5"></i> CONDUCTOR RESPONSABLE *
-                </label>
-                <ChoferSelect
-                  value={ticketParaEditar.choferEditId || undefined}
-                  onChange={(val) => setTicketParaEditar({ ...ticketParaEditar, choferEditId: Number(val || 0) })}
-                  placeholder="-- Buscar conductor asignado... --"
-                />
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '12px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 800, color: '#334155', marginBottom: '5px' }}>
+                    <i className="fa-solid fa-user-gear text-sky-600 mr-1.5"></i> CONDUCTOR RESPONSABLE *
+                  </label>
+                  <ChoferSelect
+                    value={ticketParaEditar.choferEditId || undefined}
+                    onChange={(val) => setTicketParaEditar({ ...ticketParaEditar, choferEditId: Number(val || 0) })}
+                    placeholder="-- Buscar conductor... --"
+                  />
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 800, color: '#334155', marginBottom: '5px' }}>
+                    <i className="fa-solid fa-industry text-purple-600 mr-1.5"></i> COMPAÑÍA / DESTINO
+                  </label>
+                  <CompaniaSelect
+                    value={ticketParaEditar.companiaEditId || undefined}
+                    onChange={(val) => setTicketParaEditar({ ...ticketParaEditar, companiaEditId: Number(val || 0) })}
+                    placeholder="-- Seleccionar compañía --"
+                  />
+                </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '12px' }}>
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1 text-xs">
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 800, color: '#334155', marginBottom: '5px' }}>
                     <i className="fa-solid fa-cow text-sky-600 mr-1.5"></i> LITROS EN FINCAS / ORIGEN
                   </label>
                   <input
                     type="text"
                     readOnly
                     value={`${Number(ticketParaEditar.totalLitrosFinca || 0).toLocaleString()} Lts`}
-                    className="form-input w-full h-10 rounded-lg border border-slate-200 bg-slate-50 px-3 font-bold text-slate-500 text-sm"
+                    style={{
+                      width: '100%',
+                      height: '40px',
+                      borderRadius: '10px',
+                      border: '1px solid #e2e8f0',
+                      background: '#f1f5f9',
+                      padding: '0 12px',
+                      fontSize: '13.5px',
+                      fontWeight: 800,
+                      color: '#64748b',
+                    }}
                   />
                 </div>
 
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1 text-xs">
-                    <i className="fa-solid fa-warehouse text-sky-600 mr-1.5"></i> RECIBIDO EN RECEPTORÍA
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 800, color: '#334155', marginBottom: '5px' }}>
+                    <i className="fa-solid fa-warehouse text-emerald-600 mr-1.5"></i> RECIBIDO EN DESTINO / SILOS
                   </label>
                   <input
                     type="number"
                     value={ticketParaEditar.litrosRecibidosEdit || ''}
                     onChange={(e) => setTicketParaEditar({ ...ticketParaEditar, litrosRecibidosEdit: Number(e.target.value) })}
                     placeholder="Sin pesaje aún"
-                    className="form-input w-full h-10 rounded-lg border border-slate-300 px-3 font-extrabold text-slate-900 text-sm"
+                    style={{
+                      width: '100%',
+                      height: '40px',
+                      borderRadius: '10px',
+                      border: '1px solid #cbd5e1',
+                      background: '#ffffff',
+                      padding: '0 12px',
+                      fontSize: '14px',
+                      fontWeight: 900,
+                      color: '#0f172a',
+                    }}
                   />
                 </div>
               </div>
 
-              {/* Box de Variación / Merma en tiempo real 1:1 */}
+              {/* Box de Variación / Merma en tiempo real */}
               {(() => {
                 const ltsFincas = Number(ticketParaEditar.totalLitrosFinca || 0);
                 const ltsRecep = Number(ticketParaEditar.litrosRecibidosEdit || 0);
@@ -2100,7 +2164,7 @@ export const ViajesTicketsPage: React.FC = () => {
                   <div
                     style={{
                       padding: '10px 14px',
-                      borderRadius: '8px',
+                      borderRadius: '10px',
                       border: `1.5px solid ${ltsRecep <= 0 ? '#cbd5e1' : esExacto ? '#a7f3d0' : esMerma ? '#fca5a5' : '#fed7aa'}`,
                       background: ltsRecep <= 0 ? '#f8fafc' : esExacto ? '#ecfdf5' : esMerma ? '#fef2f2' : '#fffbeb',
                       display: 'flex',
@@ -2108,13 +2172,13 @@ export const ViajesTicketsPage: React.FC = () => {
                       justifyContent: 'space-between',
                     }}
                   >
-                    <div style={{ fontSize: '12px', fontWeight: 600, color: '#64748b' }}>
-                      Diferencia Ruta vs Receptoría
+                    <div style={{ fontSize: '12px', fontWeight: 700, color: '#475569' }}>
+                      Diferencia Origen vs Destino
                     </div>
                     <div
                       style={{
                         fontSize: '13.5px',
-                        fontWeight: 800,
+                        fontWeight: 900,
                         color: ltsRecep <= 0 ? '#64748b' : esExacto ? '#059669' : esMerma ? '#dc2626' : '#d97706',
                       }}
                     >
@@ -2125,7 +2189,7 @@ export const ViajesTicketsPage: React.FC = () => {
               })()}
 
               <div>
-                <label className="block font-bold text-slate-700 mb-1 text-xs">
+                <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 800, color: '#334155', marginBottom: '5px' }}>
                   <i className="fa-solid fa-comment-dots text-sky-600 mr-1.5"></i> OBSERVACIÓN
                 </label>
                 <input
@@ -2133,26 +2197,46 @@ export const ViajesTicketsPage: React.FC = () => {
                   value={ticketParaEditar.observacionEdit}
                   onChange={(e) => setTicketParaEditar({ ...ticketParaEditar, observacionEdit: e.target.value })}
                   placeholder="Nota u observación del ticket..."
-                  className="form-input w-full h-10 rounded-lg border border-slate-300 px-3 text-sm"
+                  style={{
+                    width: '100%',
+                    height: '40px',
+                    borderRadius: '10px',
+                    border: '1px solid #cbd5e1',
+                    background: '#f8fafc',
+                    padding: '0 12px',
+                    fontSize: '13px',
+                    fontWeight: 600,
+                    color: '#0f172a',
+                  }}
                 />
               </div>
 
-              <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-100">
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', paddingTop: '12px', borderTop: '1px solid #e2e8f0' }}>
                 <button
                   type="button"
                   onClick={() => setModalEditar(false)}
-                  className="btn btn-outline h-10 px-5 rounded-lg text-slate-600 font-bold"
+                  style={{
+                    height: '40px',
+                    padding: '0 18px',
+                    borderRadius: '10px',
+                    border: '1px solid #cbd5e1',
+                    background: '#ffffff',
+                    color: '#475569',
+                    fontWeight: 700,
+                    fontSize: '13px',
+                    cursor: 'pointer',
+                  }}
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   style={{
-                    background: 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)',
+                    background: 'linear-gradient(135deg, #0284c7 0%, #1d4ed8 100%)',
                     color: '#ffffff',
                     border: 'none',
-                    borderRadius: '8px',
-                    padding: '0 20px',
+                    borderRadius: '10px',
+                    padding: '0 22px',
                     height: '40px',
                     fontWeight: 800,
                     fontSize: '13px',
@@ -2489,15 +2573,17 @@ export const ViajesTicketsPage: React.FC = () => {
                       <i className="fa-solid fa-list-check text-sky-600"></i>
                       Recolecciones de leche asociadas a este viaje:
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => setModalAgregarFincaAuditada(true)}
-                      className="px-3.5 py-1.5 rounded-lg text-xs font-bold text-white shadow-xs flex items-center gap-1.5 cursor-pointer"
-                      style={{ background: 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)' }}
-                    >
-                      <i className="fa-solid fa-plus"></i>
-                      Agregar Finca
-                    </button>
+                    {(isAdmin || canEdit) && (
+                      <button
+                        type="button"
+                        onClick={() => setModalAgregarFincaAuditada(true)}
+                        className="px-3.5 py-1.5 rounded-lg text-xs font-bold text-white shadow-xs flex items-center gap-1.5 cursor-pointer"
+                        style={{ background: 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)' }}
+                      >
+                        <i className="fa-solid fa-plus"></i>
+                        Agregar Finca
+                      </button>
+                    )}
                   </div>
 
                   <div className="bg-white border-[1.5px] border-slate-200 rounded-xl overflow-hidden shadow-2xs max-h-[340px] overflow-y-auto">
@@ -3793,20 +3879,23 @@ export const ViajesTicketsPage: React.FC = () => {
                 />
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 min-w-[210px]">
                 <span className="text-xs font-bold text-slate-600">Entidad:</span>
-                <select
-                  value={filtroAuditEntidad}
-                  onChange={(e) => setFiltroAuditEntidad(e.target.value)}
-                  className="form-select text-xs h-8 rounded border-slate-300 px-2 font-medium"
-                >
-                  <option value="">TODAS LAS ENTIDADES</option>
-                  <option value="RECEPTORIA">RECEPTORÍA</option>
-                  <option value="FINCA">FINCA / PARADA</option>
-                  <option value="ENTREGA_PLANTA">ENTREGA A PLANTA</option>
-                  <option value="CONTROL_COMPANIA">CONTROL COMPAÑÍA</option>
-                  <option value="CONTROL_RUTA">TICKET / VIAJE</option>
-                </select>
+                <div className="flex-1">
+                  <SearchableSelect
+                    value={filtroAuditEntidad}
+                    onChange={(val) => setFiltroAuditEntidad(String(val ?? ''))}
+                    options={[
+                      { value: '', label: 'TODAS LAS ENTIDADES' },
+                      { value: 'RECEPTORIA', label: 'RECEPTORÍA' },
+                      { value: 'FINCA', label: 'FINCA / PARADA' },
+                      { value: 'ENTREGA_PLANTA', label: 'ENTREGA A PLANTA' },
+                      { value: 'CONTROL_COMPANIA', label: 'CONTROL COMPAÑÍA' },
+                      { value: 'CONTROL_RUTA', label: 'TICKET / VIAJE' },
+                    ]}
+                    placeholder="TODAS LAS ENTIDADES"
+                  />
+                </div>
               </div>
 
               <div className="flex-1 min-w-[200px]">

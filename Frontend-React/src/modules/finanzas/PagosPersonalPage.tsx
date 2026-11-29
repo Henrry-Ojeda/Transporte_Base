@@ -84,7 +84,7 @@ export const PagosPersonalPage: React.FC = () => {
     },
     {
       header: 'Trabajador / Beneficiario',
-      accessorKey: 'nombreUsuario',
+      accessorKey: 'usuarioNombre',
       sortable: true,
       cell: (row) => (
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>

@@ -109,25 +109,61 @@ namespace TrazaLac.Infrastructure.Repositories
             using var connection = CreateConnection();
             await EnsureTableAsync(connection);
             var sql = @"
-                SELECT TOP (@limite)
+                SELECT TOP (@limiteFetch)
                     Id, UsuarioId, Tipo, Titulo, Mensaje, FechaOperativa, ReferenciaId, Leido, CreatedAt
                 FROM TB_NOTIFICACIONES_MOVIL
                 WHERE UsuarioId = @usuarioId
                 ORDER BY CreatedAt DESC, Id DESC";
 
-            var lista = (await connection.QueryAsync<NotificacionMovilDto>(sql, new { usuarioId, limite })).ToList();
-            foreach (var item in lista)
+            var raw = (await connection.QueryAsync<NotificacionMovilDto>(sql, new { usuarioId, limiteFetch = Math.Max(limite * 3, 60) })).ToList();
+            var dedup = new Dictionary<string, NotificacionMovilDto>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var item in raw)
             {
                 item.Titulo = RepararMojibake(item.Titulo);
                 item.Mensaje = RepararMojibake(item.Mensaje);
+                var key = $"{item.Tipo?.Trim()}|{item.ReferenciaId ?? 0}|{item.Titulo?.Trim()}|{item.Mensaje?.Trim()}";
+                if (!dedup.TryGetValue(key, out var existing))
+                {
+                    dedup[key] = item;
+                }
+                else
+                {
+                    // Si alguna copia ya fue marcada como leída en Web o App, conservar estado leído
+                    if (item.Leido) existing.Leido = true;
+                }
             }
-            return lista;
+
+            return dedup.Values
+                .OrderByDescending(x => x.CreatedAt)
+                .ThenByDescending(x => x.Id)
+                .Take(limite)
+                .ToList();
         }
 
         public async Task<long> CrearNotificacionAsync(CrearNotificacionMovilDto dto)
         {
             using var connection = CreateConnection();
             await EnsureTableAsync(connection);
+
+            // Anti-duplicación estricta: evitar insertar la misma notificación repetida si ya existe no leída
+            // o fue enviada en los últimos 10 minutos para el mismo usuario/evento.
+            var existenteId = await connection.ExecuteScalarAsync<long?>(@"
+                SELECT TOP 1 Id
+                FROM TB_NOTIFICACIONES_MOVIL
+                WHERE UsuarioId = @UsuarioId
+                  AND Tipo = @Tipo
+                  AND Titulo = @Titulo
+                  AND Mensaje = @Mensaje
+                  AND ISNULL(ReferenciaId, 0) = ISNULL(@ReferenciaId, 0)
+                  AND (Leido = 0 OR CreatedAt >= DATEADD(MINUTE, -10, GETDATE()))
+                ORDER BY Id DESC;", dto);
+
+            if (existenteId.HasValue && existenteId.Value > 0)
+            {
+                return existenteId.Value;
+            }
+
             var sql = @"
                 INSERT INTO TB_NOTIFICACIONES_MOVIL (UsuarioId, Tipo, Titulo, Mensaje, FechaOperativa, ReferenciaId, Leido, CreatedAt)
                 VALUES (@UsuarioId, @Tipo, @Titulo, @Mensaje, @FechaOperativa, @ReferenciaId, 0, GETDATE());
@@ -145,7 +181,23 @@ namespace TrazaLac.Infrastructure.Repositories
         {
             using var connection = CreateConnection();
             await EnsureTableAsync(connection);
-            var sql = "UPDATE TB_NOTIFICACIONES_MOVIL SET Leido = 1 WHERE Id = @id AND UsuarioId = @usuarioId";
+            // Marcar como leída la notificación y cualquier duplicado previo del mismo evento para sincronía 100% Web <-> App
+            var sql = @"
+                UPDATE TB_NOTIFICACIONES_MOVIL
+                SET Leido = 1
+                WHERE UsuarioId = @usuarioId
+                  AND (
+                    Id = @id
+                    OR EXISTS (
+                        SELECT 1 FROM TB_NOTIFICACIONES_MOVIL ref
+                        WHERE ref.Id = @id
+                          AND ref.UsuarioId = @usuarioId
+                          AND TB_NOTIFICACIONES_MOVIL.Tipo = ref.Tipo
+                          AND TB_NOTIFICACIONES_MOVIL.Titulo = ref.Titulo
+                          AND TB_NOTIFICACIONES_MOVIL.Mensaje = ref.Mensaje
+                          AND ISNULL(TB_NOTIFICACIONES_MOVIL.ReferenciaId, 0) = ISNULL(ref.ReferenciaId, 0)
+                    )
+                  );";
             var rows = await connection.ExecuteAsync(sql, new { id, usuarioId });
             return rows > 0;
         }

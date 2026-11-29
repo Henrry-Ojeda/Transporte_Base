@@ -14,12 +14,11 @@ import { SearchableSelect } from '@/components/common/SearchableSelect';
 import { SemaforoToleranciaBadge } from '@/components/common/SemaforoToleranciaBadge';
 import type { CicloSemanalDto } from '@/types';
 
-const ANIOS_OPTIONS = [
-  { value: '2025', label: '2025' },
-  { value: '2026', label: '2026' },
-  { value: '2027', label: '2027' },
-  { value: '2028', label: '2028' },
-];
+const ANIO_ACTUAL = new Date().getFullYear();
+const ANIOS_OPTIONS = Array.from({ length: 4 }, (_, i) => {
+  const y = String(ANIO_ACTUAL - 1 + i);
+  return { value: y, label: y };
+});
 
 const DIAS_INICIO_OPTIONS = [
   { value: '2', label: 'Martes (Default)' },
@@ -552,7 +551,7 @@ export const SemanasPage: React.FC = () => {
               flexWrap: 'wrap',
             }}
           >
-            {!esCerrada && (
+            {canEdit && !esCerrada && (
               <button
                 type="button"
                 className="btn btn-outline"
@@ -757,36 +756,38 @@ export const SemanasPage: React.FC = () => {
               </span>
             </div>
 
-            <div>
-              <button
-                type="button"
-                className="btn"
-                id="btnCerrarSemanaBanner"
-                onClick={() => {
-                  if (activaEsAbierta) {
-                    handleAbrirCerrar(semanaActiva);
-                  } else {
-                    toast.info('No hay ninguna semana operativa actualmente activa.');
-                  }
-                }}
-                style={{
-                  background: 'linear-gradient(135deg, #dc2626, #b91c1c)',
-                  color: '#ffffff',
-                  fontWeight: 800,
-                  fontSize: '13px',
-                  padding: '8px 16px',
-                  borderRadius: '8px',
-                  border: 'none',
-                  boxShadow: '0 4px 12px rgba(220, 38, 38, 0.4)',
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '8px',
-                }}
-              >
-                <i className="fa-solid fa-lock" style={{ fontSize: '14px' }}></i> CERRAR ESTA SEMANA OPERATIVA
-              </button>
-            </div>
+            {canEdit && (
+              <div>
+                <button
+                  type="button"
+                  className="btn"
+                  id="btnCerrarSemanaBanner"
+                  onClick={() => {
+                    if (activaEsAbierta) {
+                      handleAbrirCerrar(semanaActiva);
+                    } else {
+                      toast.info('No hay ninguna semana operativa actualmente activa.');
+                    }
+                  }}
+                  style={{
+                    background: 'linear-gradient(135deg, #dc2626, #b91c1c)',
+                    color: '#ffffff',
+                    fontWeight: 800,
+                    fontSize: '13px',
+                    padding: '8px 16px',
+                    borderRadius: '8px',
+                    border: 'none',
+                    boxShadow: '0 4px 12px rgba(220, 38, 38, 0.4)',
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                  }}
+                >
+                  <i className="fa-solid fa-lock" style={{ fontSize: '14px' }}></i> CERRAR ESTA SEMANA OPERATIVA
+                </button>
+              </div>
+            )}
           </div>
 
           <div
@@ -1890,7 +1891,7 @@ export const SemanasPage: React.FC = () => {
                     >
                       {fincasSinPagar.map((f: any, idx: number) => {
                         const nom = f.fincaNombre || f.FincaNombre || 'Finca';
-                        const prop = f.propietario || f.Propietario || '';
+                        const prop = f.propietarioNombre || f.propietario || f.Propietario || '';
                         const lts = Number(f.totalLitros || f.TotalLitros || 0).toLocaleString('es-VE');
                         const neto = Number(f.totalNetoBs || f.TotalNetoBs || 0).toLocaleString('es-VE', {
                           minimumFractionDigits: 2,

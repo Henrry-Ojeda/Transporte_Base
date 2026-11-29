@@ -38,7 +38,7 @@ export const ModalCrearAdelanto: React.FC<ModalCrearAdelantoProps> = ({
   const [entidadId, setEntidadId] = useState<string>('');
   const [montoTotalUSD, setMontoTotalUSD] = useState<number>(0);
   const [numeroCuotas, setNumeroCuotas] = useState<number>(1);
-  const [tasaBcv, setTasaBcv] = useState<number>(tasaBcvActual || 36.5);
+  const [tasaBcv, setTasaBcv] = useState<number>(tasaBcvActual || 0);
   const [fechaSolicitud, setFechaSolicitud] = useState<string>(() => new Date().toISOString().split('T')[0]);
   const [semanaInicioId, setSemanaInicioId] = useState<string>(cicloActivoId ? String(cicloActivoId) : '');
   const [observacion, setObservacion] = useState<string>('');
@@ -49,7 +49,7 @@ export const ModalCrearAdelanto: React.FC<ModalCrearAdelantoProps> = ({
       setEntidadId('');
       setMontoTotalUSD(0);
       setNumeroCuotas(1);
-      setTasaBcv(tasaBcvActual || 36.5);
+      setTasaBcv(tasaBcvActual || 0);
       setFechaSolicitud(new Date().toISOString().split('T')[0]);
       setSemanaInicioId(cicloActivoId ? String(cicloActivoId) : '');
       setObservacion('');
@@ -596,12 +596,12 @@ export const ModalActualizarValorDolar: React.FC<ModalActualizarValorDolarProps>
   tasaBcvActual,
   onSuccess,
 }) => {
-  const [nuevaTasa, setNuevaTasa] = useState<number>(tasaBcvActual || 36.5);
+  const [nuevaTasa, setNuevaTasa] = useState<number>(tasaBcvActual || 0);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
-      setNuevaTasa(tasaBcvActual || 36.5);
+      setNuevaTasa(tasaBcvActual || 0);
     }
   }, [isOpen, tasaBcvActual]);
 
@@ -817,7 +817,7 @@ export const ModalEditarCuota: React.FC<ModalEditarCuotaProps> = ({
   onSuccess,
 }) => {
   const [montoUSD, setMontoUSD] = useState<number>(0);
-  const [tasaBcv, setTasaBcv] = useState<number>(36.5);
+  const [tasaBcv, setTasaBcv] = useState<number>(0);
   const [semanaId, setSemanaId] = useState<string>('');
   const [estado, setEstado] = useState<string>('PENDIENTE');
   const [observacion, setObservacion] = useState<string>('');
@@ -826,7 +826,7 @@ export const ModalEditarCuota: React.FC<ModalEditarCuotaProps> = ({
   useEffect(() => {
     if (cuota && isOpen) {
       const u = Number(cuota.montoCobradoUSD > 0 ? cuota.montoCobradoUSD : (cuota.montoCuotaUSD ?? cuota.MontoCuotaUSD ?? 0));
-      const t = Number(cuota.tasaBcvAplicada > 0 ? cuota.tasaBcvAplicada : (adelanto?.tasaBCV ?? 36.5));
+      const t = Number(cuota.tasaBcvAplicada > 0 ? cuota.tasaBcvAplicada : (adelanto?.tasaBCV ?? 0));
       setMontoUSD(u);
       setTasaBcv(t);
       setSemanaId(String(cuota.semanaOperativaId || cuota.SemanaOperativaId || ''));

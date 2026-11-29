@@ -40,10 +40,10 @@ export const LogisticaRutasPage: React.FC = () => {
           gap: '8px',
           flexWrap: 'wrap',
           marginBottom: '16px',
-          background: '#ffffff',
+          background: 'var(--t-card)',
           padding: '10px 14px',
           borderRadius: '12px',
-          border: '1px solid #e2e8f0',
+          border: '1px solid var(--t-border)',
         }}
       >
         <button
@@ -54,9 +54,9 @@ export const LogisticaRutasPage: React.FC = () => {
             borderRadius: '10px',
             fontWeight: 800,
             padding: '7px 14px',
-            background: activeTab === 'circuitos' ? '#2563eb' : '#f8fafc',
-            color: activeTab === 'circuitos' ? '#ffffff' : '#475569',
-            border: activeTab === 'circuitos' ? '1.5px solid #2563eb' : '1px solid #cbd5e1',
+            background: activeTab === 'circuitos' ? '#2563eb' : 'var(--t-bg)',
+            color: activeTab === 'circuitos' ? '#ffffff' : 'var(--t-text)',
+            border: activeTab === 'circuitos' ? '1.5px solid #2563eb' : '1px solid var(--t-border)',
           }}
         >
           <i className="fa-solid fa-route" style={{ marginRight: '6px' }}></i>
@@ -71,9 +71,9 @@ export const LogisticaRutasPage: React.FC = () => {
             borderRadius: '10px',
             fontWeight: 800,
             padding: '7px 14px',
-            background: activeTab === 'planificacion' ? '#059669' : '#f8fafc',
-            color: activeTab === 'planificacion' ? '#ffffff' : '#475569',
-            border: activeTab === 'planificacion' ? '1.5px solid #059669' : '1px solid #cbd5e1',
+            background: activeTab === 'planificacion' ? '#059669' : 'var(--t-bg)',
+            color: activeTab === 'planificacion' ? '#ffffff' : 'var(--t-text)',
+            border: activeTab === 'planificacion' ? '1.5px solid #059669' : '1px solid var(--t-border)',
           }}
         >
           <i className="fa-solid fa-calendar-check" style={{ marginRight: '6px' }}></i>
@@ -89,9 +89,9 @@ export const LogisticaRutasPage: React.FC = () => {
               borderRadius: '10px',
               fontWeight: 800,
               padding: '7px 14px',
-              background: activeTab === 'mapa' ? '#0d9488' : '#f8fafc',
-              color: activeTab === 'mapa' ? '#ffffff' : '#475569',
-              border: activeTab === 'mapa' ? '1.5px solid #0d9488' : '1px solid #cbd5e1',
+              background: activeTab === 'mapa' ? '#0d9488' : 'var(--t-bg)',
+              color: activeTab === 'mapa' ? '#ffffff' : 'var(--t-text)',
+              border: activeTab === 'mapa' ? '1.5px solid #0d9488' : '1px solid var(--t-border)',
             }}
           >
             <i className="fa-solid fa-map-location-dot" style={{ marginRight: '6px' }}></i>

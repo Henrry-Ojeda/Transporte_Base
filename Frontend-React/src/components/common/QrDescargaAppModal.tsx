@@ -1,23 +1,24 @@
 import React, { useState } from 'react';
-import { QrCode, Copy, Check, ExternalLink, X, Smartphone } from 'lucide-react';
+import { QrCode, Copy, Check, ExternalLink, X, Smartphone, Globe } from 'lucide-react';
 import { useAuthStore } from '@/stores/authStore';
+import { apiClient } from '@/api/client';
 
 interface QrDescargaAppModalProps {
   open: boolean;
   onClose: () => void;
 }
 
-const STORAGE_KEY_URL_APP = 'app_movil_descarga_url_v2';
-const getDefaultUrlApp = () =>
-  typeof window !== 'undefined' && window.location.origin
-    ? `${window.location.origin}/descargar-app`
-    : '/descargar-app';
+const getOrigin = () =>
+  typeof window !== 'undefined' && window.location.origin ? window.location.origin : '';
 
 /**
  * Determina dinámicamente si el tenant actual tiene habilitado el módulo de App Móvil (Cero Hardcodeo).
  */
-export const esTenantVergelCarrillo = (_empresaCodigo?: string | null): boolean => {
+export const tieneModuloAppMovil = (modulosExternos?: string[] | null): boolean => {
   try {
+    if (Array.isArray(modulosExternos) && modulosExternos.length > 0) {
+      return modulosExternos.some((m) => String(m || '').toUpperCase() === 'MOD_APP_MOVIL');
+    }
     return useAuthStore.getState().hasTenantModule('MOD_APP_MOVIL');
   } catch {
     return false;
@@ -25,27 +26,16 @@ export const esTenantVergelCarrillo = (_empresaCodigo?: string | null): boolean 
 };
 
 export const QrDescargaAppModal: React.FC<QrDescargaAppModalProps> = ({ open, onClose }) => {
-  const DEFAULT_URL_APP = getDefaultUrlApp();
-  const [urlDescarga, setUrlDescarga] = useState<string>(() => {
-    try {
-      return localStorage.getItem(STORAGE_KEY_URL_APP) || DEFAULT_URL_APP;
-    } catch {
-      return DEFAULT_URL_APP;
-    }
-  });
+  const [modoApp, setModoApp] = useState<'PWA' | 'EXPO'>('PWA');
   const [copiado, setCopiado] = useState(false);
 
   if (!open) return null;
 
-  const urlEfectiva = urlDescarga.trim() || DEFAULT_URL_APP;
+  const origin = getOrigin();
+  const urlPwa = `${origin}/movil`;
+  const urlExpo = `${origin}/descargar-app`;
+  const urlEfectiva = modoApp === 'PWA' ? urlPwa : urlExpo;
   const qrImgUrl = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&margin=10&data=${encodeURIComponent(urlEfectiva)}`;
-
-  const handleChangeUrl = (val: string) => {
-    setUrlDescarga(val);
-    try {
-      localStorage.setItem(STORAGE_KEY_URL_APP, val);
-    } catch {}
-  };
 
   const handleCopiar = async () => {
     try {
@@ -75,7 +65,7 @@ export const QrDescargaAppModal: React.FC<QrDescargaAppModalProps> = ({ open, on
           background: '#ffffff',
           borderRadius: '20px',
           width: '100%',
-          maxWidth: '390px',
+          maxWidth: '410px',
           overflow: 'hidden',
           boxShadow: '0 24px 48px rgba(0,0,0,0.35)',
         }}
@@ -83,7 +73,9 @@ export const QrDescargaAppModal: React.FC<QrDescargaAppModalProps> = ({ open, on
       >
         <div
           style={{
-            background: 'linear-gradient(135deg, #1e3a8a 0%, #2563eb 100%)',
+            background: modoApp === 'PWA'
+              ? 'linear-gradient(135deg, #065f46 0%, #059669 100%)'
+              : 'linear-gradient(135deg, #1e3a8a 0%, #2563eb 100%)',
             padding: '16px 20px',
             color: '#ffffff',
             display: 'flex',
@@ -92,10 +84,14 @@ export const QrDescargaAppModal: React.FC<QrDescargaAppModalProps> = ({ open, on
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <Smartphone size={20} />
+            {modoApp === 'PWA' ? <Globe size={20} /> : <Smartphone size={20} />}
             <div>
-              <div style={{ fontSize: '15px', fontWeight: 900 }}>Descargar App Móvil</div>
-              <div style={{ fontSize: '11px', opacity: 0.9 }}>{useAuthStore.getState().user?.empresaNombre || 'Sistema de Transporte'}</div>
+              <div style={{ fontSize: '15px', fontWeight: 900 }}>
+                {modoApp === 'PWA' ? 'App Web PWA (En Uso Actual)' : 'App Nativa Expo (Próximamente)'}
+              </div>
+              <div style={{ fontSize: '11px', opacity: 0.9 }}>
+                {useAuthStore.getState().user?.empresaNombre || 'TrazaLac'}
+              </div>
             </div>
           </div>
           <button
@@ -118,7 +114,43 @@ export const QrDescargaAppModal: React.FC<QrDescargaAppModalProps> = ({ open, on
           </button>
         </div>
 
-        <div style={{ padding: '20px', textAlign: 'center' }}>
+        {/* Selector separado: PWA (En Uso) vs Expo APK (Próxima Implementación) */}
+        <div style={{ padding: '14px 20px 0 20px', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+          <button
+            type="button"
+            onClick={() => { setModoApp('PWA'); setCopiado(false); }}
+            style={{
+              padding: '9px 8px',
+              borderRadius: '10px',
+              border: modoApp === 'PWA' ? '2px solid #059669' : '1px solid #cbd5e1',
+              background: modoApp === 'PWA' ? '#ecfdf5' : '#f8fafc',
+              color: modoApp === 'PWA' ? '#047857' : '#64748b',
+              fontWeight: 800,
+              fontSize: '11.5px',
+              cursor: 'pointer',
+            }}
+          >
+            🌐 PWA (En Uso)
+          </button>
+          <button
+            type="button"
+            onClick={() => { setModoApp('EXPO'); setCopiado(false); }}
+            style={{
+              padding: '9px 8px',
+              borderRadius: '10px',
+              border: modoApp === 'EXPO' ? '2px solid #2563eb' : '1px solid #cbd5e1',
+              background: modoApp === 'EXPO' ? '#eff6ff' : '#f8fafc',
+              color: modoApp === 'EXPO' ? '#1d4ed8' : '#64748b',
+              fontWeight: 800,
+              fontSize: '11.5px',
+              cursor: 'pointer',
+            }}
+          >
+            📱 Expo APK (Pronto)
+          </button>
+        </div>
+
+        <div style={{ padding: '16px 20px 20px 20px', textAlign: 'center' }}>
           <div
             style={{
               display: 'inline-block',
@@ -131,35 +163,33 @@ export const QrDescargaAppModal: React.FC<QrDescargaAppModalProps> = ({ open, on
           >
             <img
               src={qrImgUrl}
-              alt="QR Descargar App Móvil"
-              style={{ width: '210px', height: '210px', display: 'block', borderRadius: '8px' }}
+              alt={modoApp === 'PWA' ? 'QR App PWA' : 'QR App Nativa Expo'}
+              style={{ width: '200px', height: '200px', display: 'block', borderRadius: '8px' }}
             />
           </div>
 
-          <p style={{ fontSize: '12px', color: '#475569', marginTop: '12px', marginBottom: '12px', lineHeight: 1.4 }}>
-            Escanea este código QR con la cámara del teléfono del chofer para descargar/abrir la App Móvil.
+          <p style={{ fontSize: '12px', color: '#475569', marginTop: '10px', marginBottom: '12px', lineHeight: 1.4 }}>
+            {modoApp === 'PWA'
+              ? 'App Web PWA actualmente en producción. Escanea para abrir directamente desde Chrome y añadir a pantalla de inicio.'
+              : 'Nueva App Nativa Android (Expo + SQLite v1.6.1) en preparación para implementación próxima.'}
           </p>
 
-          <div style={{ textAlign: 'left', marginBottom: '12px' }}>
-            <label style={{ display: 'block', fontSize: '11px', fontWeight: 800, color: '#334155', marginBottom: '4px' }}>
-              <QrCode size={12} style={{ display: 'inline', marginRight: '4px' }} />
-              Enlace del APK / App Móvil:
-            </label>
-            <input
-              type="url"
-              value={urlDescarga}
-              onChange={(e) => handleChangeUrl(e.target.value)}
-              placeholder={DEFAULT_URL_APP}
-              style={{
-                width: '100%',
-                height: '38px',
-                borderRadius: '10px',
-                border: '1.5px solid #cbd5e1',
-                padding: '0 10px',
-                fontSize: '12px',
-                color: '#0f172a',
-              }}
-            />
+          <div
+            style={{
+              textAlign: 'left',
+              marginBottom: '12px',
+              background: '#f8fafc',
+              border: '1px solid #e2e8f0',
+              borderRadius: '10px',
+              padding: '8px 10px',
+              fontSize: '11.5px',
+              color: '#0f172a',
+              wordBreak: 'break-all',
+              fontWeight: 700,
+            }}
+          >
+            <QrCode size={12} style={{ display: 'inline', marginRight: '5px', color: '#2563eb' }} />
+            {urlEfectiva}
           </div>
 
           <div style={{ display: 'flex', gap: '8px' }}>
@@ -187,12 +217,27 @@ export const QrDescargaAppModal: React.FC<QrDescargaAppModalProps> = ({ open, on
             </button>
             <a
               href={urlEfectiva}
-              download="transporte-app-movil.apk"
+              target={modoApp === 'PWA' ? '_self' : '_blank'}
+              rel="noreferrer"
+              onClick={() => {
+                apiClient
+                  .post('/telemetria/evento', {
+                    tipoEvento: modoApp === 'PWA' ? 'APERTURA_PWA' : 'DESCARGA_APK',
+                    appOrigen: modoApp === 'PWA' ? 'PWA' : 'EXPO_APK',
+                    versionApp: modoApp === 'PWA' ? 'PWA' : 'v1.6.1',
+                    rutaDestino: urlEfectiva,
+                    dominio: typeof window !== 'undefined' ? window.location.host : undefined,
+                    detalle: `Clic desde Modal QR (${modoApp})`,
+                  })
+                  .catch(() => {});
+              }}
               style={{
                 flex: 1,
                 height: '40px',
                 borderRadius: '10px',
-                background: 'linear-gradient(135deg, #059669, #10b981)',
+                background: modoApp === 'PWA'
+                  ? 'linear-gradient(135deg, #059669, #10b981)'
+                  : 'linear-gradient(135deg, #1d4ed8, #2563eb)',
                 color: '#ffffff',
                 fontWeight: 800,
                 fontSize: '12.5px',
@@ -204,7 +249,7 @@ export const QrDescargaAppModal: React.FC<QrDescargaAppModalProps> = ({ open, on
               }}
             >
               <ExternalLink size={14} />
-              <span>Abrir / Bajar</span>
+              <span>{modoApp === 'PWA' ? 'Abrir PWA' : 'Ir a Descarga'}</span>
             </a>
           </div>
         </div>

@@ -476,21 +476,23 @@ export const CombustiblePage: React.FC = () => {
               >
                 <i className="fa-solid fa-database"></i> Cap: {capGasoil.toLocaleString()} L
               </span>
-              <button
-                type="button"
-                onClick={() => abrirModalAjuste('GASOIL')}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  color: '#0284c7',
-                  fontSize: '11px',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  padding: 0,
-                }}
-              >
-                <i className="fa-solid fa-pen-to-square"></i> Calibrar Tanque
-              </button>
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={() => abrirModalAjuste('GASOIL')}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: '#0284c7',
+                    fontSize: '11px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    padding: 0,
+                  }}
+                >
+                  <i className="fa-solid fa-pen-to-square"></i> Calibrar Tanque
+                </button>
+              )}
             </div>
           </div>
 
@@ -625,21 +627,23 @@ export const CombustiblePage: React.FC = () => {
               >
                 <i className="fa-solid fa-database"></i> Cap: {capGasolina.toLocaleString()} L
               </span>
-              <button
-                type="button"
-                onClick={() => abrirModalAjuste('GASOLINA')}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  color: '#d97706',
-                  fontSize: '11px',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  padding: 0,
-                }}
-              >
-                <i className="fa-solid fa-pen-to-square"></i> Calibrar Tanque
-              </button>
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={() => abrirModalAjuste('GASOLINA')}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: '#d97706',
+                    fontSize: '11px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    padding: 0,
+                  }}
+                >
+                  <i className="fa-solid fa-pen-to-square"></i> Calibrar Tanque
+                </button>
+              )}
             </div>
           </div>
 

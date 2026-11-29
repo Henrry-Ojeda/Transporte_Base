@@ -1,12 +1,15 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
+import Swal from 'sweetalert2';
 import { catalogosApi } from '@/api/catalogos.api';
 import { bcvApi } from '@/api/bcv.api';
 import { DataTable, type ColumnDef } from '@/components/common/DataTable';
 import { SearchableSelect } from '@/components/common/SearchableSelect';
 import { confirmDeleteOrDeactivate } from '@/lib/sweetalert';
 import { esReceptoriaPrincipal } from '@/utils/procesoViaje';
+import { useAuthStore } from '@/stores/authStore';
+import { useModulePermissions } from '@/hooks/useModulePermissions';
 import type { CompaniaDto } from '@/types';
 
 interface FilaSemanaCobro {
@@ -18,6 +21,8 @@ interface FilaSemanaCobro {
   precioAcidaLitroUSD: number;
   cicloId: number;
   semanaCodigo: string;
+  diaAperturaSemana?: string;
+  diaCierreSemana?: string;
   litrosDespachados: number;
   litrosRecibidos: number;
   litrosVaca: number;
@@ -71,8 +76,125 @@ const badgeTipoLeche = (tipo: string) => {
   return { bg: '#dbeafe', color: '#1d4ed8', border: '#bfdbfe', label: 'Vaca' };
 };
 
+interface PasoCascadaAbono {
+  cicloId: number;
+  semanaCodigo: string;
+  montoAplicado: number;
+  saldoAntes: number;
+  saldoDespues: number;
+  accion: 'CIERRA' | 'PARCIAL' | 'OMITIDA' | 'SALDO_FAVOR';
+  nota: string;
+}
+
+function calcularCascadaAbono(
+  companiaId: number,
+  cicloInicialId: number,
+  montoTotal: number,
+  saldoInicialOverride: number | undefined,
+  filasSemanas: FilaSemanaCobro[]
+): {
+  distribucion: { cicloId: number; montoUSD: number }[];
+  pasos: PasoCascadaAbono[];
+  saldoAFavor: number;
+  tieneLecheSiguiente: boolean;
+} {
+  const semanasCompania = filasSemanas
+    .filter((f) => f.companiaId === companiaId && f.cicloId >= cicloInicialId)
+    .sort((a, b) => a.cicloId - b.cicloId);
+
+  const distribucionMap = new Map<number, number>();
+  const pasos: PasoCascadaAbono[] = [];
+  let restante = Number((Number(montoTotal) || 0).toFixed(2));
+
+  for (const sem of semanasCompania) {
+    if (restante <= 0.009) break;
+    const saldoSem =
+      sem.cicloId === cicloInicialId && saldoInicialOverride !== undefined
+        ? Math.max(0, Number(saldoInicialOverride.toFixed(2)))
+        : Math.max(0, Number(sem.saldoPendienteUSD.toFixed(2)));
+
+    if (saldoSem <= 0.009) {
+      if (sem.cicloId !== cicloInicialId) {
+        pasos.push({
+          cicloId: sem.cicloId,
+          semanaCodigo: sem.semanaCodigo,
+          montoAplicado: 0,
+          saldoAntes: 0,
+          saldoDespues: 0,
+          accion: 'OMITIDA',
+          nota: 'Ya cancelada — se salta automáticamente a la siguiente semana con deuda.',
+        });
+      }
+      continue;
+    }
+
+    const aplicar = Number(Math.min(restante, saldoSem).toFixed(2));
+    restante = Number((restante - aplicar).toFixed(2));
+    const saldoDespues = Number(Math.max(0, saldoSem - aplicar).toFixed(2));
+
+    distribucionMap.set(sem.cicloId, Number(((distribucionMap.get(sem.cicloId) || 0) + aplicar).toFixed(2)));
+    pasos.push({
+      cicloId: sem.cicloId,
+      semanaCodigo: sem.semanaCodigo,
+      montoAplicado: aplicar,
+      saldoAntes: saldoSem,
+      saldoDespues,
+      accion: saldoDespues <= 0.01 ? 'CIERRA' : 'PARCIAL',
+      nota:
+        saldoDespues <= 0.01
+          ? 'Cubre el saldo completo y cierra la semana.'
+          : `Abono parcial (restan $${saldoDespues.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}).`,
+    });
+  }
+
+  let saldoAFavor = 0;
+  let tieneLecheSiguiente = false;
+
+  if (restante > 0.009) {
+    const semanasPosterioresConLeche = semanasCompania.filter(
+      (s) => s.cicloId > cicloInicialId && (s.litrosRecibidos > 0 || s.litrosDespachados > 0)
+    );
+    const destinoFavor =
+      semanasPosterioresConLeche.length > 0
+        ? semanasPosterioresConLeche[semanasPosterioresConLeche.length - 1]
+        : semanasCompania[semanasCompania.length - 1];
+
+    tieneLecheSiguiente = semanasPosterioresConLeche.length > 0;
+    saldoAFavor = restante;
+
+    if (destinoFavor) {
+      distribucionMap.set(
+        destinoFavor.cicloId,
+        Number(((distribucionMap.get(destinoFavor.cicloId) || 0) + restante).toFixed(2))
+      );
+      pasos.push({
+        cicloId: destinoFavor.cicloId,
+        semanaCodigo: destinoFavor.semanaCodigo,
+        montoAplicado: restante,
+        saldoAntes: 0,
+        saldoDespues: 0,
+        accion: 'SALDO_FAVOR',
+        nota: tieneLecheSiguiente
+          ? 'Excedente aplicado como saldo a favor en la última semana con leche registrada.'
+          : 'No hay semanas posteriores con leche/deuda: queda como saldo a favor.',
+      });
+    } else {
+      distribucionMap.set(cicloInicialId, Number(((distribucionMap.get(cicloInicialId) || 0) + restante).toFixed(2)));
+    }
+  }
+
+  const distribucion = Array.from(distribucionMap.entries()).map(([cicloId, montoUSD]) => ({
+    cicloId,
+    montoUSD,
+  }));
+
+  return { distribucion, pasos, saldoAFavor, tieneLecheSiguiente };
+}
+
 export const AbonosCompaniasPage: React.FC = () => {
   const queryClient = useQueryClient();
+  const hasBufala = useAuthStore((s) => s.hasTenantModule('MOD_LECHE_BUFALA'));
+  const { canCreate, canEdit } = useModulePermissions('ABONOS');
   const hoyStr = new Date().toISOString().split('T')[0];
 
   const [tabActiva, setTabActiva] = useState<'resumen' | 'companias' | 'historial'>('resumen');
@@ -88,6 +210,9 @@ export const AbonosCompaniasPage: React.FC = () => {
   const [semMontoUSD, setSemMontoUSD] = useState<string>('');
   const [semFecha, setSemFecha] = useState<string>(hoyStr);
   const [semTasaBcv, setSemTasaBcv] = useState<number>(0);
+  const [semTasaBcvStr, setSemTasaBcvStr] = useState<string>('');
+  const [semTasaNota, setSemTasaNota] = useState<string>('');
+  const [semUltimoCampo, setSemUltimoCampo] = useState<'usd' | 'bs'>('usd');
   const [semMontoBsManual, setSemMontoBsManual] = useState<string>('');
   const [semTipoPago, setSemTipoPago] = useState<string>('TRANSFERENCIA');
   const [semBancoId, setSemBancoId] = useState<number>(0);
@@ -111,6 +236,42 @@ export const AbonosCompaniasPage: React.FC = () => {
 
   // Modal Comprobante individual de Abono
   const [detalleAbonoItem, setDetalleAbonoItem] = useState<any | null>(null);
+  const [abonoEditando, setAbonoEditando] = useState<any | null>(null);
+  const [editAbonoForm, setEditAbonoForm] = useState({
+    fecha: hoyStr,
+    montoUSD: '',
+    tasaBcv: 0,
+    tasaBcvStr: '',
+    tasaNota: '',
+    ultimoCampo: 'usd' as 'usd' | 'bs',
+    montoBsManual: '',
+    tipoPago: 'TRANSFERENCIA',
+    bancoId: 0,
+    referencia: '',
+    obs: '',
+  });
+
+  const abrirEditarAbono = (ab: any) => {
+    const rawF = ab.fecha ?? ab.Fecha ?? '';
+    const fStr = rawF ? String(rawF).split('T')[0] : hoyStr;
+    const mUsd = Number(ab.montoUSD ?? ab.MontoUSD ?? 0);
+    const tBcv = Number(ab.tasaBcv ?? ab.TasaBcv ?? 0) || tasaActual;
+    const mBs = Number(ab.montoBs ?? ab.MontoBs ?? 0);
+    setEditAbonoForm({
+      fecha: fStr,
+      montoUSD: mUsd > 0 ? mUsd.toFixed(2) : '',
+      tasaBcv: tBcv,
+      tasaBcvStr: tBcv > 0 ? String(tBcv) : '',
+      tasaNota: '',
+      ultimoCampo: 'usd',
+      montoBsManual: mBs > 0 ? mBs.toFixed(2) : (mUsd > 0 && tBcv > 0 ? (mUsd * tBcv).toFixed(2) : ''),
+      tipoPago: String(ab.tipoPago ?? ab.TipoPago ?? 'TRANSFERENCIA'),
+      bancoId: Number(ab.bancoId ?? ab.BancoId ?? 0),
+      referencia: String(ab.referenciaBancaria ?? ab.ReferenciaBancaria ?? ''),
+      obs: String(ab.observaciones ?? ab.Observaciones ?? ''),
+    });
+    setAbonoEditando(ab);
+  };
 
   // Queries
   const { data: resumenSemanasRaw = [], isLoading: cargandoResumen } = useQuery<any[]>({
@@ -138,6 +299,50 @@ export const AbonosCompaniasPage: React.FC = () => {
     queryFn: () => bcvApi.getTasaHoy(),
   });
   const tasaActual = Number(bcv?.tasa || 0) || 1;
+
+  const { data: bcvHistorialRaw = [] } = useQuery({
+    queryKey: ['bcv-historial-abonos'],
+    queryFn: () => bcvApi.getHistorial(1000),
+    staleTime: 5 * 60 * 1000,
+  });
+
+  const bcvHistorialOrdenado = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of bcvHistorialRaw || []) {
+      const rawFecha = (item as any).fecha ?? (item as any).Fecha ?? '';
+      const f = String(rawFecha).split('T')[0];
+      const tasa = Number(
+        (item as any).tasaDolarBs ??
+        (item as any).TasaDolarBs ??
+        (item as any).tasa ??
+        (item as any).Tasa ??
+        0
+      );
+      if (f && tasa > 0 && !map.has(f)) {
+        map.set(f, tasa);
+      }
+    }
+    return Array.from(map.entries())
+      .map(([fecha, tasa]) => ({ fecha, tasa }))
+      .sort((a, b) => a.fecha.localeCompare(b.fecha));
+  }, [bcvHistorialRaw]);
+
+  const buscarTasaBcvPorFechaHaciaArriba = (fechaStr: string): { tasa: number; nota: string } => {
+    const target = String(fechaStr || '').split('T')[0];
+    if (!target || bcvHistorialOrdenado.length === 0) {
+      return { tasa: tasaActual, nota: 'Tasa actual (sin historial)' };
+    }
+    const exacta = bcvHistorialOrdenado.find((r) => r.fecha === target);
+    if (exacta) {
+      return { tasa: exacta.tasa, nota: `✓ BCV ${exacta.fecha}` };
+    }
+    const siguiente = bcvHistorialOrdenado.find((r) => r.fecha > target);
+    if (siguiente) {
+      return { tasa: siguiente.tasa, nota: `↗ BCV del ${siguiente.fecha}` };
+    }
+    const ultima = bcvHistorialOrdenado[bcvHistorialOrdenado.length - 1];
+    return { tasa: ultima.tasa, nota: `Última disponible (${ultima.fecha})` };
+  };
 
   // Query de despachos diarios de la semana abierta
   const { data: despachosSemanaRaw = [], isLoading: cargandoDespachosSemana } = useQuery<any[]>({
@@ -204,6 +409,8 @@ export const AbonosCompaniasPage: React.FC = () => {
           precioAcidaLitroUSD: Number(r.precioAcidaLitroUSD ?? r.PrecioAcidaLitroUSD ?? 0),
           cicloId: cicId,
           semanaCodigo: r.semanaCodigo ?? r.SemanaCodigo ?? `Semana #${cicId}`,
+          diaAperturaSemana: r.diaAperturaSemana ?? r.DiaAperturaSemana ?? 'Martes',
+          diaCierreSemana: r.diaCierreSemana ?? r.DiaCierreSemana ?? 'Lunes',
           litrosDespachados: litrosDesp,
           litrosRecibidos: litrosRec,
           litrosVaca: Number(r.litrosVaca ?? r.LitrosVaca ?? 0),
@@ -368,12 +575,70 @@ export const AbonosCompaniasPage: React.FC = () => {
     return { facturado, abonado, saldo, vacaL, vacaUSD, bufalaL, bufalaUSD, acidaL, acidaUSD };
   }, [semanaActivaActualizada, despachosSemana, preciosEditados, tiposEditados]);
 
+  const aplicarFechaAbonoSemana = (nuevaFecha: string) => {
+    setSemFecha(nuevaFecha);
+    const { tasa, nota } = buscarTasaBcvPorFechaHaciaArriba(nuevaFecha);
+    setSemTasaBcv(tasa);
+    setSemTasaBcvStr(tasa > 0 ? String(tasa) : '');
+    setSemTasaNota(nota);
+    if (tasa > 0) {
+      if (semUltimoCampo === 'bs' && Number(semMontoBsManual) > 0) {
+        setSemMontoUSD((Number(semMontoBsManual) / tasa).toFixed(2));
+      } else if (Number(semMontoUSD) > 0) {
+        setSemMontoBsManual((Number(semMontoUSD) * tasa).toFixed(2));
+      }
+    }
+  };
+
+  const handleSemMontoUSDChange = (val: string) => {
+    setSemUltimoCampo('usd');
+    setSemMontoUSD(val);
+    const n = Number(val);
+    const tasaEf = semTasaBcv > 0 ? semTasaBcv : tasaActual;
+    if (val.trim() === '' || isNaN(n) || n <= 0) {
+      setSemMontoBsManual('');
+    } else if (tasaEf > 0) {
+      setSemMontoBsManual((n * tasaEf).toFixed(2));
+    }
+  };
+
+  const handleSemMontoBsChange = (val: string) => {
+    setSemUltimoCampo('bs');
+    setSemMontoBsManual(val);
+    const n = Number(val);
+    const tasaEf = semTasaBcv > 0 ? semTasaBcv : tasaActual;
+    if (val.trim() === '' || isNaN(n) || n <= 0) {
+      setSemMontoUSD('');
+    } else if (tasaEf > 0) {
+      setSemMontoUSD((n / tasaEf).toFixed(2));
+    }
+  };
+
+  const handleSemTasaBcvChange = (val: string) => {
+    setSemTasaBcvStr(val);
+    const tasa = Number(val) || 0;
+    setSemTasaBcv(tasa);
+    setSemTasaNota('✎ Editada manualmente');
+    if (tasa > 0) {
+      if (semUltimoCampo === 'bs' && Number(semMontoBsManual) > 0) {
+        setSemMontoUSD((Number(semMontoBsManual) / tasa).toFixed(2));
+      } else if (Number(semMontoUSD) > 0) {
+        setSemMontoBsManual((Number(semMontoUSD) * tasa).toFixed(2));
+      }
+    }
+  };
+
   const abrirSemanaDetalle = (fila: FilaSemanaCobro, montoPrellenado?: number) => {
     setSemanaActiva(fila);
-    setSemMontoUSD(montoPrellenado && montoPrellenado > 0 ? montoPrellenado.toFixed(2) : '');
+    const { tasa, nota } = buscarTasaBcvPorFechaHaciaArriba(hoyStr);
+    const usdStr = montoPrellenado && montoPrellenado > 0 ? montoPrellenado.toFixed(2) : '';
+    setSemMontoUSD(usdStr);
     setSemFecha(hoyStr);
-    setSemTasaBcv(tasaActual);
-    setSemMontoBsManual('');
+    setSemTasaBcv(tasa);
+    setSemTasaBcvStr(tasa > 0 ? String(tasa) : '');
+    setSemTasaNota(nota);
+    setSemUltimoCampo('usd');
+    setSemMontoBsManual(usdStr && tasa > 0 ? (Number(usdStr) * tasa).toFixed(2) : '');
     setSemTipoPago('TRANSFERENCIA');
     setSemBancoId(0);
     setSemReferencia('');
@@ -433,8 +698,22 @@ export const AbonosCompaniasPage: React.FC = () => {
     onError: (err: any) => toast.error(err?.response?.data?.message || 'Error al actualizar precios'),
   });
 
+  const cascadaPreviewSemana = useMemo(() => {
+    if (!semanaActivaActualizada) return null;
+    const monto = Number(semMontoUSD) || 0;
+    if (monto <= 0) return null;
+    const saldoLive = Math.max(0, Number(totalesLiveSemana.saldo.toFixed(2)));
+    return calcularCascadaAbono(
+      semanaActivaActualizada.companiaId,
+      semanaActivaActualizada.cicloId,
+      monto,
+      saldoLive,
+      filasSemanas
+    );
+  }, [semanaActivaActualizada, semMontoUSD, totalesLiveSemana.saldo, filasSemanas]);
+
   const crearAbonoSemanaMutation = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
       if (!semanaActivaActualizada) throw new Error('Sin semana seleccionada');
       const monto = Number(semMontoUSD) || 0;
       if (monto <= 0) throw new Error('Ingresa un monto USD mayor a 0');
@@ -442,9 +721,17 @@ export const AbonosCompaniasPage: React.FC = () => {
       const montoBs =
         semMontoBsManual !== '' ? Number(semMontoBsManual) || 0 : Number((monto * tasaEf).toFixed(2));
 
-      return catalogosApi.crearAbonoCompania({
+      const cascada = calcularCascadaAbono(
+        semanaActivaActualizada.companiaId,
+        semanaActivaActualizada.cicloId,
+        monto,
+        Math.max(0, Number(totalesLiveSemana.saldo.toFixed(2))),
+        filasSemanas
+      );
+
+      const res = await catalogosApi.crearAbonoCompania({
         companiaId: semanaActivaActualizada.companiaId,
-        cicloId: semanaActivaActualizada.cicloId,
+        cicloId: cascada.distribucion.length === 1 ? cascada.distribucion[0].cicloId : undefined,
         fecha: semFecha || hoyStr,
         montoUSD: monto,
         montoBs,
@@ -453,11 +740,14 @@ export const AbonosCompaniasPage: React.FC = () => {
         tipoPago: semTipoPago,
         referenciaBancaria: semReferencia.trim() || undefined,
         observaciones: semObs.trim() || undefined,
-        distribucionSemanas: [{ cicloId: semanaActivaActualizada.cicloId, montoUSD: monto }],
+        distribucionSemanas:
+          cascada.distribucion.length > 0
+            ? cascada.distribucion
+            : [{ cicloId: semanaActivaActualizada.cicloId, montoUSD: monto }],
       });
+      return { res, cascada };
     },
-    onSuccess: (res) => {
-      toast.success(res?.message || 'Abono registrado exitosamente.');
+    onSuccess: ({ res, cascada }) => {
       setModalAbonoSemanaOpen(false);
       setSemMontoUSD('');
       setSemMontoBsManual('');
@@ -465,21 +755,68 @@ export const AbonosCompaniasPage: React.FC = () => {
       setSemObs('');
       queryClient.invalidateQueries({ queryKey: ['companias-cobranzas-semanas'] });
       queryClient.invalidateQueries({ queryKey: ['companias-abonos-historial'] });
+
+      const aplicoMulti = cascada.distribucion.length > 1 || cascada.pasos.some((p) => p.accion === 'OMITIDA');
+      if (aplicoMulti || cascada.saldoAFavor > 0.01) {
+        const lineas = cascada.pasos
+          .map((p) => {
+            if (p.accion === 'OMITIDA') {
+              return `<div style="padding:4px 0;color:#64748b;font-size:12px;">⏭️ <b>${p.semanaCodigo}</b>: ${p.nota}</div>`;
+            }
+            if (p.accion === 'SALDO_FAVOR') {
+              return `<div style="padding:4px 0;color:#b45309;font-size:12.5px;font-weight:700;">💰 <b>${p.semanaCodigo}</b>: +${fmtUSD(p.montoAplicado)} — ${p.nota}</div>`;
+            }
+            return `<div style="padding:4px 0;color:#065f46;font-size:12.5px;">✅ <b>${p.semanaCodigo}</b>: ${fmtUSD(p.montoAplicado)} — ${p.nota}</div>`;
+          })
+          .join('');
+
+        Swal.fire({
+          icon: cascada.saldoAFavor > 0.01 && !cascada.tieneLecheSiguiente ? 'info' : 'success',
+          title:
+            cascada.saldoAFavor > 0.01 && !cascada.tieneLecheSiguiente
+              ? `Abono Registrado • Saldo a Favor: ${fmtUSD(cascada.saldoAFavor)}`
+              : 'Abono Distribuido Automáticamente',
+          html: `<div style="text-align:left;line-height:1.45;">
+            <p style="font-size:13px;margin:0 0 8px;">El sistema aplicó el excedente automáticamente en las siguientes semanas operativas con deuda:</p>
+            <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;">${lineas}</div>
+          </div>`,
+          confirmButtonColor: '#059669',
+        });
+      } else {
+        toast.success(res?.message || 'Abono registrado exitosamente.');
+      }
     },
     onError: (err: any) => toast.error(err?.response?.data?.message || err?.message || 'Error al registrar abono'),
   });
 
   const crearAbonoGeneralMutation = useMutation({
-    mutationFn: () => {
-      const distribucion = Object.entries(montosPorSemana)
+    mutationFn: async () => {
+      const entradas = Object.entries(montosPorSemana)
         .map(([cId, val]) => ({ cicloId: Number(cId), montoUSD: Number(val) || 0 }))
         .filter((x) => x.montoUSD > 0);
 
-      if (distribucion.length === 0) {
+      if (entradas.length === 0) {
         throw new Error('Ingresa al menos un monto en USD para alguna semana.');
       }
 
-      return catalogosApi.crearAbonoCompania({
+      const distAgg = new Map<number, number>();
+      const pasosTodos: PasoCascadaAbono[] = [];
+      let saldoAFavorTotal = 0;
+      let tieneLecheSig = false;
+
+      for (const ent of entradas) {
+        const casc = calcularCascadaAbono(abonoCompaniaId, ent.cicloId, ent.montoUSD, undefined, filasSemanas);
+        for (const d of casc.distribucion) {
+          distAgg.set(d.cicloId, Number(((distAgg.get(d.cicloId) || 0) + d.montoUSD).toFixed(2)));
+        }
+        pasosTodos.push(...casc.pasos);
+        saldoAFavorTotal += casc.saldoAFavor;
+        if (casc.tieneLecheSiguiente) tieneLecheSig = true;
+      }
+
+      const distribucion = Array.from(distAgg.entries()).map(([cicloId, montoUSD]) => ({ cicloId, montoUSD }));
+
+      const res = await catalogosApi.crearAbonoCompania({
         companiaId: abonoCompaniaId,
         cicloId: distribucion.length === 1 ? distribucion[0].cicloId : undefined,
         fecha: abonoFecha,
@@ -492,12 +829,35 @@ export const AbonosCompaniasPage: React.FC = () => {
         observaciones: abonoObs.trim() || undefined,
         distribucionSemanas: distribucion,
       });
+      return { res, distribucion, pasosTodos, saldoAFavorTotal, tieneLecheSig, entradasCount: entradas.length };
     },
-    onSuccess: (res) => {
-      toast.success(res?.message || 'Abono registrado exitosamente.');
+    onSuccess: ({ res, distribucion, pasosTodos, saldoAFavorTotal, tieneLecheSig, entradasCount }) => {
       setModalAbonoOpen(false);
       queryClient.invalidateQueries({ queryKey: ['companias-cobranzas-semanas'] });
       queryClient.invalidateQueries({ queryKey: ['companias-abonos-historial'] });
+      if (distribucion.length > entradasCount || saldoAFavorTotal > 0.01) {
+        const lineas = pasosTodos
+          .map((p) => {
+            if (p.accion === 'OMITIDA') return `<div style="padding:3px 0;color:#64748b;font-size:12px;">⏭️ <b>${p.semanaCodigo}</b>: ${p.nota}</div>`;
+            if (p.accion === 'SALDO_FAVOR') return `<div style="padding:3px 0;color:#b45309;font-size:12.5px;font-weight:700;">💰 <b>${p.semanaCodigo}</b>: +${fmtUSD(p.montoAplicado)} — ${p.nota}</div>`;
+            return `<div style="padding:3px 0;color:#065f46;font-size:12.5px;">✅ <b>${p.semanaCodigo}</b>: ${fmtUSD(p.montoAplicado)} — ${p.nota}</div>`;
+          })
+          .join('');
+        Swal.fire({
+          icon: saldoAFavorTotal > 0.01 && !tieneLecheSig ? 'info' : 'success',
+          title:
+            saldoAFavorTotal > 0.01 && !tieneLecheSig
+              ? `Abono Registrado • Saldo a Favor: ${fmtUSD(saldoAFavorTotal)}`
+              : 'Abono Distribuido Automáticamente',
+          html: `<div style="text-align:left;line-height:1.45;">
+            <p style="font-size:13px;margin:0 0 8px;">Se cubrió la semana seleccionada y el excedente se aplicó automáticamente a las siguientes semanas con deuda:</p>
+            <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;">${lineas}</div>
+          </div>`,
+          confirmButtonColor: '#059669',
+        });
+      } else {
+        toast.success(res?.message || 'Abono registrado exitosamente.');
+      }
     },
     onError: (err: any) => toast.error(err?.response?.data?.message || err?.message || 'Error al registrar abono'),
   });
@@ -511,6 +871,39 @@ export const AbonosCompaniasPage: React.FC = () => {
       setDetalleAbonoItem(null);
     },
     onError: (err: any) => toast.error(err?.response?.data?.message || 'Error al eliminar abono'),
+  });
+
+  const actualizarAbonoMutation = useMutation({
+    mutationFn: () => {
+      if (!abonoEditando) throw new Error('Sin abono seleccionado');
+      const id = Number(abonoEditando.id ?? abonoEditando.Id);
+      const monto = Number(editAbonoForm.montoUSD) || 0;
+      if (monto <= 0) throw new Error('Ingresa un monto USD mayor a 0');
+      const tasaEf = editAbonoForm.tasaBcv > 0 ? editAbonoForm.tasaBcv : tasaActual;
+      const montoBs =
+        editAbonoForm.montoBsManual !== ''
+          ? Number(editAbonoForm.montoBsManual) || 0
+          : Number((monto * tasaEf).toFixed(2));
+
+      return catalogosApi.actualizarAbonoCompania(id, {
+        companiaId: Number(abonoEditando.companiaId ?? abonoEditando.CompaniaId ?? 0),
+        fecha: editAbonoForm.fecha || hoyStr,
+        montoUSD: monto,
+        montoBs,
+        tasaBcv: tasaEf,
+        bancoId: editAbonoForm.bancoId > 0 ? editAbonoForm.bancoId : undefined,
+        tipoPago: editAbonoForm.tipoPago,
+        referenciaBancaria: editAbonoForm.referencia.trim() || undefined,
+        observaciones: editAbonoForm.obs.trim() || undefined,
+      });
+    },
+    onSuccess: () => {
+      toast.success('Abono actualizado correctamente');
+      setAbonoEditando(null);
+      queryClient.invalidateQueries({ queryKey: ['companias-cobranzas-semanas'] });
+      queryClient.invalidateQueries({ queryKey: ['companias-abonos-historial'] });
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.message || err?.message || 'Error al actualizar abono'),
   });
 
   const renderProgressAndEstado = (facturado: number, abonado: number, saldo: number) => {
@@ -572,22 +965,40 @@ export const AbonosCompaniasPage: React.FC = () => {
       header: 'Semana Operativa',
       accessorKey: 'semanaCodigo',
       sortable: true,
-      cell: (row) => (
-        <span
-          className="badge"
-          style={{
-            background: '#eff6ff',
-            color: '#1d4ed8',
-            border: '1px solid #bfdbfe',
-            fontWeight: 800,
-            fontSize: '11.5px',
-            padding: '4px 10px',
-            borderRadius: '8px',
-          }}
-        >
-          <i className="fa-regular fa-calendar mr-1"></i> {row.semanaCodigo}
-        </span>
-      ),
+      cell: (row) => {
+        const esPersonalizada =
+          row.diaAperturaSemana &&
+          row.diaAperturaSemana.toLowerCase() !== 'martes';
+        return (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', alignItems: 'flex-start' }}>
+            <span
+              className="badge"
+              style={{
+                background: '#eff6ff',
+                color: '#1d4ed8',
+                border: '1px solid #bfdbfe',
+                fontWeight: 800,
+                fontSize: '11.5px',
+                padding: '4px 10px',
+                borderRadius: '8px',
+              }}
+            >
+              <i className="fa-regular fa-calendar mr-1"></i> {row.semanaCodigo}
+            </span>
+            <span
+              style={{
+                fontSize: '10px',
+                fontWeight: 700,
+                color: esPersonalizada ? '#7c3aed' : '#64748b',
+                paddingLeft: '4px',
+              }}
+            >
+              <i className="fa-solid fa-calendar-week" style={{ marginRight: '4px', fontSize: '9px' }}></i>
+              {row.diaAperturaSemana || 'Martes'} a {row.diaCierreSemana || 'Lunes'}
+            </span>
+          </div>
+        );
+      },
     },
     {
       header: 'Leche Despachada',
@@ -919,6 +1330,26 @@ export const AbonosCompaniasPage: React.FC = () => {
           </button>
           <button
             type="button"
+            title="Editar abono"
+            onClick={() => abrirEditarAbono(row)}
+            style={{
+              background: '#fffbeb',
+              color: '#b45309',
+              border: '1px solid #fde68a',
+              borderRadius: '7px',
+              padding: '5px 9px',
+              fontSize: '12px',
+              fontWeight: 700,
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '4px',
+            }}
+          >
+            <i className="fa-solid fa-pen"></i>
+          </button>
+          <button
+            type="button"
             title="Eliminar abono"
             onClick={async () => {
               const ok = await confirmDeleteOrDeactivate(
@@ -984,18 +1415,19 @@ export const AbonosCompaniasPage: React.FC = () => {
                 Cuentas por Cobrar y Abonos a Compañías
               </h2>
               <p style={{ margin: '2px 0 0 0', fontSize: '12.5px', color: '#94a3b8' }}>
-                Desglose por semana operativa, tipo de leche (Vaca / Búfala / Ácida), precios editables y detalle de cobranzas
+                Desglose por semana operativa, tipo de leche ({hasBufala ? 'Vaca / Búfala / Ácida' : 'Vaca / Ácida'}), precios editables y detalle de cobranzas
               </p>
             </div>
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => abrirModalGeneral()}
-          style={{
-            background: 'linear-gradient(135deg, #10b981, #059669)',
-            color: '#ffffff',
+        {(canCreate || canEdit) && (
+          <button
+            type="button"
+            onClick={() => abrirModalGeneral()}
+            style={{
+              background: 'linear-gradient(135deg, #10b981, #059669)',
+              color: '#ffffff',
             border: 'none',
             borderRadius: '10px',
             padding: '10px 18px',
@@ -1010,6 +1442,7 @@ export const AbonosCompaniasPage: React.FC = () => {
         >
           <i className="fa-solid fa-plus-circle"></i> Registrar Abono (Varias Semanas)
         </button>
+        )}
       </div>
 
       {/* KPIs enfocados en Dinero Sin Cobrar */}
@@ -1212,7 +1645,7 @@ export const AbonosCompaniasPage: React.FC = () => {
               }}
             >
               <div>
-                <h3 style={{ margin: 0, fontSize: '16.5px', fontWeight: 900 }}>
+                <h3 style={{ margin: 0, fontSize: '16.5px', fontWeight: 900, color: '#ffffff' }}>
                   <i className="fa-solid fa-calendar-week mr-2" style={{ color: '#38bdf8' }}></i>
                   {semanaActivaActualizada.semanaCodigo} — {semanaActivaActualizada.companiaNombre}
                 </h3>
@@ -1268,7 +1701,10 @@ export const AbonosCompaniasPage: React.FC = () => {
                 </div>
 
                 {(totalesLiveSemana.vacaL > 0 || totalesLiveSemana.bufalaL > 0 || totalesLiveSemana.acidaL > 0) && (
-                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', paddingTop: '8px', borderTop: '1px dashed #cbd5e1' }}>
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', paddingTop: '8px', borderTop: '1px dashed #cbd5e1', alignItems: 'center' }}>
+                    <span style={{ fontSize: '11.5px', fontWeight: 800, padding: '3px 10px', borderRadius: '999px', background: '#0f172a', color: '#ffffff' }}>
+                      Total Litros: {fmtLitros(totalesLiveSemana.vacaL + totalesLiveSemana.bufalaL + totalesLiveSemana.acidaL)}
+                    </span>
                     {totalesLiveSemana.vacaL > 0 && (
                       <span style={{ fontSize: '11.5px', fontWeight: 700, padding: '3px 10px', borderRadius: '999px', background: '#dbeafe', color: '#1d4ed8' }}>
                         Vaca: {fmtLitros(totalesLiveSemana.vacaL)} ({fmtUSD(totalesLiveSemana.vacaUSD)})
@@ -1348,13 +1784,12 @@ export const AbonosCompaniasPage: React.FC = () => {
                               <td style={{ padding: '8px 12px', fontWeight: 700, color: '#0f172a' }}>
                                 {d.fecha ? new Date(d.fecha).toLocaleDateString('es-VE') : '-'}
                               </td>
-                              <td style={{ padding: '8px 12px' }}>
-                                <select
+                              <td style={{ padding: '8px 12px', minWidth: '145px' }}>
+                                <SearchableSelect
                                   value={tEdit}
-                                  onChange={(e) => {
-                                    const nuevoTipo = e.target.value;
+                                  onChange={(val) => {
+                                    const nuevoTipo = String(val || 'VACA');
                                     setTiposEditados((prev) => ({ ...prev, [d.id]: nuevoTipo }));
-                                    // Sugerir precio base de ese tipo si existe
                                     let precioSug = semanaActivaActualizada.precioLitroUSD;
                                     if (nuevoTipo === 'BUFALA' && semanaActivaActualizada.precioBufalaLitroUSD > 0) {
                                       precioSug = semanaActivaActualizada.precioBufalaLitroUSD;
@@ -1363,21 +1798,13 @@ export const AbonosCompaniasPage: React.FC = () => {
                                     }
                                     setPreciosEditados((prev) => ({ ...prev, [d.id]: precioSug.toFixed(2) }));
                                   }}
-                                  style={{
-                                    padding: '4px 8px',
-                                    borderRadius: '6px',
-                                    border: `1px solid ${badge.border}`,
-                                    background: badge.bg,
-                                    color: badge.color,
-                                    fontWeight: 800,
-                                    fontSize: '11.5px',
-                                    cursor: 'pointer',
-                                  }}
-                                >
-                                  <option value="VACA">Leche Vaca</option>
-                                  <option value="BUFALA">Leche Búfala</option>
-                                  <option value="ACIDA">Leche Ácida</option>
-                                </select>
+                                  options={[
+                                    { value: 'VACA', label: 'Leche Vaca' },
+                                    ...(hasBufala ? [{ value: 'BUFALA', label: 'Leche Búfala' }] : []),
+                                    { value: 'ACIDA', label: 'Leche Ácida' },
+                                  ]}
+                                  placeholder="Tipo..."
+                                />
                               </td>
                               <td style={{ padding: '8px 12px', fontWeight: 800, color: '#334155' }}>
                                 {fmtLitros(d.litrosRecibidos)}
@@ -1410,6 +1837,23 @@ export const AbonosCompaniasPage: React.FC = () => {
                           );
                         })}
                       </tbody>
+                      <tfoot>
+                        <tr style={{ background: '#f8fafc', borderTop: '2px solid #cbd5e1' }}>
+                          <td colSpan={2} style={{ padding: '9px 12px', fontWeight: 900, color: '#0f172a', textTransform: 'uppercase', fontSize: '11.5px' }}>
+                            Totales de la Semana ({despachosSemana.length} {despachosSemana.length === 1 ? 'envío' : 'envíos'})
+                          </td>
+                          <td style={{ padding: '9px 12px', fontWeight: 900, color: '#0284c7' }}>
+                            {fmtLitros(despachosSemana.reduce((acc, d) => acc + Number(d.litrosRecibidos || 0), 0))}
+                          </td>
+                          <td style={{ padding: '9px 12px', color: '#64748b', fontWeight: 700 }}>—</td>
+                          <td style={{ padding: '9px 12px', fontWeight: 900, color: '#0f172a' }}>
+                            {fmtUSD(totalesLiveSemana.facturado)}
+                          </td>
+                          <td style={{ padding: '9px 12px', fontWeight: 800, color: '#475569' }}>
+                            {fmtBs(totalesLiveSemana.facturado * tasaActual)}
+                          </td>
+                        </tr>
+                      </tfoot>
                     </table>
                   </div>
                 )}
@@ -1535,6 +1979,24 @@ export const AbonosCompaniasPage: React.FC = () => {
                                 </button>
                                 <button
                                   type="button"
+                                  title="Editar abono"
+                                  onClick={() => abrirEditarAbono(ab)}
+                                  style={{
+                                    padding: '4px 8px',
+                                    borderRadius: '6px',
+                                    border: '1px solid #fde68a',
+                                    background: '#fffbeb',
+                                    color: '#b45309',
+                                    fontSize: '11px',
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                    marginRight: '6px',
+                                  }}
+                                >
+                                  <i className="fa-solid fa-pen"></i>
+                                </button>
+                                <button
+                                  type="button"
                                   title="Eliminar abono"
                                   onClick={async () => {
                                     const ok = await confirmDeleteOrDeactivate(
@@ -1651,7 +2113,7 @@ export const AbonosCompaniasPage: React.FC = () => {
               <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
                 <button
                   type="button"
-                  onClick={() => setSemMontoUSD(totalesLiveSemana.saldo.toFixed(2))}
+                  onClick={() => handleSemMontoUSDChange(totalesLiveSemana.saldo.toFixed(2))}
                   style={{
                     padding: '6px 12px',
                     borderRadius: '8px',
@@ -1675,7 +2137,7 @@ export const AbonosCompaniasPage: React.FC = () => {
                     type="date"
                     required
                     value={semFecha}
-                    onChange={(e) => setSemFecha(e.target.value)}
+                    onChange={(e) => aplicarFechaAbonoSemana(e.target.value)}
                     style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1.5px solid #cbd5e1', fontWeight: 700, fontSize: '13px' }}
                   />
                 </div>
@@ -1688,20 +2150,61 @@ export const AbonosCompaniasPage: React.FC = () => {
                     required
                     placeholder="0.00"
                     value={semMontoUSD}
-                    onChange={(e) => setSemMontoUSD(e.target.value)}
+                    onChange={(e) => handleSemMontoUSDChange(e.target.value)}
                     style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1.5px solid #34d399', fontWeight: 900, fontSize: '14px' }}
                   />
                 </div>
               </div>
 
+              {cascadaPreviewSemana && (cascadaPreviewSemana.distribucion.length > 1 || cascadaPreviewSemana.pasos.some((p) => p.accion === 'OMITIDA') || cascadaPreviewSemana.saldoAFavor > 0.01) && (
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: '10px',
+                    background: cascadaPreviewSemana.saldoAFavor > 0.01 && !cascadaPreviewSemana.tieneLecheSiguiente ? '#fffbeb' : '#eff6ff',
+                    border: `1.5px solid ${cascadaPreviewSemana.saldoAFavor > 0.01 && !cascadaPreviewSemana.tieneLecheSiguiente ? '#fcd34d' : '#93c5fd'}`,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '5px',
+                  }}
+                >
+                  <div style={{ fontSize: '11.5px', fontWeight: 900, color: '#1e3a8a', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <i className="fa-solid fa-wand-magic-sparkles"></i>
+                    Distribución Automática por Cascada (Excedente pasa a semanas siguientes con deuda):
+                  </div>
+                  {cascadaPreviewSemana.pasos.map((p, idx) => (
+                    <div
+                      key={`${p.cicloId}-${idx}`}
+                      style={{
+                        fontSize: '11.5px',
+                        color: p.accion === 'OMITIDA' ? '#64748b' : p.accion === 'SALDO_FAVOR' ? '#b45309' : '#065f46',
+                        fontWeight: p.accion === 'OMITIDA' ? 600 : 700,
+                      }}
+                    >
+                      {p.accion === 'OMITIDA' ? '⏭️' : p.accion === 'SALDO_FAVOR' ? '💰' : '✅'}{' '}
+                      <strong>{p.semanaCodigo}</strong>
+                      {p.montoAplicado > 0 ? `: ${fmtUSD(p.montoAplicado)}` : ''} — {p.nota}
+                    </div>
+                  ))}
+                  {cascadaPreviewSemana.saldoAFavor > 0.01 && !cascadaPreviewSemana.tieneLecheSiguiente && (
+                    <div style={{ marginTop: '4px', padding: '6px 8px', borderRadius: '8px', background: '#fef3c7', color: '#92400e', fontSize: '11.5px', fontWeight: 800 }}>
+                      ⚠️ Esta compañía queda con un SALDO A FAVOR de {fmtUSD(cascadaPreviewSemana.saldoAFavor)} (no hay más semanas posteriores con leche/deuda).
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', padding: '10px', background: '#f0fdf4', borderRadius: '10px', border: '1px solid #bbf7d0' }}>
                 <div>
-                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#166534', marginBottom: '3px' }}>Tasa BCV</label>
+                  <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11.5px', fontWeight: 700, color: '#166534', marginBottom: '3px' }}>
+                    <span>Tasa BCV</span>
+                    {semTasaNota && <span style={{ fontSize: '10px', color: '#15803d', fontWeight: 600 }}>{semTasaNota}</span>}
+                  </label>
                   <input
                     type="number"
                     step="0.0001"
-                    value={semTasaBcv || ''}
-                    onChange={(e) => setSemTasaBcv(Number(e.target.value) || 0)}
+                    value={semTasaBcvStr}
+                    onChange={(e) => handleSemTasaBcvChange(e.target.value)}
                     style={{ width: '100%', padding: '7px 10px', borderRadius: '8px', border: '1px solid #86efac', fontWeight: 800, background: '#ffffff' }}
                   />
                 </div>
@@ -1712,7 +2215,7 @@ export const AbonosCompaniasPage: React.FC = () => {
                     step="0.01"
                     placeholder={((Number(semMontoUSD) || 0) * (semTasaBcv || tasaActual)).toFixed(2)}
                     value={semMontoBsManual}
-                    onChange={(e) => setSemMontoBsManual(e.target.value)}
+                    onChange={(e) => handleSemMontoBsChange(e.target.value)}
                     style={{ width: '100%', padding: '7px 10px', borderRadius: '8px', border: '1px solid #86efac', fontWeight: 800, background: '#ffffff' }}
                   />
                 </div>
@@ -1835,7 +2338,7 @@ export const AbonosCompaniasPage: React.FC = () => {
               }}
             >
               <div>
-                <h3 style={{ margin: 0, fontSize: '16.5px', fontWeight: 900 }}>
+                <h3 style={{ margin: 0, fontSize: '16.5px', fontWeight: 900, color: '#ffffff' }}>
                   Estado Consolidado: {detalleCompania.companiaNombre}
                 </h3>
                 <p style={{ margin: '3px 0 0 0', fontSize: '12px', color: '#94a3b8' }}>
@@ -1896,6 +2399,249 @@ export const AbonosCompaniasPage: React.FC = () => {
                 </div>
               )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL EDITAR ABONO INDIVIDUAL */}
+      {abonoEditando && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(15, 23, 42, 0.72)',
+            backdropFilter: 'blur(4px)',
+            zIndex: 10020,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+          }}
+        >
+          <div
+            style={{
+              background: '#ffffff',
+              borderRadius: '18px',
+              width: '100%',
+              maxWidth: '520px',
+              overflow: 'hidden',
+              boxShadow: '0 25px 50px rgba(0,0,0,0.4)',
+            }}
+          >
+            <div
+              style={{
+                background: 'linear-gradient(135deg, #b45309 0%, #d97706 100%)',
+                padding: '16px 20px',
+                color: '#ffffff',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+              }}
+            >
+              <div>
+                <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 900, color: '#ffffff' }}>
+                  ✏️ Editar Abono #{abonoEditando.id ?? abonoEditando.Id}
+                </h3>
+                <p style={{ margin: '2px 0 0 0', fontSize: '11.5px', color: '#fef3c7' }}>
+                  {abonoEditando.companiaNombre ?? abonoEditando.CompaniaNombre} • {abonoEditando.semanaCodigo ?? abonoEditando.SemanaCodigo ?? 'General'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAbonoEditando(null)}
+                style={{ background: 'none', border: 'none', color: '#ffffff', fontSize: '18px', cursor: 'pointer' }}
+              >
+                <i className="fa-solid fa-xmark"></i>
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                actualizarAbonoMutation.mutate();
+              }}
+              style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: '12px' }}
+            >
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 800, color: '#334155', marginBottom: '3px' }}>Fecha Abono *</label>
+                  <input
+                    type="date"
+                    required
+                    value={editAbonoForm.fecha}
+                    onChange={(e) => {
+                      const nf = e.target.value;
+                      const { tasa, nota } = buscarTasaBcvPorFechaHaciaArriba(nf);
+                      setEditAbonoForm((p) => {
+                        const next = { ...p, fecha: nf, tasaBcv: tasa, tasaBcvStr: tasa > 0 ? String(tasa) : '', tasaNota: nota };
+                        if (tasa > 0) {
+                          if (p.ultimoCampo === 'bs' && Number(p.montoBsManual) > 0) {
+                            next.montoUSD = (Number(p.montoBsManual) / tasa).toFixed(2);
+                          } else if (Number(p.montoUSD) > 0) {
+                            next.montoBsManual = (Number(p.montoUSD) * tasa).toFixed(2);
+                          }
+                        }
+                        return next;
+                      });
+                    }}
+                    style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1.5px solid #cbd5e1', fontWeight: 700, fontSize: '13px' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 800, color: '#334155', marginBottom: '3px' }}>Monto USD *</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    required
+                    value={editAbonoForm.montoUSD}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const n = Number(val);
+                      setEditAbonoForm((p) => {
+                        const tasaEf = p.tasaBcv > 0 ? p.tasaBcv : tasaActual;
+                        return {
+                          ...p,
+                          ultimoCampo: 'usd',
+                          montoUSD: val,
+                          montoBsManual: val.trim() === '' || isNaN(n) || n <= 0 ? '' : (tasaEf > 0 ? (n * tasaEf).toFixed(2) : p.montoBsManual),
+                        };
+                      });
+                    }}
+                    style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1.5px solid #f59e0b', fontWeight: 900, fontSize: '14px' }}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', padding: '10px', background: '#fffbeb', borderRadius: '10px', border: '1px solid #fde68a' }}>
+                <div>
+                  <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11.5px', fontWeight: 700, color: '#92400e', marginBottom: '3px' }}>
+                    <span>Tasa BCV</span>
+                    {editAbonoForm.tasaNota && <span style={{ fontSize: '10px', color: '#b45309', fontWeight: 600 }}>{editAbonoForm.tasaNota}</span>}
+                  </label>
+                  <input
+                    type="number"
+                    step="0.0001"
+                    value={editAbonoForm.tasaBcvStr}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const tasa = Number(val) || 0;
+                      setEditAbonoForm((p) => {
+                        const next = { ...p, tasaBcv: tasa, tasaBcvStr: val, tasaNota: '✎ Editada manualmente' };
+                        if (tasa > 0) {
+                          if (p.ultimoCampo === 'bs' && Number(p.montoBsManual) > 0) {
+                            next.montoUSD = (Number(p.montoBsManual) / tasa).toFixed(2);
+                          } else if (Number(p.montoUSD) > 0) {
+                            next.montoBsManual = (Number(p.montoUSD) * tasa).toFixed(2);
+                          }
+                        }
+                        return next;
+                      });
+                    }}
+                    style={{ width: '100%', padding: '7px 10px', borderRadius: '8px', border: '1px solid #fcd34d', fontWeight: 800, background: '#ffffff' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#92400e', marginBottom: '3px' }}>Monto Bs (auto/manual)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    placeholder={((Number(editAbonoForm.montoUSD) || 0) * (editAbonoForm.tasaBcv || tasaActual)).toFixed(2)}
+                    value={editAbonoForm.montoBsManual}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const n = Number(val);
+                      setEditAbonoForm((p) => {
+                        const tasaEf = p.tasaBcv > 0 ? p.tasaBcv : tasaActual;
+                        return {
+                          ...p,
+                          ultimoCampo: 'bs',
+                          montoBsManual: val,
+                          montoUSD: val.trim() === '' || isNaN(n) || n <= 0 ? '' : (tasaEf > 0 ? (n / tasaEf).toFixed(2) : p.montoUSD),
+                        };
+                      });
+                    }}
+                    style={{ width: '100%', padding: '7px 10px', borderRadius: '8px', border: '1px solid #fcd34d', fontWeight: 800, background: '#ffffff' }}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '3px' }}>Método de Pago</label>
+                  <SearchableSelect
+                    options={[
+                      { value: 'TRANSFERENCIA', label: 'Transferencia Bancaria' },
+                      { value: 'PAGO_MOVIL', label: 'Pago Móvil' },
+                      { value: 'EFECTIVO_USD', label: 'Efectivo USD' },
+                      { value: 'EFECTIVO_BS', label: 'Efectivo Bs' },
+                      { value: 'ZELLE', label: 'Zelle' },
+                    ]}
+                    value={editAbonoForm.tipoPago}
+                    onChange={(val) => setEditAbonoForm((p) => ({ ...p, tipoPago: String(val || 'TRANSFERENCIA') }))}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '3px' }}>Banco (opcional)</label>
+                  <SearchableSelect
+                    options={[
+                      { value: 0, label: '-- Sin banco --' },
+                      ...bancos.map((b: any) => ({ value: b.id, label: b.nombre })),
+                    ]}
+                    value={editAbonoForm.bancoId}
+                    onChange={(val) => setEditAbonoForm((p) => ({ ...p, bancoId: Number(val || 0) }))}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '3px' }}>Referencia</label>
+                  <input
+                    type="text"
+                    value={editAbonoForm.referencia}
+                    onChange={(e) => setEditAbonoForm((p) => ({ ...p, referencia: e.target.value }))}
+                    placeholder="Opcional..."
+                    style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '3px' }}>Observaciones</label>
+                  <input
+                    type="text"
+                    value={editAbonoForm.obs}
+                    onChange={(e) => setEditAbonoForm((p) => ({ ...p, obs: e.target.value }))}
+                    placeholder="Opcional..."
+                    style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px' }}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', paddingTop: '8px', borderTop: '1px solid #e2e8f0' }}>
+                <button
+                  type="button"
+                  onClick={() => setAbonoEditando(null)}
+                  style={{ padding: '8px 16px', borderRadius: '10px', border: '1px solid #cbd5e1', background: '#ffffff', fontWeight: 700, cursor: 'pointer' }}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={actualizarAbonoMutation.isPending}
+                  style={{
+                    padding: '8px 18px',
+                    borderRadius: '10px',
+                    border: 'none',
+                    background: 'linear-gradient(135deg, #d97706, #b45309)',
+                    color: '#ffffff',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {actualizarAbonoMutation.isPending ? 'Guardando...' : 'Guardar Cambios'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

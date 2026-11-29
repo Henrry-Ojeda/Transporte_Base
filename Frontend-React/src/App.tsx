@@ -1,6 +1,6 @@
 import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, MutationCache } from '@tanstack/react-query';
 import { Toaster } from 'sonner';
 import apiClient from '@/api/client';
 import { updateAppIcon } from '@/utils/pwaIcons';
@@ -22,6 +22,9 @@ const lazyNamed = <T extends Record<string, any>>(
   lazy(async () => {
     try {
       const mod = await loader();
+      if (!mod || !mod[exportName]) {
+        throw new Error(`Loading chunk failed: missing export ${String(exportName)}`);
+      }
       return { default: mod[exportName] as React.ComponentType<any> };
     } catch (err: any) {
       const msg = String(err?.message || err || '');
@@ -29,7 +32,10 @@ const lazyNamed = <T extends Record<string, any>>(
         msg.includes('Failed to fetch dynamically imported module') ||
         msg.includes('Importing a module script failed') ||
         msg.includes('Loading chunk') ||
-        msg.includes('error loading dynamically imported module');
+        msg.includes('error loading dynamically imported module') ||
+        msg.includes('MIME type') ||
+        msg.includes('text/html') ||
+        msg.includes('Unexpected token');
 
       if (isChunkError && typeof window !== 'undefined' && navigator.onLine) {
         const lastReload = Number(sessionStorage.getItem('vite_chunk_reload_at') || '0');
@@ -104,12 +110,18 @@ const RouteFallback: React.FC = () => (
   </div>
 );
 
-const queryClient = new QueryClient({
+const queryClient: QueryClient = new QueryClient({
+  mutationCache: new MutationCache({
+    onSuccess: () => {
+      queryClient.invalidateQueries();
+    },
+  }),
   defaultOptions: {
     queries: {
-      refetchOnWindowFocus: false,
+      refetchOnWindowFocus: true,
+      refetchOnMount: 'always',
       retry: 1,
-      staleTime: 1000 * 60 * 5,
+      staleTime: 0,
     },
   },
 });
@@ -202,7 +214,7 @@ export const App: React.FC = () => {
     <ErrorBoundary>
       <QueryClientProvider client={queryClient}>
         <DynamicAppIconSync />
-        <BrowserRouter>
+        <BrowserRouter useTransitions={false}>
           <SessionMonitor />
           <TenantModuleMonitor />
           <Suspense fallback={<RouteFallback />}>

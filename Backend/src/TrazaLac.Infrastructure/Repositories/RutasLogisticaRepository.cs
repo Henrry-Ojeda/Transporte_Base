@@ -36,8 +36,15 @@ namespace TrazaLac.Infrastructure.Repositories
         private readonly string _connectionString;
         private readonly TrazaLac.Core.Interfaces.ITenantService? _tenantService;
         private readonly INotificacionesRepository? _notificacionesRepo;
+        private readonly ILibroEntregasSyncRepository _libroEntregasSync;
+        private readonly IAuditoriaOperativaRepository _auditoria;
 
-        public RutasLogisticaRepository(IConfiguration configuration, TrazaLac.Core.Interfaces.ITenantService? tenantService = null, INotificacionesRepository? notificacionesRepo = null)
+        public RutasLogisticaRepository(
+            IConfiguration configuration,
+            TrazaLac.Core.Interfaces.ITenantService? tenantService = null,
+            INotificacionesRepository? notificacionesRepo = null,
+            ILibroEntregasSyncRepository? libroEntregasSync = null,
+            IAuditoriaOperativaRepository? auditoria = null)
         {
             _tenantService = tenantService;
             _notificacionesRepo = notificacionesRepo;
@@ -45,6 +52,8 @@ namespace TrazaLac.Infrastructure.Repositories
                 ?? configuration.GetConnectionString("DefaultConnection") 
                 ?? configuration.GetConnectionString("BD_TRANSPORTE") 
                 ?? "Server=localhost;Database=BD_CV_PROD;Trusted_Connection=True;TrustServerCertificate=True;";
+            _libroEntregasSync = libroEntregasSync ?? new LibroEntregasSyncRepository();
+            _auditoria = auditoria ?? new AuditoriaOperativaRepository(configuration, tenantService);
         }
 
         private IDbConnection CreateConnection()
@@ -1024,11 +1033,23 @@ namespace TrazaLac.Infrastructure.Repositories
                 // 2. Limpiar paradas vacías (0 litros)
                 try { await connection.ExecuteAsync("DELETE FROM TB_RUTAS_RECOLECCION WHERE ControlRutaId = @crId AND (Litros = 0 OR Litros IS NULL)", new { crId }); } catch { }
 
-                // 3. Limpiar logs y tablas hijas con FK hacia TB_CONTROL_RUTAS
-                try { await connection.ExecuteAsync("DELETE FROM TB_LOG_MODIFICACIONES_CONTROL WHERE ControlRutaId = @crId", new { crId }); } catch { }
+                // 3. Registrar auditoría inmutable (sin borrar logs) y limpiar tablas hijas en orden seguro de FKs
+                await _auditoria.RegistrarAsync(
+                    crId,
+                    "TICKET",
+                    crId,
+                    "ELIMINAR_TICKET_LOGISTICA",
+                    $"PlanificacionId: {id}, Ticket vacío #{crId}",
+                    "ELIMINADO",
+                    "Eliminación de planificación con ticket vacío",
+                    0,
+                    connection as SqlConnection);
                 try { await connection.ExecuteAsync("DELETE FROM TB_HISTORIAL_PROCESOS_TICKET WHERE ControlRutaId = @crId", new { crId }); } catch { }
                 try { await connection.ExecuteAsync("DELETE FROM TB_NOTIFICACIONES_PUSH WHERE TicketId = @crId", new { crId }); } catch { }
-                try { await connection.ExecuteAsync("DELETE FROM TB_ENTREGAS_COMPANIA WHERE ControlRutaId = @crId", new { crId }); } catch { }
+                if (connection is SqlConnection sqlConn)
+                {
+                    try { await _libroEntregasSync.EliminarPorControlRutaAsync(sqlConn, crId); } catch { }
+                }
                 try { await connection.ExecuteAsync("DELETE FROM TB_CONTROL_COMPANIAS WHERE ControlRutaId = @crId", new { crId }); } catch { }
 
                 // 4. Eliminar el ticket abierto vacío

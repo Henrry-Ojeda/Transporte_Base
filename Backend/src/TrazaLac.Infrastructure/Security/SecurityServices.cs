@@ -81,7 +81,7 @@ public class JwtTokenService : IJwtTokenService
             issuer: issuer,
             audience: audience,
             claims: claims,
-            expires: DateTime.UtcNow.AddDays(7), // Token de 7 dÃ­as ideal para choferes en campo
+            expires: DateTime.UtcNow.AddHours(12),
             signingCredentials: creds
         );
 

@@ -78,3 +78,50 @@ export interface AlertaPreventivaDto {
   diasRestantes?: number | null;
 }
 
+export interface EvaluacionCamionFlotaDto {
+  camionId: number;
+  placa: string;
+  marcaModelo: string;
+  anio?: number | null;
+  capacidadLitros: number;
+  estado: string;
+  activo: boolean;
+  choferNombre?: string | null;
+
+  totalViajes: number;
+  viajesUltimos90Dias: number;
+  totalLitrosTransportados: number;
+
+  odometroActualKm: number;
+  kmRecorridosRegistrados: number;
+
+  totalLitrosCombustible: number;
+  litrosCombustible90Dias: number;
+  despachosCombustible: number;
+  costoCombustibleUSD: number;
+  litrosPorViaje: number;
+  kmPorLitro: number;
+
+  totalAceiteUnidades: number;
+  aceiteUltimos90Dias: number;
+  retirosAceiteCount: number;
+  cambiosAceiteCount: number;
+  costoAceiteUSD: number;
+
+  totalEventosMantenimiento: number;
+  eventosCorrectivos: number;
+  eventosPreventivos: number;
+  eventosEnTallerActivos: number;
+  diasEnTaller: number;
+  fallasRepetidasCount: number;
+  problemasRepetidos?: string | null;
+  costoMantenimientoUSD: number;
+  costoMantenimientoPorViajeUSD: number;
+  ultimoMantenimientoFecha?: string | null;
+  ultimoMantenimientoTitulo?: string | null;
+
+  puntajeSalud: number;
+  recomendacion: 'CONSERVAR' | 'MONITOREAR' | 'EVALUAR_VENTA' | string;
+  factoresAlerta: string[];
+}
+

@@ -75,17 +75,25 @@ if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ASPNETCORE_URLS")) 
 }
 
 // 1. Inyección de Dependencias
+builder.Services.AddMemoryCache();
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddHttpClient();
 builder.Services.AddScoped<TrazaLac.Core.Interfaces.ITenantService, TrazaLac.API.Multitenancy.TenantService>();
+builder.Services.AddScoped<TrazaLac.Core.Interfaces.IAutorizacionPermisosService, AutorizacionPermisosService>();
 builder.Services.AddScoped<IDbConnectionFactory, SqlConnectionFactory>();
 builder.Services.AddSingleton<IPasswordService, BcryptPasswordService>();
 builder.Services.AddSingleton<IJwtTokenService, JwtTokenService>();
+builder.Services.AddSingleton<IFirebaseFcmService, FirebaseFcmService>();
 builder.Services.AddScoped<IGeminiOcrService, GeminiOcrService>();
 
 builder.Services.AddScoped<IAuthRepository, AuthRepository>();
 builder.Services.AddScoped<IBcvRepository, BcvRepository>();
 builder.Services.AddScoped<IRutasRepository, RutasRepository>();
+builder.Services.AddScoped<IBalanceVolumetricoRepository, BalanceVolumetricoRepository>();
+builder.Services.AddScoped<ICobranzasCompaniasRepository, CobranzasCompaniasRepository>();
+builder.Services.AddScoped<ILibroEntregasSyncRepository, LibroEntregasSyncRepository>();
+builder.Services.AddScoped<IAuditoriaOperativaRepository, AuditoriaOperativaRepository>();
+builder.Services.AddScoped<IImportacionViajesExcelRepository, ImportacionViajesExcelRepository>();
 builder.Services.AddScoped<IEntregasRepository, EntregasRepository>();
 builder.Services.AddScoped<ICatalogosRepository, CatalogosRepository>();
 builder.Services.AddScoped<ICiclosRepository, CiclosRepository>();
@@ -105,6 +113,7 @@ builder.Services.AddScoped<IMantenimientoCamionesRepository, MantenimientoCamion
 builder.Services.AddScoped<IRepuestosRepository, RepuestosRepository>();
 builder.Services.AddScoped<INotificacionesRepository, NotificacionesRepository>();
 builder.Services.AddScoped<IExamenesLecheRepository, ExamenesLecheRepository>();
+builder.Services.AddScoped<IAdministracionRepository, AdministracionRepository>();
 
 // 2. Controladores
 builder.Services.AddControllers();

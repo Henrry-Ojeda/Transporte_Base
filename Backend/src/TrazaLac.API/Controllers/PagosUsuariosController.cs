@@ -52,6 +52,48 @@ namespace TrazaLac.API.Controllers
             return Ok(list);
         }
 
+        [HttpGet("tabulador")]
+        public async Task<IActionResult> ObtenerTabuladorYCalculo([FromQuery] DateTime? desde = null, [FromQuery] DateTime? hasta = null)
+        {
+            var list = await _pagosUsuariosRepo.ObtenerTabuladorYCalculoAsync(desde, hasta);
+            return Ok(list);
+        }
+
+        [HttpPut("tabulador/{usuarioId}")]
+        public async Task<IActionResult> GuardarTabuladorUsuario(int usuarioId, [FromBody] GuardarTabuladorUsuarioDto dto)
+        {
+            if (usuarioId <= 0 || dto == null)
+                return BadRequest(new { message = "Datos inválidos para configurar tabulador." });
+
+            bool ok = await _pagosUsuariosRepo.GuardarTabuladorUsuarioAsync(usuarioId, dto);
+            if (!ok) return NotFound(new { message = "Usuario no encontrado." });
+            return Ok(new { success = true, message = "Configuración salarial y tarifas guardadas correctamente." });
+        }
+
+        [HttpGet("tarifas-viajes")]
+        public async Task<IActionResult> ObtenerTarifasViajesDefecto()
+        {
+            var cfg = await _pagosUsuariosRepo.ObtenerTarifasViajesDefectoAsync();
+            return Ok(cfg);
+        }
+
+        [HttpPut("tarifas-viajes")]
+        public async Task<IActionResult> GuardarTarifasViajesDefecto([FromBody] GuardarTarifasViajesNominaDto dto)
+        {
+            if (dto == null) return BadRequest(new { message = "Datos inválidos." });
+            var usuario = User.FindFirst(ClaimTypes.Name)?.Value ?? "ADMIN";
+            await _pagosUsuariosRepo.GuardarTarifasViajesDefectoAsync(dto, usuario);
+            return Ok(new { success = true, message = "Tarifas por defecto de viajes guardadas correctamente." });
+        }
+
+        [HttpGet("viajes-semana")]
+        public async Task<IActionResult> ObtenerDetalleViajesSemana([FromQuery] int usuarioId, [FromQuery] int? cicloId = null)
+        {
+            if (usuarioId <= 0) return BadRequest(new { message = "El usuarioId es obligatorio." });
+            var detalle = await _pagosUsuariosRepo.ObtenerDetalleViajesSemanaAsync(usuarioId, cicloId);
+            return Ok(detalle);
+        }
+
         [HttpPost]
         public async Task<IActionResult> CrearPago([FromBody] CrearPagoUsuarioDto dto)
         {

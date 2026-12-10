@@ -1,3 +1,4 @@
+import { getHoyLocalYMD } from '@/utils/fechaLocal';
 /**
  * Motor de Sincronización Bidireccional (Sync Engine)
  * 
@@ -488,7 +489,7 @@ class SyncEngine {
     try {
       for (const t of pendientes) {
         try {
-          const fechaPaquete = t.payload?.fecha || t.ticket?.fecha?.split('T')[0] || new Date().toISOString().split('T')[0];
+          const fechaPaquete = t.payload?.fecha || t.ticket?.fecha?.split('T')[0] || getHoyLocalYMD();
           const choferPaquete = Number(t.payload?.choferId || t.payload?.conductorId || t.ticket?.usuarioId || 0);
           const modoPaquete: 'RUTA' | 'LIBRE' = t.modo || (t.payload?.rutaLogisticaId ? 'RUTA' : 'LIBRE');
           const res = await operacionesApi.sincronizarPaqueteTicket({

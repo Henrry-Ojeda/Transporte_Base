@@ -24,13 +24,21 @@ namespace TrazaLac.Infrastructure.Repositories
     public class ControlCompaniasRepository : IControlCompaniasRepository
     {
         private readonly string _connectionString;
+        private readonly ILibroEntregasSyncRepository _libroEntregasSync;
+        private readonly IAuditoriaOperativaRepository _auditoria;
 
-        public ControlCompaniasRepository(IConfiguration configuration, TrazaLac.Core.Interfaces.ITenantService? tenantService = null)
+        public ControlCompaniasRepository(
+            IConfiguration configuration,
+            TrazaLac.Core.Interfaces.ITenantService? tenantService = null,
+            ILibroEntregasSyncRepository? libroEntregasSync = null,
+            IAuditoriaOperativaRepository? auditoria = null)
         {
-            _connectionString = tenantService?.GetConnectionString() 
+            _connectionString = tenantService?.GetConnectionString()
                 ?? configuration.GetConnectionString("DefaultConnection")
                 ?? configuration.GetConnectionString("BD_TRANSPORTE")
                 ?? "Server=DESKTOP-0F548CM;Database=BD_TRANSPORTE_V2;Trusted_Connection=True;TrustServerCertificate=True;";
+            _libroEntregasSync = libroEntregasSync ?? new LibroEntregasSyncRepository();
+            _auditoria = auditoria ?? new AuditoriaOperativaRepository(configuration, tenantService);
         }
 
         public async Task<IEnumerable<ControlCompaniaDto>> ObtenerTodosAsync(DateTime? fecha = null, DateTime? fechaInicio = null, DateTime? fechaFin = null, string? estado = null, int? usuarioId = null, int? companiaId = null, int? cicloId = null)
@@ -123,7 +131,14 @@ namespace TrazaLac.Infrastructure.Repositories
 
             query += " ORDER BY cc.Id DESC";
 
-            return await connection.QueryAsync<ControlCompaniaDto>(query, parameters);
+            var lista = (await connection.QueryAsync<ControlCompaniaDto>(query, parameters)).ToList();
+            foreach (var item in lista)
+            {
+                item.EsSalidaDeSilo = TrazaLac.Core.Services.BalanceVolumetricoCalculator.EsSalidaDesdeSilo(
+                    item.ControlRutaId,
+                    item.Observacion);
+            }
+            return lista;
         }
 
         public async Task<ControlCompaniaDto?> ObtenerPorIdAsync(long id)
@@ -302,6 +317,21 @@ namespace TrazaLac.Infrastructure.Repositories
                 observacion = observacionFinal,
                 creadoPor
             });
+
+            if (id > 0)
+            {
+                var valNueDesp = $"CompaniaId: {dto.CompaniaId}, ChoferId: {dto.UsuarioId}, Litros: {dto.LitrosDespachados} L, Tipo: {tipoLeche}, Fecha: {fecha:dd/MM/yyyy}";
+                await _auditoria.RegistrarAsync(
+                    null,
+                    "CONTROL_COMPANIA",
+                    id,
+                    "CREAR_DESPACHO",
+                    null,
+                    valNueDesp,
+                    string.IsNullOrWhiteSpace(observacionFinal) ? "Despacho creado desde Receptoría" : observacionFinal,
+                    creadoPor,
+                    connection);
+            }
 
             // NotificaciÃ³n automÃ¡tica al chofer de salida a compañía
             if (id > 0 && dto.UsuarioId > 0)
@@ -809,20 +839,32 @@ namespace TrazaLac.Infrastructure.Repositories
             var despacho = await connection.QueryFirstOrDefaultAsync<dynamic>("SELECT * FROM TB_CONTROL_COMPANIAS WHERE Id = @id", new { id });
             if (despacho != null)
             {
-                int choferId = (int)despacho.UsuarioId;
-                int companiaId = (int)despacho.CompaniaId;
-                DateTime fecha = (DateTime)despacho.Fecha;
-                await connection.ExecuteAsync(@"
-                    DELETE FROM TB_ENTREGAS_COMPANIA 
-                    WHERE ControlCompaniaId = @id
-                       OR Observacion LIKE '%Control compañías #' + CAST(@id AS VARCHAR) + '%'
-                       OR Observacion LIKE '%Control Companias #' + CAST(@id AS VARCHAR) + '%'
-                       OR (CompaniaId = @companiaId AND UsuarioId = @choferId AND CAST(Fecha AS DATE) = CAST(@fecha AS DATE))",
-                    new { id, companiaId, choferId, fecha });
+                await _libroEntregasSync.EliminarPorControlCompaniaAsync(
+                    connection,
+                    id,
+                    (int)despacho.CompaniaId,
+                    (int)despacho.UsuarioId,
+                    (DateTime)despacho.Fecha);
             }
 
             var rows = await connection.ExecuteAsync(
                 "DELETE FROM TB_CONTROL_COMPANIAS WHERE Id = @id", new { id });
+
+            if (rows > 0 && despacho != null)
+            {
+                long? crIdLog = despacho.ControlRutaId != null ? (long?)Convert.ToInt64(despacho.ControlRutaId) : null;
+                var valAntDesp = $"CompaniaId: {despacho.CompaniaId}, LitrosDesp: {despacho.LitrosDespachados} L, LitrosRec: {despacho.LitrosRecibidosCompania ?? 0} L, Tipo: {despacho.TipoLeche ?? "VACA"}, Fecha: {((DateTime)despacho.Fecha):dd/MM/yyyy}";
+                await _auditoria.RegistrarAsync(
+                    crIdLog,
+                    "CONTROL_COMPANIA",
+                    id,
+                    "ELIMINAR_DESPACHO",
+                    valAntDesp,
+                    "ELIMINADO",
+                    "Despacho eliminado definitivamente",
+                    modificadoPor,
+                    connection);
+            }
             return rows > 0;
         }
 

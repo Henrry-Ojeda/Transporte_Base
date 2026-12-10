@@ -118,4 +118,17 @@ public class SeguridadYArquitecturaTests
             Environment.SetEnvironmentVariable("JWT_SECRET_KEY", prevJwt);
         }
     }
+
+    [Fact]
+    public void AuditoriaOperativaRepository_NoExponeMetodosDeBorrado_GarantizaInmutabilidad()
+    {
+        var metodos = typeof(TrazaLac.Infrastructure.Repositories.IAuditoriaOperativaRepository)
+            .GetMethods()
+            .Select(m => m.Name.ToUpperInvariant())
+            .ToList();
+
+        Assert.Contains(metodos, m => m.Contains("REGISTRAR"));
+        Assert.Contains(metodos, m => m.Contains("CONSULTARGLOBAL"));
+        Assert.DoesNotContain(metodos, m => m.Contains("ELIMINAR") || m.Contains("DELETE") || m.Contains("BORRAR") || m.Contains("LIMPIAR"));
+    }
 }

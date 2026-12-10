@@ -1,7 +1,11 @@
 import axios, { type AxiosError, type AxiosInstance, type InternalAxiosRequestConfig } from 'axios';
 
-// Clave usada para persistir el token de sesión
+// Claves usadas para persistir el token y el tiempo de sesión Web
 export const AUTH_TOKEN_KEY = 'transporte_jwt_token';
+export const SESSION_TIMEOUT_KEY = 'inactivity_timeout_minutes';
+export const SESSION_WARNING_KEY = 'inactivity_warning_enabled';
+export const SESSION_LAST_ACTIVITY_KEY = 'transporte_last_activity';
+export const DEFAULT_SESSION_TIMEOUT_MINUTES = 10;
 
 export const apiClient: AxiosInstance = axios.create({
   baseURL: '/api',
@@ -11,17 +15,90 @@ export const apiClient: AxiosInstance = axios.create({
   },
 });
 
-export const isTokenExpired = (token: string | null): boolean => {
-  if (!token) return true;
+const parseJwtPayload = (token: string | null): Record<string, any> | null => {
+  if (!token) return null;
   try {
     const parts = token.split('.');
-    if (parts.length < 2) return true;
-    const payload = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')));
-    if (!payload?.exp) return false;
-    return Date.now() >= payload.exp * 1000;
+    if (parts.length < 2) return null;
+    return JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')));
   } catch {
-    return false;
+    return null;
   }
+};
+
+export const isTokenExpired = (token: string | null): boolean => {
+  if (!token) return true;
+  const payload = parseJwtPayload(token);
+  if (!payload) return true;
+  if (!payload.exp) return false;
+  return Date.now() >= payload.exp * 1000;
+};
+
+export const getTokenIssuedAtMs = (token: string | null): number | null => {
+  const payload = parseJwtPayload(token);
+  const ts = payload?.iat ?? payload?.nbf;
+  return typeof ts === 'number' && Number.isFinite(ts) && ts > 0 ? ts * 1000 : null;
+};
+
+/**
+ * Obtiene el tiempo de inactividad configurado para Web en minutos.
+ * El modo permanente (0) está deshabilitado: cualquier valor <= 0 o inválido se normaliza al default (10 min).
+ */
+export const getWebSessionTimeoutMinutes = (): number => {
+  if (typeof window === 'undefined') return DEFAULT_SESSION_TIMEOUT_MINUTES;
+  const raw = localStorage.getItem(SESSION_TIMEOUT_KEY) ?? localStorage.getItem('app_session_timeout');
+  const n = raw !== null ? Number(raw) : DEFAULT_SESSION_TIMEOUT_MINUTES;
+  if (!Number.isFinite(n) || n <= 0) {
+    try {
+      localStorage.setItem(SESSION_TIMEOUT_KEY, String(DEFAULT_SESSION_TIMEOUT_MINUTES));
+      localStorage.setItem('app_session_timeout', String(DEFAULT_SESSION_TIMEOUT_MINUTES));
+    } catch {}
+    return DEFAULT_SESSION_TIMEOUT_MINUTES;
+  }
+  return n;
+};
+
+/**
+ * Evalúa síncronamente si la sesión Web expiró (por vencimiento del JWT o por inactividad acumulada).
+ * En móvil (PWA instalada o rutas /movil, /app) JAMÁS expira.
+ */
+export const checkWebSessionExpired = (token: string | null): { expired: boolean; reason?: string } => {
+  if (typeof window === 'undefined') return { expired: false };
+  if (isMobileOrPwaContext()) return { expired: false };
+
+  if (!token || isTokenExpired(token)) {
+    return {
+      expired: true,
+      reason: 'Tu credencial de sesión ha expirado. Inicia sesión nuevamente.',
+    };
+  }
+
+  const minutos = getWebSessionTimeoutMinutes();
+  const limitMs = minutos * 60_000;
+  const rawLast = localStorage.getItem(SESSION_LAST_ACTIVITY_KEY);
+  const lastActivity = rawLast !== null ? Number(rawLast) : NaN;
+
+  if (Number.isFinite(lastActivity) && lastActivity > 0) {
+    if (Date.now() - lastActivity >= limitMs) {
+      return {
+        expired: true,
+        reason: `Tu sesión se ha cerrado automáticamente por inactividad (${minutos} minutos sin uso).`,
+      };
+    }
+    return { expired: false };
+  }
+
+  // Si no existe marca de última actividad (ej. sesión antigua o borrado parcial),
+  // verificar contra la fecha de emisión (iat) del token para impedir sesiones viejas.
+  const issuedAtMs = getTokenIssuedAtMs(token);
+  if (issuedAtMs !== null && Date.now() - issuedAtMs >= limitMs) {
+    return {
+      expired: true,
+      reason: `Tu sesión expiró por inactividad prolongada (${minutos} minutos). Inicia sesión nuevamente.`,
+    };
+  }
+
+  return { expired: false };
 };
 
 /**
@@ -142,21 +219,21 @@ apiClient.interceptors.request.use(
     const isPublic = url.includes('/auth/login') || url.includes('/auth/refresh') || url.includes('/auth/vincular-dispositivo') || url.includes('/public');
     const isLoginPage = typeof window !== 'undefined' && window.location.pathname === '/login';
 
-    // OFFLINE-FIRST: en la terminal móvil (/movil, /app) o sin conexión, JAMÁS se cierra la sesión por
-    // token vencido o ausente en el cliente. El chofer debe poder seguir registrando aunque no haya señal;
-    // el servidor es quien decide (401) cuando realmente hay conexión.
+    // OFFLINE-FIRST: en la terminal móvil (/movil, /app), PWA instalada o sin conexión, JAMÁS se cierra la sesión por
+    // token vencido o inactividad en el cliente. El chofer debe poder seguir registrando aunque no haya señal.
     const sinRed = typeof navigator !== 'undefined' && navigator.onLine === false;
-    const esTerminalMovil = typeof window !== 'undefined' &&
-      (window.location.pathname.startsWith('/movil') || window.location.pathname.startsWith('/app'));
-    const protegerSesionOffline = sinRed || esTerminalMovil;
+    const protegerSesionOffline = sinRed || isMobileOrPwaContext();
 
-    // Si el token ya expiró en el cliente, cerrar sesión proactivamente y redirigir a /login
-    if (token && isTokenExpired(token) && !isPublic && !protegerSesionOffline) {
-      forceRedirectToLogin('Tu sesión ha expirado por límite de tiempo. Inicia sesión nuevamente.');
-      const controller = new AbortController();
-      config.signal = controller.signal;
-      controller.abort('Sesión expirada');
-      return config;
+    // Si en Web el token expiró o se superó el tiempo de inactividad configurado, cerrar sesión y abortar la petición
+    if (token && !isPublic && !protegerSesionOffline) {
+      const sessionCheck = checkWebSessionExpired(token);
+      if (sessionCheck.expired) {
+        forceRedirectToLogin(sessionCheck.reason || 'Tu sesión ha expirado por límite de tiempo. Inicia sesión nuevamente.');
+        const controller = new AbortController();
+        config.signal = controller.signal;
+        controller.abort('Sesión expirada');
+        return config;
+      }
     }
 
     // Si no hay token de sesión y no es endpoint público, redirigir a /login

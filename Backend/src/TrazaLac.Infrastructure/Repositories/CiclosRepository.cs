@@ -23,17 +23,24 @@ namespace TrazaLac.Infrastructure.Repositories
         Task<ValidacionActivacionCicloDto> ValidarActivacionCicloAsync(int cicloId);
         Task<bool> ReabrirSemanaAsync(int id, string motivo, int usuarioId, string usuarioNombre);
         Task<bool> ActualizarStockInicialAsync(int cicloId, decimal stockInicial);
+        Task<bool> ActualizarAjusteFinalSiloAsync(int cicloId, decimal ajusteLitros, string? motivo, int? usuarioId);
     }
 
     public class CiclosRepository : ICiclosRepository
     {
         private readonly string _connectionString;
-        public CiclosRepository(IConfiguration configuration, TrazaLac.Core.Interfaces.ITenantService? tenantService = null)
+        private readonly IBalanceVolumetricoRepository _balanceVolumetricoRepository;
+
+        public CiclosRepository(
+            IConfiguration configuration,
+            TrazaLac.Core.Interfaces.ITenantService? tenantService = null,
+            IBalanceVolumetricoRepository? balanceVolumetricoRepository = null)
         {
             _connectionString = tenantService?.GetConnectionString() 
                 ?? configuration.GetConnectionString("DefaultConnection") 
                 ?? configuration.GetConnectionString("BD_TRANSPORTE") 
                 ?? "Server=localhost;Database=BD_TRANSPORTE;Trusted_Connection=True;TrustServerCertificate=True;";
+            _balanceVolumetricoRepository = balanceVolumetricoRepository ?? new BalanceVolumetricoRepository(configuration, tenantService);
         }
 
         
@@ -342,33 +349,13 @@ namespace TrazaLac.Infrastructure.Repositories
             decimal stockInicial = ciclo.StockInicialTanques ?? 0m;
 
             // RecolecciÃ³n en Fincas
-            decimal recolectadoFincas = await connection.ExecuteScalarAsync<decimal>(
-                "SELECT ISNULL(SUM(Litros), 0) FROM TB_RUTAS_RECOLECCION WHERE CicloId = @cicloId", new { cicloId });
-
-            // Entradas a ReceptorÃ­a
-            var sqlEntradas = @"
-                SELECT ISNULL(SUM(e.Litros), 0)
-                FROM TB_ENTREGAS_COMPANIA e
-                INNER JOIN TB_COMPANIAS c ON e.CompaniaId = c.Id
-                WHERE e.CicloId = @cicloId
-                  AND (UPPER(c.Nombre) LIKE '%RECEPTORIA%' OR UPPER(c.Nombre) LIKE '%RECEPTORÃA%')";
-            decimal entradasReceptoria = await connection.ExecuteScalarAsync<decimal>(sqlEntradas, new { cicloId });
-
-            // Despachos a CompaÃ±Ã­as
-            var sqlSalidas = @"
-                SELECT ISNULL(SUM(COALESCE(NULLIF(cc.LitrosRecibidosCompania, 0), cc.LitrosDespachados, 0)), 0)
-                FROM TB_CONTROL_COMPANIAS cc
-                INNER JOIN TB_COMPANIAS c ON cc.CompaniaId = c.Id
-                WHERE cc.CicloId = @cicloId
-                  AND UPPER(c.Nombre) NOT LIKE '%RECEPTORIA%'
-                  AND UPPER(c.Nombre) NOT LIKE '%RECEPTORÃA%'";
-            decimal salidasCompanias = await connection.ExecuteScalarAsync<decimal>(sqlSalidas, new { cicloId });
-
-            // Merma de Rutas
-            decimal merma = await connection.ExecuteScalarAsync<decimal>(
-                "SELECT ISNULL(SUM(DiferenciaLitros), 0) FROM TB_CONTROL_RUTAS WHERE CicloId = @cicloId", new { cicloId });
-
-            decimal balance = stockInicial + entradasReceptoria - salidasCompanias;
+            // Delegar cálculo volumétrico al módulo profundo único (BalanceVolumetricoRepository + BalanceVolumetricoCalculator)
+            var balanceVol = await _balanceVolumetricoRepository.ObtenerBalanceVolumetricoAsync(cicloId);
+            decimal recolectadoFincas = balanceVol.TotalRecolectadoFincas;
+            decimal entradasReceptoria = balanceVol.TotalEntradasTanque;
+            decimal salidasCompanias = balanceVol.TotalSalidasTanque;
+            decimal merma = balanceVol.TotalMermaConsolidada;
+            decimal balance = balanceVol.StockActualTanque;
             if (balance < 0) balance = 0m;
 
             // Identificar el siguiente ciclo cronolÃ³gico
@@ -466,30 +453,8 @@ namespace TrazaLac.Infrastructure.Repositories
 
         public async Task<decimal> ObtenerBalanceTanqueCicloAsync(int cicloId)
         {
-            using var connection = new SqlConnection(_connectionString);
-            
-            var stockInicial = await connection.ExecuteScalarAsync<decimal?>(
-                "SELECT ISNULL(StockInicialTanques, 0) FROM TB_CICLOS_OPERATIVOS WHERE Id = @cicloId", new { cicloId }) ?? 0m;
-
-            var sqlEntradas = @"
-                SELECT ISNULL(SUM(e.Litros), 0)
-                FROM TB_ENTREGAS_COMPANIA e
-                INNER JOIN TB_COMPANIAS c ON e.CompaniaId = c.Id
-                WHERE e.CicloId = @cicloId
-                  AND (UPPER(c.Nombre) LIKE '%RECEPTORIA%' OR UPPER(c.Nombre) LIKE '%RECEPTORÃA%')";
-            var entradas = await connection.ExecuteScalarAsync<decimal>(sqlEntradas, new { cicloId });
-
-            var sqlSalidas = @"
-                SELECT ISNULL(SUM(COALESCE(NULLIF(cc.LitrosRecibidosCompania, 0), cc.LitrosDespachados, 0)), 0)
-                FROM TB_CONTROL_COMPANIAS cc
-                INNER JOIN TB_COMPANIAS c ON cc.CompaniaId = c.Id
-                WHERE cc.CicloId = @cicloId
-                  AND UPPER(c.Nombre) NOT LIKE '%RECEPTORIA%'
-                  AND UPPER(c.Nombre) NOT LIKE '%RECEPTORÃA%'";
-            var salidas = await connection.ExecuteScalarAsync<decimal>(sqlSalidas, new { cicloId });
-
-            var balance = stockInicial + entradas - salidas;
-            return balance >= 0 ? balance : 0m;
+            var balanceVol = await _balanceVolumetricoRepository.ObtenerBalanceVolumetricoAsync(cicloId);
+            return balanceVol.StockActualTanque >= 0 ? balanceVol.StockActualTanque : 0m;
         }
 
         public async Task<bool> CerrarSemanaAsync(int id, decimal? stockFinalTanques = null)
@@ -565,6 +530,24 @@ namespace TrazaLac.Infrastructure.Repositories
             using var connection = new SqlConnection(_connectionString);
             var sql = "UPDATE TB_CICLOS_OPERATIVOS SET StockInicialTanques = @stockInicial WHERE Id = @cicloId";
             var rows = await connection.ExecuteAsync(sql, new { cicloId, stockInicial });
+            return rows > 0;
+        }
+
+        public async Task<bool> ActualizarAjusteFinalSiloAsync(int cicloId, decimal ajusteLitros, string? motivo, int? usuarioId)
+        {
+            using var connection = new SqlConnection(_connectionString);
+            var motivoLimpio = ajusteLitros == 0m
+                ? null
+                : (string.IsNullOrWhiteSpace(motivo) ? "Ajuste final físico de inventario en silos" : motivo.Trim());
+            var fechaAjuste = ajusteLitros == 0m ? (DateTime?)null : DateTime.UtcNow.AddHours(-4);
+            var sql = @"
+                UPDATE TB_CICLOS_OPERATIVOS
+                SET AjusteFinalSiloLitros = @ajusteLitros,
+                    MotivoAjusteFinalSilo = @motivoLimpio,
+                    AjusteFinalSiloFecha = @fechaAjuste,
+                    AjusteFinalSiloUsuarioId = CASE WHEN @ajusteLitros = 0 THEN NULL ELSE @usuarioId END
+                WHERE Id = @cicloId";
+            var rows = await connection.ExecuteAsync(sql, new { cicloId, ajusteLitros, motivoLimpio, fechaAjuste, usuarioId });
             return rows > 0;
         }
     }

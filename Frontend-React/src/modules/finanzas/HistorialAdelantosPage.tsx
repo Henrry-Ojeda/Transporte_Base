@@ -1,3 +1,4 @@
+import { getHoyLocalYMD } from '@/utils/fechaLocal';
 import React, { useState, useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -141,7 +142,7 @@ export const HistorialAdelantosPage: React.FC = () => {
     const ws = XLSX.utils.json_to_sheet(dataExcel);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Historial_Adelantos');
-    XLSX.writeFile(wb, `Historial_Adelantos_${new Date().toISOString().split('T')[0]}.xlsx`);
+    XLSX.writeFile(wb, `Historial_Adelantos_${getHoyLocalYMD()}.xlsx`);
   };
 
   const columns = useMemo<ColumnDef<any>[]>(() => [

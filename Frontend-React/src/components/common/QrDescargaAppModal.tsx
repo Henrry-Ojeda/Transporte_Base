@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { QrCode, Copy, Check, ExternalLink, X, Smartphone, Globe } from 'lucide-react';
 import { useAuthStore } from '@/stores/authStore';
 import { apiClient } from '@/api/client';
@@ -45,7 +46,7 @@ export const QrDescargaAppModal: React.FC<QrDescargaAppModalProps> = ({ open, on
     } catch {}
   };
 
-  return (
+  return createPortal(
     <div
       style={{
         position: 'fixed',
@@ -254,6 +255,7 @@ export const QrDescargaAppModal: React.FC<QrDescargaAppModalProps> = ({ open, on
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

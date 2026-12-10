@@ -1,3 +1,4 @@
+import { getHoyLocalYMD, formatFechaLocalYMD } from '@/utils/fechaLocal';
 import React, { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -64,13 +65,13 @@ export const PlanificacionRutasChoferesPage: React.FC<PlanificacionRutasChoferes
   const { isAdmin, isSupervisor } = useAuthStore();
   const { canCreate, canEdit } = useModulePermissions('RUTAS-PLANIFICACION');
   const puedePlanificarFuturo = canCreate || canEdit || isAdmin() || isSupervisor();
-  const hoyStr = new Date().toISOString().split('T')[0];
+  const hoyStr = getHoyLocalYMD();
 
   // Fecha operativa (por defecto hoy en YYYY-MM-DD o fecha inicial provista)
   const [fechaOperativa, setFechaOperativa] = useState<string>(() => {
     if (fechaInicial) return fechaInicial;
     const d = new Date();
-    return d.toISOString().split('T')[0];
+    return formatFechaLocalYMD(d);
   });
 
   // Sincronizar con fecha externa si cambia
@@ -101,7 +102,7 @@ export const PlanificacionRutasChoferesPage: React.FC<PlanificacionRutasChoferes
   const cambiarFecha = (dias: number) => {
     const [y, m, d] = fechaOperativa.split('-').map(Number);
     const date = new Date(Date.UTC(y, m - 1, d + dias, 12, 0, 0));
-    const nextStr = date.toISOString().split('T')[0];
+    const nextStr = formatFechaLocalYMD(date);
     if (!puedePlanificarFuturo && nextStr > hoyStr) {
       return; // Chofer o usuario no autorizado no puede avanzar más allá de hoy
     }

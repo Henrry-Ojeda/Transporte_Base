@@ -1,3 +1,4 @@
+import { getHoyLocalYMD } from '@/utils/fechaLocal';
 import React, { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -12,14 +13,22 @@ import type {
   MantenimientoCamionDto,
   CrearMantenimientoCamionDto,
   AlertaPreventivaDto,
+  EvaluacionCamionFlotaDto,
   CamionDto,
 } from '@/types';
+
+const limpiarMarcaModelo = (c: any): string => {
+  const raw = String(c?.marcaModelo || `${c?.marca || ''} ${c?.modelo || ''}`).trim();
+  if (!raw) return 'Cisterna';
+  return raw.replace(/^(\S+)\s+\1\b/i, '$1');
+};
 
 export const MantenimientoPage: React.FC = () => {
   const queryClient = useQueryClient();
   const { canCreate, canEdit, canDelete } = useModulePermissions('HISTORIAL_CAMIONES');
 
-  const [activeTab, setActiveTab] = useState<'tareas_mecanico' | 'tareas_completadas' | 'mantenimientos' | 'alertas'>('tareas_mecanico');
+  const [activeTab, setActiveTab] = useState<'evaluacion_flota' | 'tareas_mecanico' | 'tareas_completadas' | 'mantenimientos' | 'alertas'>('evaluacion_flota');
+  const [filtroRecomendacion, setFiltroRecomendacion] = useState<'TODOS' | 'EVALUAR_VENTA' | 'MONITOREAR' | 'CONSERVAR'>('TODOS');
   const [modalNuevaTarea, setModalNuevaTarea] = useState(false);
   const [formNuevaTarea, setFormNuevaTarea] = useState({
     camionId: '',
@@ -40,7 +49,7 @@ export const MantenimientoPage: React.FC = () => {
     tipoEvento: 'PREVENTIVO',
     titulo: '',
     descripcion: '',
-    fechaEvento: new Date().toISOString().split('T')[0],
+    fechaEvento: getHoyLocalYMD(),
     odometroKm: undefined,
     proximoKmSugerido: undefined,
     proximaFechaSugerida: undefined,
@@ -66,9 +75,14 @@ export const MantenimientoPage: React.FC = () => {
     queryFn: () => mantenimientoApi.getIncidentes(),
   });
 
-  const { data: alertas = [], isLoading: loadingAlertas } = useQuery<AlertaPreventivaDto[]>({
+  const { data: alertas = [], isLoading: loadingAlertas, refetch: refetchAlertas } = useQuery<AlertaPreventivaDto[]>({
     queryKey: ['mantenimientos-alertas'],
     queryFn: () => mantenimientoApi.getAlertas(),
+  });
+
+  const { data: evaluacionFlota = [], isLoading: loadingEvaluacion, refetch: refetchEvaluacion } = useQuery<EvaluacionCamionFlotaDto[]>({
+    queryKey: ['mantenimientos-evaluacion-flota'],
+    queryFn: () => mantenimientoApi.getEvaluacionFlota(),
   });
 
   const { data: camiones = [] } = useQuery<CamionDto[]>({
@@ -80,8 +94,8 @@ export const MantenimientoPage: React.FC = () => {
     () =>
       camiones.map((c) => ({
         value: c.id,
-        label: `${c.placa} - ${c.marca || 'Cisterna'} ${c.modelo || ''}`.trim(),
-        subLabel: `Chofer: ${c.choferNombre || 'Sin chofer'} | Estado: ${c.estado || 'ACTIVO'}`,
+        label: `${c.placa} · ${limpiarMarcaModelo(c)}`.trim(),
+        subLabel: `Chofer: ${c.choferNombre || 'Sin chofer'} | Estado: ${c.estado || (c.activo ? 'ACTIVO' : 'INACTIVO')}`,
         badge: (c.estado || '').toUpperCase() === 'MANTENIMIENTO' ? 'TALLER' : undefined,
       })),
     [camiones]
@@ -113,6 +127,7 @@ export const MantenimientoPage: React.FC = () => {
       setFormNuevaTarea({ camionId: '', urgencia: 'ALTA', titulo: '', descripcion: '', odometroKm: '' });
       queryClient.invalidateQueries({ queryKey: ['mantenimientos-incidentes'] });
       queryClient.invalidateQueries({ queryKey: ['mantenimientos'] });
+      queryClient.invalidateQueries({ queryKey: ['mantenimientos-evaluacion-flota'] });
       queryClient.invalidateQueries({ queryKey: ['camiones-mantenimiento'] });
     },
     onError: (err: any) => {
@@ -128,6 +143,7 @@ export const MantenimientoPage: React.FC = () => {
       toast.success(data?.message || 'Estado del incidente actualizado correctamente');
       queryClient.invalidateQueries({ queryKey: ['mantenimientos-incidentes'] });
       queryClient.invalidateQueries({ queryKey: ['mantenimientos'] });
+      queryClient.invalidateQueries({ queryKey: ['mantenimientos-evaluacion-flota'] });
       queryClient.invalidateQueries({ queryKey: ['camiones'] });
       queryClient.invalidateQueries({ queryKey: ['camiones-catalogos'] });
     },
@@ -144,6 +160,7 @@ export const MantenimientoPage: React.FC = () => {
       toast.success(data.message || 'Mantenimiento registrado exitosamente');
       queryClient.invalidateQueries({ queryKey: ['mantenimientos'] });
       queryClient.invalidateQueries({ queryKey: ['mantenimientos-alertas'] });
+      queryClient.invalidateQueries({ queryKey: ['mantenimientos-evaluacion-flota'] });
       queryClient.invalidateQueries({ queryKey: ['mantenimientos-incidentes'] });
       queryClient.invalidateQueries({ queryKey: ['camiones'] });
       queryClient.invalidateQueries({ queryKey: ['camiones-catalogos'] });
@@ -161,6 +178,7 @@ export const MantenimientoPage: React.FC = () => {
       toast.success(data.message || 'Registro de mantenimiento eliminado');
       queryClient.invalidateQueries({ queryKey: ['mantenimientos'] });
       queryClient.invalidateQueries({ queryKey: ['mantenimientos-alertas'] });
+      queryClient.invalidateQueries({ queryKey: ['mantenimientos-evaluacion-flota'] });
       queryClient.invalidateQueries({ queryKey: ['mantenimientos-incidentes'] });
       queryClient.invalidateQueries({ queryKey: ['camiones'] });
       queryClient.invalidateQueries({ queryKey: ['camiones-catalogos'] });
@@ -184,7 +202,7 @@ export const MantenimientoPage: React.FC = () => {
       tipoEvento: item.tipoEvento,
       titulo: item.titulo,
       descripcion: item.descripcion || '',
-      fechaEvento: item.fechaEvento ? item.fechaEvento.split('T')[0] : new Date().toISOString().split('T')[0],
+      fechaEvento: item.fechaEvento ? item.fechaEvento.split('T')[0] : getHoyLocalYMD(),
       odometroKm: item.odometroKm,
       proximoKmSugerido: item.proximoKmSugerido,
       proximaFechaSugerida: item.proximaFechaSugerida ? item.proximaFechaSugerida.split('T')[0] : undefined,
@@ -207,6 +225,25 @@ export const MantenimientoPage: React.FC = () => {
     (a) => a.proximoKmSugerido != null && a.odometroActualKm >= a.proximoKmSugerido
   ).length;
   const costoTotalUSD = mantenimientos.reduce((acc, m) => acc + (m.costoTotalUSD || 0), 0);
+  const camionesOperativosCount = useMemo(
+    () =>
+      camiones.filter((c) => {
+        const est = (c.estado || '').toUpperCase();
+        return c.activo && est !== 'MANTENIMIENTO' && est !== 'INACTIVO';
+      }).length,
+    [camiones]
+  );
+  const totalEvaluarVenta = useMemo(
+    () => evaluacionFlota.filter((e) => e.recomendacion === 'EVALUAR_VENTA').length,
+    [evaluacionFlota]
+  );
+  const evaluacionFiltrada = useMemo(
+    () =>
+      filtroRecomendacion === 'TODOS'
+        ? evaluacionFlota
+        : evaluacionFlota.filter((e) => e.recomendacion === filtroRecomendacion),
+    [evaluacionFlota, filtroRecomendacion]
+  );
 
   const columns: ColumnDef<MantenimientoCamionDto>[] = [
     {
@@ -758,80 +795,111 @@ export const MantenimientoPage: React.FC = () => {
 
   return (
     <section id="tab-historial-camiones" className="tab-content" style={{ display: 'block' }}>
-      {/* CABECERA VISTA */}
-      <div className="view-header">
+      {/* CABECERA COMPACTA */}
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
         <div>
-          <h1 className="view-title">
-            <i className="fa-solid fa-truck-wrench" style={{ color: '#2563eb', marginRight: '10px' }}></i>
-            Historial de Mantenimiento y Flota
+          <h1 className="text-lg font-extrabold text-slate-900 flex items-center gap-2 m-0">
+            <i className="fa-solid fa-truck-wrench text-blue-600"></i>
+            Mantenimiento y Evaluación de Flota
           </h1>
-          <p className="view-subtitle">
-            Control preventivo de servicios mecánicos, cambios de aceite, reemplazo de cauchos y alertas por kilometraje
+          <p className="text-xs text-slate-500 mt-0.5 mb-0">
+            Salud operativa por camión (viajes, kilometraje, combustible, días en taller), tareas mecánicas y alertas preventivas.
           </p>
         </div>
-        <div className="view-actions" style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+        <div className="flex items-center gap-2 flex-wrap">
           <button
             type="button"
-            className="btn btn-outline"
             onClick={() => {
               refetchMants();
               refetchIncidentes();
-              queryClient.invalidateQueries({ queryKey: ['mantenimientos-alertas'] });
+              refetchAlertas();
+              refetchEvaluacion();
             }}
-            style={{ display: 'flex', alignItems: 'center', gap: '8px' }}
+            className="h-9 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
           >
-            <i className="fa-solid fa-arrows-rotate"></i> Actualizar
+            <i className={`fa-solid fa-arrows-rotate ${loadingEvaluacion || loadingMants ? 'fa-spin' : ''}`}></i> Actualizar
           </button>
           {canCreate && (
             <button
               type="button"
-              className="btn btn-outline"
               onClick={() => setModalNuevaTarea(true)}
-              style={{ display: 'flex', alignItems: 'center', gap: '8px', borderColor: '#dc2626', color: '#dc2626', fontWeight: 700 }}
+              className="h-9 px-3.5 rounded-lg border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <i className="fa-solid fa-bell"></i> Notificar Tarea al Mecánico
+              <i className="fa-solid fa-bell"></i> Notificar Avería
             </button>
           )}
           {canCreate && (
             <button
               type="button"
-              className="btn btn-primary"
               onClick={abrirModalCrear}
-              style={{ display: 'flex', alignItems: 'center', gap: '8px', background: '#2563eb', borderColor: '#2563eb' }}
+              className="h-9 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold shadow-xs inline-flex items-center gap-1.5 cursor-pointer border-0"
             >
-              <i className="fa-solid fa-plus"></i> Registrar Mantenimiento
+              <i className="fa-solid fa-plus"></i> Registrar Servicio
             </button>
           )}
         </div>
       </div>
 
-      {/* TARJETAS DE INDICADORES (KPIS) */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: '16px', marginBottom: '22px' }}>
-        <div className="kpi-card glass-amber">
+      {/* TARJETAS DE INDICADORES (KPIS CLICABLES) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 mb-5">
+        <div
+          onClick={() => setActiveTab('evaluacion_flota')}
+          role="button"
+          tabIndex={0}
+          className={`kpi-card glass-blue cursor-pointer transition-all ${activeTab === 'evaluacion_flota' ? 'ring-2 ring-blue-500' : ''}`}
+        >
+          <div className="kpi-icon-wrap">
+            <i className="fa-solid fa-truck"></i>
+          </div>
+          <div className="kpi-content">
+            <span className="kpi-title">Flota Operativa</span>
+            <div className="kpi-value">{camionesOperativosCount} <span className="text-xs font-bold text-slate-500">/ {camiones.length}</span></div>
+            <span className="kpi-foot" style={{ color: totalEvaluarVenta > 0 ? '#dc2626' : '#059669', fontWeight: 700 }}>
+              {totalEvaluarVenta > 0 ? `${totalEvaluarVenta} unidad(es) a evaluar venta` : 'Todas las unidades estables'}
+            </span>
+          </div>
+        </div>
+
+        <div
+          onClick={() => setActiveTab('tareas_mecanico')}
+          role="button"
+          tabIndex={0}
+          className={`kpi-card glass-amber cursor-pointer transition-all ${activeTab === 'tareas_mecanico' ? 'ring-2 ring-amber-500' : ''}`}
+        >
           <div className="kpi-icon-wrap">
             <i className="fa-solid fa-wrench"></i>
           </div>
           <div className="kpi-content">
-            <span className="kpi-title">En Taller / Activos</span>
+            <span className="kpi-title">En Taller / Pendientes</span>
             <div className="kpi-value">{totalEnTaller}</div>
             <span className="kpi-foot">{totalReportados} averías reportadas</span>
           </div>
         </div>
 
-        <div className="kpi-card glass-red">
+        <div
+          onClick={() => setActiveTab('alertas')}
+          role="button"
+          tabIndex={0}
+          className={`kpi-card glass-red cursor-pointer transition-all ${activeTab === 'alertas' ? 'ring-2 ring-rose-500' : ''}`}
+        >
           <div className="kpi-icon-wrap">
             <i className="fa-solid fa-triangle-exclamation"></i>
           </div>
           <div className="kpi-content">
             <span className="kpi-title">Alertas Preventivas</span>
             <div className="kpi-value">{alertas.length}</div>
-            <span className="kpi-foot" style={{ color: '#dc2626', fontWeight: 700 }}>
-              {totalAlertasCriticas} críticas próximas
+            <span className="kpi-foot" style={{ color: totalAlertasCriticas > 0 ? '#dc2626' : '#64748b', fontWeight: 700 }}>
+              {totalAlertasCriticas} vencidas / críticas
             </span>
           </div>
         </div>
 
-        <div className="kpi-card glass-emerald">
+        <div
+          onClick={() => setActiveTab('mantenimientos')}
+          role="button"
+          tabIndex={0}
+          className={`kpi-card glass-emerald cursor-pointer transition-all ${activeTab === 'mantenimientos' ? 'ring-2 ring-emerald-500' : ''}`}
+        >
           <div className="kpi-icon-wrap">
             <i className="fa-solid fa-dollar-sign"></i>
           </div>
@@ -841,120 +909,276 @@ export const MantenimientoPage: React.FC = () => {
             <span className="kpi-foot">{mantenimientos.length} eventos registrados</span>
           </div>
         </div>
-
-        <div className="kpi-card glass-blue">
-          <div className="kpi-icon-wrap">
-            <i className="fa-solid fa-truck"></i>
-          </div>
-          <div className="kpi-content">
-            <span className="kpi-title">Camiones Operativos</span>
-            <div className="kpi-value">{camiones.length}</div>
-            <span className="kpi-foot">Flota bajo monitoreo</span>
-          </div>
-        </div>
       </div>
 
-      {/* SUB-PESTAÑAS */}
-      <div style={{ display: 'flex', gap: '8px', marginBottom: '16px', borderBottom: '2px solid #e2e8f0', paddingBottom: '2px', flexWrap: 'wrap' }}>
-        <button
-          type="button"
-          onClick={() => setActiveTab('tareas_mecanico')}
-          style={{
-            border: 'none',
-            borderBottom: activeTab === 'tareas_mecanico' ? '3px solid #dc2626' : 'none',
-            background: 'transparent',
-            fontWeight: 800,
-            fontSize: '13.5px',
-            color: activeTab === 'tareas_mecanico' ? '#dc2626' : '#64748b',
-            padding: '8px 16px',
-            cursor: 'pointer',
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '8px',
-          }}
-        >
-          <i className="fa-solid fa-wrench" style={{ color: '#dc2626' }}></i>
-          Tareas del Mecánico ({tareasPendientesMecanico.length})
-          {tareasPendientesMecanico.length > 0 && (
-            <span
+      {/* SUB-PESTAÑAS LIMPIAS */}
+      <div className="flex flex-wrap gap-1.5 mb-4 border-b-2 border-slate-200 pb-0.5">
+        {[
+          { id: 'evaluacion_flota' as const, label: 'Salud y Evaluación de Flota', count: evaluacionFlota.length, icon: 'fa-heart-pulse', activeColor: '#0284c7' },
+          { id: 'tareas_mecanico' as const, label: 'Tareas del Mecánico', count: tareasPendientesMecanico.length, icon: 'fa-wrench', activeColor: '#dc2626' },
+          { id: 'tareas_completadas' as const, label: 'Completadas', count: tareasCompletadasMecanico.length, icon: 'fa-circle-check', activeColor: '#059669' },
+          { id: 'mantenimientos' as const, label: 'Bitácora General', count: mantenimientos.length, icon: 'fa-clipboard-list', activeColor: '#2563eb' },
+          { id: 'alertas' as const, label: 'Alertas Preventivas', count: alertas.length, icon: 'fa-triangle-exclamation', activeColor: '#d97706' },
+        ].map((tab) => {
+          const isActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
               style={{
-                background: '#fef2f2',
-                color: '#dc2626',
-                border: '1px solid #fecaca',
-                padding: '1px 6px',
-                borderRadius: '10px',
-                fontSize: '10.5px',
-                fontWeight: 900,
+                border: 'none',
+                borderBottom: isActive ? `3px solid ${tab.activeColor}` : '3px solid transparent',
+                background: 'transparent',
+                fontWeight: 800,
+                fontSize: '13px',
+                color: isActive ? tab.activeColor : '#64748b',
+                padding: '8px 14px',
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '7px',
               }}
             >
-              {tareasPendientesMecanico.length}
-            </span>
-          )}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('tareas_completadas')}
-          style={{
-            border: 'none',
-            borderBottom: activeTab === 'tareas_completadas' ? '3px solid #059669' : 'none',
-            background: 'transparent',
-            fontWeight: 800,
-            fontSize: '13.5px',
-            color: activeTab === 'tareas_completadas' ? '#059669' : '#64748b',
-            padding: '8px 16px',
-            cursor: 'pointer',
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '8px',
-          }}
-        >
-          <i className="fa-solid fa-circle-check" style={{ color: '#059669' }}></i>
-          Tareas Completadas ({tareasCompletadasMecanico.length})
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('mantenimientos')}
-          style={{
-            border: 'none',
-            borderBottom: activeTab === 'mantenimientos' ? '3px solid #2563eb' : 'none',
-            background: 'transparent',
-            fontWeight: 800,
-            fontSize: '13.5px',
-            color: activeTab === 'mantenimientos' ? '#2563eb' : '#64748b',
-            padding: '8px 16px',
-            cursor: 'pointer',
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '8px',
-          }}
-        >
-          <i className="fa-solid fa-clipboard-list"></i> Bitácora General ({mantenimientos.length})
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('alertas')}
-          style={{
-            border: 'none',
-            borderBottom: activeTab === 'alertas' ? '3px solid #f59e0b' : 'none',
-            background: 'transparent',
-            fontWeight: 800,
-            fontSize: '13.5px',
-            color: activeTab === 'alertas' ? '#d97706' : '#64748b',
-            padding: '8px 16px',
-            cursor: 'pointer',
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '8px',
-          }}
-        >
-          <i className="fa-solid fa-triangle-exclamation" style={{ color: '#f59e0b' }}></i> Alertas Preventivas ({alertas.length})
-        </button>
+              <i className={`fa-solid ${tab.icon}`}></i>
+              <span>{tab.label}</span>
+              <span
+                style={{
+                  background: isActive ? `${tab.activeColor}18` : '#f1f5f9',
+                  color: isActive ? tab.activeColor : '#475569',
+                  padding: '1px 7px',
+                  borderRadius: '999px',
+                  fontSize: '11px',
+                  fontWeight: 800,
+                }}
+              >
+                {tab.count}
+              </span>
+            </button>
+          );
+        })}
       </div>
 
-      {activeTab === 'tareas_mecanico' ? (
+      {activeTab === 'evaluacion_flota' ? (
+        <div className="space-y-4">
+          {/* FILTROS RÁPIDOS DE DECISIÓN DE FLOTA */}
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl p-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { id: 'TODOS' as const, label: `Todos (${evaluacionFlota.length})`, activeCls: 'bg-slate-900 text-white' },
+                { id: 'EVALUAR_VENTA' as const, label: `Evaluar Venta (${evaluacionFlota.filter((e) => e.recomendacion === 'EVALUAR_VENTA').length})`, activeCls: 'bg-rose-600 text-white' },
+                { id: 'MONITOREAR' as const, label: `Monitorear (${evaluacionFlota.filter((e) => e.recomendacion === 'MONITOREAR').length})`, activeCls: 'bg-amber-600 text-white' },
+                { id: 'CONSERVAR' as const, label: `Conservar (${evaluacionFlota.filter((e) => e.recomendacion === 'CONSERVAR').length})`, activeCls: 'bg-emerald-600 text-white' },
+              ].map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setFiltroRecomendacion(f.id)}
+                  className={`h-8 px-3 rounded-lg text-xs font-extrabold cursor-pointer border transition-all ${
+                    filtroRecomendacion === f.id
+                      ? `${f.activeCls} border-transparent`
+                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+            <span className="text-[11px] text-slate-500">
+              Índice 0–100 ponderado por: <strong>Días en Taller (35%)</strong> · <strong>Fallas Repetidas (30%)</strong> · <strong>Costo Taller (20%)</strong> · <strong>Km, Combustible y Aceite (15%)</strong>
+            </span>
+          </div>
+
+          {loadingEvaluacion ? (
+            <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-slate-500 text-sm">
+              <i className="fa-solid fa-spinner fa-spin mr-2"></i> Analizando viajes, kilometraje, combustible y días en taller...
+            </div>
+          ) : evaluacionFiltrada.length === 0 ? (
+            <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-slate-500 text-sm">
+              No hay camiones en esta categoría.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {evaluacionFiltrada.map((c) => {
+                const esVenta = c.recomendacion === 'EVALUAR_VENTA';
+                const esMonitorear = c.recomendacion === 'MONITOREAR';
+                const badgeBg = esVenta ? '#fef2f2' : esMonitorear ? '#fffbeb' : '#ecfdf5';
+                const badgeColor = esVenta ? '#dc2626' : esMonitorear ? '#b45309' : '#059669';
+                const badgeBorder = esVenta ? '#fecaca' : esMonitorear ? '#fde68a' : '#a7f3d0';
+                const badgeLabel = esVenta ? 'EVALUAR VENTA' : esMonitorear ? 'MONITOREAR' : 'CONSERVAR';
+                const barColor = esVenta ? '#ef4444' : esMonitorear ? '#f59e0b' : '#10b981';
+
+                return (
+                  <div
+                    key={c.camionId}
+                    className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs flex flex-col gap-3"
+                    style={{ borderLeft: `5px solid ${barColor}` }}
+                  >
+                    {/* CABECERA CAMIÓN + VEREDICTO */}
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-base font-black font-mono text-slate-900">{c.placa}</span>
+                          <span className="text-xs font-bold text-slate-600">{limpiarMarcaModelo(c)}</span>
+                          {c.anio && <span className="text-[11px] font-semibold text-slate-400">({c.anio})</span>}
+                          {c.estado?.toUpperCase() === 'MANTENIMIENTO' && (
+                            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                              EN TALLER
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-slate-500 mt-0.5">
+                          Chofer: <strong className="text-slate-700">{c.choferNombre || 'Sin chofer asignado'}</strong> · Cap:{' '}
+                          <strong className="text-slate-700">{(c.capacidadLitros || 0).toLocaleString('es-VE')} L</strong>
+                        </div>
+                      </div>
+
+                      <div className="text-right shrink-0">
+                        <span
+                          style={{
+                            background: badgeBg,
+                            color: badgeColor,
+                            border: `1px solid ${badgeBorder}`,
+                            padding: '3px 10px',
+                            borderRadius: '999px',
+                            fontSize: '11px',
+                            fontWeight: 900,
+                            display: 'inline-block',
+                          }}
+                        >
+                          {badgeLabel}
+                        </span>
+                        <div className="text-[11px] font-bold text-slate-500 mt-1">
+                          Salud: <strong style={{ color: badgeColor }}>{c.puntajeSalud}/100</strong>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* BARRA DE SALUD */}
+                    <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
+                      <div
+                        style={{
+                          width: `${c.puntajeSalud}%`,
+                          height: '100%',
+                          background: barColor,
+                          borderRadius: '999px',
+                        }}
+                      />
+                    </div>
+
+                    {/* 5 MÉTRICAS CLAVE SOLICITADAS */}
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                      <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2.5">
+                        <div className="text-[10px] font-bold text-slate-500 uppercase">Viajes</div>
+                        <div className="text-base font-black text-slate-900 font-mono">{c.totalViajes.toLocaleString('es-VE')}</div>
+                        <div className="text-[10.5px] text-slate-500">{c.viajesUltimos90Dias} en 90 días</div>
+                      </div>
+
+                      <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2.5">
+                        <div className="text-[10px] font-bold text-slate-500 uppercase">Kilometraje</div>
+                        <div className="text-base font-black text-slate-900 font-mono">
+                          {c.odometroActualKm > 0 ? `${c.odometroActualKm.toLocaleString('es-VE')}` : '—'}
+                        </div>
+                        <div className="text-[10.5px] text-slate-500">
+                          {c.odometroActualKm > 0 ? 'Km odómetro' : 'Sin lectura Km'}
+                        </div>
+                      </div>
+
+                      <div className="bg-sky-50/70 border border-sky-200/80 rounded-xl p-2.5">
+                        <div className="text-[10px] font-bold text-sky-700 uppercase">Combustible</div>
+                        <div className="text-base font-black text-sky-900 font-mono">
+                          {c.totalLitrosCombustible.toLocaleString('es-VE')} L
+                        </div>
+                        <div className="text-[10.5px] text-sky-700">
+                          {c.litrosPorViaje > 0 ? `${c.litrosPorViaje} L/viaje` : `${c.despachosCombustible} desp.`}
+                        </div>
+                      </div>
+
+                      <div className="bg-purple-50/70 border border-purple-200/80 rounded-xl p-2.5">
+                        <div className="text-[10px] font-bold text-purple-700 uppercase">Aceite / Lub.</div>
+                        <div className="text-base font-black text-purple-900 font-mono">
+                          {(c.totalAceiteUnidades || 0).toLocaleString('es-VE')} <span className="text-[11px] font-bold">u.</span>
+                        </div>
+                        <div className="text-[10.5px] text-purple-700">
+                          {c.cambiosAceiteCount || 0} cambios · ${(c.costoAceiteUSD || 0).toFixed(0)}
+                        </div>
+                      </div>
+
+                      <div
+                        className="rounded-xl p-2.5 border"
+                        style={{
+                          background: c.diasEnTaller >= 10 ? '#fef2f2' : '#fffbeb',
+                          borderColor: c.diasEnTaller >= 10 ? '#fecaca' : '#fde68a',
+                        }}
+                      >
+                        <div className="text-[10px] font-bold uppercase" style={{ color: c.diasEnTaller >= 10 ? '#b91c1c' : '#92400e' }}>
+                          Días Taller
+                        </div>
+                        <div className="text-base font-black font-mono" style={{ color: c.diasEnTaller >= 10 ? '#dc2626' : '#b45309' }}>
+                          {c.diasEnTaller} d
+                        </div>
+                        <div className="text-[10.5px]" style={{ color: c.diasEnTaller >= 10 ? '#b91c1c' : '#92400e' }}>
+                          {c.eventosCorrectivos} fallas · ${c.costoMantenimientoUSD.toFixed(0)}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* FACTORES DE ANÁLISIS */}
+                    <div className="bg-slate-50/80 border border-slate-200/70 rounded-xl px-3 py-2 space-y-1">
+                      <div className="text-[10px] font-extrabold text-slate-500 uppercase tracking-wider">
+                        Factores de Evaluación
+                      </div>
+                      <ul className="m-0 pl-4 text-xs text-slate-700 space-y-0.5">
+                        {(c.factoresAlerta || []).map((f, idx) => (
+                          <li key={idx}>{f}</li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    {/* ACCIONES RÁPIDAS */}
+                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
+                      <span className="text-[11px] text-slate-500 truncate">
+                        {c.ultimoMantenimientoTitulo
+                          ? `Último: ${c.ultimoMantenimientoTitulo}`
+                          : 'Sin mantenimientos registrados'}
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFiltroCamion(String(c.camionId));
+                            setActiveTab('mantenimientos');
+                          }}
+                          className="h-7 px-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-bold cursor-pointer"
+                        >
+                          Ver Bitácora
+                        </button>
+                        {canCreate && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setModoEdicionId(null);
+                              setForm({
+                                ...initialForm,
+                                camionId: c.camionId,
+                                odometroKm: c.odometroActualKm || undefined,
+                              });
+                              setModalAbierto(true);
+                            }}
+                            className="h-7 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold border-0 cursor-pointer"
+                          >
+                            + Servicio
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : activeTab === 'tareas_mecanico' ? (
         <DataTable
           data={tareasPendientesMecanico}
           columns={columnsIncidentes}
@@ -1010,13 +1234,27 @@ export const MantenimientoPage: React.FC = () => {
 
               <div style={{ minWidth: '185px' }}>
                 <SearchableSelect
-                  options={[{ value: '', label: '-- Todos los Estados --' }, ...estadoOptions]}
+                  options={[{ value: '', label: 'Todos los Estados' }, ...estadoOptions]}
                   value={filtroEstado}
                   onChange={(val) => setFiltroEstado(String(val || ''))}
-                  placeholder="-- Todos los Estados --"
+                  placeholder="Todos los Estados"
                   allowClear={true}
                 />
               </div>
+
+              {(filtroCamion || filtroTipo || filtroEstado) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFiltroCamion('');
+                    setFiltroTipo('');
+                    setFiltroEstado('');
+                  }}
+                  className="h-9 px-3 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-600 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <i className="fa-solid fa-filter-circle-xmark"></i> Limpiar
+                </button>
+              )}
             </div>
           }
         />
@@ -1052,26 +1290,31 @@ export const MantenimientoPage: React.FC = () => {
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
                       <span style={{ fontWeight: 800, color: '#0f172a', fontSize: '14.5px' }}>
                         <i className="fa-solid fa-truck" style={{ color: '#2563eb', marginRight: '6px' }}></i>
-                        {a.placa} ({a.marcaModelo})
+                        {a.placa || (a as any).Placa || `Unidad #${a.camionId}`}{' '}
+                        <span style={{ fontWeight: 600, color: '#475569', fontSize: '12.5px' }}>
+                          ({limpiarMarcaModelo({ marcaModelo: a.marcaModelo || (a as any).MarcaModelo })})
+                        </span>
                       </span>
                       <span
                         className="badge"
                         style={{
-                          background: esCritica ? '#fef2f2' : '#fffbeb',
-                          color: esCritica ? '#dc2626' : '#b45309',
-                          border: `1px solid ${esCritica ? '#fecaca' : '#fde68a'}`,
+                          background: esCritica ? '#fef2f2' : a.proximoKmSugerido ? '#fffbeb' : '#f1f5f9',
+                          color: esCritica ? '#dc2626' : a.proximoKmSugerido ? '#b45309' : '#475569',
+                          border: `1px solid ${esCritica ? '#fecaca' : a.proximoKmSugerido ? '#fde68a' : '#cbd5e1'}`,
                           fontWeight: 800,
                           fontSize: '11px',
                         }}
                       >
-                        {esCritica ? 'CRÍTICA' : 'PRÓXIMA'}
+                        {esCritica ? 'CRÍTICA' : a.proximoKmSugerido ? 'PRÓXIMA' : 'SIN PREVENTIVO'}
                       </span>
                     </div>
                     <div style={{ fontWeight: 700, color: '#334155', fontSize: '13px', marginBottom: '4px' }}>
-                      {a.titulo || a.tipoEvento || 'Servicio Mecánico'}
+                      {a.titulo || a.tipoEvento || 'Sin servicio preventivo programado'}
                     </div>
                     <div style={{ fontSize: '12px', color: '#64748b', marginBottom: '10px' }}>
-                      Odómetro: <strong>{a.odometroActualKm?.toLocaleString()} Km</strong> | Límite: <strong>{a.proximoKmSugerido?.toLocaleString()} Km</strong>
+                      Odómetro: <strong>{(a.odometroActualKm ?? 0).toLocaleString('es-VE')} Km</strong> | Límite:{' '}
+                      <strong>{a.proximoKmSugerido ? `${a.proximoKmSugerido.toLocaleString('es-VE')} Km` : 'No definido'}</strong>
+                      {a.choferNombre && <span> · Chofer: <strong>{a.choferNombre}</strong></span>}
                     </div>
                     {canCreate && (
                       <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
@@ -1117,36 +1360,26 @@ export const MantenimientoPage: React.FC = () => {
             padding: '20px',
           }}
         >
-          <div
-            className="content-card"
-            style={{
-              width: '100%',
-              maxWidth: '580px',
-              background: '#ffffff',
-              borderRadius: '16px',
-              padding: 0,
-              overflow: 'hidden',
-              boxShadow: '0 20px 25px -5px rgba(0,0,0,0.2)',
-            }}
-          >
-            <div
-              style={{
-                padding: '16px 20px',
-                background: 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)',
-                color: '#ffffff',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-              }}
-            >
-              <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <i className="fa-solid fa-wrench"></i>
-                {modoEdicionId ? 'Editar Evento de Mantenimiento' : 'Registrar Mantenimiento'}
-              </h3>
+          <div className="w-full max-w-[600px] bg-white rounded-2xl shadow-2xl border border-slate-200 max-h-[90vh] flex flex-col">
+            <div className="bg-gradient-to-r from-slate-900 to-slate-800 px-5 py-4 text-white flex items-center justify-between rounded-t-2xl shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-blue-500/20 border border-blue-400/40 text-blue-300 flex items-center justify-center text-base shrink-0">
+                  <i className="fa-solid fa-wrench"></i>
+                </div>
+                <div>
+                  <h3 className="m-0 text-base font-extrabold text-white">
+                    {modoEdicionId ? 'Editar Evento de Mantenimiento' : 'Registrar Servicio de Mantenimiento'}
+                  </h3>
+                  <p className="m-0 text-xs text-slate-300">
+                    Bitácora preventiva o correctiva vinculada al odómetro de la unidad
+                  </p>
+                </div>
+              </div>
               <button
                 type="button"
                 onClick={cerrarModal}
-                style={{ background: 'transparent', border: 'none', color: '#ffffff', fontSize: '16px', cursor: 'pointer' }}
+                className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white border-0 flex items-center justify-center text-base cursor-pointer"
+                aria-label="Cerrar"
               >
                 <i className="fa-solid fa-xmark"></i>
               </button>
@@ -1161,8 +1394,9 @@ export const MantenimientoPage: React.FC = () => {
                 }
                 mutationGuardar.mutate(form);
               }}
-              style={{ padding: '20px' }}
+              className="flex flex-col flex-1 min-h-0"
             >
+              <div className="p-5 overflow-y-auto space-y-3.5">
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px', marginBottom: '14px' }}>
                 <div>
                   <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
@@ -1323,30 +1557,23 @@ export const MantenimientoPage: React.FC = () => {
                   required
                 />
               </div>
+              </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '20px' }}>
+              <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 rounded-b-2xl flex justify-end gap-2.5 shrink-0">
                 <button
                   type="button"
-                  className="btn btn-outline"
                   onClick={cerrarModal}
-                  style={{ height: '38px', padding: '0 16px' }}
+                  className="h-9 px-4 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="btn btn-primary"
                   disabled={mutationGuardar.isPending}
-                  style={{
-                    height: '38px',
-                    padding: '0 20px',
-                    fontWeight: 700,
-                    background: '#2563eb',
-                    border: 'none',
-                  }}
+                  className="h-9 px-5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 border-0 cursor-pointer disabled:opacity-60"
                 >
                   <i className="fa-solid fa-floppy-disk"></i>
-                  {mutationGuardar.isPending ? 'Guardando...' : modoEdicionId ? 'Actualizar' : 'Guardar Mantenimiento'}
+                  {mutationGuardar.isPending ? 'Guardando...' : modoEdicionId ? 'Actualizar' : 'Guardar Servicio'}
                 </button>
               </div>
             </form>
@@ -1355,15 +1582,35 @@ export const MantenimientoPage: React.FC = () => {
       )}
       {/* MODAL NOTIFICAR NUEVA TAREA / AVERÍA AL MECÁNICO (ADMIN -> TALLER) */}
       {modalNuevaTarea && (
-        <div className="modal-backdrop" onClick={() => setModalNuevaTarea(false)}>
-          <div className="modal-content" style={{ maxWidth: '520px' }} onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h3 className="modal-title">
-                <i className="fa-solid fa-bell" style={{ color: '#dc2626', marginRight: '8px' }}></i>
-                Notificar Tarea / Avería al Mecánico
-              </h3>
-              <button type="button" className="btn-close" onClick={() => setModalNuevaTarea(false)}>
-                ×
+        <div
+          className="fixed inset-0 z-[1000] bg-slate-900/65 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setModalNuevaTarea(false)}
+        >
+          <div
+            className="w-full max-w-[520px] bg-white rounded-2xl shadow-2xl border border-slate-200 max-h-[90vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-gradient-to-r from-rose-950 to-slate-900 px-5 py-4 text-white flex items-center justify-between rounded-t-2xl shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-300 flex items-center justify-center text-base shrink-0">
+                  <i className="fa-solid fa-bell"></i>
+                </div>
+                <div>
+                  <h3 className="m-0 text-base font-extrabold text-white">
+                    Notificar Avería / Tarea al Mecánico
+                  </h3>
+                  <p className="m-0 text-xs text-rose-200/90">
+                    Envía una orden directa al tablero de tareas pendientes de taller
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalNuevaTarea(false)}
+                className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white border-0 flex items-center justify-center text-base cursor-pointer"
+                aria-label="Cerrar"
+              >
+                <i className="fa-solid fa-xmark"></i>
               </button>
             </div>
             <form
@@ -1381,10 +1628,11 @@ export const MantenimientoPage: React.FC = () => {
                   odometroKm: formNuevaTarea.odometroKm ? Number(formNuevaTarea.odometroKm) : undefined,
                 });
               }}
+              className="flex flex-col flex-1 min-h-0"
             >
-              <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div className="p-5 overflow-y-auto space-y-3.5">
                 <div>
-                  <label className="form-label">Camión / Unidad *</label>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">Camión / Unidad *</label>
                   <SearchableSelect
                     options={camionOptions}
                     value={formNuevaTarea.camionId}
@@ -1392,9 +1640,9 @@ export const MantenimientoPage: React.FC = () => {
                     placeholder="Buscar placa o chofer..."
                   />
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="form-label">Urgencia *</label>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">Urgencia *</label>
                     <SearchableSelect
                       options={[
                         { value: 'CRITICA', label: 'CRÍTICA (Urgente)' },
@@ -1407,10 +1655,10 @@ export const MantenimientoPage: React.FC = () => {
                     />
                   </div>
                   <div>
-                    <label className="form-label">Odómetro actual (Km)</label>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">Odómetro actual (Km)</label>
                     <input
                       type="number"
-                      className="form-input"
+                      className="form-input w-full h-10 rounded-lg font-mono"
                       value={formNuevaTarea.odometroKm}
                       onChange={(e) => setFormNuevaTarea((p) => ({ ...p, odometroKm: e.target.value }))}
                       placeholder="Opcional"
@@ -1418,10 +1666,10 @@ export const MantenimientoPage: React.FC = () => {
                   </div>
                 </div>
                 <div>
-                  <label className="form-label">Título de la Tarea / Avería *</label>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">Título de la Tarea / Avería *</label>
                   <input
                     type="text"
-                    className="form-input"
+                    className="form-input w-full h-10 rounded-lg"
                     value={formNuevaTarea.titulo}
                     onChange={(e) => setFormNuevaTarea((p) => ({ ...p, titulo: e.target.value }))}
                     placeholder="Ej: Revisión de frenos delanteros / Fuga de gasoil"
@@ -1429,9 +1677,9 @@ export const MantenimientoPage: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="form-label">Detalle / Instrucciones para el Mecánico</label>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">Detalle / Instrucciones para el Mecánico</label>
                   <textarea
-                    className="form-input"
+                    className="form-input w-full px-3 py-2 rounded-lg text-sm"
                     rows={3}
                     value={formNuevaTarea.descripcion}
                     onChange={(e) => setFormNuevaTarea((p) => ({ ...p, descripcion: e.target.value }))}
@@ -1439,16 +1687,20 @@ export const MantenimientoPage: React.FC = () => {
                   />
                 </div>
               </div>
-              <div className="modal-footer">
-                <button type="button" className="btn btn-outline" onClick={() => setModalNuevaTarea(false)}>
+              <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 rounded-b-2xl flex justify-end gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setModalNuevaTarea(false)}
+                  className="h-9 px-4 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer"
+                >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="btn btn-primary"
-                  style={{ background: '#dc2626', borderColor: '#dc2626' }}
                   disabled={mutationReportarTarea.isPending}
+                  className="h-9 px-5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 border-0 cursor-pointer disabled:opacity-60"
                 >
+                  <i className="fa-solid fa-paper-plane"></i>
                   {mutationReportarTarea.isPending ? 'Enviando...' : 'Enviar al Mecánico'}
                 </button>
               </div>

@@ -18,6 +18,9 @@ export const PropietariosPage: React.FC = () => {
   const [fincasSeleccionadas, setFincasSeleccionadas] = useState<number[]>([]);
   const [filtroFincasModal, setFiltroFincasModal] = useState('');
   const [modoEdicionId, setModoEdicionId] = useState<number | null>(null);
+  const [filtroEstado, setFiltroEstado] = useState<'ACTIVOS' | 'INACTIVOS' | 'TODOS'>('ACTIVOS');
+  const [soloSinBanco, setSoloSinBanco] = useState(false);
+  const [soloSinFincas, setSoloSinFincas] = useState(false);
 
   // Subformulario para agregar nueva cuenta bancaria dentro del modal
   const [mostrarFormNuevaCuenta, setMostrarFormNuevaCuenta] = useState(false);
@@ -68,6 +71,41 @@ export const PropietariosPage: React.FC = () => {
       label: `${b.nombre} ${b.codigo ? `(${b.codigo})` : ''}`.trim(),
     }));
   }, [bancos]);
+
+  const { activosCount, inactivosCount, sinBancoCount, sinFincasCount, propietariosFiltrados } = useMemo(() => {
+    const tieneBanco = (p: PropietarioDto) =>
+      Boolean((p.cuentas && p.cuentas.length > 0) || p.bancoId || p.numeroCuenta || p.pagoMovilTelefono);
+    const countFincas = (p: PropietarioDto) => {
+      const nom = (p.nombre || p.nombreCompleto || '').toLowerCase().trim();
+      return (
+        fincas.filter((f) => f && (f.propietarioId === p.id || (f.propietario && f.propietario.toLowerCase().trim() === nom))).length ||
+        p.totalFincas ||
+        0
+      );
+    };
+
+    const activos = propietarios.filter((p) => p.activo !== false);
+    const inactivos = propietarios.filter((p) => p.activo === false);
+    const sinBanco = activos.filter((p) => !tieneBanco(p)).length;
+    const sinFincas = activos.filter((p) => countFincas(p) === 0).length;
+
+    const filtrados = propietarios.filter((p) => {
+      const esActivo = p.activo !== false;
+      if (filtroEstado === 'ACTIVOS' && !esActivo) return false;
+      if (filtroEstado === 'INACTIVOS' && esActivo) return false;
+      if (soloSinBanco && tieneBanco(p)) return false;
+      if (soloSinFincas && countFincas(p) > 0) return false;
+      return true;
+    });
+
+    return {
+      activosCount: activos.length,
+      inactivosCount: inactivos.length,
+      sinBancoCount: sinBanco,
+      sinFincasCount: sinFincas,
+      propietariosFiltrados: filtrados,
+    };
+  }, [propietarios, fincas, filtroEstado, soloSinBanco, soloSinFincas]);
 
   // Mutaciones
   const guardarMutation = useMutation({
@@ -575,32 +613,88 @@ export const PropietariosPage: React.FC = () => {
   ];
 
   return (
-    <section id="tab-propietarios" className="tab-content active" style={{ display: 'block' }}>
-      {/* CABECERA VISTA */}
-      <div className="view-header">
+    <section id="tab-propietarios" className="tab-content active space-y-4" style={{ display: 'block' }}>
+      {/* CABECERA COMPACTA */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="view-title">Propietarios & Productores</h1>
-          <p className="view-subtitle">
-            Gestión de productores de leche, datos bancarios y agrupación de fincas
+          <h1 className="text-lg font-extrabold text-slate-900 flex items-center gap-2 m-0">
+            <i className="fa-solid fa-users text-indigo-600"></i>
+            Propietarios &amp; Productores
+          </h1>
+          <p className="text-xs text-slate-500 mt-0.5 mb-0">
+            Gestión de productores de leche, cuentas bancarias y agrupación de fincas.
           </p>
         </div>
-        <div className="view-actions">
+        <div>
           {canCreate && (
             <button
               type="button"
-              className="btn btn-primary"
               onClick={abrirModalCrear}
-              style={{ fontWeight: 700 }}
+              className="h-9 px-4 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <i className="fa-solid fa-user-plus"></i> + Nuevo Propietario
+              <i className="fa-solid fa-user-plus"></i> Nuevo Propietario
             </button>
           )}
         </div>
       </div>
 
+      {/* FILTROS RÁPIDOS DE AUDITORÍA */}
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 shadow-xs text-xs">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="font-bold text-slate-500 uppercase mr-1">Estado:</span>
+          {([
+            { id: 'ACTIVOS', label: `Activos (${activosCount})` },
+            { id: 'INACTIVOS', label: `Inactivos (${inactivosCount})` },
+            { id: 'TODOS', label: `Todos (${propietarios.length})` },
+          ] as const).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setFiltroEstado(item.id)}
+              className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
+                filtroEstado === item.id
+                  ? 'bg-slate-900 text-white'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setSoloSinBanco((v) => !v)}
+            className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer inline-flex items-center gap-1 ${
+              soloSinBanco
+                ? 'bg-rose-600 text-white'
+                : 'bg-rose-50 text-rose-800 border border-rose-200 hover:bg-rose-100'
+            }`}
+            title="Mostrar productores sin cuenta bancaria ni Pago Móvil"
+          >
+            <i className="fa-solid fa-building-columns text-[10px]"></i>
+            Sin Banco ({sinBancoCount})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSoloSinFincas((v) => !v)}
+            className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer inline-flex items-center gap-1 ${
+              soloSinFincas
+                ? 'bg-amber-600 text-white'
+                : 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
+            }`}
+            title="Mostrar productores sin fincas asociadas"
+          >
+            <i className="fa-solid fa-seedling text-[10px]"></i>
+            Sin Fincas ({sinFincasCount})
+          </button>
+        </div>
+      </div>
+
       {/* TABLA PRINCIPAL */}
       <DataTable
-        data={propietarios}
+        data={propietariosFiltrados}
         columns={columns}
         isLoading={isLoading}
         searchPlaceholder="Buscar por nombre, cédula, teléfono..."
@@ -1712,14 +1806,7 @@ export const PropietariosPage: React.FC = () => {
           }}
         >
           <div
-            className="content-card"
-            style={{
-              width: '100%',
-              maxWidth: '540px',
-              padding: '24px',
-              borderRadius: '16px',
-              boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.25)',
-            }}
+            className="bg-white w-full max-w-xl rounded-2xl shadow-2xl border border-slate-200 p-6 max-h-[90vh] overflow-y-auto"
           >
             <div
               style={{

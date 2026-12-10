@@ -1,3 +1,4 @@
+import { getHoyLocalYMD } from '@/utils/fechaLocal';
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -33,7 +34,7 @@ export const CombustiblePage: React.FC = () => {
     tipoCombustible: 'GASOIL',
     litros: 0,
     odometroKm: undefined,
-    fecha: new Date().toISOString().split('T')[0],
+    fecha: getHoyLocalYMD(),
     observaciones: '',
   });
 
@@ -42,7 +43,7 @@ export const CombustiblePage: React.FC = () => {
     litros: 0,
     costoPorLitroUSD: 0.5,
     proveedor: '',
-    fecha: new Date().toISOString().split('T')[0],
+    fecha: getHoyLocalYMD(),
     observaciones: '',
   });
 
@@ -83,7 +84,7 @@ export const CombustiblePage: React.FC = () => {
         tipoCombustible: 'GASOIL',
         litros: 0,
         odometroKm: undefined,
-        fecha: new Date().toISOString().split('T')[0],
+        fecha: getHoyLocalYMD(),
         observaciones: '',
       });
     },
@@ -104,7 +105,7 @@ export const CombustiblePage: React.FC = () => {
         litros: 0,
         costoPorLitroUSD: 0.5,
         proveedor: '',
-        fecha: new Date().toISOString().split('T')[0],
+        fecha: getHoyLocalYMD(),
         observaciones: '',
       });
     },
@@ -340,63 +341,46 @@ export const CombustiblePage: React.FC = () => {
 
   return (
     <section id="tab-combustible" className="tab-content active" style={{ display: 'block' }}>
-      {/* CABECERA VISTA */}
-      <div className="view-header" style={{ marginBottom: '20px' }}>
+      {/* CABECERA COMPACTA */}
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-            <span style={{ fontSize: '12px', fontWeight: 700, color: '#0284c7', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-              Flota &amp; Logística / Gestión de Combustible
-            </span>
-          </div>
-          <h1 className="view-title" style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <i className="fa-solid fa-gas-pump" style={{ color: '#0284c7' }}></i>
+          <h1 className="text-lg font-extrabold text-slate-900 flex items-center gap-2 m-0">
+            <i className="fa-solid fa-gas-pump text-sky-600"></i>
             Gestión y Control de Combustible
           </h1>
-          <p className="view-subtitle">
-            Control de niveles en tanques de almacenamiento, registro de compras y suministros a la flota cisterna
+          <p className="text-xs text-slate-500 mt-0.5 mb-0">
+            Niveles de tanques, compras y despachos a la flota cisterna. Haz clic en un tanque para filtrar el historial.
           </p>
         </div>
-        <div className="view-actions" style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-          {canEdit && (
-            <button
-              type="button"
-              className="btn btn-outline"
-              onClick={() => abrirModalAjuste('GASOIL')}
-              style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 700 }}
-            >
-              <i className="fa-solid fa-sliders"></i> Ajustar Tanque
-            </button>
-          )}
+
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => {
+              recargarInventario();
+              recargarHistorial();
+              toast.success('Datos de combustible sincronizados');
+            }}
+            className="h-9 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            title="Refrescar datos"
+          >
+            <i className={`fa-solid fa-arrows-rotate ${cargandoHistorial || cargandoInventario ? 'fa-spin' : ''}`}></i>
+            Actualizar
+          </button>
           {canCreate && (
             <button
               type="button"
-              className="btn btn-primary"
               onClick={() => setModalCompra(true)}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                background: '#059669',
-                borderColor: '#059669',
-                fontWeight: 700,
-              }}
+              className="h-9 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-xs inline-flex items-center gap-1.5 cursor-pointer border-0"
             >
-              <i className="fa-solid fa-cart-plus"></i> Registrar Compra / Ingreso
+              <i className="fa-solid fa-cart-plus"></i> Registrar Compra
             </button>
           )}
           {canCreate && (
             <button
               type="button"
-              className="btn btn-primary"
               onClick={() => setModalDespacho(true)}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                background: '#0284c7',
-                borderColor: '#0284c7',
-                fontWeight: 700,
-              }}
+              className="h-9 px-4 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-extrabold shadow-xs inline-flex items-center gap-1.5 cursor-pointer border-0"
             >
               <i className="fa-solid fa-truck-droplet"></i> Despachar a Camión
             </button>
@@ -404,28 +388,34 @@ export const CombustiblePage: React.FC = () => {
         </div>
       </div>
 
-      {/* TARJETAS DE NIVELES DE TANQUE (REDiseñadas sin conflicto de flexbox) */}
+      {/* TARJETAS DE NIVELES DE TANQUE (CLICABLES PARA FILTRAR) */}
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))',
-          gap: '20px',
-          marginBottom: '26px',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))',
+          gap: '18px',
+          marginBottom: '22px',
         }}
       >
         {/* TANQUE GASOIL */}
         <div
+          onClick={() => setFiltroCombustible((prev) => (prev === 'GASOIL' ? '' : 'GASOIL'))}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => e.key === 'Enter' && setFiltroCombustible((prev) => (prev === 'GASOIL' ? '' : 'GASOIL'))}
           style={{
             background: '#ffffff',
             borderRadius: '16px',
-            border: '1px solid #bfdbfe',
-            boxShadow: '0 4px 14px rgba(2, 132, 199, 0.08)',
-            padding: '22px 24px',
+            border: filtroCombustible === 'GASOIL' ? '2px solid #0284c7' : '1px solid #bfdbfe',
+            boxShadow: filtroCombustible === 'GASOIL' ? '0 0 0 4px rgba(2,132,199,0.12)' : '0 4px 14px rgba(2, 132, 199, 0.08)',
+            padding: '20px 22px',
             display: 'flex',
             flexDirection: 'column',
-            gap: '14px',
+            gap: '12px',
             position: 'relative',
             overflow: 'hidden',
+            cursor: 'pointer',
+            transition: 'all 0.15s ease',
           }}
         >
           {/* Barra decorativa superior */}
@@ -479,7 +469,10 @@ export const CombustiblePage: React.FC = () => {
               {canEdit && (
                 <button
                   type="button"
-                  onClick={() => abrirModalAjuste('GASOIL')}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    abrirModalAjuste('GASOIL');
+                  }}
                   style={{
                     background: 'none',
                     border: 'none',
@@ -566,17 +559,23 @@ export const CombustiblePage: React.FC = () => {
 
         {/* TANQUE GASOLINA */}
         <div
+          onClick={() => setFiltroCombustible((prev) => (prev === 'GASOLINA' ? '' : 'GASOLINA'))}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => e.key === 'Enter' && setFiltroCombustible((prev) => (prev === 'GASOLINA' ? '' : 'GASOLINA'))}
           style={{
             background: '#ffffff',
             borderRadius: '16px',
-            border: '1px solid #fde68a',
-            boxShadow: '0 4px 14px rgba(217, 119, 6, 0.08)',
-            padding: '22px 24px',
+            border: filtroCombustible === 'GASOLINA' ? '2px solid #d97706' : '1px solid #fde68a',
+            boxShadow: filtroCombustible === 'GASOLINA' ? '0 0 0 4px rgba(217,119,6,0.12)' : '0 4px 14px rgba(217, 119, 6, 0.08)',
+            padding: '20px 22px',
             display: 'flex',
             flexDirection: 'column',
-            gap: '14px',
+            gap: '12px',
             position: 'relative',
             overflow: 'hidden',
+            cursor: 'pointer',
+            transition: 'all 0.15s ease',
           }}
         >
           {/* Barra decorativa superior */}
@@ -630,7 +629,10 @@ export const CombustiblePage: React.FC = () => {
               {canEdit && (
                 <button
                   type="button"
-                  onClick={() => abrirModalAjuste('GASOLINA')}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    abrirModalAjuste('GASOLINA');
+                  }}
                   style={{
                     background: 'none',
                     border: 'none',
@@ -756,60 +758,62 @@ export const CombustiblePage: React.FC = () => {
             </div>
           </div>
 
-          <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
-            <div style={{ minWidth: '200px' }}>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="min-w-[190px]">
               <SearchableSelect
                 options={[
-                  { value: '', label: '-- Todos los Movimientos --' },
+                  { value: '', label: 'Todos los Movimientos' },
                   { value: 'DESPACHO_CAMION', label: 'Despachos a Camión' },
                   { value: 'COMPRA_INGRESO', label: 'Compras / Ingresos' },
                   { value: 'AJUSTE', label: 'Ajustes de Inventario' },
                 ]}
                 value={filtroTipo}
                 onChange={(val) => setFiltroTipo(String(val || ''))}
-                placeholder="-- Todos los Movimientos --"
+                placeholder="Todos los Movimientos"
                 allowClear={true}
               />
             </div>
 
-            <div style={{ minWidth: '170px' }}>
+            <div className="min-w-[160px]">
               <SearchableSelect
                 options={[
-                  { value: '', label: '-- Combustible --' },
+                  { value: '', label: 'Todos los Tanques' },
                   { value: 'GASOIL', label: 'GASOIL (Diésel)' },
                   { value: 'GASOLINA', label: 'GASOLINA' },
                 ]}
                 value={filtroCombustible}
                 onChange={(val) => setFiltroCombustible(String(val || ''))}
-                placeholder="-- Combustible --"
+                placeholder="Todos los Tanques"
                 allowClear={true}
               />
             </div>
 
-            <button
-              type="button"
-              className="btn btn-outline"
-              onClick={() => {
-                recargarInventario();
-                recargarHistorial();
-                toast.success('Datos de combustible sincronizados');
-              }}
-              title="Refrescar datos"
-              style={{ height: '38px', padding: '0 14px', display: 'flex', alignItems: 'center', gap: '6px' }}
-            >
-              <i className={`fa-solid fa-arrows-rotate ${cargandoHistorial || cargandoInventario ? 'fa-spin' : ''}`}></i>
-              <span style={{ fontSize: '12px', fontWeight: 600 }}>Actualizar</span>
-            </button>
+            <div className="min-w-[200px]">
+              <CamionSelect
+                value={filtroCamion ? Number(filtroCamion) : undefined}
+                onChange={(val) => setFiltroCamion(val ? String(val) : '')}
+                placeholder="Filtrar por camión..."
+              />
+            </div>
+
+            {(filtroTipo || filtroCombustible || filtroCamion) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFiltroTipo('');
+                  setFiltroCombustible('');
+                  setFiltroCamion('');
+                }}
+                className="h-9 px-3 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-600 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <i className="fa-solid fa-filter-circle-xmark"></i> Limpiar
+              </button>
+            )}
           </div>
         </div>
 
         <DataTable
-          data={historial.filter((h) => {
-            if (filtroCombustible && !h.tipoCombustible.toUpperCase().includes(filtroCombustible.toUpperCase())) {
-              return false;
-            }
-            return true;
-          })}
+          data={historial}
           columns={columns}
           isLoading={cargandoHistorial}
           searchPlaceholder="Buscar por camión, chofer, proveedor u observación..."
@@ -832,50 +836,18 @@ export const CombustiblePage: React.FC = () => {
             padding: '16px',
           }}
         >
-          <div
-            style={{
-              width: '100%',
-              maxWidth: '520px',
-              background: '#ffffff',
-              borderRadius: '20px',
-              overflow: 'hidden',
-              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
-              border: '1px solid #e2e8f0',
-            }}
-          >
-            {/* Cabecera Modal Premium */}
-            <div
-              style={{
-                background: 'linear-gradient(135deg, #0f172a 0%, #1e293b 100%)',
-                padding: '20px 24px',
-                color: '#ffffff',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                <div
-                  style={{
-                    width: '42px',
-                    height: '42px',
-                    borderRadius: '12px',
-                    background: 'rgba(2, 132, 199, 0.25)',
-                    border: '1px solid rgba(56, 189, 248, 0.4)',
-                    color: '#38bdf8',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: '18px',
-                  }}
-                >
+          <div className="w-full max-w-[520px] bg-white rounded-2xl shadow-2xl border border-slate-200 max-h-[90vh] flex flex-col">
+            {/* Cabecera Modal */}
+            <div className="bg-gradient-to-r from-slate-900 to-slate-800 px-5 py-4 text-white flex items-center justify-between rounded-t-2xl shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-sky-500/20 border border-sky-400/40 text-sky-400 flex items-center justify-center text-base shrink-0">
                   <i className="fa-solid fa-truck-droplet"></i>
                 </div>
                 <div>
-                  <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 800, color: '#f8fafc' }}>
+                  <h3 className="m-0 text-base font-extrabold text-white">
                     Despachar Combustible a Vehículo
                   </h3>
-                  <p style={{ margin: '2px 0 0', fontSize: '12px', color: '#94a3b8' }}>
+                  <p className="m-0 text-xs text-slate-300">
                     Suministro directo desde el tanque de almacenamiento
                   </p>
                 </div>
@@ -883,7 +855,8 @@ export const CombustiblePage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setModalDespacho(false)}
-                style={{ background: 'none', border: 'none', fontSize: '20px', color: '#94a3b8', cursor: 'pointer' }}
+                className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white border-0 flex items-center justify-center text-base cursor-pointer"
+                aria-label="Cerrar"
               >
                 <i className="fa-solid fa-xmark"></i>
               </button>
@@ -903,9 +876,9 @@ export const CombustiblePage: React.FC = () => {
                 }
                 mutationDespacho.mutate(formDespacho);
               }}
-              style={{ padding: '24px' }}
+              className="flex flex-col flex-1 min-h-0"
             >
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              <div className="p-5 overflow-y-auto space-y-4">
                 <div>
                   <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
                     Vehículo / Camión Cisterna *
@@ -1010,20 +983,18 @@ export const CombustiblePage: React.FC = () => {
                 </div>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', marginTop: '24px', paddingTop: '16px', borderTop: '1px solid #f1f5f9' }}>
+              <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 rounded-b-2xl flex justify-end gap-2.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => setModalDespacho(false)}
-                  className="btn btn-outline"
-                  style={{ height: '40px', padding: '0 18px', fontWeight: 600 }}
+                  className="h-9 px-4 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={mutationDespacho.isPending}
-                  className="btn btn-primary"
-                  style={{ height: '40px', padding: '0 22px', background: '#0284c7', borderColor: '#0284c7', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '8px' }}
+                  className="h-9 px-5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 border-0 cursor-pointer disabled:opacity-60"
                 >
                   {mutationDespacho.isPending ? (
                     <>
@@ -1056,58 +1027,27 @@ export const CombustiblePage: React.FC = () => {
             padding: '16px',
           }}
         >
-          <div
-            style={{
-              width: '100%',
-              maxWidth: '520px',
-              background: '#ffffff',
-              borderRadius: '20px',
-              overflow: 'hidden',
-              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
-              border: '1px solid #e2e8f0',
-            }}
-          >
-            {/* Cabecera Modal Premium */}
-            <div
-              style={{
-                background: 'linear-gradient(135deg, #064e3b 0%, #0f172a 100%)',
-                padding: '20px 24px',
-                color: '#ffffff',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                <div
-                  style={{
-                    width: '42px',
-                    height: '42px',
-                    borderRadius: '12px',
-                    background: 'rgba(16, 185, 129, 0.25)',
-                    border: '1px solid rgba(52, 211, 153, 0.4)',
-                    color: '#34d399',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: '18px',
-                  }}
-                >
+          <div className="w-full max-w-[520px] bg-white rounded-2xl shadow-2xl border border-slate-200 max-h-[90vh] flex flex-col">
+            {/* Cabecera Modal */}
+            <div className="bg-gradient-to-r from-emerald-950 to-slate-900 px-5 py-4 text-white flex items-center justify-between rounded-t-2xl shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 flex items-center justify-center text-base shrink-0">
                   <i className="fa-solid fa-cart-plus"></i>
                 </div>
                 <div>
-                  <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 800, color: '#f8fafc' }}>
-                    Registrar Compra / Ingreso de Combustible
+                  <h3 className="m-0 text-base font-extrabold text-white">
+                    Registrar Compra / Ingreso
                   </h3>
-                  <p style={{ margin: '2px 0 0', fontSize: '12px', color: '#a7f3d0' }}>
-                    Ingreso a tanques de almacenamiento y actualización de costo promedio
+                  <p className="m-0 text-xs text-emerald-200/90">
+                    Ingreso a tanques y actualización automática de costo promedio
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setModalCompra(false)}
-                style={{ background: 'none', border: 'none', fontSize: '20px', color: '#94a3b8', cursor: 'pointer' }}
+                className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white border-0 flex items-center justify-center text-base cursor-pointer"
+                aria-label="Cerrar"
               >
                 <i className="fa-solid fa-xmark"></i>
               </button>
@@ -1122,9 +1062,9 @@ export const CombustiblePage: React.FC = () => {
                 }
                 mutationCompra.mutate(formCompra);
               }}
-              style={{ padding: '24px' }}
+              className="flex flex-col flex-1 min-h-0"
             >
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              <div className="p-5 overflow-y-auto space-y-4">
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
                   <div>
                     <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
@@ -1196,7 +1136,7 @@ export const CombustiblePage: React.FC = () => {
                       value={formCompra.proveedor || ''}
                       onChange={(e) => setFormCompra({ ...formCompra, proveedor: e.target.value })}
                       className="form-input"
-                      placeholder="PDVSA / Cisterna Mayorista"
+                      placeholder="Ej: Proveedor / Cisterna Mayorista"
                       style={{ width: '100%', height: '42px' }}
                     />
                   </div>
@@ -1241,20 +1181,18 @@ export const CombustiblePage: React.FC = () => {
                 </div>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', marginTop: '24px', paddingTop: '16px', borderTop: '1px solid #f1f5f9' }}>
+              <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 rounded-b-2xl flex justify-end gap-2.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => setModalCompra(false)}
-                  className="btn btn-outline"
-                  style={{ height: '40px', padding: '0 18px', fontWeight: 600 }}
+                  className="h-9 px-4 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={mutationCompra.isPending}
-                  className="btn btn-primary"
-                  style={{ height: '40px', padding: '0 22px', background: '#059669', borderColor: '#059669', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '8px' }}
+                  className="h-9 px-5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 border-0 cursor-pointer disabled:opacity-60"
                 >
                   {mutationCompra.isPending ? (
                     <>
@@ -1287,58 +1225,27 @@ export const CombustiblePage: React.FC = () => {
             padding: '16px',
           }}
         >
-          <div
-            style={{
-              width: '100%',
-              maxWidth: '480px',
-              background: '#ffffff',
-              borderRadius: '20px',
-              overflow: 'hidden',
-              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
-              border: '1px solid #e2e8f0',
-            }}
-          >
-            {/* Cabecera Modal Premium */}
-            <div
-              style={{
-                background: 'linear-gradient(135deg, #1e293b 0%, #334155 100%)',
-                padding: '20px 24px',
-                color: '#ffffff',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                <div
-                  style={{
-                    width: '42px',
-                    height: '42px',
-                    borderRadius: '12px',
-                    background: 'rgba(56, 189, 248, 0.2)',
-                    border: '1px solid rgba(56, 189, 248, 0.4)',
-                    color: '#38bdf8',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: '18px',
-                  }}
-                >
+          <div className="w-full max-w-[480px] bg-white rounded-2xl shadow-2xl border border-slate-200 max-h-[90vh] flex flex-col">
+            {/* Cabecera Modal */}
+            <div className="bg-gradient-to-r from-slate-900 to-slate-800 px-5 py-4 text-white flex items-center justify-between rounded-t-2xl shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-sky-500/20 border border-sky-400/40 text-sky-400 flex items-center justify-center text-base shrink-0">
                   <i className="fa-solid fa-sliders"></i>
                 </div>
                 <div>
-                  <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 800, color: '#f8fafc' }}>
+                  <h3 className="m-0 text-base font-extrabold text-white">
                     Calibrar / Ajustar Tanque
                   </h3>
-                  <p style={{ margin: '2px 0 0', fontSize: '12px', color: '#94a3b8' }}>
-                    Ajuste de inventario físico y capacidad en Base de Datos
+                  <p className="m-0 text-xs text-slate-300">
+                    Ajuste de inventario físico y capacidad del tanque
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setModalAjuste(false)}
-                style={{ background: 'none', border: 'none', fontSize: '20px', color: '#94a3b8', cursor: 'pointer' }}
+                className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white border-0 flex items-center justify-center text-base cursor-pointer"
+                aria-label="Cerrar"
               >
                 <i className="fa-solid fa-xmark"></i>
               </button>
@@ -1357,9 +1264,9 @@ export const CombustiblePage: React.FC = () => {
                 }
                 mutationAjuste.mutate(formAjuste);
               }}
-              style={{ padding: '24px' }}
+              className="flex flex-col flex-1 min-h-0"
             >
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              <div className="p-5 overflow-y-auto space-y-4">
                 <div>
                   <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
                     Tanque a Calibrar *
@@ -1392,7 +1299,7 @@ export const CombustiblePage: React.FC = () => {
                       style={{ width: '100%', height: '42px', fontWeight: 700, color: '#0284c7' }}
                     />
                     <small style={{ fontSize: '11px', color: '#64748b', display: 'block', marginTop: '3px' }}>
-                      Capacidad máxima en BD
+                      Capacidad total del tanque
                     </small>
                   </div>
 
@@ -1433,20 +1340,18 @@ export const CombustiblePage: React.FC = () => {
                 </div>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', marginTop: '24px', paddingTop: '16px', borderTop: '1px solid #f1f5f9' }}>
+              <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 rounded-b-2xl flex justify-end gap-2.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => setModalAjuste(false)}
-                  className="btn btn-outline"
-                  style={{ height: '40px', padding: '0 18px', fontWeight: 600 }}
+                  className="h-9 px-4 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={mutationAjuste.isPending}
-                  className="btn btn-primary"
-                  style={{ height: '40px', padding: '0 22px', background: '#0284c7', borderColor: '#0284c7', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '8px' }}
+                  className="h-9 px-5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 border-0 cursor-pointer disabled:opacity-60"
                 >
                   {mutationAjuste.isPending ? (
                     <>

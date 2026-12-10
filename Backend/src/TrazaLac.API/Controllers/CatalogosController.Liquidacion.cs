@@ -25,6 +25,19 @@ namespace TrazaLac.API.Controllers
             return Ok(preliq);
         }
 
+        [HttpGet("pre-liquidacion/detalle-diario")]
+        [Authorize]
+        public async Task<IActionResult> ObtenerDetalleDiarioPreLiquidacion(
+            [FromQuery] int fincaId,
+            [FromQuery] int? cicloId = null)
+        {
+            if (fincaId <= 0)
+                return BadRequest(new { mensaje = "Finca inválida." });
+
+            var detalle = await _catalogosRepository.ObtenerDetalleDiarioPreLiquidacionAsync(fincaId, cicloId);
+            return Ok(detalle);
+        }
+
         [HttpPost("pre-liquidacion/ajustar")]
         [Authorize]
         public async Task<IActionResult> AjustarPreLiquidacion([FromBody] AjustarPreLiquidacionFincaDto dto)

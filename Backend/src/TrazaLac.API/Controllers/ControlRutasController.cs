@@ -323,6 +323,38 @@ namespace TrazaLac.API.Controllers
         }
 
         /// <summary>
+        /// Adjunta una foto de comprobante a una finca ya registrada (cola secundaria 2G desde App Móvil).
+        /// </summary>
+        [HttpPost("{id:long}/fincas/{rutaId:long}/foto")]
+        [RequestSizeLimit(10_485_760)]
+        public async Task<IActionResult> AdjuntarFotoFinca(
+            [FromRoute] long id,
+            [FromRoute] long rutaId,
+            [FromBody] AdjuntarFotoFincaDto? dto)
+        {
+            var userId = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+            var rol = User.FindFirstValue(ClaimTypes.Role) ?? "CHOFER";
+            try
+            {
+                var foto = dto?.FotoComprobante;
+                if (string.IsNullOrWhiteSpace(foto))
+                    return BadRequest(new { message = "Debe enviar una imagen válida." });
+
+                var ok = await _controlRutasRepository.AdjuntarFotoFincaAsync(id, rutaId, dto?.FincaId, foto, userId, rol);
+                if (!ok) return NotFound(new { message = "No se encontró el registro de finca para adjuntar la foto." });
+                return Ok(new { success = true, message = "Foto adjuntada exitosamente." });
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                return StatusCode(403, new { message = ex.Message });
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(new { message = ex.Message });
+            }
+        }
+
+        /// <summary>
         /// Obtiene las fincas recolectadas dentro de un viaje específico. Soporta opcionalmente filtrar solo fincas con litros para validación en receptoría.
         /// </summary>
         [HttpGet("{id:long}/fincas")]

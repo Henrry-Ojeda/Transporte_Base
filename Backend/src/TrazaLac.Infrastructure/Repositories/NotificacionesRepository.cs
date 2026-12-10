@@ -5,6 +5,7 @@ using Dapper;
 using Microsoft.Extensions.Configuration;
 using TrazaLac.Core.DTOs;
 using TrazaLac.Core.Entities;
+using TrazaLac.Infrastructure.Services;
 
 namespace TrazaLac.Infrastructure.Repositories
 {
@@ -16,16 +17,24 @@ namespace TrazaLac.Infrastructure.Repositories
         Task<bool> MarcarTodasComoLeidasAsync(int usuarioId);
         Task<bool> GuardarSuscripcionPushAsync(int usuarioId, SuscripcionPushDto dto);
         Task EnviarWebPushAsync(int usuarioId, string titulo, string mensaje, string? url = "/movil");
+        Task<bool> GuardarTokenFcmAsync(int usuarioId, string token, string plataforma = "android", string? appVersion = null);
+        Task<IEnumerable<(int UsuarioId, string Token, string? AppVersion)>> ObtenerTokensFcmActivosAsync(int? usuarioId = null);
+        Task DesactivarTokenFcmAsync(string token);
     }
 
     public class NotificacionesRepository : INotificacionesRepository
     {
         private readonly string _connectionString;
         private readonly TrazaLac.Core.Interfaces.ITenantService? _tenantService;
+        private readonly IFirebaseFcmService? _fcmService;
 
-        public NotificacionesRepository(IConfiguration configuration, TrazaLac.Core.Interfaces.ITenantService? tenantService = null)
+        public NotificacionesRepository(
+            IConfiguration configuration,
+            TrazaLac.Core.Interfaces.ITenantService? tenantService = null,
+            IFirebaseFcmService? fcmService = null)
         {
             _tenantService = tenantService;
+            _fcmService = fcmService;
             _connectionString = tenantService?.GetConnectionString() 
                 ?? configuration.GetConnectionString("DefaultConnection") 
                 ?? configuration.GetConnectionString("BD_TRANSPORTE")!;
@@ -75,6 +84,20 @@ namespace TrazaLac.Infrastructure.Repositories
                             UpdatedAt DATETIME NOT NULL DEFAULT GETDATE()
                         );
                         CREATE INDEX IX_TB_PUSH_SUBSCRIPTIONS_UsuarioId ON TB_PUSH_SUBSCRIPTIONS(UsuarioId, Activo);
+                    END
+                    IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'TB_PUSH_TOKENS')
+                    BEGIN
+                        CREATE TABLE TB_PUSH_TOKENS (
+                            Id INT IDENTITY(1,1) PRIMARY KEY,
+                            UsuarioId INT NOT NULL,
+                            Token NVARCHAR(500) NOT NULL,
+                            Plataforma NVARCHAR(30) NOT NULL DEFAULT 'android',
+                            AppVersion NVARCHAR(30) NULL,
+                            Activo BIT NOT NULL DEFAULT 1,
+                            CreatedAt DATETIME NOT NULL DEFAULT GETDATE(),
+                            UpdatedAt DATETIME NOT NULL DEFAULT GETDATE()
+                        );
+                        CREATE INDEX IX_TB_PUSH_TOKENS_UsuarioId ON TB_PUSH_TOKENS(UsuarioId, Activo);
                     END";
                 await connection.ExecuteAsync(sql);
                 _ensuredNotifTables[dbKey] = true;
@@ -171,8 +194,37 @@ namespace TrazaLac.Infrastructure.Repositories
 
             var id = await connection.ExecuteScalarAsync<long>(sql, dto);
 
-            // Disparar WebPush a nivel de sistema operativo para pantalla apagada / segundo plano
-            _ = Task.Run(() => EnviarWebPushAsync(dto.UsuarioId, dto.Titulo, dto.Mensaje));
+            // Disparar WebPush + Firebase FCM real a nivel de SO (llega incluso con app cerrada)
+            var connStrSnap = _tenantService?.GetConnectionString() ?? _connectionString;
+            _ = Task.Run(async () =>
+            {
+                await EnviarWebPushAsync(dto.UsuarioId, dto.Titulo, dto.Mensaje);
+                if (_fcmService != null && _fcmService.EstaConfigurado)
+                {
+                    try
+                    {
+                        using var fcmConn = new SqlConnection(connStrSnap);
+                        var tokens = (await fcmConn.QueryAsync<string>(
+                            "SELECT Token FROM TB_PUSH_TOKENS WHERE Activo = 1 AND UsuarioId = @uid",
+                            new { uid = dto.UsuarioId })).ToList();
+                        foreach (var tk in tokens)
+                        {
+                            var (_, invalido, _) = await _fcmService.EnviarPushAsync(
+                                tk, dto.Titulo, dto.Mensaje,
+                                new Dictionary<string, string>
+                                {
+                                    ["tipo"] = dto.Tipo ?? "NOTIFICACION",
+                                    ["referenciaId"] = (dto.ReferenciaId ?? 0).ToString()
+                                });
+                            if (invalido)
+                            {
+                                await fcmConn.ExecuteAsync("UPDATE TB_PUSH_TOKENS SET Activo = 0, UpdatedAt = GETDATE() WHERE Token = @tk", new { tk });
+                            }
+                        }
+                    }
+                    catch { /* Tolerante */ }
+                }
+            });
 
             return id;
         }
@@ -281,6 +333,55 @@ namespace TrazaLac.Infrastructure.Repositories
                 }
             }
             catch { /* Tolerante */ }
+        }
+
+        public async Task<bool> GuardarTokenFcmAsync(int usuarioId, string token, string plataforma = "android", string? appVersion = null)
+        {
+            if (usuarioId <= 0 || string.IsNullOrWhiteSpace(token)) return false;
+            using var connection = CreateConnection();
+            await EnsureTableAsync(connection);
+            var cleanToken = token.Trim();
+            var existe = await connection.QueryFirstOrDefaultAsync<int?>(
+                "SELECT TOP 1 Id FROM TB_PUSH_TOKENS WHERE Token = @cleanToken",
+                new { cleanToken });
+
+            if (existe.HasValue)
+            {
+                await connection.ExecuteAsync(@"
+                    UPDATE TB_PUSH_TOKENS
+                    SET UsuarioId = @usuarioId, Plataforma = @plataforma, AppVersion = @appVersion, Activo = 1, UpdatedAt = GETDATE()
+                    WHERE Id = @id",
+                    new { id = existe.Value, usuarioId, plataforma, appVersion });
+            }
+            else
+            {
+                await connection.ExecuteAsync(@"
+                    INSERT INTO TB_PUSH_TOKENS (UsuarioId, Token, Plataforma, AppVersion, Activo, CreatedAt, UpdatedAt)
+                    VALUES (@usuarioId, @cleanToken, @plataforma, @appVersion, 1, GETDATE(), GETDATE())",
+                    new { usuarioId, cleanToken, plataforma, appVersion });
+            }
+            return true;
+        }
+
+        public async Task<IEnumerable<(int UsuarioId, string Token, string? AppVersion)>> ObtenerTokensFcmActivosAsync(int? usuarioId = null)
+        {
+            using var connection = CreateConnection();
+            await EnsureTableAsync(connection);
+            var sql = usuarioId.HasValue && usuarioId.Value > 0
+                ? "SELECT UsuarioId, Token, AppVersion FROM TB_PUSH_TOKENS WHERE Activo = 1 AND UsuarioId = @usuarioId"
+                : "SELECT UsuarioId, Token, AppVersion FROM TB_PUSH_TOKENS WHERE Activo = 1";
+            var rows = await connection.QueryAsync<dynamic>(sql, new { usuarioId });
+            return rows.Select(r => ((int)r.UsuarioId, (string)r.Token, (string?)r.AppVersion)).ToList();
+        }
+
+        public async Task DesactivarTokenFcmAsync(string token)
+        {
+            if (string.IsNullOrWhiteSpace(token)) return;
+            using var connection = CreateConnection();
+            await EnsureTableAsync(connection);
+            await connection.ExecuteAsync(
+                "UPDATE TB_PUSH_TOKENS SET Activo = 0, UpdatedAt = GETDATE() WHERE Token = @token",
+                new { token = token.Trim() });
         }
     }
 }

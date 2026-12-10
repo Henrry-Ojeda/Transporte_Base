@@ -34,7 +34,21 @@ export const ChoferSelect: React.FC<ChoferSelectProps> = ({
     staleTime: 1000 * 60 * 5,
   });
 
+  const { data: camiones = [] } = useQuery<any[]>({
+    queryKey: ['camiones-catalogos'],
+    queryFn: () => catalogosApi.getCamiones(true),
+    staleTime: 1000 * 60 * 5,
+  });
+
   const options: SelectOption[] = useMemo(() => {
+    const camionPorChofer = new Map<number, any>();
+    for (const cam of camiones) {
+      const uid = Number(cam?.usuarioId || cam?.choferId || 0);
+      if (uid > 0 && !camionPorChofer.has(uid)) {
+        camionPorChofer.set(uid, cam);
+      }
+    }
+
     const seen = new Set<number>();
     const opts: SelectOption[] = [];
     for (const u of choferes) {
@@ -42,14 +56,27 @@ export const ChoferSelect: React.FC<ChoferSelectProps> = ({
       const rol = String(u.rol || '').trim().toUpperCase();
       if (rol && rol !== 'CHOFER' && rol !== 'CONDUCTOR') continue;
       seen.add(u.id);
+      const cam = camionPorChofer.get(Number(u.id));
+      const marcaModelo = cam
+        ? String(cam.marcaModelo || [cam.marca, cam.modelo].filter(Boolean).join(' ') || '').trim()
+        : '';
+      const camionTxt = cam
+        ? (marcaModelo ? `${marcaModelo} (${cam.placa})` : cam.placa)
+        : '';
+      const subParts: string[] = [];
+      if (camionTxt) subParts.push(`Camión: ${camionTxt}`);
+      if (u.nombreUsuario) subParts.push(`@${u.nombreUsuario}`);
+      else if (!camionTxt) subParts.push(`Rol: ${u.rol || 'CHOFER'}`);
+
       opts.push({
         value: u.id,
         label: u.nombreCompleto || u.nombre || u.nombreUsuario || `Chofer #${u.id}`,
-        subLabel: u.nombreUsuario ? `Usuario: ${u.nombreUsuario} | Rol: ${u.rol || 'CHOFER'}` : undefined,
+        subLabel: subParts.join(' · ') || undefined,
+        badge: cam?.placa || undefined,
       });
     }
     return opts;
-  }, [choferes]);
+  }, [choferes, camiones]);
 
   const handleChange = (val: string | number) => {
     const num = Number(val) || 0;

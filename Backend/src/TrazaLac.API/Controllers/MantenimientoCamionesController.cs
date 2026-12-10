@@ -61,6 +61,21 @@ namespace TrazaLac.API.Controllers
             }
         }
 
+        [HttpGet("evaluacion-flota")]
+        [RequirePermission("HISTORIAL_CAMIONES_VER", "CAMIONES_VER")]
+        public async Task<IActionResult> ObtenerEvaluacionFlota()
+        {
+            try
+            {
+                var evaluacion = await _repo.ObtenerEvaluacionFlotaAsync();
+                return Ok(evaluacion);
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { message = "Error al obtener evaluación de flota: " + ex.Message });
+            }
+        }
+
         [HttpGet("{id}")]
         public async Task<IActionResult> ObtenerPorId(int id)
         {

@@ -1,8 +1,10 @@
+using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using TrazaLac.API.Security;
 using TrazaLac.Core.DTOs;
+using TrazaLac.Core.Interfaces;
 using TrazaLac.Infrastructure.Repositories;
 
 namespace TrazaLac.API.Controllers
@@ -13,10 +15,12 @@ namespace TrazaLac.API.Controllers
     public class CamionesController : ControllerBase
     {
         private readonly IUsuariosRepository _usuariosRepository;
+        private readonly ITenantService _tenantService;
 
-        public CamionesController(IUsuariosRepository usuariosRepository)
+        public CamionesController(IUsuariosRepository usuariosRepository, ITenantService tenantService)
         {
             _usuariosRepository = usuariosRepository;
+            _tenantService = tenantService;
         }
 
         [HttpGet]
@@ -48,6 +52,20 @@ namespace TrazaLac.API.Controllers
         {
             if (string.IsNullOrWhiteSpace(dto.Placa))
                 return BadRequest(new { message = "La placa del camión es obligatoria." });
+
+            // Validar límite SaaS de MaxCamiones del plan contratado (100% dinámico desde DB_SAAS_MASTER)
+            var planLimits = _tenantService.GetPlanLimits();
+            if (planLimits.MaxCamiones.HasValue && planLimits.MaxCamiones.Value > 0)
+            {
+                var activos = (await _usuariosRepository.ObtenerCamionesAsync(soloActivos: true)).Count();
+                if (activos >= planLimits.MaxCamiones.Value)
+                {
+                    return BadRequest(new
+                    {
+                        message = $"Límite de flota del plan ({planLimits.PlanNombre}) alcanzado: {activos}/{planLimits.MaxCamiones.Value} camiones activos. Contacta a soporte para ampliar tu plan."
+                    });
+                }
+            }
 
             try
             {

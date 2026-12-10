@@ -106,6 +106,20 @@ namespace TrazaLac.API.Controllers
                 return StatusCode(403, new { message = "Acceso denegado: Solo un SuperAdmin puede crear ni asignar usuarios con el rol SuperAdmin." });
             }
 
+            // Validar límite SaaS de MaxUsuarios del plan contratado (100% dinámico desde DB_SAAS_MASTER)
+            var planLimits = _tenantService.GetPlanLimits();
+            if (planLimits.MaxUsuarios.HasValue && planLimits.MaxUsuarios.Value > 0 && !IsCallerSuperAdmin())
+            {
+                var activos = (await _usuariosRepository.ObtenerUsuariosAsync(null, soloActivos: true)).Count();
+                if (activos >= planLimits.MaxUsuarios.Value)
+                {
+                    return BadRequest(new
+                    {
+                        message = $"Límite de usuarios del plan ({planLimits.PlanNombre}) alcanzado: {activos}/{planLimits.MaxUsuarios.Value} usuarios activos. Contacta a soporte para ampliar tu plan."
+                    });
+                }
+            }
+
             try
             {
                 var id = await _usuariosRepository.CrearUsuarioAsync(dto);

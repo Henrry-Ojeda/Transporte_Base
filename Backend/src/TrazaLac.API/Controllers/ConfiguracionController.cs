@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using TrazaLac.API.Security;
 using TrazaLac.Core.DTOs;
+using TrazaLac.Core.Interfaces;
 using TrazaLac.Infrastructure.Repositories;
 
 namespace TrazaLac.API.Controllers
@@ -17,10 +18,38 @@ namespace TrazaLac.API.Controllers
     public class ConfiguracionController : ControllerBase
     {
         private readonly IConfiguracionRepository _configRepo;
+        private readonly IUsuariosRepository _usuariosRepo;
+        private readonly ITenantService _tenantService;
 
-        public ConfiguracionController(IConfiguracionRepository configRepo)
+        public ConfiguracionController(
+            IConfiguracionRepository configRepo,
+            IUsuariosRepository usuariosRepo,
+            ITenantService tenantService)
         {
             _configRepo = configRepo;
+            _usuariosRepo = usuariosRepo;
+            _tenantService = tenantService;
+        }
+
+        /// <summary>
+        /// Devuelve el consumo actual del plan SaaS contratado (Usuarios, Camiones y Vigencia).
+        /// </summary>
+        [HttpGet("plan-consumo")]
+        public async Task<IActionResult> ObtenerConsumoPlan()
+        {
+            var lim = _tenantService.GetPlanLimits();
+            var usuariosActivos = (await _usuariosRepo.ObtenerUsuariosAsync(null, soloActivos: true)).Count();
+            var camionesActivos = (await _usuariosRepo.ObtenerCamionesAsync(soloActivos: true)).Count();
+            return Ok(new
+            {
+                planNombre = lim.PlanNombre,
+                maxUsuarios = lim.MaxUsuarios,
+                usuariosActivos,
+                maxCamiones = lim.MaxCamiones,
+                camionesActivos,
+                fechaVencimiento = lim.FechaVencimiento,
+                diasRestantes = lim.DiasRestantes
+            });
         }
 
         // ====================================================================

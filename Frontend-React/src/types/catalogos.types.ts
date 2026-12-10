@@ -11,6 +11,8 @@ export interface FincaDto {
   precioLitroAcidaUSD?: number;
   tieneDosTiposLeche?: boolean;
   precioBufalaLitroUSD?: number;
+  trabajaAmbosServicios?: boolean;
+  precioTransporteLitroUSD?: number;
   tipoLeche?: string; // VACA, BUFALA
   telefono?: string;
   ubicacion?: string;
@@ -40,6 +42,8 @@ export interface GuardarFincaDto {
   precioLitroAcidaUSD?: number;
   tieneDosTiposLeche?: boolean;
   precioBufalaLitroUSD?: number;
+  trabajaAmbosServicios?: boolean;
+  precioTransporteLitroUSD?: number;
   tipoLeche?: string;
   telefono?: string;
   ubicacion?: string;
@@ -108,6 +112,8 @@ export interface CompaniaDto {
   telefono?: string;
   contacto?: string;
   encargado?: string;
+  tipoServicioId?: number;
+  tipoServicioNombre?: string;
   precioLitroUSD: number;
   precioCompraLitroUSD?: number;
   diaAperturaSemana?: string;
@@ -123,6 +129,7 @@ export interface GuardarCompaniaDto {
   telefono?: string;
   contacto?: string;
   encargado?: string;
+  tipoServicioId?: number;
   precioLitroUSD: number;
   precioCompraLitroUSD?: number;
   diaAperturaSemana?: string;
@@ -188,6 +195,32 @@ export interface GuardarCamionDto {
   activo: boolean;
 }
 
+export type ReciboSeccionId = 'productor' | 'desglose' | 'resumen' | 'firmas';
+
+export interface ReciboLiquidacionConfig {
+  titulo: string;
+  subtitulo: string;
+  colorAcento: string;
+  orientacion: 'vertical' | 'horizontal';
+  layoutHorizontal: 'dos-columnas' | 'apilado';
+  estiloEncabezado: 'barra-solida' | 'limpio-borde';
+  posicionLogo: 'izquierda' | 'centro' | 'derecha';
+  alineacionTitulo: 'izquierda' | 'centro' | 'derecha';
+  formatoTablaDiaria: 'vertical-filas' | 'horizontal-matriz';
+  densidad: 'compacto' | 'normal' | 'amplio';
+  ordenSecciones: ReciboSeccionId[];
+  mostrarLogo: boolean;
+  mostrarContacto: boolean;
+  mostrarDireccion: boolean;
+  mostrarDesgloseDiario: boolean;
+  mostrarPrecioUnitario: boolean;
+  mostrarDatosBancarios: boolean;
+  mostrarAdelantos: boolean;
+  mostrarEquivalenteBs: boolean;
+  mostrarFirmas: boolean;
+  notaPie: string;
+}
+
 export interface EmpresaConfigDto {
   id?: number;
   nombre?: string;
@@ -197,6 +230,7 @@ export interface EmpresaConfigDto {
   telefono?: string;
   email?: string;
   logoUrl?: string;
+  reciboConfigJson?: string;
   monedaPrincipal?: string;
   toleranciaMermaPct?: number;
 }

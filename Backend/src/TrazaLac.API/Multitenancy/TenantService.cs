@@ -21,6 +21,9 @@ namespace TrazaLac.API.Multitenancy
         public string Estado { get; set; } = "ACTIVA";
         public DateTime FechaVencimiento { get; set; }
         public int DiasGracia { get; set; }
+        public string PlanNombre { get; set; } = "ESTÁNDAR";
+        public int? MaxCamiones { get; set; }
+        public int? MaxUsuarios { get; set; }
         public List<string> Modulos { get; set; } = new();
         public List<string>? AiTablasPermitidas { get; set; }
     }
@@ -192,7 +195,7 @@ namespace TrazaLac.API.Multitenancy
                     using var db = new SqlConnection(AdjustConnectionStringForEnvironment(masterConn));
 
                     var emp = db.QueryFirstOrDefault<dynamic>(
-                        @"SELECT TOP 1 Id, Codigo, NombreComercial, CadenaConexion, Estado, FechaVencimientoLicencia, DiasGraciaMora, AiTablasPermitidas
+                        @"SELECT TOP 1 Id, Codigo, NombreComercial, CadenaConexion, Estado, PlanNombre, FechaVencimientoLicencia, DiasGraciaMora, AiTablasPermitidas
                           FROM TB_EMPRESAS
                           WHERE LOWER(DominioPrincipal) = @h
                              OR LOWER(ISNULL(SubdominioAlterno, '')) = @h
@@ -204,10 +207,10 @@ namespace TrazaLac.API.Multitenancy
                         var defaultCode = _configuration["LocalDev:TenantCode"];
                         emp = !string.IsNullOrWhiteSpace(defaultCode)
                             ? db.QueryFirstOrDefault<dynamic>(
-                                "SELECT TOP 1 Id, Codigo, NombreComercial, CadenaConexion, Estado, FechaVencimientoLicencia, DiasGraciaMora, AiTablasPermitidas FROM TB_EMPRESAS WHERE Codigo = @c",
+                                "SELECT TOP 1 Id, Codigo, NombreComercial, CadenaConexion, Estado, PlanNombre, FechaVencimientoLicencia, DiasGraciaMora, AiTablasPermitidas FROM TB_EMPRESAS WHERE Codigo = @c",
                                 new { c = defaultCode })
                             : db.QueryFirstOrDefault<dynamic>(
-                                "SELECT TOP 1 Id, Codigo, NombreComercial, CadenaConexion, Estado, FechaVencimientoLicencia, DiasGraciaMora, AiTablasPermitidas FROM TB_EMPRESAS WHERE Estado = 'ACTIVA' ORDER BY Id ASC");
+                                "SELECT TOP 1 Id, Codigo, NombreComercial, CadenaConexion, Estado, PlanNombre, FechaVencimientoLicencia, DiasGraciaMora, AiTablasPermitidas FROM TB_EMPRESAS WHERE Estado = 'ACTIVA' ORDER BY Id ASC");
                     }
 
                     if (emp != null)
@@ -232,6 +235,31 @@ namespace TrazaLac.API.Multitenancy
                         }
 
                         string effectiveConnStr = AdjustConnectionStringForEnvironment((string)emp.CadenaConexion);
+                        string planNombre = Convert.ToString(emp.PlanNombre ?? "ESTÁNDAR")?.Trim() ?? "ESTÁNDAR";
+                        int? maxCamiones = null;
+                        int? maxUsuarios = null;
+                        try
+                        {
+                            var planRow = db.QueryFirstOrDefault<dynamic>(@"
+                                SELECT TOP 1 MaxCamiones, MaxUsuarios
+                                FROM TB_PLANES_SAAS
+                                WHERE Activo = 1
+                                  AND (
+                                      UPPER(CodigoPlan) = UPPER(@p)
+                                      OR UPPER(Nombre) = UPPER(@p)
+                                      OR UPPER(@p) LIKE '%' + UPPER(Nombre) + '%'
+                                      OR UPPER(REPLACE(@p, 'PLAN ', '')) = UPPER(Nombre)
+                                  )
+                                ORDER BY Id ASC", new { p = planNombre });
+                            if (planRow != null)
+                            {
+                                if (planRow.MaxCamiones != null && Convert.ToInt32(planRow.MaxCamiones) > 0)
+                                    maxCamiones = Convert.ToInt32(planRow.MaxCamiones);
+                                if (planRow.MaxUsuarios != null && Convert.ToInt32(planRow.MaxUsuarios) > 0)
+                                    maxUsuarios = Convert.ToInt32(planRow.MaxUsuarios);
+                            }
+                        }
+                        catch { }
 
                         var tInfo = new TenantInfo
                         {
@@ -240,6 +268,9 @@ namespace TrazaLac.API.Multitenancy
                             Nombre = emp.NombreComercial,
                             ConnectionString = effectiveConnStr,
                             Estado = emp.Estado,
+                            PlanNombre = planNombre,
+                            MaxCamiones = maxCamiones,
+                            MaxUsuarios = maxUsuarios,
                             FechaVencimiento = emp.FechaVencimientoLicencia,
                             DiasGracia = emp.DiasGraciaMora,
                             Modulos = mods,
@@ -309,6 +340,17 @@ namespace TrazaLac.API.Multitenancy
             var permitidas = _currentTenant?.AiTablasPermitidas;
             if (permitidas == null) return true;
             return permitidas.Any(t => string.Equals(t, tabla, StringComparison.OrdinalIgnoreCase));
+        }
+
+        public TenantPlanLimits GetPlanLimits()
+        {
+            return new TenantPlanLimits
+            {
+                PlanNombre = _currentTenant?.PlanNombre ?? "ESTÁNDAR",
+                MaxCamiones = _currentTenant?.MaxCamiones,
+                MaxUsuarios = _currentTenant?.MaxUsuarios,
+                FechaVencimiento = _currentTenant?.FechaVencimiento ?? DateTime.UtcNow.AddYears(1),
+            };
         }
     }
 }

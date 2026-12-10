@@ -31,7 +31,7 @@ export const AdelantosReceptoriaPage: React.FC = () => {
   const [cuotaSeleccionada, setCuotaSeleccionada] = useState<any | null>(null);
 
   const [filtroSemana, setFiltroSemana] = useState<string>('');
-  const [filtroEstado, setFiltroEstado] = useState<string>('');
+  const [filtroEstado, setFiltroEstado] = useState<string>('ACTIVO');
   const [expandedRows, setExpandedRows] = useState<Record<number, boolean>>({});
 
   // 1. Data de Adelantos a Receptoría
@@ -440,29 +440,29 @@ export const AdelantosReceptoriaPage: React.FC = () => {
             Anticipos &amp; Descuentos Receptoría
           </h1>
           <p className="view-subtitle">
-            Anticipos de dinero o leche otorgados a plantas receptoras / compañías en cuotas por ciclo
+            Anticipos otorgados a plantas receptoras / compañías en cuotas por ciclo.
           </p>
         </div>
-        <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
           <button
             type="button"
             onClick={() => setModalTasaOpen(true)}
-            className="btn"
+            className="btn btn-outline"
             style={{
               display: 'flex',
               alignItems: 'center',
-              gap: '8px',
-              fontWeight: 800,
-              padding: '9px 16px',
-              background: 'linear-gradient(135deg, #0284c7, #0369a1)',
-              border: 'none',
-              boxShadow: '0 4px 12px rgba(2, 132, 199, 0.35)',
-              color: '#ffffff',
+              gap: '6px',
+              fontWeight: 700,
+              padding: '8px 14px',
+              background: '#ffffff',
+              border: '1.5px solid #cbd5e1',
+              color: '#0f172a',
               borderRadius: '8px',
               cursor: 'pointer',
+              fontSize: '12.5px',
             }}
           >
-            <i className="fa-solid fa-dollar-sign"></i> Actualizar Valor Dólar (Solo Activos)
+            <i className="fa-solid fa-dollar-sign" style={{ color: '#0284c7' }}></i> Actualizar BCV Activos
           </button>
           <button
             type="button"
@@ -471,22 +471,32 @@ export const AdelantosReceptoriaPage: React.FC = () => {
             style={{
               display: 'flex',
               alignItems: 'center',
-              gap: '8px',
+              gap: '6px',
               fontWeight: 700,
-              padding: '9px 16px',
-              background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
+              padding: '8px 16px',
+              background: '#2563eb',
               border: 'none',
-              boxShadow: '0 4px 12px rgba(37, 99, 235, 0.35)',
+              color: '#ffffff',
+              borderRadius: '8px',
+              cursor: 'pointer',
+              fontSize: '12.5px',
             }}
           >
-            <i className="fa-solid fa-plus-circle"></i> + Nuevo Adelanto Receptoría
+            <i className="fa-solid fa-plus"></i> Nuevo Adelanto Receptoría
           </button>
         </div>
       </div>
 
-      {/* 4 KPIS RECEPTORIA (1:1 V2_3_11_26) */}
-      <div className="kpi-grid" style={{ marginBottom: '24px' }}>
-        <div className="kpi-card glass-blue">
+      {/* 4 KPIS RECEPTORIA (CLICABLES) */}
+      <div className="kpi-grid" style={{ marginBottom: '20px' }}>
+        <div
+          className="kpi-card glass-blue"
+          role="button"
+          tabIndex={0}
+          onClick={() => setFiltroEstado('')}
+          style={{ cursor: 'pointer', outline: filtroEstado === '' ? '2px solid #2563eb' : 'none' }}
+          title="Mostrar todos"
+        >
           <div className="kpi-icon-wrap"><i className="fa-solid fa-building-flag"></i></div>
           <div className="kpi-content">
             <span className="kpi-title">Total Adelantado Receptoría</span>
@@ -497,7 +507,14 @@ export const AdelantosReceptoriaPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="kpi-card glass-emerald">
+        <div
+          className="kpi-card glass-emerald"
+          role="button"
+          tabIndex={0}
+          onClick={() => setFiltroEstado((p) => (p === 'PAGADO' ? 'ACTIVO' : 'PAGADO'))}
+          style={{ cursor: 'pointer', outline: filtroEstado === 'PAGADO' ? '2px solid #059669' : 'none' }}
+          title="Filtrar pagados"
+        >
           <div className="kpi-icon-wrap"><i className="fa-solid fa-circle-check"></i></div>
           <div className="kpi-content">
             <span className="kpi-title">Total Conciliado / Cobrado</span>
@@ -508,7 +525,14 @@ export const AdelantosReceptoriaPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="kpi-card glass-amber">
+        <div
+          className="kpi-card glass-amber"
+          role="button"
+          tabIndex={0}
+          onClick={() => setFiltroEstado('ACTIVO')}
+          style={{ cursor: 'pointer', outline: filtroEstado === 'ACTIVO' ? '2px solid #d97706' : 'none' }}
+          title="Filtrar pendientes"
+        >
           <div className="kpi-icon-wrap"><i className="fa-solid fa-clock-rotate-left"></i></div>
           <div className="kpi-content">
             <span className="kpi-title">Saldo Pendiente Planta</span>
@@ -519,7 +543,14 @@ export const AdelantosReceptoriaPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="kpi-card glass-purple">
+        <div
+          className="kpi-card glass-purple"
+          role="button"
+          tabIndex={0}
+          onClick={() => setFiltroEstado((p) => (p === 'POSPUESTO' ? 'ACTIVO' : 'POSPUESTO'))}
+          style={{ cursor: 'pointer', outline: filtroEstado === 'POSPUESTO' ? '2px solid #7c3aed' : 'none' }}
+          title="Filtrar con cuotas pospuestas"
+        >
           <div className="kpi-icon-wrap"><i className="fa-solid fa-calendar-minus"></i></div>
           <div className="kpi-content">
             <span className="kpi-title">Cuotas Pospuestas</span>
@@ -572,6 +603,20 @@ export const AdelantosReceptoriaPage: React.FC = () => {
                 placeholder="TODOS LOS ESTADOS"
               />
             </div>
+
+            {(filtroSemana || filtroEstado !== 'ACTIVO') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFiltroSemana('');
+                  setFiltroEstado('ACTIVO');
+                }}
+                className="btn btn-outline"
+                style={{ fontWeight: 700, height: '38px', padding: '0 12px', background: '#f8fafc', border: '1px solid #cbd5e1', color: '#475569' }}
+              >
+                Limpiar
+              </button>
+            )}
           </div>
 
           <button

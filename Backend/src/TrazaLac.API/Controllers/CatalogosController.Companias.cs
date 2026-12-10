@@ -131,6 +131,46 @@ namespace TrazaLac.API.Controllers
             return Ok(new { success = true, message = "Abono eliminado correctamente." });
         }
 
+        [HttpPost("companias/deudas-viejas")]
+        [HttpPost("/api/companias/deudas-viejas")]
+        [RequirePermission("ABONOS_COMPANIAS_CREAR")]
+        public async Task<IActionResult> CrearDeudaViejaCompania([FromBody] GuardarDeudaViejaCompaniaDto dto)
+        {
+            if (dto.CompaniaId <= 0)
+                return BadRequest(new { message = "Debe especificar la compañía." });
+            if (dto.MontoUSD <= 0)
+                return BadRequest(new { message = "El monto en USD debe ser mayor a 0." });
+
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            int? userId = int.TryParse(userIdStr, out var uId) ? uId : null;
+
+            var id = await _catalogosRepository.CrearDeudaViejaCompaniaAsync(dto, userId);
+            return Ok(new { id, message = "Deuda vieja registrada exitosamente." });
+        }
+
+        [HttpPut("companias/deudas-viejas/{id:int}")]
+        [HttpPut("/api/companias/deudas-viejas/{id:int}")]
+        [RequirePermission("ABONOS_COMPANIAS_CREAR", "ABONOS_COMPANIAS_EDITAR")]
+        public async Task<IActionResult> ActualizarDeudaViejaCompania([FromRoute] int id, [FromBody] GuardarDeudaViejaCompaniaDto dto)
+        {
+            if (dto.MontoUSD <= 0)
+                return BadRequest(new { message = "El monto en USD debe ser mayor a 0." });
+
+            var ok = await _catalogosRepository.ActualizarDeudaViejaCompaniaAsync(id, dto);
+            if (!ok) return NotFound(new { message = "Deuda vieja no encontrada." });
+            return Ok(new { success = true, message = "Deuda vieja actualizada correctamente." });
+        }
+
+        [HttpDelete("companias/deudas-viejas/{id:int}")]
+        [HttpDelete("/api/companias/deudas-viejas/{id:int}")]
+        [RequirePermission("ABONOS_COMPANIAS_ELIMINAR")]
+        public async Task<IActionResult> EliminarDeudaViejaCompania([FromRoute] int id)
+        {
+            var ok = await _catalogosRepository.EliminarDeudaViejaCompaniaAsync(id);
+            if (!ok) return NotFound(new { message = "Deuda vieja no encontrada." });
+            return Ok(new { success = true, message = "Deuda vieja eliminada correctamente." });
+        }
+
         [HttpGet("companias/resumen-cobranzas")]
         [HttpGet("/api/companias/resumen-cobranzas")]
         public async Task<IActionResult> ObtenerResumenCobranzasCompanias()

@@ -1,4 +1,5 @@
-import React, { useState, useRef } from 'react';
+import { getHoyLocalYMD } from '@/utils/fechaLocal';
+import React, { useState, useRef, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import * as XLSX from 'xlsx';
 import { toast } from 'sonner';
@@ -16,10 +17,12 @@ import {
   TreePine,
   Loader2,
   Info,
+  RefreshCw,
 } from 'lucide-react';
 import { dataApi } from '@/api/data.api';
 import { useAuthStore } from '@/stores/authStore';
 import { useModulePermissions } from '@/hooks/useModulePermissions';
+import { DataTable, type ColumnDef } from '@/components/common/DataTable';
 import type { EntidadData } from '@/types';
 
 interface ConfigEntidad {
@@ -47,7 +50,7 @@ const CONFIG_ENTIDADES: Record<EntidadData, ConfigEntidad> = {
       { key: 'propietario', label: 'Propietario / Productor' },
       { key: 'precioLitroUSD', label: 'Precio USD' },
       { key: 'tipoLeche', label: 'Tipo Leche' },
-      { key: 'companiaNombre', label: 'Receptoría' },
+      { key: 'companiaNombre', label: 'Compañía Destino' },
     ],
     mapeo: {
       codigo: ['CODIGO', 'COD', 'CODIGO_FINCA', 'ID_FINCA', 'NUMERO'],
@@ -92,7 +95,7 @@ const CONFIG_ENTIDADES: Record<EntidadData, ConfigEntidad> = {
   },
   COMPANIAS: {
     id: 'COMPANIAS',
-    titulo: 'Compañías / Receptorías',
+    titulo: 'Compañías Destino',
     subtitulo: 'Plantas procesadoras y destinos finales donde se entrega la leche.',
     icono: Building,
     color: 'from-emerald-600 to-teal-600',
@@ -142,6 +145,8 @@ export const GestionDataPage: React.FC = () => {
   const [autoCrearPropietarios, setAutoCrearPropietarios] = useState(true);
   const [importando, setImportando] = useState(false);
   const [resultado, setResultado] = useState<any | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const [filtroEstado, setFiltroEstado] = useState<'TODOS' | 'VALIDOS' | 'ERRORES'>('TODOS');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const configBase = CONFIG_ENTIDADES[entidadActiva];
@@ -163,6 +168,8 @@ export const GestionDataPage: React.FC = () => {
     setFilas([]);
     setNombreArchivo(null);
     setResultado(null);
+    setFiltroEstado('TODOS');
+    setIsDragging(false);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
@@ -250,6 +257,7 @@ export const GestionDataPage: React.FC = () => {
         setFilas(filasMapeadas);
         setNombreArchivo(file.name);
         setResultado(null);
+        setFiltroEstado('TODOS');
         toast.success(`Se leyeron ${filasMapeadas.length} registros del archivo ${file.name}`);
       } catch (err: any) {
         console.error('Error al leer Excel:', err);
@@ -289,7 +297,7 @@ export const GestionDataPage: React.FC = () => {
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `Data_Actual_${entidadActiva}_${new Date().toISOString().split('T')[0]}.xlsx`;
+      a.download = `Data_Actual_${entidadActiva}_${getHoyLocalYMD()}.xlsx`;
       a.click();
       window.URL.revokeObjectURL(url);
       toast.success('Exportación completada exitosamente.', { id: 'export' });
@@ -335,14 +343,70 @@ export const GestionDataPage: React.FC = () => {
   const filasValidasCount = filas.filter((f) => f._esValida).length;
   const filasInvalidasCount = filas.length - filasValidasCount;
 
+  const filasFiltradas = useMemo(() => {
+    if (filtroEstado === 'VALIDOS') return filas.filter((f) => f._esValida);
+    if (filtroEstado === 'ERRORES') return filas.filter((f) => !f._esValida);
+    return filas;
+  }, [filas, filtroEstado]);
+
+  const columnasDataTable = useMemo<ColumnDef<any>[]>(() => {
+    const baseCols: ColumnDef<any>[] = [
+      {
+        header: '#',
+        accessorKey: '_filaIdx',
+        width: '56px',
+        sortable: true,
+        cell: (f) => <span className="text-slate-400 font-mono text-[11px]">{f._filaIdx}</span>,
+      },
+      {
+        header: 'Estado',
+        accessorKey: '_esValida',
+        width: '105px',
+        sortable: true,
+        cell: (f) =>
+          f._esValida ? (
+            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">
+              Válido
+            </span>
+          ) : (
+            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800">
+              Sin nombre
+            </span>
+          ),
+      },
+    ];
+
+    const dynamicCols: ColumnDef<any>[] = config.columnasPreview.map((col) => {
+      const esPrecio =
+        col.key === 'precioLitroUSD' ||
+        col.key === 'precioCompraLitroUSD' ||
+        col.key === 'precioBufalaLitroUSD';
+      return {
+        header: col.label,
+        accessorKey: col.key,
+        sortable: true,
+        cell: (f) =>
+          esPrecio ? (
+            <span className="font-semibold text-emerald-700">
+              ${Number(f[col.key] || 0).toFixed(4)}
+            </span>
+          ) : (
+            <span className="text-slate-700">{String(f[col.key] || '-')}</span>
+          ),
+      };
+    });
+
+    return [...baseCols, ...dynamicCols];
+  }, [config.columnasPreview]);
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Cabecera del Módulo */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white p-6 rounded-2xl border border-slate-200 shadow-xs">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
         <div>
           <div className="flex items-center gap-2.5">
-            <div className="p-2.5 bg-emerald-50 text-emerald-600 rounded-xl">
-              <FileSpreadsheet size={24} />
+            <div className="p-2.5 bg-emerald-50 text-emerald-600 rounded-xl border border-emerald-100">
+              <FileSpreadsheet size={22} />
             </div>
             <div>
               <h1 className="text-xl font-black text-slate-900 tracking-tight">Gestión de Data (Excel &amp; CSV)</h1>
@@ -353,7 +417,7 @@ export const GestionDataPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Acciones Globales: Exportar / Descargar Plantilla */}
+        {/* Acciones Globales contextuales al catálogo activo */}
         <div className="flex items-center gap-2.5 flex-wrap">
           <button
             type="button"
@@ -361,16 +425,16 @@ export const GestionDataPage: React.FC = () => {
             className="inline-flex items-center gap-2 px-3.5 py-2 bg-slate-100 hover:bg-slate-200/80 text-slate-700 text-xs font-bold rounded-xl transition cursor-pointer"
           >
             <Download size={14} />
-            <span>Exportar Data Actual</span>
+            <span>Exportar {config.titulo}</span>
           </button>
 
           <button
             type="button"
             onClick={() => handleDescargarPlantilla('xlsx')}
-            className="inline-flex items-center gap-2 px-3.5 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold rounded-xl transition cursor-pointer"
+            className="inline-flex items-center gap-2 px-3.5 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold rounded-xl border border-blue-200/70 transition cursor-pointer"
           >
             <Download size={14} />
-            <span>Descargar Plantilla (.XLSX)</span>
+            <span>Plantilla {config.titulo} (.XLSX)</span>
           </button>
         </div>
       </div>
@@ -439,8 +503,26 @@ export const GestionDataPage: React.FC = () => {
         </div>
       ) : null}
 
-      {/* Zona de Carga de Archivo (Dropzone) */}
-      <div className="bg-white p-6 sm:p-8 rounded-2xl border border-slate-200 shadow-xs">
+      {/* Zona de Carga de Archivo (Dropzone inteligente: compacto al cargar archivo) */}
+      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3">
+          <div>
+            <h2 className="text-sm font-extrabold text-slate-800">Importar {config.titulo}</h2>
+            <p className="text-xs text-slate-500">{config.subtitulo}</p>
+          </div>
+          {entidadActiva === 'FINCAS' && (
+            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl cursor-pointer">
+              <input
+                type="checkbox"
+                checked={autoCrearPropietarios}
+                onChange={(e) => setAutoCrearPropietarios(e.target.checked)}
+                className="w-3.5 h-3.5 rounded text-blue-600 focus:ring-blue-500"
+              />
+              <span>Auto-crear propietarios nuevos</span>
+            </label>
+          )}
+        </div>
+
         <input
           ref={fileInputRef}
           type="file"
@@ -450,48 +532,74 @@ export const GestionDataPage: React.FC = () => {
           id="fileUploadData"
         />
 
-        <div
-          onClick={() => puedeImportar && fileInputRef.current?.click()}
-          onDragOver={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-          }}
-          onDrop={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            if (!puedeImportar) return;
-            const file = e.dataTransfer?.files?.[0];
-            if (file) {
-              setNombreArchivo(file.name);
-              procesarArchivo(file);
-            }
-          }}
-          className={`border-2 border-dashed border-slate-300 hover:border-blue-500 rounded-2xl p-8 text-center bg-slate-50/60 hover:bg-blue-50/20 transition group ${puedeImportar ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'}`}
-        >
-          <div className="w-14 h-14 rounded-2xl bg-white border border-slate-200 shadow-xs text-blue-600 flex items-center justify-center mx-auto mb-3 group-hover:scale-105 transition">
-            <Upload size={24} />
+        {filas.length === 0 ? (
+          <div
+            onClick={() => puedeImportar && fileInputRef.current?.click()}
+            onDragEnter={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (puedeImportar) setIsDragging(true);
+            }}
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (puedeImportar && !isDragging) setIsDragging(true);
+            }}
+            onDragLeave={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setIsDragging(false);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setIsDragging(false);
+              if (!puedeImportar) return;
+              const file = e.dataTransfer?.files?.[0];
+              if (file) {
+                setNombreArchivo(file.name);
+                procesarArchivo(file);
+              }
+            }}
+            className={`border-2 border-dashed rounded-2xl p-7 text-center transition group ${
+              isDragging
+                ? 'border-blue-600 bg-blue-50/70 ring-4 ring-blue-500/10'
+                : 'border-slate-300 hover:border-blue-500 bg-slate-50/60 hover:bg-blue-50/20'
+            } ${puedeImportar ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'}`}
+          >
+            <div className="w-12 h-12 rounded-2xl bg-white border border-slate-200 shadow-xs text-blue-600 flex items-center justify-center mx-auto mb-2.5 group-hover:scale-105 transition">
+              <Upload size={22} />
+            </div>
+            <h3 className="text-sm font-bold text-slate-800">
+              {isDragging ? 'Suelta el archivo aquí para procesarlo' : 'Haz clic para seleccionar o arrastra tu archivo Excel / CSV'}
+            </h3>
+            <p className="text-xs text-slate-500 mt-1">
+              Formatos soportados: <strong>.xlsx</strong>, <strong>.xls</strong> o <strong>.csv</strong> con la plantilla de {config.titulo}.
+            </p>
           </div>
-          <h3 className="text-sm font-bold text-slate-800">
-            {nombreArchivo ? nombreArchivo : 'Haz clic para seleccionar o arrastra tu archivo Excel / CSV'}
-          </h3>
-          <p className="text-xs text-slate-500 mt-1">
-            Formatos soportados: <strong>.xlsx</strong>, <strong>.xls</strong> o <strong>.csv</strong> con la plantilla de {config.titulo}.
-          </p>
-        </div>
-
-        {/* Opciones Adicionales */}
-        {entidadActiva === 'FINCAS' && (
-          <div className="mt-4 p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between">
-            <label className="flex items-center gap-2.5 text-xs font-semibold text-slate-700 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={autoCrearPropietarios}
-                onChange={(e) => setAutoCrearPropietarios(e.target.checked)}
-                className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500"
-              />
-              <span>Crear automáticamente propietarios no existentes detectados en las fincas</span>
-            </label>
-            <span className="text-[11px] text-slate-400 font-medium">Recomendado</span>
+        ) : (
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 p-3.5 rounded-xl bg-blue-50/60 border border-blue-200/80">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0">
+                <FileSpreadsheet size={18} />
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs font-extrabold text-slate-900 truncate">{nombreArchivo}</div>
+                <div className="text-[11px] text-slate-500">
+                  {filas.length} registros leídos · {filasValidasCount} válidos{filasInvalidasCount > 0 ? ` · ${filasInvalidasCount} con errores` : ''}
+                </div>
+              </div>
+            </div>
+            {puedeImportar && (
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-bold rounded-lg transition cursor-pointer shrink-0"
+              >
+                <RefreshCw size={13} />
+                <span>Cambiar archivo</span>
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -541,22 +649,46 @@ export const GestionDataPage: React.FC = () => {
         </div>
       )}
 
-      {/* Tabla de Previsualización */}
+      {/* Tabla de Previsualización (DataTable estándar con buscador, paginador y filtro de errores) */}
       {filas.length > 0 && (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-5 space-y-4">
           {/* Barra de control de la tabla */}
-          <div className="p-4 sm:p-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-slate-50/50">
-            <div className="flex items-center gap-3">
-              <span className="text-xs font-bold text-slate-700">
-                Previsualización: <strong className="text-slate-900">{filas.length}</strong> registros leídos
-              </span>
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">
-                {filasValidasCount} listos
-              </span>
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-slate-100">
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setFiltroEstado('TODOS')}
+                className={`px-3 py-1 rounded-full text-xs font-bold border transition cursor-pointer ${
+                  filtroEstado === 'TODOS'
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                Todos ({filas.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setFiltroEstado('VALIDOS')}
+                className={`px-3 py-1 rounded-full text-xs font-bold border transition cursor-pointer ${
+                  filtroEstado === 'VALIDOS'
+                    ? 'bg-emerald-600 text-white border-emerald-600'
+                    : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                }`}
+              >
+                Listos ({filasValidasCount})
+              </button>
               {filasInvalidasCount > 0 && (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-100 text-rose-800">
-                  {filasInvalidasCount} con errores
-                </span>
+                <button
+                  type="button"
+                  onClick={() => setFiltroEstado('ERRORES')}
+                  className={`px-3 py-1 rounded-full text-xs font-bold border transition cursor-pointer ${
+                    filtroEstado === 'ERRORES'
+                      ? 'bg-rose-600 text-white border-rose-600'
+                      : 'bg-rose-50 text-rose-800 border-rose-200 hover:bg-rose-100'
+                  }`}
+                >
+                  Con errores ({filasInvalidasCount})
+                </button>
               )}
             </div>
 
@@ -566,9 +698,10 @@ export const GestionDataPage: React.FC = () => {
                 onClick={() => {
                   setFilas([]);
                   setNombreArchivo(null);
+                  setFiltroEstado('TODOS');
                   if (fileInputRef.current) fileInputRef.current.value = '';
                 }}
-                className="px-3 py-1.5 text-xs font-semibold text-slate-500 hover:text-slate-800 hover:bg-slate-200/60 rounded-lg transition cursor-pointer flex items-center gap-1.5"
+                className="px-3 py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200/70 rounded-lg transition cursor-pointer flex items-center gap-1.5"
               >
                 <Trash2 size={13} />
                 <span>Limpiar</span>
@@ -581,67 +714,29 @@ export const GestionDataPage: React.FC = () => {
                   disabled={importando || filasValidasCount === 0}
                   className="inline-flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white text-xs font-extrabold rounded-xl shadow-md shadow-emerald-500/25 transition disabled:opacity-60 cursor-pointer"
                 >
-                {importando ? (
-                  <>
-                    <Loader2 size={14} className="animate-spin" />
-                    <span>Guardando en BD...</span>
-                  </>
-                ) : (
-                  <>
-                    <CheckCircle2 size={14} />
-                    <span>Confirmar e Importar {filasValidasCount} Registros</span>
-                  </>
-                )}
-              </button>
+                  {importando ? (
+                    <>
+                      <Loader2 size={14} className="animate-spin" />
+                      <span>Guardando en BD...</span>
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 size={14} />
+                      <span>Confirmar e Importar {filasValidasCount} Registros</span>
+                    </>
+                  )}
+                </button>
               )}
             </div>
           </div>
 
-          {/* Tabla de Datos */}
-          <div className="overflow-x-auto max-h-96 overflow-y-auto">
-            <table className="w-full text-left text-xs border-collapse">
-              <thead className="bg-slate-100 text-slate-700 font-bold uppercase tracking-wider sticky top-0 z-10 border-b border-slate-200">
-                <tr>
-                  <th className="py-2.5 px-3 w-12 text-center">#</th>
-                  <th className="py-2.5 px-3 w-20 text-center">Estado</th>
-                  {config.columnasPreview.map((col) => (
-                    <th key={col.key} className="py-2.5 px-3 whitespace-nowrap">
-                      {col.label}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filas.map((f, i) => (
-                  <tr key={i} className={`hover:bg-slate-50/80 transition ${!f._esValida ? 'bg-rose-50/40' : ''}`}>
-                    <td className="py-2 px-3 text-center text-slate-400 font-mono text-[11px]">{f._filaIdx}</td>
-                    <td className="py-2 px-3 text-center whitespace-nowrap">
-                      {f._esValida ? (
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
-                          Válido
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800">
-                          Sin nombre
-                        </span>
-                      )}
-                    </td>
-                    {config.columnasPreview.map((col) => (
-                      <td key={col.key} className="py-2 px-3 text-slate-700 whitespace-nowrap">
-                        {col.key === 'precioLitroUSD' || col.key === 'precioCompraLitroUSD' ? (
-                          <span className="font-semibold text-emerald-700">
-                            ${Number(f[col.key] || 0).toFixed(4)}
-                          </span>
-                        ) : (
-                          String(f[col.key] || '-')
-                        )}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <DataTable
+            data={filasFiltradas}
+            columns={columnasDataTable}
+            searchPlaceholder={`Buscar en ${config.titulo.toLowerCase()} cargados...`}
+            emptyMessage="No hay registros que coincidan con el filtro seleccionado."
+            pageSizeDefault={15}
+          />
         </div>
       )}
     </div>

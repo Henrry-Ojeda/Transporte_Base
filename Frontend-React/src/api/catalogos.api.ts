@@ -44,10 +44,8 @@ export const catalogosApi = {
 
     const mapped = rawList.map((f: any) => {
       const ov = overrides[f.id] || {};
-      const rawActivo =
-        ov.activo !== undefined
-          ? ov.activo
-          : f.activo !== false && f.Activo !== false && f.activo !== 0 && f.Activo !== 0;
+      // La Base de Datos es SIEMPRE la única fuente de verdad para Activo (nunca sobrescribir desde localStorage)
+      const rawActivo = f.activo !== false && f.Activo !== false && f.activo !== 0 && f.Activo !== 0;
       const propNombre =
         ov.propietarioNombre ||
         ov.propietario ||
@@ -578,6 +576,7 @@ export const catalogosApi = {
   crearAbonoCompania: async (dto: {
     companiaId: number;
     cicloId?: number;
+    deudaViejaId?: number;
     fecha?: string;
     montoUSD: number;
     montoBs?: number;
@@ -589,6 +588,39 @@ export const catalogosApi = {
     distribucionSemanas?: Array<{ cicloId: number; montoUSD: number }>;
   }): Promise<{ id: number; message: string }> => {
     const res = await apiClient.post('/companias/abonos', dto);
+    return res.data;
+  },
+  crearDeudaViejaCompania: async (dto: {
+    companiaId: number;
+    fecha?: string;
+    concepto?: string;
+    montoUSD: number;
+    montoBs?: number;
+    tasaBcv?: number;
+    litros?: number;
+    observaciones?: string;
+  }): Promise<{ id: number; message: string }> => {
+    const res = await apiClient.post('/companias/deudas-viejas', dto);
+    return res.data;
+  },
+  actualizarDeudaViejaCompania: async (
+    id: number,
+    dto: {
+      companiaId?: number;
+      fecha?: string;
+      concepto?: string;
+      montoUSD: number;
+      montoBs?: number;
+      tasaBcv?: number;
+      litros?: number;
+      observaciones?: string;
+    }
+  ): Promise<{ success: boolean; message: string }> => {
+    const res = await apiClient.put(`/companias/deudas-viejas/${id}`, dto);
+    return res.data;
+  },
+  eliminarDeudaViejaCompania: async (id: number): Promise<{ success: boolean; message: string }> => {
+    const res = await apiClient.delete(`/companias/deudas-viejas/${id}`);
     return res.data;
   },
   actualizarAbonoCompania: async (

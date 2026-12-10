@@ -1,3 +1,4 @@
+import { getHoyLocalYMD, formatFechaLocalYMD } from '@/utils/fechaLocal';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import html2canvas from 'html2canvas';
 import { toast } from 'sonner';
@@ -38,50 +39,17 @@ import type {
   CompaniaDto,
   CombustibleHistorialDto,
 } from '@/types';
-import { dbLocal } from '@/lib/dbLocal';
-import { syncEngine } from '@/lib/syncEngine';
-import { ticketsLocales } from '@/lib/ticketsLocales';
+import { operacionOfflineFacade } from '@/lib/operacionOfflineFacade';
+import type { DispositivoMovilData, CargaOffline } from '@/modules/movil/movilTypes';
+const dbLocal = operacionOfflineFacade.db;
+const syncEngine = operacionOfflineFacade.sync;
+const ticketsLocales = operacionOfflineFacade.tickets;
 import { getTimestampParada, formatFechaHoraParada, parseRawDateComponents } from '@/utils/timelapseUtils';
 import { CompaniaSelect } from '@/components/selectors/CompaniaSelect';
 import { ChoferSelect } from '@/components/selectors/ChoferSelect';
 import { viajeEstaEnviadoAReceptoria, esReceptoriaPrincipal, esTicketVisibleEnReceptoria } from '@/utils/procesoViaje';
 
-interface DispositivoMovilData {
-  token: string;
-  empresaCodigo: string;
-  empresaNombre: string;
-  empresaLogo?: string;
-  id: number;
-  username: string;
-  nombreCompleto: string;
-  rol: string;
-  permisoCrearViaje?: boolean;
-  camionId?: number;
-  placaCamion?: string;
-  capacidadTanqueLitros: number;
-  permisos: string[];
-  modulosHabilitados: string[];
-}
-
-interface CargaOffline {
-  localId: string;
-  dbLocalId?: number;
-  fecha: string;
-  hora: string;
-  fincaId: number;
-  fincaNombre: string;
-  litros: number;
-  tipoLeche: string;
-  esAcida: boolean;
-  esDiferido: boolean;
-  litrosDiferir?: number;
-  temperatura?: number;
-  observacion?: string;
-  fotoRecibo?: string;
-  synced: boolean;
-  syncedAt?: string;
-  serverTicketId?: number;
-}
+// Tipos DispositivoMovilData y CargaOffline importados desde ./movilTypes
 
 type TabMovil =
   | 'principal'
@@ -737,7 +705,7 @@ export const AppMovilPage: React.FC = () => {
   // Despachos / Entregas Asignadas (Filtradas por Día y Chofer)
   const [entregas, setEntregas] = useState<DespachoCompaniaDto[]>([]);
   const [cargandoEntregas, setCargandoEntregas] = useState(false);
-  const [filtroFechaEntregas, setFiltroFechaEntregas] = useState<string>(() => new Date().toISOString().split('T')[0]);
+  const [filtroFechaEntregas, setFiltroFechaEntregas] = useState<string>(() => getHoyLocalYMD());
   const [subFiltroEntregasTab, setSubFiltroEntregasTab] = useState<'PENDIENTES' | 'TODOS' | 'FINALIZADAS'>('PENDIENTES');
 
   // Estado para animar/titilar finca cuando se ingresan litros
@@ -745,11 +713,11 @@ export const AppMovilPage: React.FC = () => {
 
   const cambiarDiaEntregas = (offset: number) => {
     try {
-      const baseStr = filtroFechaEntregas || new Date().toISOString().split('T')[0];
+      const baseStr = filtroFechaEntregas || getHoyLocalYMD();
       const [y, m, d] = baseStr.split('-').map(Number);
       const dt = new Date(y, m - 1, d);
       dt.setDate(dt.getDate() + offset);
-      const nuevaFecha = dt.toISOString().split('T')[0];
+      const nuevaFecha = formatFechaLocalYMD(dt);
       setFiltroFechaEntregas(nuevaFecha);
       cargarEntregasChofer(undefined, nuevaFecha);
     } catch {}
@@ -2063,6 +2031,7 @@ export const AppMovilPage: React.FC = () => {
     setGuardandoEditarTicket(true);
     try {
       const rutaObj = rutasLogisticas.find((r) => r.id === Number(editTicketForm.rutaLogisticaId));
+      const nuevaFechaYmd = String(editTicketForm.fecha || '').split('T')[0];
       if (viajeActivo.id < 0) {
         ticketsLocales.actualizarPaquete(viajeActivo.id, {
           fecha: editTicketForm.fecha,
@@ -2092,6 +2061,25 @@ export const AppMovilPage: React.FC = () => {
         toast.success(`Ticket #${viajeActivo.codigoTicket || viajeActivo.id} actualizado`);
         setModalEditarTicketChofer(false);
         await cargarViajeActivo(choferEfectivoId, viajeActivo.id);
+      }
+      // Recargar planificaciones y recolecciones para la NUEVA fecha del ticket
+      // para que las fincas y validaciones "ya recogida" correspondan a la fecha editada
+      if (nuevaFechaYmd && navigator.onLine) {
+        cargarRecoleccionesYSolicitudes(nuevaFechaYmd);
+        operacionesApi
+          .getPlanificacionesChoferes(nuevaFechaYmd)
+          .then((plansFecha) => {
+            if (Array.isArray(plansFecha) && plansFecha.length > 0) {
+              setPlanificaciones((prev) => {
+                const prevList = Array.isArray(prev) ? prev : [];
+                const sinMismaFecha = prevList.filter(
+                  (p) => (p.fecha || '').split('T')[0] !== nuevaFechaYmd
+                );
+                return [...plansFecha, ...sinMismaFecha];
+              });
+            }
+          })
+          .catch(() => {});
       }
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Error al modificar el ticket');
@@ -3567,6 +3555,28 @@ export const AppMovilPage: React.FC = () => {
           });
         }
 
+        // Sincronizar recolecciones y planificaciones para la fecha real del ticket activo
+        const fTargetStr = targetV.fecha ? String(targetV.fecha).split('T')[0] : '';
+        if (fTargetStr && navigator.onLine) {
+          cargarRecoleccionesYSolicitudes(fTargetStr);
+          if (fTargetStr !== hoyStr) {
+            operacionesApi
+              .getPlanificacionesChoferes(fTargetStr)
+              .then((plansFecha) => {
+                if (Array.isArray(plansFecha) && plansFecha.length > 0) {
+                  setPlanificaciones((prev) => {
+                    const prevList = Array.isArray(prev) ? prev : [];
+                    const sinMismaFecha = prevList.filter(
+                      (p) => (p.fecha || '').split('T')[0] !== fTargetStr
+                    );
+                    return [...plansFecha, ...sinMismaFecha];
+                  });
+                }
+              })
+              .catch(() => {});
+          }
+        }
+
         // Cargar paradas del viaje seleccionado con timeout de 3.5s
         const paradas = targetV.id < 0 ? null : await conTimeout(operacionesApi.getFincasViaje(targetV.id), 3500).catch(() => null);
         if (Array.isArray(paradas)) {
@@ -4084,7 +4094,7 @@ export const AppMovilPage: React.FC = () => {
   const cambiarFechaLogistica = (deltaDias: number) => {
     const d = new Date(fechaLogistica + 'T00:00:00');
     d.setDate(d.getDate() + deltaDias);
-    const nueva = d.toISOString().split('T')[0];
+    const nueva = formatFechaLocalYMD(d);
     setFechaLogistica(nueva);
     cargarDatosLogisticaAdmin(nueva);
   };
@@ -4813,6 +4823,7 @@ export const AppMovilPage: React.FC = () => {
       const res = await authApi.login({
         username: loginUsername.trim(),
         password: loginPassword,
+        esMovil: true,
       });
 
       localStorage.setItem(AUTH_TOKEN_KEY, res.token);
@@ -5360,13 +5371,16 @@ export const AppMovilPage: React.FC = () => {
     }
 
     // Si aún no hay fincas asignadas, buscar en planificaciones del chofer guardadas offline
+    // Prioridad: 1) vinculada al ticket, 2) fecha exacta del ticket, 3) última planificación del chofer (evita que al cambiar fecha desaparezcan las fincas)
     if (fincasRuta.length === 0) {
       const fViajeStr = (viajeActivo.fecha || '').split('T')[0];
-      const plan = (planificaciones || []).find(
-        (p) =>
-          (p.controlRutaId && p.controlRutaId === viajeActivo.id) ||
-          (p.conductorId === viajeActivo.usuarioId && (p.fecha || '').split('T')[0] === fViajeStr)
-      );
+      const plansList = planificaciones || [];
+      const plan =
+        plansList.find((p) => p.controlRutaId && p.controlRutaId === viajeActivo.id) ||
+        plansList.find(
+          (p) => p.conductorId === viajeActivo.usuarioId && (p.fecha || '').split('T')[0] === fViajeStr
+        ) ||
+        plansList.find((p) => p.conductorId === viajeActivo.usuarioId);
       if (plan) {
         const idsPlan = getFincasIdsDePlan(plan);
         if (idsPlan.length > 0) {
@@ -10580,7 +10594,7 @@ export const AppMovilPage: React.FC = () => {
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', fontWeight: 900, color: '#7e22ce' }}>
                       <i className="fa-solid fa-truck-fast"></i>
-                      <span>2. SALIDAS: DESPACHOS A OTRAS COMPAÑÍAS Y QUESERAS (CONTROL COMPAÑÍAS)</span>
+                      <span>2. SALIDAS: DESPACHOS A COMPAÑÍAS (CONTROL COMPAÑÍAS)</span>
                     </div>
                     <span style={{ fontSize: '11px', fontWeight: 800, color: '#7e22ce', background: '#f5f3ff', padding: '2px 8px', borderRadius: '6px' }}>
                       {listaSalidasOtrasCompanias.length} {listaSalidasOtrasCompanias.length === 1 ? 'Salida' : 'Salidas'}
@@ -11654,7 +11668,7 @@ export const AppMovilPage: React.FC = () => {
                                     {row.chofer || row.Chofer || 'Chofer'}
                                   </div>
                                   <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>
-                                    Ruta: <strong>{lRuta.toLocaleString()} L</strong> • Quesera: <strong>{lQuesera.toLocaleString()} L</strong>
+                                    Ruta: <strong>{lRuta.toLocaleString()} L</strong> • Compañía: <strong>{lQuesera.toLocaleString()} L</strong>
                                   </div>
                                 </div>
                                 <div style={{ textAlign: 'right' }}>
@@ -11729,7 +11743,7 @@ export const AppMovilPage: React.FC = () => {
                                           </span>
                                         </div>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '10.5px', color: '#64748b', marginTop: '3px' }}>
-                                          <span>Ruta: <strong>{dRuta.toLocaleString()} L</strong> • Quesera: <strong>{dQuesera.toLocaleString()} L</strong></span>
+                                          <span>Ruta: <strong>{dRuta.toLocaleString()} L</strong> • Compañía: <strong>{dQuesera.toLocaleString()} L</strong></span>
                                           <span>{dd.destino || dd.Destino || 'Receptoría'}</span>
                                         </div>
                                         {(dd.observacion || dd.Observacion) && (
@@ -13700,7 +13714,10 @@ export const AppMovilPage: React.FC = () => {
               return (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                   {ticketsFiltrados.map((t) => {
-                    const ltsChofer = Number((t as any).totalLitrosFinca || (t as any).litrosCargadosTotal || 0);
+                    const ltsBrutoTicket = Number((t as any).totalLitrosFinca || (t as any).litrosCargadosTotal || 0);
+                    const despachosExternosTicket = (despachosSalidaReceptoria || []).filter((d: any) => Number(d.controlRutaId) === Number(t.id));
+                    const totalDespachadoExterno = despachosExternosTicket.reduce((acc: number, d: any) => acc + Number(d.litrosDespachados || 0), 0);
+                    const ltsChofer = totalDespachadoExterno > 0 ? Math.max(0, ltsBrutoTicket - totalDespachadoExterno) : ltsBrutoTicket;
                     const ltsRecibidos = Number(t.totalLitrosReceptoria || t.litrosEntregadosCompania || 0);
                     const merma = ltsRecibidos > 0 ? ltsRecibidos - ltsChofer : 0;
                     const paradas = (t as any).paradas || [];
@@ -13760,9 +13777,21 @@ export const AppMovilPage: React.FC = () => {
                             <div style={{ fontSize: '16px', fontWeight: 900, color: '#2563eb' }}>
                               {ltsChofer.toLocaleString()} L
                             </div>
-                            <div style={{ fontSize: '10.5px', color: '#64748b' }}>Campo Chofer</div>
+                            <div style={{ fontSize: '10.5px', color: '#64748b' }}>{totalDespachadoExterno > 0 ? 'Para Receptoría' : 'Campo Chofer'}</div>
                           </div>
                         </div>
+                        {despachosExternosTicket.length > 0 && (
+                          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '8px' }}>
+                            <span style={{ fontSize: '10.5px', fontWeight: 800, padding: '2px 7px', borderRadius: '6px', background: '#dbeafe', color: '#1d4ed8', border: '1px solid #bfdbfe' }}>
+                              🏢 Receptoría: {ltsChofer.toLocaleString()} L
+                            </span>
+                            {despachosExternosTicket.map((d: any, dIdx: number) => (
+                              <span key={`ext_${t.id}_${d.id || dIdx}`} style={{ fontSize: '10.5px', fontWeight: 800, padding: '2px 7px', borderRadius: '6px', background: '#f3e8ff', color: '#7e22ce', border: '1px solid #d8b4fe' }}>
+                                🚛 {d.companiaNombre || d.nombreCompania || d.nombreCompaniaDestino || 'Compañía'}: {Number(d.litrosDespachados || 0).toLocaleString()} L
+                              </span>
+                            ))}
+                          </div>
+                        )}
 
                         {/* Circuito y Paradas */}
                         <div
@@ -14022,7 +14051,7 @@ export const AppMovilPage: React.FC = () => {
                 Tickets de Salida (Receptoría ➔ Plantas)
               </h2>
               <p style={{ margin: 0, fontSize: '12px', color: '#d1fae5' }}>
-                Emisión de tickets de despacho a queseras con chofer, camión, litros y guía SADA.
+                Emisión de tickets de despacho a compañías con chofer, camión, litros y guía SADA.
               </p>
             </div>
 
@@ -16735,143 +16764,6 @@ export const AppMovilPage: React.FC = () => {
                     </span>
                   </label>
                 </div>
-              </div>
-
-              {/* OPCIÓN DIFERIR LITROS (Siguiente Ciclo Operativo) */}
-              <div
-                style={{
-                  marginBottom: '16px',
-                  borderRadius: '12px',
-                  border: formCarga.esDiferido ? '1.5px solid #fdba74' : '1.5px solid #e2e8f0',
-                  background: formCarga.esDiferido ? 'linear-gradient(135deg, #fff7ed 0%, #ffedd5 100%)' : '#f8fafc',
-                  padding: '12px 14px',
-                  transition: 'all 0.2s ease',
-                }}
-              >
-                <label
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    cursor: 'pointer',
-                    userSelect: 'none',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <i
-                      className="fa-solid fa-clock-rotate-left"
-                      style={{
-                        color: formCarga.esDiferido ? '#ea580c' : '#64748b',
-                        fontSize: '15px',
-                      }}
-                    ></i>
-                    <div>
-                      <span
-                        style={{
-                          display: 'block',
-                          fontSize: '13px',
-                          fontWeight: 800,
-                          color: formCarga.esDiferido ? '#9a3412' : '#1e293b',
-                        }}
-                      >
-                        Diferir Litros (Próxima Semana)
-                      </span>
-                      <span style={{ fontSize: '11px', color: formCarga.esDiferido ? '#c2410c' : '#64748b' }}>
-                        Suma al tanque hoy, se liquida la siguiente semana
-                      </span>
-                    </div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={formCarga.esDiferido}
-                    onChange={(e) => {
-                      const checked = e.target.checked;
-                      setFormCarga((prev) => ({
-                        ...prev,
-                        esDiferido: checked,
-                        litrosDiferir: checked ? (prev.litrosDiferir || prev.litros) : '',
-                      }));
-                    }}
-                    style={{
-                      width: '20px',
-                      height: '20px',
-                      accentColor: '#ea580c',
-                      cursor: 'pointer',
-                    }}
-                  />
-                </label>
-
-                {formCarga.esDiferido && (
-                  <div style={{ marginTop: '12px', paddingTop: '10px', borderTop: '1px dashed #fed7aa' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                      <label style={{ fontSize: '12px', fontWeight: 800, color: '#9a3412' }}>
-                        Litros a Diferir para Próxima Semana:
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => setFormCarga((prev) => ({ ...prev, litrosDiferir: prev.litros }))}
-                        style={{
-                          fontSize: '11px',
-                          fontWeight: 800,
-                          color: '#c2410c',
-                          background: '#ffffff',
-                          border: '1px solid #fdba74',
-                          borderRadius: '6px',
-                          padding: '2px 8px',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        Diferir Todo ({formCarga.litros || 0} L)
-                      </button>
-                    </div>
-
-                    <input
-                      type="number"
-                      min="1"
-                      max={formCarga.litros || undefined}
-                      placeholder={`Ej. ${formCarga.litros || 100}`}
-                      value={formCarga.litrosDiferir}
-                      onChange={(e) => setFormCarga((prev) => ({ ...prev, litrosDiferir: e.target.value }))}
-                      style={{
-                        width: '100%',
-                        height: '42px',
-                        borderRadius: '8px',
-                        border: '2px solid #fdba74',
-                        background: '#ffffff',
-                        color: '#ea580c',
-                        fontWeight: 900,
-                        fontSize: '16px',
-                        textAlign: 'center',
-                        boxSizing: 'border-box',
-                      }}
-                    />
-
-                    <div
-                      style={{
-                        marginTop: '8px',
-                        background: 'rgba(255, 255, 255, 0.7)',
-                        borderRadius: '8px',
-                        padding: '6px 10px',
-                        fontSize: '11.5px',
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                      }}
-                    >
-                      <span style={{ color: '#475569' }}>
-                        Esta semana:{' '}
-                        <strong style={{ color: '#16a34a' }}>
-                          {Math.max(0, Number(formCarga.litros || 0) - Number(formCarga.litrosDiferir || 0))} L
-                        </strong>
-                      </span>
-                      <span style={{ color: '#475569' }}>
-                        Próxima semana:{' '}
-                        <strong style={{ color: '#ea580c' }}>
-                          {Number(formCarga.litrosDiferir || 0)} L
-                        </strong>
-                      </span>
-                    </div>
-                  </div>
-                )}
               </div>
 
               {/* Observación / Comentarios en Finca (Opcional) */}
@@ -19674,7 +19566,7 @@ export const AppMovilPage: React.FC = () => {
                   🚀 Nuevo Ticket de Salida (Despacho a Planta)
                 </h3>
                 <div style={{ fontSize: '11.5px', color: '#a7f3d0', marginTop: '2px' }}>
-                  Emisión de ticket de despacho a quesera o empresa compradora
+                  Emisión de ticket de despacho a compañía o empresa compradora
                 </div>
               </div>
               <button
@@ -20426,7 +20318,7 @@ export const AppMovilPage: React.FC = () => {
                         Entrega Directa / Receptoría
                       </h2>
                       <p style={{ margin: '1px 0 0 0', fontSize: '11.5px', color: '#d1fae5', fontWeight: 500 }}>
-                        Despacho a queseras o receptoría
+                        Despacho a compañías o receptoría
                       </p>
                     </div>
                   </div>
@@ -20618,7 +20510,7 @@ export const AppMovilPage: React.FC = () => {
                         {/* Campo Compañía (Ancho Completo) */}
                         <div style={{ marginBottom: '8px' }}>
                           <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 800, color: '#475569', marginBottom: '3px' }}>
-                            Quesera / Receptoría Destino *
+                            Compañía / Receptoría Destino *
                           </label>
                           <CompaniaSelect
                             value={fila.companiaId}
@@ -21356,7 +21248,7 @@ export const AppMovilPage: React.FC = () => {
                           onClick={() => {
                             const d = new Date();
                             d.setDate(d.getDate() - 1);
-                            setFechaNuevoViaje(d.toISOString().split('T')[0]);
+                            setFechaNuevoViaje(formatFechaLocalYMD(d));
                           }}
                           style={{
                             background: fechaNuevoViaje !== hoyStr ? '#10b981' : '#ffffff',
@@ -22670,7 +22562,7 @@ export const AppMovilPage: React.FC = () => {
                   );
                 })()}
 
-                {/* Checkboxes: Leche Ácida y Diferir */}
+                {/* Checkbox: Leche Ácida (Diferir Litros removido de captura en ruta) */}
                 <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
                   <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, color: '#b91c1c', cursor: 'pointer' }}>
                     <input
@@ -22679,15 +22571,6 @@ export const AppMovilPage: React.FC = () => {
                       onChange={(e) => setFormAdminLitros((prev) => ({ ...prev, esAcida: e.target.checked }))}
                     />
                     <span>⚠️ Leche Ácida</span>
-                  </label>
-
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, color: '#b45309', cursor: 'pointer' }}>
-                    <input
-                      type="checkbox"
-                      checked={formAdminLitros.esDiferido}
-                      onChange={(e) => setFormAdminLitros((prev) => ({ ...prev, esDiferido: e.target.checked }))}
-                    />
-                    <span>⏳ Diferir Litros</span>
                   </label>
                 </div>
 

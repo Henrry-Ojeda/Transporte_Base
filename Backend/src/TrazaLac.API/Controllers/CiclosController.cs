@@ -219,5 +219,24 @@ namespace TrazaLac.API.Controllers
                 return StatusCode(500, new { message = "Error al actualizar stock inicial: " + ex.Message });
             }
         }
+
+        [HttpPut("{id}/ajuste-final-silo")]
+        public async Task<IActionResult> ActualizarAjusteFinalSilo([FromRoute] int id, [FromBody] ActualizarAjusteFinalSiloDto dto)
+        {
+            try
+            {
+                int? usuarioId = null;
+                var uidStr = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+                if (int.TryParse(uidStr, out int parsedUid)) usuarioId = parsedUid;
+
+                var success = await _ciclosRepository.ActualizarAjusteFinalSiloAsync(id, dto.AjusteLitros, dto.Motivo, usuarioId);
+                if (!success) return BadRequest(new { message = "No se pudo guardar el ajuste final de silo de la semana seleccionada." });
+                return Ok(new { message = "Ajuste final de silo actualizado exitosamente.", cicloId = id, ajusteLitros = dto.AjusteLitros, motivo = dto.Motivo });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { message = "Error al actualizar ajuste final de silo: " + ex.Message });
+            }
+        }
     }
 }

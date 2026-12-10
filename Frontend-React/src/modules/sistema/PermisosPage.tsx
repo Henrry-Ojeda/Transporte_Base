@@ -1,10 +1,12 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import Swal from 'sweetalert2';
 import { sistemaApi } from '@/api/sistema.api';
 import { useAuthStore } from '@/stores/authStore';
 import { DataTable, type ColumnDef } from '@/components/common/DataTable';
+import { SearchableSelect } from '@/components/common/SearchableSelect';
 import type {
   MatrizSeguridadCompletaDto,
   PermisoRbacDto,
@@ -18,6 +20,16 @@ const ACCIONES_ESTANDAR = {
   EDITAR: ['EDITAR'],
   ELIMINAR: ['ELIMINAR'],
 };
+
+const SUGERENCIAS_ACCIONES = ['VER', 'CREAR', 'EDITAR', 'ELIMINAR', 'APROBAR', 'EXPORTAR', 'ANULAR', 'IMPRIMIR'];
+
+const normalizarCodigo = (texto: string) =>
+  texto
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
 
 const esAccionEnGrupo = (accion: string, grupo: string[]) =>
   grupo.includes(String(accion || '').trim().toUpperCase());
@@ -35,6 +47,19 @@ export const PermisosPage: React.FC = () => {
   // Rol activo seleccionado por ID (100% dinámico desde BD)
   const [rolActivoId, setRolActivoId] = useState<number | null>(null);
   const [busquedaModulo, setBusquedaModulo] = useState<string>('');
+  const [filtroAcceso, setFiltroAcceso] = useState<'TODOS' | 'CON_ACCESO' | 'SIN_ACCESO'>('TODOS');
+  const [menuEstructuraAbierto, setMenuEstructuraAbierto] = useState(false);
+  const menuEstructuraRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      if (menuEstructuraRef.current && !menuEstructuraRef.current.contains(e.target as Node)) {
+        setMenuEstructuraAbierto(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
 
   // Estados modal Rol (Crear / Editar)
   const [modalRolAbierto, setModalRolAbierto] = useState(false);
@@ -44,6 +69,27 @@ export const PermisosPage: React.FC = () => {
     nombre: '',
     descripcion: '',
     activo: true,
+  });
+
+  // Estados modal Nuevo Módulo
+  const [modalModuloAbierto, setModalModuloAbierto] = useState(false);
+  const [codigoModuloManual, setCodigoModuloManual] = useState(false);
+  const [formModulo, setFormModulo] = useState({
+    nombre: '',
+    codigo: '',
+    icono: 'fa-cube',
+    crearAccionesBase: true,
+  });
+
+  // Estados modal Nueva Acción / Permiso
+  const [modalAccionAbierto, setModalAccionAbierto] = useState(false);
+  const [codigoAccionManual, setCodigoAccionManual] = useState(false);
+  const [formAccion, setFormAccion] = useState({
+    moduloId: 0,
+    accion: '',
+    nombre: '',
+    codigo: '',
+    descripcion: '',
   });
 
   // Query: Roles del sistema (TB_ROLES)
@@ -110,49 +156,68 @@ export const PermisosPage: React.FC = () => {
     return new Set<number>(entrada?.permisosAsignadosIds || []);
   }, [rolSeleccionado, matrizData?.matrizPorRol]);
 
-  // Agrupar permisos por módulo (100% desde TB_MODULOS y TB_PERMISOS)
-  const modulosConPermisos = useMemo(() => {
+  // Agrupar permisos por módulo (100% desde TB_MODULOS y TB_PERMISOS; nunca ocultar módulos nuevos con 0 permisos)
+  const modulosConPermisosBase = useMemo(() => {
     const modulos = matrizData?.modulos || [];
     const permisos = matrizData?.permisos || [];
+
+    return modulos.map((mod) => {
+      const permsMod = permisos.filter((p) => p.moduloId === mod.id);
+      const permVer = permsMod.find((p) => esAccionEnGrupo(p.accion, ACCIONES_ESTANDAR.VER));
+      const permCrear = permsMod.find((p) => esAccionEnGrupo(p.accion, ACCIONES_ESTANDAR.CREAR));
+      const permEditar = permsMod.find((p) => esAccionEnGrupo(p.accion, ACCIONES_ESTANDAR.EDITAR));
+      const permEliminar = permsMod.find((p) => esAccionEnGrupo(p.accion, ACCIONES_ESTANDAR.ELIMINAR));
+      const usadosIds = new Set(
+        [permVer?.id, permCrear?.id, permEditar?.id, permEliminar?.id].filter(Boolean) as number[]
+      );
+      const otrasAcciones = permsMod.filter((p) => !usadosIds.has(p.id));
+      const activosEnModulo = esRolPrivilegiado
+        ? permsMod.length
+        : permsMod.filter((p) => permisosConcedidosSet.has(p.id)).length;
+
+      return {
+        modulo: mod,
+        todosPermisos: permsMod,
+        permVer,
+        permCrear,
+        permEditar,
+        permEliminar,
+        otrasAcciones,
+        activosEnModulo,
+      };
+    });
+  }, [matrizData?.modulos, matrizData?.permisos, esRolPrivilegiado, permisosConcedidosSet]);
+
+  const modulosConPermisos = useMemo(() => {
     const termino = busquedaModulo.trim().toLowerCase();
 
-    return modulos
-      .map((mod) => {
-        const permsMod = permisos.filter((p) => p.moduloId === mod.id);
-        const permVer = permsMod.find((p) => esAccionEnGrupo(p.accion, ACCIONES_ESTANDAR.VER));
-        const permCrear = permsMod.find((p) => esAccionEnGrupo(p.accion, ACCIONES_ESTANDAR.CREAR));
-        const permEditar = permsMod.find((p) => esAccionEnGrupo(p.accion, ACCIONES_ESTANDAR.EDITAR));
-        const permEliminar = permsMod.find((p) => esAccionEnGrupo(p.accion, ACCIONES_ESTANDAR.ELIMINAR));
-        const usadosIds = new Set(
-          [permVer?.id, permCrear?.id, permEditar?.id, permEliminar?.id].filter(Boolean) as number[]
-        );
-        const otrasAcciones = permsMod.filter((p) => !usadosIds.has(p.id));
+    return modulosConPermisosBase.filter((item) => {
+      if (filtroAcceso === 'CON_ACCESO' && item.activosEnModulo === 0) return false;
+      if (filtroAcceso === 'SIN_ACCESO' && item.activosEnModulo > 0) return false;
+      if (!termino) return true;
+      return (
+        item.modulo.nombre.toLowerCase().includes(termino) ||
+        item.modulo.codigo.toLowerCase().includes(termino) ||
+        item.todosPermisos.some(
+          (p) =>
+            p.nombre.toLowerCase().includes(termino) ||
+            p.codigo.toLowerCase().includes(termino) ||
+            p.accion.toLowerCase().includes(termino)
+        )
+      );
+    });
+  }, [modulosConPermisosBase, busquedaModulo, filtroAcceso]);
 
-        return {
-          modulo: mod,
-          todosPermisos: permsMod,
-          permVer,
-          permCrear,
-          permEditar,
-          permEliminar,
-          otrasAcciones,
-        };
-      })
-      .filter((item) => {
-        if (item.todosPermisos.length === 0) return false;
-        if (!termino) return true;
-        return (
-          item.modulo.nombre.toLowerCase().includes(termino) ||
-          item.modulo.codigo.toLowerCase().includes(termino) ||
-          item.todosPermisos.some(
-            (p) =>
-              p.nombre.toLowerCase().includes(termino) ||
-              p.codigo.toLowerCase().includes(termino) ||
-              p.accion.toLowerCase().includes(termino)
-          )
-        );
-      });
-  }, [matrizData?.modulos, matrizData?.permisos, busquedaModulo]);
+  const totalPermisosSistema = matrizData?.permisos?.length || 0;
+  const totalPermisosActivosRol = esRolPrivilegiado ? totalPermisosSistema : permisosConcedidosSet.size;
+  const opcionesModulosSelect = useMemo(
+    () =>
+      (matrizData?.modulos || []).map((m) => ({
+        value: String(m.id),
+        label: `${m.nombre} (${m.codigo})`,
+      })),
+    [matrizData?.modulos]
+  );
 
   const toggleWidgetMutation = useMutation({
     mutationFn: ({ id, activo }: { id: number; activo: boolean }) =>
@@ -244,10 +309,16 @@ export const PermisosPage: React.FC = () => {
       }
       return sistemaApi.crearRol(data);
     },
-    onSuccess: () => {
-      toast.success(rolEditarId ? 'Rol actualizado exitosamente' : 'Nuevo rol registrado exitosamente');
+    onSuccess: (res: any) => {
+      const esNuevo = !rolEditarId;
+      toast.success(esNuevo ? 'Nuevo rol creado. Ya puedes marcar sus permisos en la matriz.' : 'Rol actualizado exitosamente');
       queryClient.invalidateQueries({ queryKey: ['roles-sistema'] });
+      queryClient.invalidateQueries({ queryKey: ['roles-sistema-activos'] });
       queryClient.invalidateQueries({ queryKey: ['permisos-matriz'] });
+      if (esNuevo && res?.id) {
+        setRolActivoId(Number(res.id));
+        setTabActiva('matriz');
+      }
       cerrarModalRol();
     },
     onError: (err: any) => {
@@ -255,12 +326,124 @@ export const PermisosPage: React.FC = () => {
     },
   });
 
+  // Mutación: Crear Módulo (+ opcionalmente 4 acciones estándar VER/CREAR/EDITAR/ELIMINAR)
+  const crearModuloMutation = useMutation({
+    mutationFn: async (payload: typeof formModulo) => {
+      const codigoLimpio = normalizarCodigo(payload.codigo || payload.nombre);
+      const nombreLimpio = payload.nombre.trim();
+      const ordenSiguiente = (matrizData?.modulos?.length || 0) + 1;
+      const res = await sistemaApi.crearModulo({
+        codigo: codigoLimpio,
+        nombre: nombreLimpio,
+        icono: payload.icono.trim() || 'fa-cube',
+        orden: ordenSiguiente,
+        activo: true,
+      });
+
+      if (payload.crearAccionesBase && res?.id) {
+        const accionesBase = [
+          { accion: 'VER', etiqueta: 'Ver' },
+          { accion: 'CREAR', etiqueta: 'Crear' },
+          { accion: 'EDITAR', etiqueta: 'Editar' },
+          { accion: 'ELIMINAR', etiqueta: 'Eliminar' },
+        ];
+        await Promise.all(
+          accionesBase.map((a) =>
+            sistemaApi
+              .crearPermiso({
+                moduloId: res.id,
+                codigo: `${codigoLimpio}_${a.accion}`,
+                nombre: `${a.etiqueta} ${nombreLimpio}`,
+                accion: a.accion,
+                activo: true,
+              })
+              .catch(() => null)
+          )
+        );
+      }
+      return res;
+    },
+    onSuccess: () => {
+      toast.success('Módulo registrado y reflejado en la matriz de permisos.');
+      queryClient.invalidateQueries({ queryKey: ['permisos-matriz'] });
+      setModalModuloAbierto(false);
+      setTabActiva('matriz');
+    },
+    onError: (err: any) => {
+      toast.error(err.response?.data?.message || 'Error al crear el módulo');
+    },
+  });
+
+  // Mutación: Crear Acción / Permiso Atómico
+  const crearAccionMutation = useMutation({
+    mutationFn: (payload: typeof formAccion) => {
+      const mod = (matrizData?.modulos || []).find((m) => m.id === payload.moduloId);
+      const accionLimpia = normalizarCodigo(payload.accion);
+      const codigoFinal = normalizarCodigo(payload.codigo || `${mod?.codigo || 'MOD'}_${accionLimpia}`);
+      return sistemaApi.crearPermiso({
+        moduloId: payload.moduloId,
+        codigo: codigoFinal,
+        nombre: payload.nombre.trim() || `${accionLimpia} ${mod?.nombre || ''}`.trim(),
+        accion: accionLimpia,
+        descripcion: payload.descripcion.trim() || undefined,
+        activo: true,
+      });
+    },
+    onSuccess: () => {
+      toast.success('Nueva acción creada y reflejada en la matriz.');
+      queryClient.invalidateQueries({ queryKey: ['permisos-matriz'] });
+      setModalAccionAbierto(false);
+      setTabActiva('matriz');
+    },
+    onError: (err: any) => {
+      toast.error(err.response?.data?.message || 'Error al crear la acción');
+    },
+  });
+
+  const abrirModalCrearModulo = () => {
+    setMenuEstructuraAbierto(false);
+    setCodigoModuloManual(false);
+    setFormModulo({ nombre: '', codigo: '', icono: 'fa-cube', crearAccionesBase: true });
+    setModalModuloAbierto(true);
+  };
+
+  const abrirModalCrearAccion = (moduloIdPre?: number) => {
+    setMenuEstructuraAbierto(false);
+    setCodigoAccionManual(false);
+    const modId = moduloIdPre || matrizData?.modulos?.[0]?.id || 0;
+    setFormAccion({ moduloId: modId, accion: '', nombre: '', codigo: '', descripcion: '' });
+    setModalAccionAbierto(true);
+  };
+
+  const handleSubmitModulo = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!formModulo.nombre.trim() || !normalizarCodigo(formModulo.codigo || formModulo.nombre)) {
+      toast.error('Ingresa el nombre y código del módulo.');
+      return;
+    }
+    crearModuloMutation.mutate(formModulo);
+  };
+
+  const handleSubmitAccion = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!formAccion.moduloId) {
+      toast.error('Selecciona el módulo al que pertenece la acción.');
+      return;
+    }
+    if (!normalizarCodigo(formAccion.accion)) {
+      toast.error('Indica el nombre o código de la acción (ej: APROBAR, EXPORTAR).');
+      return;
+    }
+    crearAccionMutation.mutate(formAccion);
+  };
+
   // Mutación: Eliminar Rol
   const eliminarRolMutation = useMutation({
     mutationFn: (id: number) => sistemaApi.eliminarRol(id),
     onSuccess: () => {
       toast.success('Rol eliminado exitosamente');
       queryClient.invalidateQueries({ queryKey: ['roles-sistema'] });
+      queryClient.invalidateQueries({ queryKey: ['roles-sistema-activos'] });
       queryClient.invalidateQueries({ queryKey: ['permisos-matriz'] });
     },
     onError: (err: any) => {
@@ -565,7 +748,7 @@ export const PermisosPage: React.FC = () => {
           </p>
         </div>
 
-        <div className="view-actions" style={{ display: 'flex', gap: '10px' }}>
+        <div className="view-actions" style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
           {puedeGestionarRoles && (
             <button
               type="button"
@@ -586,16 +769,112 @@ export const PermisosPage: React.FC = () => {
             </button>
           )}
 
+          {puedeGestionarRoles && (
+            <div ref={menuEstructuraRef} style={{ position: 'relative' }}>
+              <button
+                type="button"
+                className="btn btn-outline"
+                onClick={() => setMenuEstructuraAbierto((v) => !v)}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '7px',
+                  fontWeight: 700,
+                  background: '#ffffff',
+                  color: '#0f172a',
+                  borderColor: '#cbd5e1',
+                }}
+              >
+                <i className="fa-solid fa-layer-group" style={{ color: '#0284c7' }}></i>
+                Módulo / Acción
+                <i className="fa-solid fa-chevron-down" style={{ fontSize: '10px', color: '#64748b' }}></i>
+              </button>
+
+              {menuEstructuraAbierto && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    right: 0,
+                    top: 'calc(100% + 6px)',
+                    minWidth: '220px',
+                    background: '#ffffff',
+                    borderRadius: '12px',
+                    border: '1px solid #e2e8f0',
+                    boxShadow: '0 12px 28px -6px rgba(15, 23, 42, 0.18)',
+                    padding: '6px',
+                    zIndex: 50,
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={abrirModalCrearModulo}
+                    style={{
+                      width: '100%',
+                      padding: '9px 12px',
+                      border: 'none',
+                      background: 'transparent',
+                      borderRadius: '8px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '10px',
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                      fontSize: '13px',
+                      fontWeight: 700,
+                      color: '#0f172a',
+                    }}
+                    onMouseEnter={(e) => (e.currentTarget.style.background = '#f1f5f9')}
+                    onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+                  >
+                    <i className="fa-solid fa-cube" style={{ color: '#2563eb', width: '16px' }}></i>
+                    <div>
+                      <div>Nuevo Módulo</div>
+                      <div style={{ fontSize: '11px', fontWeight: 500, color: '#64748b' }}>Con acciones base en 1 clic</div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => abrirModalCrearAccion()}
+                    style={{
+                      width: '100%',
+                      padding: '9px 12px',
+                      border: 'none',
+                      background: 'transparent',
+                      borderRadius: '8px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '10px',
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                      fontSize: '13px',
+                      fontWeight: 700,
+                      color: '#0f172a',
+                    }}
+                    onMouseEnter={(e) => (e.currentTarget.style.background = '#f1f5f9')}
+                    onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+                  >
+                    <i className="fa-solid fa-bolt" style={{ color: '#d97706', width: '16px' }}></i>
+                    <div>
+                      <div>Nueva Acción / Permiso</div>
+                      <div style={{ fontSize: '11px', fontWeight: 500, color: '#64748b' }}>Aprobar, exportar, anular...</div>
+                    </div>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           <button
             type="button"
             className="btn btn-outline"
+            title="Recargar roles y matriz"
             onClick={() => {
               refetchRoles();
               refetchPermisos();
             }}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontWeight: 700 }}
+            style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: '38px', height: '38px', padding: 0 }}
           >
-            <i className="fa-solid fa-arrows-rotate"></i> Recargar
+            <i className="fa-solid fa-arrows-rotate"></i>
           </button>
         </div>
       </div>
@@ -685,68 +964,145 @@ export const PermisosPage: React.FC = () => {
       {/* CONTENIDO 1: MATRIZ DE PERMISOS */}
       {tabActiva === 'matriz' && (
         <>
-          {/* SELECTOR DE ROL (PILLS 100% DINÁMICOS DESDE TB_ROLES) */}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', marginBottom: '16px', flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-              {rolesDisponibles.map((rol) => {
-                const activo = rolSeleccionado?.id === rol.id;
-                const cod = String(rol.codigo || '').toUpperCase();
-                return (
-                  <button
-                    key={rol.id}
-                    type="button"
-                    onClick={() => setRolActivoId(rol.id)}
-                    style={{
-                      padding: '8px 16px',
-                      borderRadius: '20px',
-                      fontWeight: 800,
-                      fontSize: '12.5px',
-                      cursor: 'pointer',
-                      border: activo ? 'none' : '1.5px solid #cbd5e1',
-                      background: activo ? 'linear-gradient(135deg, #0284c7, #2563eb)' : '#ffffff',
-                      color: activo ? '#ffffff' : '#475569',
-                      boxShadow: activo ? '0 4px 12px rgba(37,99,235,0.3)' : 'none',
-                      transition: 'all 0.2s',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '6px',
-                    }}
-                  >
-                    <i
-                      className={`fa-solid ${
-                        cod === 'SUPERADMIN'
-                          ? 'fa-crown'
-                          : cod === 'ADMIN'
-                          ? 'fa-user-shield'
-                          : 'fa-user-gear'
-                      }`}
-                    ></i>
-                    {rol.nombre || rol.codigo}
-                  </button>
-                );
-              })}
+          {/* SELECTOR DE ROL (PILLS 100% DINÁMICOS DESDE TB_ROLES) + BARRA DE FILTROS COMPACTA */}
+          <div
+            style={{
+              background: '#ffffff',
+              border: '1px solid #e2e8f0',
+              borderRadius: '14px',
+              padding: '14px 16px',
+              marginBottom: '16px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '12px',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                {rolesDisponibles.map((rol) => {
+                  const activo = rolSeleccionado?.id === rol.id;
+                  const cod = String(rol.codigo || '').toUpperCase();
+                  return (
+                    <button
+                      key={rol.id}
+                      type="button"
+                      onClick={() => setRolActivoId(rol.id)}
+                      style={{
+                        padding: '7px 14px',
+                        borderRadius: '999px',
+                        fontWeight: 800,
+                        fontSize: '12.5px',
+                        cursor: 'pointer',
+                        border: activo ? 'none' : '1.5px solid #cbd5e1',
+                        background: activo ? 'linear-gradient(135deg, #0284c7, #2563eb)' : '#ffffff',
+                        color: activo ? '#ffffff' : '#475569',
+                        boxShadow: activo ? '0 4px 10px rgba(37,99,235,0.28)' : 'none',
+                        transition: 'all 0.15s',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                      }}
+                    >
+                      <i
+                        className={`fa-solid ${
+                          cod === 'SUPERADMIN'
+                            ? 'fa-crown'
+                            : cod === 'ADMIN'
+                            ? 'fa-user-shield'
+                            : 'fa-user-gear'
+                        }`}
+                      ></i>
+                      {rol.nombre || rol.codigo}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {rolSeleccionado && (
+                <span
+                  style={{
+                    fontSize: '12px',
+                    fontWeight: 800,
+                    color: '#0369a1',
+                    background: '#f0f9ff',
+                    border: '1px solid #bae6fd',
+                    padding: '5px 12px',
+                    borderRadius: '999px',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  <i className="fa-solid fa-check-double" style={{ marginRight: '6px' }}></i>
+                  {totalPermisosActivosRol} / {totalPermisosSistema} permisos activos
+                </span>
+              )}
             </div>
 
-            <div style={{ position: 'relative', minWidth: '240px' }}>
-              <i
-                className="fa-solid fa-magnifying-glass"
-                style={{
-                  position: 'absolute',
-                  left: '12px',
-                  top: '50%',
-                  transform: 'translateY(-50%)',
-                  color: '#94a3b8',
-                  fontSize: '13px',
-                }}
-              ></i>
-              <input
-                type="text"
-                className="form-input"
-                placeholder="Filtrar módulo o permiso..."
-                value={busquedaModulo}
-                onChange={(e) => setBusquedaModulo(e.target.value)}
-                style={{ width: '100%', height: '38px', paddingLeft: '34px', fontSize: '13px' }}
-              />
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap', paddingTop: '10px', borderTop: '1px solid #f1f5f9' }}>
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                {(
+                  [
+                    { id: 'TODOS', label: `Todos (${modulosConPermisosBase.length})` },
+                    { id: 'CON_ACCESO', label: 'Con acceso' },
+                    { id: 'SIN_ACCESO', label: 'Sin acceso' },
+                  ] as const
+                ).map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setFiltroAcceso(f.id)}
+                    style={{
+                      padding: '5px 11px',
+                      borderRadius: '8px',
+                      fontSize: '12px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      border: filtroAcceso === f.id ? '1px solid #0f172a' : '1px solid #e2e8f0',
+                      background: filtroAcceso === f.id ? '#0f172a' : '#f8fafc',
+                      color: filtroAcceso === f.id ? '#ffffff' : '#475569',
+                    }}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <div style={{ position: 'relative', minWidth: '240px' }}>
+                  <i
+                    className="fa-solid fa-magnifying-glass"
+                    style={{
+                      position: 'absolute',
+                      left: '12px',
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      color: '#94a3b8',
+                      fontSize: '13px',
+                    }}
+                  ></i>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="Filtrar módulo o acción..."
+                    value={busquedaModulo}
+                    onChange={(e) => setBusquedaModulo(e.target.value)}
+                    style={{ width: '100%', height: '36px', paddingLeft: '34px', fontSize: '12.5px' }}
+                  />
+                </div>
+                {(busquedaModulo || filtroAcceso !== 'TODOS') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBusquedaModulo('');
+                      setFiltroAcceso('TODOS');
+                    }}
+                    className="btn btn-outline"
+                    style={{ height: '36px', padding: '0 12px', fontSize: '12px', fontWeight: 700 }}
+                  >
+                    <i className="fa-solid fa-rotate-left" style={{ marginRight: '5px' }}></i>
+                    Limpiar
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
@@ -839,71 +1195,97 @@ export const PermisosPage: React.FC = () => {
                             <td style={{ textAlign: 'center' }}>{renderCheckboxAccion(permEliminar)}</td>
 
                             <td>
-                              {otrasAcciones.length === 0 ? (
-                                <span style={{ color: '#cbd5e1', fontSize: '12px' }}>—</span>
-                              ) : (
-                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                                  {otrasAcciones.map((p) => {
-                                    const activo = esRolPrivilegiado || permisosConcedidosSet.has(p.id);
-                                    return (
-                                      <label
-                                        key={p.id}
-                                        title={`${p.nombre} (${p.codigo})`}
-                                        style={{
-                                          display: 'inline-flex',
-                                          alignItems: 'center',
-                                          gap: '5px',
-                                          padding: '3px 8px',
-                                          borderRadius: '8px',
-                                          fontSize: '11.5px',
-                                          fontWeight: 700,
-                                          cursor: esRolPrivilegiado ? 'not-allowed' : 'pointer',
-                                          background: activo ? '#dbeafe' : '#f1f5f9',
-                                          color: activo ? '#1d4ed8' : '#475569',
-                                          border: activo ? '1px solid #93c5fd' : '1px solid #e2e8f0',
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
+                                {otrasAcciones.map((p) => {
+                                  const activo = esRolPrivilegiado || permisosConcedidosSet.has(p.id);
+                                  return (
+                                    <label
+                                      key={p.id}
+                                      title={`${p.nombre} (${p.codigo})`}
+                                      style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: '5px',
+                                        padding: '3px 8px',
+                                        borderRadius: '8px',
+                                        fontSize: '11.5px',
+                                        fontWeight: 700,
+                                        cursor: esRolPrivilegiado ? 'not-allowed' : 'pointer',
+                                        background: activo ? '#dbeafe' : '#f1f5f9',
+                                        color: activo ? '#1d4ed8' : '#475569',
+                                        border: activo ? '1px solid #93c5fd' : '1px solid #e2e8f0',
+                                      }}
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        checked={activo}
+                                        disabled={esRolPrivilegiado || !rolSeleccionado}
+                                        onChange={(e) => {
+                                          if (!rolSeleccionado) return;
+                                          toggleMutation.mutate({
+                                            rolId: rolSeleccionado.id,
+                                            permisoId: p.id,
+                                            concedido: e.target.checked,
+                                          });
                                         }}
-                                      >
-                                        <input
-                                          type="checkbox"
-                                          checked={activo}
-                                          disabled={esRolPrivilegiado || !rolSeleccionado}
-                                          onChange={(e) => {
-                                            if (!rolSeleccionado) return;
-                                            toggleMutation.mutate({
-                                              rolId: rolSeleccionado.id,
-                                              permisoId: p.id,
-                                              concedido: e.target.checked,
-                                            });
-                                          }}
-                                          style={{ width: '13px', height: '13px', accentColor: '#2563eb' }}
-                                        />
-                                        <span>{p.nombre || p.accion}</span>
-                                      </label>
-                                    );
-                                  })}
-                                </div>
-                              )}
+                                        style={{ width: '13px', height: '13px', accentColor: '#2563eb' }}
+                                      />
+                                      <span>{p.nombre || p.accion}</span>
+                                    </label>
+                                  );
+                                })}
+                                {puedeGestionarRoles && (
+                                  <button
+                                    type="button"
+                                    onClick={() => abrirModalCrearAccion(modulo.id)}
+                                    title={`Agregar nueva acción en ${modulo.nombre}`}
+                                    style={{
+                                      padding: '3px 8px',
+                                      borderRadius: '8px',
+                                      border: '1px dashed #cbd5e1',
+                                      background: '#ffffff',
+                                      color: '#64748b',
+                                      fontSize: '11px',
+                                      fontWeight: 700,
+                                      cursor: 'pointer',
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '4px',
+                                    }}
+                                  >
+                                    <i className="fa-solid fa-plus" style={{ fontSize: '9px' }}></i>
+                                    Acción
+                                  </button>
+                                )}
+                                {otrasAcciones.length === 0 && !puedeGestionarRoles && (
+                                  <span style={{ color: '#cbd5e1', fontSize: '12px' }}>—</span>
+                                )}
+                              </div>
                             </td>
 
                             <td style={{ textAlign: 'center' }}>
-                              <button
-                                type="button"
-                                disabled={esRolPrivilegiado || guardarBloqueMutation.isPending}
-                                onClick={() => handleToggleModuloCompleto(todosPermisos, !todosMarcados)}
-                                className="btn btn-outline"
-                                style={{
-                                  padding: '3px 9px',
-                                  height: '28px',
-                                  fontSize: '11px',
-                                  fontWeight: 700,
-                                  color: todosMarcados ? '#dc2626' : '#059669',
-                                  borderColor: todosMarcados ? '#fecaca' : '#a7f3d0',
-                                  opacity: esRolPrivilegiado ? 0.45 : 1,
-                                  cursor: esRolPrivilegiado ? 'not-allowed' : 'pointer',
-                                }}
-                              >
-                                {todosMarcados ? 'Quitar todo' : 'Marcar todo'}
-                              </button>
+                              {todosPermisos.length === 0 ? (
+                                <span style={{ fontSize: '11px', color: '#94a3b8', fontStyle: 'italic' }}>Sin acciones</span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={esRolPrivilegiado || guardarBloqueMutation.isPending}
+                                  onClick={() => handleToggleModuloCompleto(todosPermisos, !todosMarcados)}
+                                  className="btn btn-outline"
+                                  style={{
+                                    padding: '3px 9px',
+                                    height: '28px',
+                                    fontSize: '11px',
+                                    fontWeight: 700,
+                                    color: todosMarcados ? '#dc2626' : '#059669',
+                                    borderColor: todosMarcados ? '#fecaca' : '#a7f3d0',
+                                    opacity: esRolPrivilegiado ? 0.45 : 1,
+                                    cursor: esRolPrivilegiado ? 'not-allowed' : 'pointer',
+                                  }}
+                                >
+                                  {todosMarcados ? 'Quitar todo' : 'Marcar todo'}
+                                </button>
+                              )}
                             </td>
                           </tr>
                         );
@@ -939,7 +1321,7 @@ export const PermisosPage: React.FC = () => {
               <span>Visibilidad de Bloques en el Dashboard</span>
             </h3>
             <p style={{ margin: '6px 0 0 0', fontSize: '13px', color: '#64748b' }}>
-              Activa o desactiva cada una de las 4 secciones que se muestran en el Tablero Principal. Los cambios se aplican al instante.
+              Activa o desactiva las secciones configuradas en base de datos para el Tablero Principal. Los cambios se aplican al instante.
             </p>
           </div>
 
@@ -953,27 +1335,9 @@ export const PermisosPage: React.FC = () => {
                 .filter((w) => String(w.tipoWidget || '').toUpperCase() === 'SECCION_METRICAS')
                 .map((w) => {
                   const activo = w.activo !== false;
-                  const textosLimpios: Record<string, { titulo: string; subtitulo: string }> = {
-                    DASHBOARD_METRICAS_RUTA: {
-                      titulo: '1. Métricas de Servicio de Ruta',
-                      subtitulo: 'Recolección en fincas de ruta, entradas a silos, stock, despachos y merma de ruta.',
-                    },
-                    DASHBOARD_METRICAS_TRANSPORTE: {
-                      titulo: '2. Métricas de Servicio de Transporte',
-                      subtitulo: 'Recolección transporte, entrega directa a planta, custodia en silos y merma transporte.',
-                    },
-                    DASHBOARD_METRICAS_CONSOLIDADO: {
-                      titulo: '3. Consolidado General (Ruta + Transporte)',
-                      subtitulo: 'Total recolectado, entradas a silos, stock en tanques, total despachado y merma consolidada.',
-                    },
-                    DASHBOARD_GRAFICOS: {
-                      titulo: '4. Tablero de Gráficos y Tendencia',
-                      subtitulo: 'Tendencia operativa histórica, desempeño por chofer, distribución por servicio, destino y leche ácida.',
-                    },
-                  };
-                  const info = textosLimpios[String(w.codigo || '').toUpperCase()] || {
-                    titulo: w.titulo,
-                    subtitulo: w.subtitulo || '',
+                  const info = {
+                    titulo: w.titulo || w.codigo,
+                    subtitulo: w.subtitulo || w.descripcion || '',
                   };
 
                   return (
@@ -1051,183 +1415,628 @@ export const PermisosPage: React.FC = () => {
         </div>
       )}
 
-      {/* MODAL CREAR / EDITAR ROL */}
-      {modalRolAbierto && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 100000,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            backgroundColor: 'rgba(15, 23, 42, 0.7)',
-            backdropFilter: 'blur(4px)',
-            padding: '20px',
-          }}
-        >
+      {/* MODAL 1: CREAR / EDITAR ROL (PORTAL UNIFICADO) */}
+      {modalRolAbierto &&
+        createPortal(
           <div
             style={{
-              width: '100%',
-              maxWidth: '520px',
-              background: '#ffffff',
-              borderRadius: '16px',
-              boxShadow: '0 20px 25px -5px rgba(0,0,0,0.2)',
-              overflow: 'hidden',
+              position: 'fixed',
+              inset: 0,
+              zIndex: 9999,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              backgroundColor: 'rgba(15, 23, 42, 0.7)',
+              backdropFilter: 'blur(4px)',
+              padding: '20px',
             }}
           >
-            {/* Header Modal */}
             <div
               style={{
-                padding: '16px 20px',
-                background: '#f8fafc',
-                borderBottom: '1px solid #e2e8f0',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
+                width: '100%',
+                maxWidth: '520px',
+                background: '#ffffff',
+                borderRadius: '16px',
+                boxShadow: '0 25px 50px -12px rgba(0,0,0,0.35)',
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <div
-                  style={{
-                    width: '36px',
-                    height: '36px',
-                    borderRadius: '10px',
-                    background: '#eff6ff',
-                    color: '#2563eb',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: '16px',
-                  }}
-                >
-                  <i className="fa-solid fa-user-shield"></i>
-                </div>
-                <div>
-                  <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
-                    {rolEditarId ? 'Editar Perfil / Rol' : 'Crear Nuevo Rol'}
-                  </h3>
-                  <p style={{ margin: 0, fontSize: '11.5px', color: '#64748b' }}>
-                    Gestión dinámica de roles y perfiles de acceso
-                  </p>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={cerrarModalRol}
+              {/* Header Oscuro Unificado */}
+              <div
                 style={{
-                  background: 'none',
-                  border: 'none',
-                  color: '#94a3b8',
-                  fontSize: '18px',
-                  cursor: 'pointer',
-                  padding: '4px',
+                  padding: '18px 22px',
+                  background: 'linear-gradient(135deg, #1e293b 0%, #0f172a 100%)',
+                  borderRadius: '16px 16px 0 0',
+                  borderBottom: '1px solid rgba(255,255,255,0.1)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
                 }}
               >
-                <i className="fa-solid fa-xmark"></i>
-              </button>
-            </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                  <div
+                    style={{
+                      width: '38px',
+                      height: '38px',
+                      borderRadius: '10px',
+                      background: 'rgba(56, 189, 248, 0.2)',
+                      color: '#38bdf8',
+                      border: '1px solid rgba(56, 189, 248, 0.35)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontSize: '16px',
+                    }}
+                  >
+                    <i className="fa-solid fa-user-shield"></i>
+                  </div>
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#ffffff' }}>
+                      {rolEditarId ? 'Editar Perfil / Rol' : 'Crear Nuevo Rol'}
+                    </h3>
+                    <p style={{ margin: '2px 0 0 0', fontSize: '11.5px', color: '#94a3b8' }}>
+                      Se reflejará automáticamente en la Matriz y en Usuarios
+                    </p>
+                  </div>
+                </div>
 
-            {/* Formulario */}
-            <form onSubmit={handleSubmitRol} style={{ padding: '20px' }}>
-              <div style={{ marginBottom: '14px' }}>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
-                  Código del Rol (Mayúsculas, sin espacios) *
-                </label>
-                <input
-                  type="text"
-                  value={formRol.codigo}
-                  disabled={Boolean(rolEditarId)}
-                  onChange={(e) => setFormRol({ ...formRol, codigo: e.target.value.toUpperCase().replace(/\s+/g, '_') })}
-                  placeholder="Ej: MECANICO, AUDITOR, SUPERVISOR_ZONA"
-                  className="form-input"
-                  style={{
-                    width: '100%',
-                    height: '40px',
-                    fontFamily: 'monospace',
-                    fontWeight: 800,
-                    textTransform: 'uppercase',
-                    background: rolEditarId ? '#f1f5f9' : '#ffffff',
-                    cursor: rolEditarId ? 'not-allowed' : 'text',
-                  }}
-                  required
-                />
-              </div>
-
-              <div style={{ marginBottom: '14px' }}>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
-                  Nombre Descriptivo del Rol *
-                </label>
-                <input
-                  type="text"
-                  value={formRol.nombre}
-                  onChange={(e) => setFormRol({ ...formRol, nombre: e.target.value })}
-                  placeholder="Ej: Encargado de Taller / Mecánico"
-                  className="form-input"
-                  style={{ width: '100%', height: '40px', fontWeight: 600 }}
-                  required
-                />
-              </div>
-
-              <div style={{ marginBottom: '14px' }}>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
-                  Descripción de Funciones (Opcional)
-                </label>
-                <textarea
-                  value={formRol.descripcion}
-                  onChange={(e) => setFormRol({ ...formRol, descripcion: e.target.value })}
-                  placeholder="Describe los accesos y alcance de este rol..."
-                  className="form-input"
-                  rows={3}
-                  style={{ width: '100%', padding: '8px 12px', resize: 'vertical' }}
-                />
-              </div>
-
-              <div style={{ marginBottom: '20px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <input
-                  type="checkbox"
-                  id="chkRolActivo"
-                  checked={formRol.activo}
-                  onChange={(e) => setFormRol({ ...formRol, activo: e.target.checked })}
-                  style={{ width: '16px', height: '16px', cursor: 'pointer' }}
-                />
-                <label htmlFor="chkRolActivo" style={{ fontSize: '12.5px', fontWeight: 600, color: '#334155', cursor: 'pointer' }}>
-                  Rol Activo (Habilitado para asignar a usuarios)
-                </label>
-              </div>
-
-              {/* Botones de acción */}
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', paddingTop: '14px', borderTop: '1px solid #f1f5f9' }}>
                 <button
                   type="button"
                   onClick={cerrarModalRol}
-                  className="btn btn-outline"
-                  style={{ height: '38px', padding: '0 16px', fontWeight: 600 }}
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={guardarRolMutation.isPending}
-                  className="btn btn-primary"
+                  title="Cerrar"
                   style={{
-                    height: '38px',
-                    padding: '0 20px',
-                    fontWeight: 700,
-                    background: 'linear-gradient(135deg, #0284c7, #2563eb)',
+                    width: '34px',
+                    height: '34px',
+                    borderRadius: '10px',
+                    background: 'rgba(255, 255, 255, 0.12)',
+                    border: '1px solid rgba(255, 255, 255, 0.22)',
                     color: '#ffffff',
-                    border: 'none',
-                    boxShadow: '0 4px 12px rgba(37,99,235,0.3)',
+                    fontSize: '18px',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
                   }}
                 >
-                  {guardarRolMutation.isPending ? 'Guardando...' : (rolEditarId ? 'Guardar Cambios' : 'Crear Rol')}
+                  <i className="fa-solid fa-xmark"></i>
                 </button>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
+
+              <form onSubmit={handleSubmitRol} style={{ padding: '20px 22px' }}>
+                <div style={{ marginBottom: '14px' }}>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
+                    Nombre Descriptivo del Rol <span style={{ color: '#ef4444' }}>*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={formRol.nombre}
+                    onChange={(e) => {
+                      const nombre = e.target.value;
+                      setFormRol((prev) => ({
+                        ...prev,
+                        nombre,
+                        codigo: rolEditarId ? prev.codigo : normalizarCodigo(nombre),
+                      }));
+                    }}
+                    placeholder="Ej: Encargado de Taller / Auditor"
+                    className="form-input"
+                    style={{ width: '100%', height: '40px', fontWeight: 600 }}
+                    required
+                  />
+                </div>
+
+                <div style={{ marginBottom: '14px' }}>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
+                    Código del Rol <span style={{ color: '#ef4444' }}>*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={formRol.codigo}
+                    disabled={Boolean(rolEditarId)}
+                    onChange={(e) => setFormRol({ ...formRol, codigo: normalizarCodigo(e.target.value) })}
+                    placeholder="Ej: TALLER, AUDITOR"
+                    className="form-input"
+                    style={{
+                      width: '100%',
+                      height: '40px',
+                      fontFamily: 'monospace',
+                      fontWeight: 800,
+                      textTransform: 'uppercase',
+                      background: rolEditarId ? '#f1f5f9' : '#ffffff',
+                      cursor: rolEditarId ? 'not-allowed' : 'text',
+                    }}
+                    required
+                  />
+                </div>
+
+                <div style={{ marginBottom: '14px' }}>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
+                    Descripción (Opcional)
+                  </label>
+                  <textarea
+                    value={formRol.descripcion}
+                    onChange={(e) => setFormRol({ ...formRol, descripcion: e.target.value })}
+                    placeholder="Alcance y funciones de este rol..."
+                    className="form-input"
+                    rows={2}
+                    style={{ width: '100%', padding: '8px 12px', resize: 'vertical' }}
+                  />
+                </div>
+
+                <div style={{ marginBottom: '18px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <input
+                    type="checkbox"
+                    id="chkRolActivo"
+                    checked={formRol.activo}
+                    onChange={(e) => setFormRol({ ...formRol, activo: e.target.checked })}
+                    style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: '#2563eb' }}
+                  />
+                  <label htmlFor="chkRolActivo" style={{ fontSize: '12.5px', fontWeight: 600, color: '#334155', cursor: 'pointer' }}>
+                    Rol Activo (habilitado para asignar a usuarios)
+                  </label>
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', paddingTop: '14px', borderTop: '1px solid #f1f5f9' }}>
+                  <button
+                    type="button"
+                    onClick={cerrarModalRol}
+                    className="btn btn-outline"
+                    style={{ height: '38px', padding: '0 16px', fontWeight: 600 }}
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={guardarRolMutation.isPending}
+                    className="btn btn-primary"
+                    style={{
+                      height: '38px',
+                      padding: '0 20px',
+                      fontWeight: 800,
+                      background: 'linear-gradient(135deg, #0284c7, #2563eb)',
+                      color: '#ffffff',
+                      border: 'none',
+                    }}
+                  >
+                    {guardarRolMutation.isPending ? 'Guardando...' : rolEditarId ? 'Guardar Cambios' : 'Crear Rol'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* MODAL 2: CREAR NUEVO MÓDULO (PORTAL UNIFICADO) */}
+      {modalModuloAbierto &&
+        createPortal(
+          <div
+            style={{
+              position: 'fixed',
+              inset: 0,
+              zIndex: 9999,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              backgroundColor: 'rgba(15, 23, 42, 0.7)',
+              backdropFilter: 'blur(4px)',
+              padding: '20px',
+            }}
+          >
+            <div
+              style={{
+                width: '100%',
+                maxWidth: '500px',
+                background: '#ffffff',
+                borderRadius: '16px',
+                boxShadow: '0 25px 50px -12px rgba(0,0,0,0.35)',
+              }}
+            >
+              <div
+                style={{
+                  padding: '18px 22px',
+                  background: 'linear-gradient(135deg, #1e293b 0%, #0f172a 100%)',
+                  borderRadius: '16px 16px 0 0',
+                  borderBottom: '1px solid rgba(255,255,255,0.1)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                  <div
+                    style={{
+                      width: '38px',
+                      height: '38px',
+                      borderRadius: '10px',
+                      background: 'rgba(37, 99, 235, 0.25)',
+                      color: '#60a5fa',
+                      border: '1px solid rgba(96, 165, 250, 0.35)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontSize: '16px',
+                    }}
+                  >
+                    <i className="fa-solid fa-cube"></i>
+                  </div>
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#ffffff' }}>
+                      Nuevo Módulo del Sistema
+                    </h3>
+                    <p style={{ margin: '2px 0 0 0', fontSize: '11.5px', color: '#94a3b8' }}>
+                      Aparecerá al instante en la Matriz de Permisos
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setModalModuloAbierto(false)}
+                  title="Cerrar"
+                  style={{
+                    width: '34px',
+                    height: '34px',
+                    borderRadius: '10px',
+                    background: 'rgba(255, 255, 255, 0.12)',
+                    border: '1px solid rgba(255, 255, 255, 0.22)',
+                    color: '#ffffff',
+                    fontSize: '18px',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <i className="fa-solid fa-xmark"></i>
+                </button>
+              </div>
+
+              <form onSubmit={handleSubmitModulo} style={{ padding: '20px 22px' }}>
+                <div style={{ marginBottom: '14px' }}>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
+                    Nombre del Módulo <span style={{ color: '#ef4444' }}>*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={formModulo.nombre}
+                    onChange={(e) => {
+                      const nombre = e.target.value;
+                      setFormModulo((prev) => ({
+                        ...prev,
+                        nombre,
+                        codigo: codigoModuloManual ? prev.codigo : normalizarCodigo(nombre),
+                      }));
+                    }}
+                    placeholder="Ej: Inventario de Quesos"
+                    className="form-input"
+                    style={{ width: '100%', height: '40px', fontWeight: 600 }}
+                    required
+                  />
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr', gap: '12px', marginBottom: '14px' }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
+                      Código <span style={{ color: '#ef4444' }}>*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={formModulo.codigo}
+                      onChange={(e) => {
+                        setCodigoModuloManual(true);
+                        setFormModulo({ ...formModulo, codigo: normalizarCodigo(e.target.value) });
+                      }}
+                      placeholder="INVENTARIO_QUESOS"
+                      className="form-input"
+                      style={{ width: '100%', height: '40px', fontFamily: 'monospace', fontWeight: 800 }}
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
+                      Ícono FontAwesome
+                    </label>
+                    <input
+                      type="text"
+                      value={formModulo.icono}
+                      onChange={(e) => setFormModulo({ ...formModulo, icono: e.target.value })}
+                      placeholder="fa-cube"
+                      className="form-input"
+                      style={{ width: '100%', height: '40px', fontFamily: 'monospace' }}
+                    />
+                  </div>
+                </div>
+
+                <label
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '10px',
+                    padding: '12px 14px',
+                    borderRadius: '10px',
+                    background: '#f0fdf4',
+                    border: '1px solid #bbf7d0',
+                    marginBottom: '18px',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={formModulo.crearAccionesBase}
+                    onChange={(e) => setFormModulo({ ...formModulo, crearAccionesBase: e.target.checked })}
+                    style={{ width: '16px', height: '16px', accentColor: '#16a34a' }}
+                  />
+                  <div style={{ fontSize: '12.5px', color: '#166534' }}>
+                    <strong>Crear automáticamente las 4 acciones base</strong>
+                    <div style={{ fontSize: '11px', color: '#15803d' }}>VER, CREAR, EDITAR y ELIMINAR listas para asignar</div>
+                  </div>
+                </label>
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', paddingTop: '14px', borderTop: '1px solid #f1f5f9' }}>
+                  <button
+                    type="button"
+                    onClick={() => setModalModuloAbierto(false)}
+                    className="btn btn-outline"
+                    style={{ height: '38px', padding: '0 16px', fontWeight: 600 }}
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={crearModuloMutation.isPending}
+                    className="btn btn-primary"
+                    style={{
+                      height: '38px',
+                      padding: '0 20px',
+                      fontWeight: 800,
+                      background: 'linear-gradient(135deg, #0284c7, #2563eb)',
+                      color: '#ffffff',
+                      border: 'none',
+                    }}
+                  >
+                    {crearModuloMutation.isPending ? 'Creando...' : 'Crear Módulo'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* MODAL 3: CREAR NUEVA ACCIÓN / PERMISO (PORTAL UNIFICADO) */}
+      {modalAccionAbierto &&
+        createPortal(
+          <div
+            style={{
+              position: 'fixed',
+              inset: 0,
+              zIndex: 9999,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              backgroundColor: 'rgba(15, 23, 42, 0.7)',
+              backdropFilter: 'blur(4px)',
+              padding: '20px',
+            }}
+          >
+            <div
+              style={{
+                width: '100%',
+                maxWidth: '520px',
+                background: '#ffffff',
+                borderRadius: '16px',
+                boxShadow: '0 25px 50px -12px rgba(0,0,0,0.35)',
+              }}
+            >
+              <div
+                style={{
+                  padding: '18px 22px',
+                  background: 'linear-gradient(135deg, #1e293b 0%, #0f172a 100%)',
+                  borderRadius: '16px 16px 0 0',
+                  borderBottom: '1px solid rgba(255,255,255,0.1)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                  <div
+                    style={{
+                      width: '38px',
+                      height: '38px',
+                      borderRadius: '10px',
+                      background: 'rgba(245, 158, 11, 0.25)',
+                      color: '#fbbf24',
+                      border: '1px solid rgba(251, 191, 36, 0.35)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontSize: '16px',
+                    }}
+                  >
+                    <i className="fa-solid fa-bolt"></i>
+                  </div>
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#ffffff' }}>
+                      Nueva Acción / Permiso
+                    </h3>
+                    <p style={{ margin: '2px 0 0 0', fontSize: '11.5px', color: '#94a3b8' }}>
+                      Se habilitará en la Matriz para todos los roles al instante
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setModalAccionAbierto(false)}
+                  title="Cerrar"
+                  style={{
+                    width: '34px',
+                    height: '34px',
+                    borderRadius: '10px',
+                    background: 'rgba(255, 255, 255, 0.12)',
+                    border: '1px solid rgba(255, 255, 255, 0.22)',
+                    color: '#ffffff',
+                    fontSize: '18px',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <i className="fa-solid fa-xmark"></i>
+                </button>
+              </div>
+
+              <form onSubmit={handleSubmitAccion} style={{ padding: '20px 22px' }}>
+                <div style={{ marginBottom: '14px' }}>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
+                    Módulo <span style={{ color: '#ef4444' }}>*</span>
+                  </label>
+                  <SearchableSelect
+                    value={formAccion.moduloId ? String(formAccion.moduloId) : ''}
+                    onChange={(val) => {
+                      const nextId = Number(val || 0);
+                      const mod = (matrizData?.modulos || []).find((m) => m.id === nextId);
+                      setFormAccion((prev) => ({
+                        ...prev,
+                        moduloId: nextId,
+                        codigo:
+                          codigoAccionManual || !prev.accion
+                            ? prev.codigo
+                            : normalizarCodigo(`${mod?.codigo || 'MOD'}_${prev.accion}`),
+                      }));
+                    }}
+                    options={opcionesModulosSelect}
+                    placeholder="Selecciona el módulo..."
+                  />
+                </div>
+
+                {/* Sugerencias rápidas 1-clic */}
+                <div style={{ marginBottom: '12px' }}>
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#64748b', marginBottom: '6px' }}>
+                    Acciones frecuentes (1 clic) o escribe una personalizada:
+                  </label>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                    {SUGERENCIAS_ACCIONES.map((acc) => {
+                      const activa = formAccion.accion.toUpperCase() === acc;
+                      return (
+                        <button
+                          key={acc}
+                          type="button"
+                          onClick={() => {
+                            const mod = (matrizData?.modulos || []).find((m) => m.id === formAccion.moduloId);
+                            setCodigoAccionManual(false);
+                            setFormAccion((prev) => ({
+                              ...prev,
+                              accion: acc,
+                              nombre: `${acc.charAt(0) + acc.slice(1).toLowerCase()} ${mod?.nombre || ''}`.trim(),
+                              codigo: normalizarCodigo(`${mod?.codigo || 'MOD'}_${acc}`),
+                            }));
+                          }}
+                          style={{
+                            padding: '4px 10px',
+                            borderRadius: '999px',
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            border: activa ? '1px solid #2563eb' : '1px solid #cbd5e1',
+                            background: activa ? '#dbeafe' : '#f8fafc',
+                            color: activa ? '#1d4ed8' : '#475569',
+                          }}
+                        >
+                          {acc}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.2fr', gap: '12px', marginBottom: '14px' }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
+                      Acción <span style={{ color: '#ef4444' }}>*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={formAccion.accion}
+                      onChange={(e) => {
+                        const acc = normalizarCodigo(e.target.value);
+                        const mod = (matrizData?.modulos || []).find((m) => m.id === formAccion.moduloId);
+                        setFormAccion((prev) => ({
+                          ...prev,
+                          accion: acc,
+                          codigo: codigoAccionManual ? prev.codigo : normalizarCodigo(`${mod?.codigo || 'MOD'}_${acc}`),
+                        }));
+                      }}
+                      placeholder="Ej: APROBAR"
+                      className="form-input"
+                      style={{ width: '100%', height: '40px', fontFamily: 'monospace', fontWeight: 800 }}
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
+                      Etiqueta Visible <span style={{ color: '#ef4444' }}>*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={formAccion.nombre}
+                      onChange={(e) => setFormAccion({ ...formAccion, nombre: e.target.value })}
+                      placeholder="Ej: Aprobar Liquidación"
+                      className="form-input"
+                      style={{ width: '100%', height: '40px', fontWeight: 600 }}
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div style={{ marginBottom: '18px' }}>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
+                    Código Único del Permiso
+                  </label>
+                  <input
+                    type="text"
+                    value={formAccion.codigo}
+                    onChange={(e) => {
+                      setCodigoAccionManual(true);
+                      setFormAccion({ ...formAccion, codigo: normalizarCodigo(e.target.value) });
+                    }}
+                    placeholder="MODULO_ACCION"
+                    className="form-input"
+                    style={{ width: '100%', height: '38px', fontFamily: 'monospace', fontWeight: 700, background: '#f8fafc' }}
+                    required
+                  />
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', paddingTop: '14px', borderTop: '1px solid #f1f5f9' }}>
+                  <button
+                    type="button"
+                    onClick={() => setModalAccionAbierto(false)}
+                    className="btn btn-outline"
+                    style={{ height: '38px', padding: '0 16px', fontWeight: 600 }}
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={crearAccionMutation.isPending}
+                    className="btn btn-primary"
+                    style={{
+                      height: '38px',
+                      padding: '0 20px',
+                      fontWeight: 800,
+                      background: 'linear-gradient(135deg, #d97706, #b45309)',
+                      color: '#ffffff',
+                      border: 'none',
+                    }}
+                  >
+                    {crearAccionMutation.isPending ? 'Guardando...' : 'Crear Acción'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

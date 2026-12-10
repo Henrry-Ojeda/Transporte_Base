@@ -1,17 +1,23 @@
-using System.Data;
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Net.Http;
+using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
-using Microsoft.Data.SqlClient;
+using System.Threading.Tasks;
 using Dapper;
+using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 using TrazaLac.Core.DTOs;
-using TrazaLac.Core.Entities;
 
 namespace TrazaLac.Infrastructure.Repositories
 {
     public interface IChatRepository
     {
-        Task<ChatResponseDto> AnalizarDatosSistemaAsync(string mensaje);
-        Task<IEnumerable<string>> ObtenerSugerenciasPromptAsync();
+        Task<ChatResponseDto> AnalizarDatosSistemaAsync(ChatRequestDto request, ChatUserContextDto userCtx);
+        Task<IEnumerable<string>> ObtenerSugerenciasPromptAsync(ChatUserContextDto userCtx, string? rutaActual = null);
     }
 
     public class ChatRepository : IChatRepository
@@ -19,303 +25,515 @@ namespace TrazaLac.Infrastructure.Repositories
         private readonly string _connectionString;
         private readonly string _geminiApiKey;
         private readonly TrazaLac.Core.Interfaces.ITenantService? _tenantService;
-        private static readonly HttpClient _httpClient = new HttpClient();
+        private static readonly HttpClient _httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(45) };
+
+        private record VistaSistemaInfo(
+            string Ruta,
+            string Nombre,
+            string Grupo,
+            string Descripcion,
+            string Icono,
+            string[] Keywords,
+            Func<ChatUserContextDto, bool> Permitida,
+            string? ModuloSaas = null);
+
+        private static readonly VistaSistemaInfo[] MapaVistas = new[]
+        {
+            new VistaSistemaInfo("/dashboard", "Tablero Principal (Dashboard)", "Operación Diaria",
+                "Resumen general de litros recolectados, entradas a silos, stock, despachos, merma consolidada y pestaña de 5 Gráficos Analíticos (Tendencia Semanal, Desempeño por Chofer, Ruta vs Transporte, Destinos y Leche Ácida).",
+                "fa-chart-line", new[] { "dashboard", "tablero", "inicio", "grafico", "gráfico", "graficos", "gráficos", "tendencia", "resumen" }, _ => true),
+
+            new VistaSistemaInfo("/rutas", "Rutas en Vivo (Recolección)", "Operación Diaria",
+                "Iniciar viajes de recolección, ver camiones activos en ruta, cargar fincas/litros y consultar viajes finalizados del día.",
+                "fa-truck-droplet", new[] { "ruta", "rutas", "iniciar viaje", "recolectar", "recoleccion", "recolección", "camion en vivo" }, u => u.PuedeRutas),
+
+            new VistaSistemaInfo("/viajes", "Control de Viajes y Tickets", "Operación Diaria",
+                "Auditar tickets de viaje, editar litros, revisar mermas por ticket, ver fincas diferidas, traspasos de leche, calidad/recibos y bitácora de auditoría.",
+                "fa-clipboard-list", new[] { "viaje", "viajes", "ticket", "tickets", "auditoria", "auditoría", "traspaso", "diferido", "merma" }, u => u.PuedeRutas),
+
+            new VistaSistemaInfo("/receptoria", "Receptoría y Despachos", "Operación Diaria",
+                "Recibir camiones en silos, medir regla, registrar entradas de terceros, emitir salidas/despachos a compañías destino y cuadre diario.",
+                "fa-warehouse", new[] { "receptoria", "receptoría", "silo", "silos", "descarga", "despacho", "salida", "entrada", "tercero" }, u => u.PuedeReceptoria, "MOD_RECEPTORIA"),
+
+            new VistaSistemaInfo("/calidad-leche", "Calidad de Leche (Lactoscan)", "Operación Diaria",
+                "Registrar exámenes de calidad Lactoscan S50 (grasa, proteína, densidad, agua añadida, acidez), leer resultados con OCR IA y configurar rangos de parámetros.",
+                "fa-flask-vial", new[] { "calidad", "lactoscan", "examen", "grasa", "proteina", "proteína", "agua", "densidad", "acidez" }, u => u.PuedeCalidad, "MOD_CALIDAD_LECHE"),
+
+            new VistaSistemaInfo("/balance", "Balance Volumétrico de Leche", "Operación Diaria",
+                "Conciliación exacta del ciclo: Stock Inicial + Entradas - Salidas = Stock Final, con Ajuste Inicial y Ajuste Final / Merma en Silo.",
+                "fa-scale-balanced", new[] { "balance", "volumetrico", "volumétrico", "stock", "ajuste inicial", "ajuste final", "conciliacion" }, u => u.PuedeReceptoria, "MOD_BALANCE_LECHE"),
+
+            new VistaSistemaInfo("/control-tanques", "Control Físico de Tanques", "Operación Diaria",
+                "Mediciones físicas por tanque/silo, capacidad máxima, porcentaje de ocupación, espacio libre y configuración de tanques.",
+                "fa-oil-can", new[] { "tanque", "tanques", "capacidad", "ocupacion", "ocupación", "medicion fisica" }, u => u.PuedeReceptoria),
+
+            new VistaSistemaInfo("/evolucion-fincas", "Evolución de Fincas", "Operación Diaria",
+                "Gráfico y tabla de evolución histórica de litros por finca, promedio por ruta y recomendador de capacidad de cisterna.",
+                "fa-chart-area", new[] { "evolucion", "evolución", "historico finca", "promedio finca", "crecimiento" }, u => u.PuedeRutas || u.PuedeCatalogos),
+
+            new VistaSistemaInfo("/logistica", "Logística y Planificación de Rutas", "Operación Diaria",
+                "Armar rutas logísticas, planificar asignaciones de choferes por día, ver mapa de rutas y fincas sin ruta asignada.",
+                "fa-route", new[] { "logistica", "logística", "planificacion", "planificación", "mapa", "fincas sin ruta" }, u => u.PuedeRutas),
+
+            new VistaSistemaInfo("/bufala", "Trazabilidad Leche de Búfala", "Operación Diaria",
+                "Seguimiento dedicado de recolección, entrega y volumen de leche de búfala por semana operativa.",
+                "fa-cow", new[] { "bufala", "búfala" }, u => u.PuedeRutas || u.PuedeReceptoria, "MOD_LECHE_BUFALA"),
+
+            new VistaSistemaInfo("/fincas", "Catálogo de Fincas", "Catálogos",
+                "Crear y editar fincas, propietarios, tipo de servicio (Ruta/Transporte/Ambos), precios y historial de calidad.",
+                "fa-tractor", new[] { "finca", "fincas", "productor", "productores", "crear finca" }, u => u.PuedeCatalogos),
+
+            new VistaSistemaInfo("/companias", "Compañías Destino", "Catálogos",
+                "Administrar compañías/plantas donde se entrega la leche y sus tarifas de compra.",
+                "fa-industry", new[] { "compania", "compañía", "companias", "compañías", "quesera", "planta" }, u => u.PuedeCatalogos),
+
+            new VistaSistemaInfo("/camiones", "Flota y Camiones", "Flota y Taller",
+                "Gestionar camiones cisterna, placas, capacidad, compartimientos y chofer asignado.",
+                "fa-truck", new[] { "camion", "camión", "camiones", "flota", "cisterna", "placa" }, u => u.PuedeFlota),
+
+            new VistaSistemaInfo("/combustible", "Control de Combustible", "Flota y Taller",
+                "Stock de tanques de gasoil/gasolina, despachos a camiones, entradas de proveedores y alertas de nivel bajo.",
+                "fa-gas-pump", new[] { "combustible", "gasoil", "gasolina", "tanque combustible" }, u => u.PuedeFlota, "MOD_COMBUSTIBLE"),
+
+            new VistaSistemaInfo("/mantenimiento", "Mantenimiento y Taller", "Flota y Taller",
+                "Registrar tareas al mecánico, mantenimientos preventivos/correctivos, bitácora y alertas por odómetro.",
+                "fa-wrench", new[] { "mantenimiento", "taller", "mecanico", "mecánico", "aceite", "odometro", "reparacion" }, u => u.PuedeFlota, "MOD_MANTENIMIENTO"),
+
+            new VistaSistemaInfo("/repuestos", "Inventario de Repuestos", "Flota y Taller",
+                "Control de almacén de repuestos, kárdex de entradas/salidas por camión y alertas de stock mínimo.",
+                "fa-boxes-stacked", new[] { "repuesto", "repuestos", "almacen", "almacén", "kardex" }, u => u.PuedeFlota, "MOD_REPUESTOS"),
+
+            new VistaSistemaInfo("/semanas", "Semanas Operativas (Ciclos)", "Finanzas",
+                "Abrir o cerrar semanas operativas, generar calendario anual de 52 semanas y controlar el ciclo activo.",
+                "fa-calendar-week", new[] { "semana", "semanas", "ciclo", "ciclos", "abrir semana", "cerrar semana" }, u => u.PuedeFinanzas),
+
+            new VistaSistemaInfo("/liquidaciones", "Liquidaciones y Pagos a Fincas", "Finanzas",
+                "Pre-liquidación semanal de fincas (Vaca y Búfala), marcar pagos, generar recibos PDF/PNG y enviar por WhatsApp.",
+                "fa-file-invoice-dollar", new[] { "liquidacion", "liquidación", "liquidaciones", "pagar finca", "pago finca", "recibo" }, u => u.PuedeLiquidaciones),
+
+            new VistaSistemaInfo("/pagos-nomina", "Nómina y Pagos al Personal", "Finanzas",
+                "Liquidar pagos a choferes, materas y personal, configurar sueldos/tarifas por viaje y descontar cuotas de adelantos.",
+                "fa-money-check-dollar", new[] { "nomina", "nómina", "sueldo", "sueldos", "pagar chofer", "personal", "tabulador" }, u => u.PuedeNomina),
+
+            new VistaSistemaInfo("/administracion", "Administración General (Radiografía P&L)", "Finanzas",
+                "Radiografía financiera semanal: Ingresos Esperados vs Real en Caja, detalle editable de precios por compañía, costos, utilidad neta, confirmaciones pendientes y exportación a Excel.",
+                "fa-chart-pie", new[] { "administracion", "administración", "radiografia", "radiografía", "utilidad", "ganancia", "caja", "p&l", "ingresos", "egresos" }, u => u.PuedeFinanzas),
+
+            new VistaSistemaInfo("/adelantos", "Adelantos y Préstamos", "Finanzas",
+                "Registrar adelantos a Fincas o Personal, configurar cuotas semanales y registrar amortizaciones/abonos directos.",
+                "fa-hand-holding-dollar", new[] { "adelanto", "adelantos", "prestamo", "préstamo", "prestamos", "amortizacion", "amortización" }, u => u.PuedeAdelantos),
+
+            new VistaSistemaInfo("/abonos-companias", "Abonos y Cobranzas a Compañías", "Finanzas",
+                "Ver qué compañías deben dinero, registrar abonos/pagos recibidos (USD/Bs con tasa BCV), registrar Deudas Viejas, cancelar viajes y exportar reporte de deudores (Excel/PNG/PDF).",
+                "fa-coins", new[] { "abono", "abonos", "cobranza", "cobranzas", "deuda", "deudas", "deudor", "deudores", "deuda vieja", "cobrar" }, u => u.PuedeCobranzas),
+
+            new VistaSistemaInfo("/reportes", "Centro de Reportes Oficiales", "Reportes y Sistema",
+                "Reportes diarios, por receptoría, relación de fincas, relación de compañías, choferes y exportación Excel/PDF.",
+                "fa-file-excel", new[] { "reporte", "reportes", "informe", "exportar", "relacion", "relación" }, u => u.PuedeReportes),
+
+            new VistaSistemaInfo("/historial-bcv", "Historial Tasa BCV", "Reportes y Sistema",
+                "Consultar historial de tasa oficial BCV, registrar tasas manuales y sincronizar automáticamente fechas faltantes desde el botón 'Sincronizar Faltantes BCV'.",
+                "fa-dollar-sign", new[] { "bcv", "tasa", "dolar", "dólar", "bolivares", "bolívares", "cambio" }, u => u.PuedeBcv, "MOD_HISTORIAL_BCV"),
+
+            new VistaSistemaInfo("/mi-cuenta", "Mi Cuenta y Datos Bancarios", "Reportes y Sistema",
+                "Editar perfil personal, foto, fecha de nacimiento, contraseña y datos bancarios / Pago Móvil.",
+                "fa-id-badge", new[] { "mi cuenta", "perfil", "contraseña", "clave", "pago movil", "datos bancarios" }, _ => true),
+
+            new VistaSistemaInfo("/gestion-data", "Gestión de Data (Excel / CSV)", "Reportes y Sistema",
+                "Importar y exportar masivamente catálogos de Fincas, Propietarios, Compañías Destino y Bancos mediante plantillas Excel.",
+                "fa-file-import", new[] { "importar", "plantilla", "excel", "csv", "carga masiva", "gestion data" }, u => u.PuedeSistema),
+
+            new VistaSistemaInfo("/usuarios", "Usuarios y Accesos", "Reportes y Sistema",
+                "Crear/editar usuarios, asignar roles, cambiar contraseñas y generar códigos de vinculación móvil.",
+                "fa-users-gear", new[] { "usuario", "usuarios", "vincular", "codigo movil", "código móvil" }, u => u.PuedeSistema),
+
+            new VistaSistemaInfo("/permisos", "Seguridad, Roles y Permisos", "Reportes y Sistema",
+                "Crear roles, módulos y acciones personalizadas, gestionar la matriz de permisos y visibilidad de métricas del Dashboard.",
+                "fa-shield-halved", new[] { "permiso", "permisos", "rol", "roles", "acceso", "seguridad" }, u => u.PuedeSistema),
+
+            new VistaSistemaInfo("/configuracion", "Configuración Global", "Reportes y Sistema",
+                "Tolerancia de merma, día de cierre de semana, alertas de combustible/km, tipos de leche, licencia y reversión masiva de pagos.",
+                "fa-sliders", new[] { "configuracion", "configuración", "parametro", "parámetro", "tolerancia", "licencia", "revertir pago" }, u => u.PuedeSistema),
+        };
 
         public ChatRepository(IConfiguration configuration, TrazaLac.Core.Interfaces.ITenantService? tenantService = null)
         {
             _tenantService = tenantService;
-            _connectionString = tenantService?.GetConnectionString() 
+            _connectionString = tenantService?.GetConnectionString()
                 ?? configuration.GetConnectionString("DefaultConnection")
                 ?? configuration.GetConnectionString("BD_TRANSPORTE")
                 ?? "";
-            _geminiApiKey = configuration["Gemini:ApiKey"] 
+            _geminiApiKey = configuration["Gemini:ApiKey"]
                 ?? Environment.GetEnvironmentVariable("Gemini__ApiKey")
-                ?? Environment.GetEnvironmentVariable("GEMINI_API_KEY") 
+                ?? Environment.GetEnvironmentVariable("GEMINI_API_KEY")
                 ?? "";
-        }
-
-        public async Task<IEnumerable<string>> ObtenerSugerenciasPromptAsync()
-        {
-            return await Task.FromResult(new List<string>
-            {
-                "ðŸ“Š Â¿CuÃ¡l es el diagnÃ³stico general del ciclo actual?",
-                "âš ï¸ Â¿DÃ³nde estÃ¡n los mayores problemas de merma?",
-                "ðŸšœ Â¿CuÃ¡les fincas o choferes presentan descuadres?",
-                "ðŸ’° Estado de adelantos y prÃ©stamos pendientes por cobrar",
-                "ðŸ§ª Evaluar mermas por leche Ã¡cida o pÃ©rdida de calidad",
-                "ðŸš› Estado de la flota, combustible, mantenimientos y repuestos"
-            });
         }
 
         private bool PuedeTabla(string tabla, string? moduloRequerido = null)
             => _tenantService == null || _tenantService.PuedeConsultarTablaAi(tabla, moduloRequerido);
 
-        public async Task<ChatResponseDto> AnalizarDatosSistemaAsync(string mensaje)
+        private bool ModuloSaasActivo(string? modulo)
         {
+            if (string.IsNullOrWhiteSpace(modulo) || _tenantService == null) return true;
+            var activos = _tenantService.GetModulosActivos();
+            if (activos == null || !activos.Any()) return true;
+            return activos.Any(m => string.Equals(m, modulo, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static bool EsPreguntaFinanciera(string? texto)
+        {
+            if (string.IsNullOrWhiteSpace(texto)) return false;
+            var t = NormalizarTexto(texto);
+            string[] terminosSensibles =
+            {
+                "sueldo", "sueldos", "salario", "salarios", "nomina", "pago personal", "cuanto gana", "cuanto cobran",
+                "precio", "precios", "tarifa", "tarifas", "valor leche", "valor de la leche", "precio leche", "precio del litro",
+                "dolar", "dolares", "usd", "bs", "bolivar", "bolivares", "bcv", "tasa de cambio",
+                "abono", "abonos", "deuda", "deudas", "deudor", "deudores", "cobranza", "cuanto deben", "quien debe",
+                "liquidacion", "liquidaciones", "pagar finca", "pagos a finca", "adelanto", "adelantos", "prestamo", "prestamos",
+                "ganancia", "ganancias", "utilidad", "rentabilidad", "facturado", "caja real", "ingreso", "ingresos", "egreso", "egresos", "costo", "costos", "gasto", "gastos"
+            };
+            return terminosSensibles.Any(k => t.Contains(k, StringComparison.Ordinal)) || texto.Contains('$');
+        }
+
+        private static string NormalizarTexto(string? s)
+        {
+            if (string.IsNullOrWhiteSpace(s)) return string.Empty;
+            var norm = s.Normalize(NormalizationForm.FormD);
+            var sb = new StringBuilder(norm.Length);
+            foreach (var ch in norm)
+            {
+                if (CharUnicodeInfo.GetUnicodeCategory(ch) != UnicodeCategory.NonSpacingMark)
+                    sb.Append(char.ToLowerInvariant(ch));
+            }
+            return sb.ToString();
+        }
+
+        private static bool ContieneAlguno(string textoNormalizado, params string[] keywords)
+            => keywords.Any(k => textoNormalizado.Contains(k, StringComparison.Ordinal));
+
+        public Task<IEnumerable<string>> ObtenerSugerenciasPromptAsync(ChatUserContextDto userCtx, string? rutaActual = null)
+        {
+            var list = new List<string>();
+            var ruta = (rutaActual ?? "").Trim().ToLowerInvariant();
+
+            if (ruta.StartsWith("/dashboard") || string.IsNullOrEmpty(ruta) || ruta == "/")
+            {
+                list.Add("📈 Explícame los gráficos y métricas del Dashboard");
+            }
+            if (ruta.StartsWith("/fincas") || ruta.StartsWith("/reportes") || ruta.StartsWith("/evolucion-fincas") || ruta.StartsWith("/dashboard") || string.IsNullOrEmpty(ruta) || ruta == "/")
+            {
+                if (userCtx.PuedeRutas || userCtx.PuedeReportes || userCtx.PuedeCatalogos)
+                    list.Add("📋 Pedir reporte de finca");
+            }
+
+            if (userCtx.PuedeFinanzas)
+            {
+                list.Add("📊 Diagnóstico general del ciclo actual");
+                if (userCtx.PuedeCobranzas)
+                    list.Add("💰 ¿Qué compañías nos deben dinero y dónde registro un abono?");
+                if (userCtx.PuedeAdelantos)
+                    list.Add("💳 Estado de adelantos pendientes (Fincas y Personal)");
+                list.Add("⚠️ Analizar mermas y confirmaciones pendientes");
+                if (userCtx.PuedeReportes)
+                    list.Add("🗺️ ¿Dónde están los reportes y cómo exportarlos?");
+            }
+            else
+            {
+                list.Add("📊 Resumen operativo del ciclo actual (litros y viajes)");
+                if (userCtx.PuedeRutas)
+                    list.Add("🚛 ¿Dónde veo mis viajes y cómo registro una recolección?");
+                if (userCtx.PuedeReceptoria)
+                    list.Add("🏭 ¿Cómo recibo un camión en Receptoría y cuadro el balance?");
+                if (userCtx.PuedeCalidad)
+                    list.Add("🧪 Evaluar calidad de leche y fincas con leche ácida");
+                if (userCtx.PuedeFlota)
+                    list.Add("🔧 Estado de la flota, combustible y mantenimientos");
+                list.Add("🗺️ ¿Qué módulos puedo usar y dónde encuentro cada función?");
+            }
+
+            return Task.FromResult<IEnumerable<string>>(list.Take(5).ToList());
+        }
+
+        private List<ChatActionDto> DetectarAccionesNavegacion(string mensajeNorm, string? rutaActual, ChatUserContextDto userCtx)
+        {
+            var permitidas = MapaVistas
+                .Where(v => v.Permitida(userCtx) && ModuloSaasActivo(v.ModuloSaas))
+                .ToList();
+
+            var puntuadas = new List<(VistaSistemaInfo vista, int score)>();
+            foreach (var v in permitidas)
+            {
+                int score = 0;
+                foreach (var kw in v.Keywords)
+                {
+                    if (mensajeNorm.Contains(NormalizarTexto(kw), StringComparison.Ordinal))
+                        score += kw.Contains(' ') ? 3 : 2;
+                }
+                if (score > 0) puntuadas.Add((v, score));
+            }
+
+            return puntuadas
+                .OrderByDescending(x => x.score)
+                .Take(3)
+                .Select(x => new ChatActionDto
+                {
+                    Label = $"Ir a {x.vista.Nombre}",
+                    Ruta = x.vista.Ruta,
+                    Icono = x.vista.Icono
+                })
+                .ToList();
+        }
+
+        private static (DateTime? Desde, DateTime? Hasta, string Etiqueta) ExtraerRangoFechas(
+            string mensajeOriginal,
+            string mensajeNorm,
+            DateTime cicloInicio,
+            DateTime cicloFin)
+        {
+            var hoy = DateTime.Today;
+
+            // 1. Fechas explícitas: dd/MM/yyyy, dd-MM-yyyy, dd/MM o yyyy-MM-dd
+            var fechas = new List<DateTime>();
+            foreach (Match m in Regex.Matches(mensajeOriginal ?? "", @"\b(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?)\b"))
+            {
+                var raw = m.Value;
+                if (DateTime.TryParseExact(raw, new[] { "yyyy-MM-dd", "dd/MM/yyyy", "d/M/yyyy", "dd-MM-yyyy", "d-M-yyyy", "dd/MM/yy", "d/M/yy" },
+                    CultureInfo.InvariantCulture, DateTimeStyles.None, out var dtFull))
+                {
+                    fechas.Add(dtFull.Date);
+                }
+                else if (DateTime.TryParseExact($"{raw}/{hoy.Year}", new[] { "dd/MM/yyyy", "d/M/yyyy", "dd-MM/yyyy", "d-M/yyyy" },
+                    CultureInfo.InvariantCulture, DateTimeStyles.None, out var dtShort))
+                {
+                    fechas.Add(dtShort.Date);
+                }
+            }
+            if (fechas.Count >= 2)
+            {
+                var d1 = fechas[0] <= fechas[1] ? fechas[0] : fechas[1];
+                var d2 = fechas[0] <= fechas[1] ? fechas[1] : fechas[0];
+                return (d1, d2, $"{d1:dd/MM/yyyy} al {d2:dd/MM/yyyy}");
+            }
+            if (fechas.Count == 1)
+            {
+                return (fechas[0], fechas[0], $"{fechas[0]:dd/MM/yyyy}");
+            }
+
+            // 2. Expresiones relativas comunes en español
+            if (ContieneAlguno(mensajeNorm, "de hoy", "hoy"))
+                return (hoy, hoy, "Hoy");
+            if (ContieneAlguno(mensajeNorm, "de ayer", "ayer"))
+                return (hoy.AddDays(-1), hoy.AddDays(-1), "Ayer");
+            if (ContieneAlguno(mensajeNorm, "esta semana", "semana actual", "ciclo actual", "semanal"))
+                return (cicloInicio, cicloFin, "Semana Activa");
+            if (ContieneAlguno(mensajeNorm, "semana pasada", "semana anterior"))
+                return (cicloInicio.AddDays(-7), cicloInicio.AddDays(-1), "Semana Pasada");
+            if (ContieneAlguno(mensajeNorm, "ultimos 7", "7 dias"))
+                return (hoy.AddDays(-6), hoy, "Últimos 7 días");
+            if (ContieneAlguno(mensajeNorm, "ultimos 15", "15 dias", "quincena"))
+                return (hoy.AddDays(-14), hoy, "Últimos 15 días");
+            if (ContieneAlguno(mensajeNorm, "este mes", "mes actual"))
+                return (new DateTime(hoy.Year, hoy.Month, 1), hoy, "Este mes");
+
+            return (null, null, string.Empty);
+        }
+
+        private ChatResponseDto? EvaluarClarificacionGuiada(
+            string mensajeNorm,
+            string textoHiloUsuarios,
+            string? fincaNombre,
+            bool tieneRangoFechas,
+            string cicloCodigo,
+            ChatUserContextDto userCtx,
+            List<ChatActionDto> accionesNavegacion)
+        {
+            // No interrumpir si es pregunta de navegación pura ("¿dónde está...?", "¿cómo hago...?")
+            bool esNavegacionPura = ContieneAlguno(mensajeNorm, "donde esta", "donde estan", "donde veo", "donde agrego", "donde registro", "como voy", "como entro", "como registro");
+            if (esNavegacionPura) return null;
+
+            string sufijoFinca = !string.IsNullOrWhiteSpace(fincaNombre) ? $" de finca {fincaNombre}" : " de fincas";
+            string tituloFinca = !string.IsNullOrWhiteSpace(fincaNombre) ? $"**{fincaNombre}**" : "la(s) finca(s)";
+
+            // CASO 1: Pide "reporte de finca" sin especificar variante (General / Litros / Merma / Calidad)
+            bool pideReporteFinca =
+                ContieneAlguno(mensajeNorm, "reporte de finca", "reporte finca", "reporte de la finca", "reporte de una finca", "informe de finca", "pedir reporte de finca") ||
+                (ContieneAlguno(mensajeNorm, "reporte", "informe") && !string.IsNullOrWhiteSpace(fincaNombre));
+
+            bool especificoTipoReporteFinca = ContieneAlguno(
+                mensajeNorm,
+                "general", "balance", "resumen", "litros", "litro", "recoleccion", "merma", "mermas", "calidad", "lactoscan", "acida", "pago", "liquidacion", "adelanto");
+
+            if (pideReporteFinca && !especificoTipoReporteFinca)
+            {
+                var chips = new List<string>
+                {
+                    $"📊 Reporte general{sufijoFinca}",
+                    $"🥛 Reporte de litros{sufijoFinca}",
+                    $"📉 Reporte de merma{sufijoFinca}"
+                };
+                if (userCtx.PuedeCalidad && ModuloSaasActivo("MOD_CALIDAD_LECHE"))
+                    chips.Add($"🧪 Reporte de calidad{sufijoFinca}");
+
+                var sb = new StringBuilder();
+                sb.AppendLine($"### 📋 ¿Qué tipo de reporte necesitas para {tituloFinca}?");
+                sb.AppendLine("En **TrazaLac** tenemos varias vistas y reportes según lo que quieras revisar:");
+                sb.AppendLine("- **📊 General:** balance general (litros del ciclo y acumulado histórico, promedio diario, tipo de servicio" + (userCtx.PuedeFinanzas ? ", tarifa y adelantos pendientes" : "") + ").");
+                sb.AppendLine("- **🥛 Litros:** desglose día por día en el rango de fechas que me indiques.");
+                sb.AppendLine("- **📉 Merma:** comparativa de campo vs. receptoría (**Semanal** o **General**).");
+                if (userCtx.PuedeCalidad && ModuloSaasActivo("MOD_CALIDAD_LECHE"))
+                    sb.AppendLine("- **🧪 Calidad:** último examen Lactoscan (grasa, proteína, densidad, agua añadida).");
+                sb.AppendLine("\nElige una opción abajo" + (string.IsNullOrWhiteSpace(fincaNombre) ? " (o escríbeme el nombre de la finca específica):" : ":"));
+
+                return new ChatResponseDto
+                {
+                    Respuesta = sb.ToString(),
+                    Sugerencias = chips,
+                    Acciones = accionesNavegacion,
+                    Timestamp = DateTime.Now
+                };
+            }
+
+            // CASO 2: Eligió "Litros" (en reporte de finca o consulta de litros) pero NO indicó de qué fecha a qué fecha
+            bool pideLitrosSinFecha =
+                ContieneAlguno(mensajeNorm, "reporte de litros", "litros de finca", "litros de la finca") ||
+                (ContieneAlguno(textoHiloUsuarios, "reporte de finca", "reporte finca", "pedir reporte de finca") &&
+                 ContieneAlguno(mensajeNorm, "litros", "litro") &&
+                 !ContieneAlguno(mensajeNorm, "general", "merma", "calidad"));
+
+            if (pideLitrosSinFecha && !tieneRangoFechas)
+            {
+                var chips = new List<string>
+                {
+                    $"📅 Litros{sufijoFinca} de esta semana",
+                    $"📅 Litros{sufijoFinca} de los últimos 7 días",
+                    $"📅 Litros{sufijoFinca} de hoy",
+                    $"📅 Litros{sufijoFinca} de este mes"
+                };
+
+                return new ChatResponseDto
+                {
+                    Respuesta = $"### 📅 ¿De qué fecha a qué fecha necesitas el reporte de **Litros** para {tituloFinca}?\n\n" +
+                                $"Puedes elegir un período rápido abajo (ciclo activo: **{cicloCodigo}**) o escribir el rango exacto, por ejemplo:\n" +
+                                $"- *\"Litros{sufijoFinca} del 01/12 al 07/12\"*",
+                    Sugerencias = chips,
+                    Acciones = accionesNavegacion,
+                    Timestamp = DateTime.Now
+                };
+            }
+
+            // CASO 3: Eligió "Merma" sin especificar si quiere Merma General o Semanal
+            bool pideMermaSinAlcance =
+                ContieneAlguno(mensajeNorm, "reporte de merma", "merma de finca", "merma de la finca") ||
+                (mensajeNorm.Length <= 28 && ContieneAlguno(mensajeNorm, "merma", "mermas"));
+
+            bool especificoAlcanceMerma =
+                tieneRangoFechas ||
+                ContieneAlguno(mensajeNorm, "general", "historica", "historico", "global", "semanal", "semana", "ciclo", "hoy", "ayer", "ticket", "#");
+
+            if (pideMermaSinAlcance && !especificoAlcanceMerma)
+            {
+                var chips = new List<string>
+                {
+                    $"📉 Merma semanal{sufijoFinca} ({cicloCodigo})",
+                    $"📉 Merma general{sufijoFinca} (histórica)"
+                };
+
+                return new ChatResponseDto
+                {
+                    Respuesta = $"### 📉 ¿Cómo deseas consultar la **Merma**{(string.IsNullOrWhiteSpace(fincaNombre) ? "" : $" de **{fincaNombre}**")}?\n\n" +
+                                $"- **Semanal:** detalle del ciclo activo (**{cicloCodigo}**).\n" +
+                                $"- **General:** resumen histórico comparando las últimas semanas.\n\n" +
+                                "Selecciona una opción abajo:",
+                    Sugerencias = chips,
+                    Acciones = accionesNavegacion,
+                    Timestamp = DateTime.Now
+                };
+            }
+
+            // CASO 4: Pide "reporte de compañía" genérico sin especificar variante
+            bool pideReporteCompania = ContieneAlguno(mensajeNorm, "reporte de compania", "reporte compania", "reporte de companias", "reporte companias");
+            bool especificoTipoComp = ContieneAlguno(mensajeNorm, "deuda", "abono", "cobranza", "despacho", "litros", "general", "resumen");
+            if (pideReporteCompania && !especificoTipoComp && (userCtx.PuedeCobranzas || userCtx.PuedeReceptoria))
+            {
+                var chips = new List<string>
+                {
+                    "🚚 Despachos a compañías de esta semana",
+                    "📊 Resumen general de compañías"
+                };
+                if (userCtx.PuedeCobranzas)
+                    chips.Insert(0, "💰 Deudas y abonos de compañías");
+
+                return new ChatResponseDto
+                {
+                    Respuesta = "### 🏭 ¿Qué tipo de reporte de **Compañías** necesitas?\n\n" +
+                                (userCtx.PuedeCobranzas ? "- **💰 Deudas y Abonos:** saldos por cobrar, pagos recibidos y deudas viejas.\n" : "") +
+                                "- **🚚 Despachos:** litros enviados y recibidos por planta.\n" +
+                                "- **📊 Resumen General:** comparativa de volumen por destino.",
+                    Sugerencias = chips,
+                    Acciones = accionesNavegacion,
+                    Timestamp = DateTime.Now
+                };
+            }
+
+            return null;
+        }
+
+        public async Task<ChatResponseDto> AnalizarDatosSistemaAsync(ChatRequestDto request, ChatUserContextDto userCtx)
+        {
+            var mensaje = (request?.Mensaje ?? "").Trim();
+            var mensajeNorm = NormalizarTexto(mensaje);
+            var rutaActual = (request?.RutaActual ?? "").Trim();
+
+            // ====================================================
+            // CORTAFUEGOS ESTRICTO RBAC (CERO FUGAS FINANCIERAS)
+            // ====================================================
+            if (!userCtx.PuedeFinanzas && EsPreguntaFinanciera(mensaje))
+            {
+                var accionesSeguras = DetectarAccionesNavegacion(mensajeNorm, rutaActual, userCtx);
+                return new ChatResponseDto
+                {
+                    Respuesta = "🔒 **Acceso Restringido a Información Financiera**\n\n" +
+                                "Tu perfil actual no cuenta con permisos para consultar precios de leche, montos en dólares ($), bolívares, tasa BCV, sueldos, adelantos, pagos, abonos ni deudas.\n\n" +
+                                "Con gusto puedo ayudarte con:\n" +
+                                "- Resumen operativo de litros recolectados, viajes y mermas.\n" +
+                                "- Calidad de leche, estado de camiones, combustible o mantenimientos (según tus permisos).\n" +
+                                "- Explicación de gráficos y cómo navegar a cualquiera de tus pantallas habilitadas.",
+                    Acciones = accionesSeguras,
+                    Timestamp = DateTime.Now
+                };
+            }
+
+            // Detección de intenciones para consultar SOLO lo necesario (rápido y sin volcar 900 filas)
+            bool pideGuiaONavegacion = ContieneAlguno(mensajeNorm,
+                "como ir", "donde ", "donde esta", "donde estan", "donde agrego", "donde registro", "donde veo", "donde hago",
+                "como hago", "como registro", "como agrego", "como creo", "como puedo", "explica", "explicame", "grafico", "graficos", "que hace", "pantalla", "pagina");
+            bool pideGeneral = ContieneAlguno(mensajeNorm, "diagnostico", "resumen", "general", "todo", "estado actual", "ciclo actual", "como vamos");
+            bool pideFinanzas = userCtx.PuedeFinanzas && (pideGeneral || ContieneAlguno(mensajeNorm,
+                "dinero", "caja", "utilidad", "ganancia", "ingreso", "egreso", "abono", "deuda", "deudor", "cobranza", "cobrar", "deben",
+                "liquidacion", "pagar", "pago", "nomina", "sueldo", "adelanto", "prestamo", "bcv", "tasa", "dolar", "precio", "factur", "sin precio"));
+            bool pideMermasOViajes = pideGeneral || ContieneAlguno(mensajeNorm,
+                "merma", "descuadre", "faltante", "sobrante", "viaje", "ticket", "chofer", "conductor", "ruta", "receptoria", "confirmacion", "pendiente", "silo", "tanque", "balance", "litros", "bufala");
+            bool pideCalidad = userCtx.PuedeCalidad && (pideGeneral || ContieneAlguno(mensajeNorm, "calidad", "acida", "lactoscan", "grasa", "proteina", "agua", "densidad", "finca", "peor", "problema"));
+            bool pideFlota = userCtx.PuedeFlota && ContieneAlguno(mensajeNorm, "flota", "camion", "placa", "combustible", "gasoil", "gasolina", "mantenimiento", "taller", "mecanico", "repuesto", "almacen", "odometro");
+
+            var accionesNavegacion = DetectarAccionesNavegacion(mensajeNorm, rutaActual, userCtx);
+            if (!accionesNavegacion.Any() && request?.Historial != null && request.Historial.Count > 0)
+            {
+                var ultimosNorm = string.Join(" ", request.Historial.TakeLast(2).Select(h => NormalizarTexto(h.Text)));
+                accionesNavegacion = DetectarAccionesNavegacion(ultimosNorm, rutaActual, userCtx);
+            }
+
             using var connection = new SqlConnection(_connectionString);
             await connection.OpenAsync();
 
-            var tablasHabilitadas = new List<string>();
-            void RegistrarTabla(string t, string? mod = null)
-            {
-                if (PuedeTabla(t, mod)) tablasHabilitadas.Add(t);
-            }
-            RegistrarTabla("TB_CICLOS_OPERATIVOS");
-            RegistrarTabla("TB_CONTROL_RUTAS");
-            RegistrarTabla("TB_RUTAS_RECOLECCION");
-            RegistrarTabla("TB_FINCAS");
-            RegistrarTabla("TB_TIPO_SERVICIO");
-            RegistrarTabla("TB_USUARIOS");
-            RegistrarTabla("TB_CONTROL_COMPANIAS", "MOD_RECEPTORIA");
-            RegistrarTabla("TB_ENTREGAS_COMPANIA", "MOD_RECEPTORIA");
-            RegistrarTabla("TB_COMPANIAS", "MOD_RECEPTORIA");
-            RegistrarTabla("TB_ADELANTOS", "MOD_LIQUIDACIONES");
-            RegistrarTabla("TB_HISTORIAL_BCV", "MOD_HISTORIAL_BCV");
-            RegistrarTabla("TB_CAMIONES");
-            RegistrarTabla("TB_MANTENIMIENTO_CAMIONES", "MOD_MANTENIMIENTO");
-            RegistrarTabla("TB_COMBUSTIBLE_INVENTARIO", "MOD_COMBUSTIBLE");
-            RegistrarTabla("TB_COMBUSTIBLE_HISTORIAL", "MOD_COMBUSTIBLE");
-            RegistrarTabla("TB_INVENTARIO_REPUESTOS", "MOD_REPUESTOS");
-            RegistrarTabla("TB_MOVIMIENTOS_REPUESTOS", "MOD_REPUESTOS");
+            var ctx = new StringBuilder();
+            ctx.AppendLine("=== SISTEMA TRAZALAC — CONTEXTO EN TIEMPO REAL ===");
+            ctx.AppendLine($"Usuario: {userCtx.NombreCompleto} | Rol: {userCtx.Rol} | Pantalla Actual: {(string.IsNullOrWhiteSpace(rutaActual) ? "/dashboard" : rutaActual)}");
+            ctx.AppendLine($"Acceso Financiero: {(userCtx.PuedeFinanzas ? "AUTORIZADO" : "BLOQUEADO (PROHIBIDO MENCIONAR PRECIOS, USD, BS, SUELDOS O DEUDAS)")}");
+            ctx.AppendLine();
 
-            // ====================================================
-            // 0. BÃšSQUEDA DIRECTA Y AUDITORÃA INTELIGENTE POR CIFRAS O ENTIDADES
-            // ====================================================
-            var hallazgosDirectos = new System.Text.StringBuilder();
-            try
-            {
-                var matchesNumeros = System.Text.RegularExpressions.Regex.Matches(mensaje ?? "", @"-?\b\d+(?:[\.,]\d+)?\b");
-                var numerosBuscados = new HashSet<decimal>();
-                foreach (System.Text.RegularExpressions.Match m in matchesNumeros)
-                {
-                    string limpia = m.Value.Replace(".", "").Replace(",", ".");
-                    if (decimal.TryParse(limpia, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out decimal n))
-                    {
-                        numerosBuscados.Add(Math.Abs(n));
-                        numerosBuscados.Add(-Math.Abs(n));
-                    }
-                }
-
-                if (numerosBuscados.Any())
-                {
-                    var sqlRutasMatch = await connection.QueryAsync<dynamic>(@"
-                        SELECT cr.Id, cr.Fecha, u.NombreCompleto AS Conductor,
-                               cr.TotalLitrosFinca, cr.TotalLitrosReceptoria, cr.LitrosRecibidosReceptoria,
-                               cr.DiferenciaLitros, cr.DiferenciaReceptoria, cr.Estado, cr.Observacion,
-                               co.Codigo AS CicloCodigo
-                        FROM TB_CONTROL_RUTAS cr
-                        LEFT JOIN TB_USUARIOS u ON cr.UsuarioId = u.Id
-                        LEFT JOIN TB_CICLOS_OPERATIVOS co ON cr.CicloId = co.Id
-                        WHERE cr.TotalLitrosFinca IN @numerosBuscados 
-                           OR cr.TotalLitrosReceptoria IN @numerosBuscados
-                           OR cr.DiferenciaLitros IN @numerosBuscados
-                           OR cr.DiferenciaReceptoria IN @numerosBuscados
-                           OR cr.MermaTotalLitros IN @numerosBuscados
-                           OR cr.Id IN @numerosBuscados
-                        ORDER BY cr.Fecha DESC, cr.Id DESC", new { numerosBuscados = numerosBuscados.ToList() });
-
-                    var sqlCompMatch = await connection.QueryAsync<dynamic>(@"
-                        SELECT cc.Id, cc.Fecha, u.NombreCompleto AS Conductor, c.Nombre AS Compania,
-                               cc.LitrosDespachados, cc.LitrosRecibidosCompania, cc.DiferenciaLitros, cc.Estado, cc.Observacion,
-                               co.Codigo AS CicloCodigo
-                        FROM TB_CONTROL_COMPANIAS cc
-                        LEFT JOIN TB_USUARIOS u ON cc.UsuarioId = u.Id
-                        LEFT JOIN TB_COMPANIAS c ON cc.CompaniaId = c.Id
-                        LEFT JOIN TB_CICLOS_OPERATIVOS co ON cc.CicloId = co.Id
-                        WHERE cc.LitrosDespachados IN @numerosBuscados
-                           OR cc.LitrosRecibidosCompania IN @numerosBuscados
-                           OR cc.DiferenciaLitros IN @numerosBuscados
-                           OR cc.Id IN @numerosBuscados
-                        ORDER BY cc.Fecha DESC, cc.Id DESC", new { numerosBuscados = numerosBuscados.ToList() });
-
-                    if (sqlRutasMatch.Any() || sqlCompMatch.Any())
-                    {
-                        hallazgosDirectos.AppendLine("=== ðŸ”Ž REGISTROS EXACTOS ENCONTRADOS EN LA BD PARA LAS CIFRAS CONSULTADAS ===");
-                        foreach (var rm in sqlRutasMatch)
-                        {
-                            string fStr = rm.Fecha != null ? ((DateTime)rm.Fecha).ToString("dd/MM/yyyy") : "Sin fecha";
-                            decimal fincasLts = rm.TotalLitrosFinca != null ? (decimal)rm.TotalLitrosFinca : 0m;
-                            decimal recepLts = rm.TotalLitrosReceptoria != null ? (decimal)rm.TotalLitrosReceptoria : (rm.LitrosRecibidosReceptoria != null ? (decimal)rm.LitrosRecibidosReceptoria : 0m);
-                            decimal dif = rm.DiferenciaLitros != null ? (decimal)rm.DiferenciaLitros : (rm.DiferenciaReceptoria != null ? (decimal)rm.DiferenciaReceptoria : (recepLts - fincasLts));
-
-                            hallazgosDirectos.AppendLine($"[VIAJE RUTAS / RECEPTORÃA] Control de Viaje #{rm.Id} | Fecha: {fStr} | Chofer: {rm.Conductor ?? "Sin chofer"} | Ciclo: {rm.CicloCodigo ?? "N/A"}");
-                            hallazgosDirectos.AppendLine($"  * Total Recolectado en Fincas: {fincasLts:N0} Lts");
-                            hallazgosDirectos.AppendLine($"  * Total Recibido en ReceptorÃ­a: {recepLts:N0} Lts");
-                            hallazgosDirectos.AppendLine($"  * Diferencia Registrada: {dif:N0} Lts ({(dif < 0 ? "Faltante / Merma Negativa" : (dif > 0 ? "Sobrante Positivo" : "Cuadre Exacto"))})");
-                            hallazgosDirectos.AppendLine($"  * Estado: {rm.Estado} | ObservaciÃ³n: {rm.Observacion ?? "Ninguna"}");
-
-                            // Buscar detalle de fincas de este viaje
-                            var fincasDelViaje = await connection.QueryAsync<dynamic>(@"
-                                SELECT f.Nombre AS Finca, r.Litros, r.EsAcida, r.TipoLeche
-                                FROM TB_RUTAS_RECOLECCION r
-                                LEFT JOIN TB_FINCAS f ON r.FincaId = f.Id
-                                WHERE r.ControlRutaId = @controlId OR (r.Fecha = @fecha AND r.UsuarioId = (SELECT UsuarioId FROM TB_CONTROL_RUTAS WHERE Id = @controlId))",
-                                new { controlId = rm.Id, fecha = rm.Fecha });
-
-                            if (fincasDelViaje.Any())
-                            {
-                                var desglose = string.Join(", ", fincasDelViaje.Select(f => $"{f.Finca}: {f.Litros} Lts{(f.EsAcida == true ? " [Ãcida]" : "")}"));
-                                hallazgosDirectos.AppendLine($"  * Desglose por Fincas ({fincasDelViaje.Count()} fincas): {desglose}");
-                            }
-                            hallazgosDirectos.AppendLine();
-                        }
-
-                        foreach (var cm in sqlCompMatch)
-                        {
-                            string fStr = cm.Fecha != null ? ((DateTime)cm.Fecha).ToString("dd/MM/yyyy") : "Sin fecha";
-                            decimal ltsDesp = cm.LitrosDespachados != null ? (decimal)cm.LitrosDespachados : 0m;
-                            decimal ltsRec = cm.LitrosRecibidosCompania != null ? (decimal)cm.LitrosRecibidosCompania : 0m;
-                            decimal dif = cm.DiferenciaLitros != null ? (decimal)cm.DiferenciaLitros : (ltsRec - ltsDesp);
-
-                            hallazgosDirectos.AppendLine($"[DESPACHO COMPAÃ‘ÃA / QUESERA] Ticket Despacho #{cm.Id} | Fecha: {fStr} | Chofer: {cm.Conductor ?? "Sin chofer"} | Destino: {cm.Compania ?? "Sin destino"} | Ciclo: {cm.CicloCodigo ?? "N/A"}");
-                            hallazgosDirectos.AppendLine($"  * Litros Despachados: {ltsDesp:N0} Lts | Litros Recibidos en Destino: {ltsRec:N0} Lts | Diferencia/Merma: {dif:N0} Lts");
-                            hallazgosDirectos.AppendLine($"  * Estado: {cm.Estado} | Obs: {cm.Observacion ?? "Ninguna"}");
-                            hallazgosDirectos.AppendLine();
-                        }
-                        hallazgosDirectos.AppendLine("=== FIN DE REGISTROS EXACTOS ===");
-                        hallazgosDirectos.AppendLine();
-                    }
-                }
-
-                // BÃºsqueda inteligente por nombre de chofer o conductor si se menciona en el mensaje (ej: 'JULIO')
-                var choferesEncontrados = await connection.QueryAsync<dynamic>(@"
-                    SELECT Id, NombreCompleto FROM TB_USUARIOS 
-                    WHERE Rol IN ('CHOFER', 'CONDUCTOR', 'OPERADOR') AND Activo = 1");
-
-                var choferMatch = choferesEncontrados.FirstOrDefault(c => {
-                    string n = (string)(c.NombreCompleto ?? "");
-                    if (string.IsNullOrWhiteSpace(n)) return false;
-                    var palabras = n.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                    return palabras.Any(p => p.Length >= 4 && (mensaje ?? "").IndexOf(p, StringComparison.OrdinalIgnoreCase) >= 0);
-                });
-
-                if (choferMatch != null)
-                {
-                    int choferId = (int)choferMatch.Id;
-                    string nombreChofer = (string)choferMatch.NombreCompleto;
-
-                    var ultimosViajesChofer = await connection.QueryAsync<dynamic>(@"
-                        SELECT TOP 5 cr.Id, cr.Fecha, cr.TotalLitrosFinca, cr.TotalLitrosReceptoria,
-                               cr.LitrosRecibidosReceptoria, cr.DiferenciaLitros, cr.DiferenciaReceptoria,
-                               cr.MermaTotalLitros, cr.PorcentajeMerma, cr.Estado, cr.Observacion,
-                               co.Codigo AS CicloCodigo
-                        FROM TB_CONTROL_RUTAS cr
-                        LEFT JOIN TB_CICLOS_OPERATIVOS co ON cr.CicloId = co.Id
-                        WHERE cr.UsuarioId = @choferId
-                        ORDER BY cr.Fecha DESC, cr.Id DESC", new { choferId });
-
-                    if (ultimosViajesChofer.Any())
-                    {
-                        hallazgosDirectos.AppendLine($"=== ðŸ”Ž ÃšLTIMOS TICKETS / VIAJES ENCONTRADOS DEL CONDUCTOR: {nombreChofer} ===");
-                        foreach (var v in ultimosViajesChofer)
-                        {
-                            string fStr = v.Fecha != null ? ((DateTime)v.Fecha).ToString("dd/MM/yyyy") : "Sin fecha";
-                            decimal fincasLts = v.TotalLitrosFinca != null ? (decimal)v.TotalLitrosFinca : 0m;
-                            decimal recepLts = v.TotalLitrosReceptoria != null ? (decimal)v.TotalLitrosReceptoria : (v.LitrosRecibidosReceptoria != null ? (decimal)v.LitrosRecibidosReceptoria : 0m);
-                            decimal dif = v.DiferenciaLitros != null ? (decimal)v.DiferenciaLitros : (v.DiferenciaReceptoria != null ? (decimal)v.DiferenciaReceptoria : (recepLts - fincasLts));
-
-                            hallazgosDirectos.AppendLine($"â€¢ Control de Viaje #{v.Id} | Fecha: {fStr} | Estado: {v.Estado} | Ciclo: {v.CicloCodigo ?? "N/A"}");
-                            hallazgosDirectos.AppendLine($"  - Litros en Finca: {fincasLts:N0} L | Litros en ReceptorÃ­a: {recepLts:N0} L | Diferencia: {dif:+0;-0;0} L (Merma: {v.PorcentajeMerma ?? 0}%)");
-
-                            var fincasV = await connection.QueryAsync<dynamic>(@"
-                                SELECT f.Nombre AS Finca, r.Litros, r.EsAcida 
-                                FROM TB_RUTAS_RECOLECCION r 
-                                INNER JOIN TB_FINCAS f ON r.FincaId = f.Id 
-                                WHERE r.ControlRutaId = @cid", new { cid = v.Id });
-
-                            if (fincasV.Any())
-                            {
-                                var desg = string.Join(", ", fincasV.Select(f => $"{f.Finca}: {f.Litros} L"));
-                                hallazgosDirectos.AppendLine($"  - Fincas Recogidas: {desg}");
-                            }
-                        }
-                        hallazgosDirectos.AppendLine("=== FIN DE TICKETS DEL CONDUCTOR ===\n");
-                    }
-                }
-
-                // DetecciÃ³n automÃ¡tica si pide anÃ¡lisis de mermas o descuadres
-                if ((mensaje ?? "").IndexOf("merma", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    (mensaje ?? "").IndexOf("descuadre", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    (mensaje ?? "").IndexOf("faltante", StringComparison.OrdinalIgnoreCase) >= 0)
-                {
-                    var mayoresMermas = await connection.QueryAsync<dynamic>(@"
-                        SELECT TOP 5 cr.Id, cr.Fecha, u.NombreCompleto AS Conductor,
-                               cr.TotalLitrosFinca, cr.TotalLitrosReceptoria, cr.LitrosRecibidosReceptoria,
-                               cr.DiferenciaLitros, cr.DiferenciaReceptoria, cr.MermaTotalLitros, cr.PorcentajeMerma,
-                               cr.Estado, co.Codigo AS CicloCodigo
-                        FROM TB_CONTROL_RUTAS cr
-                        LEFT JOIN TB_USUARIOS u ON cr.UsuarioId = u.Id
-                        LEFT JOIN TB_CICLOS_OPERATIVOS co ON cr.CicloId = co.Id
-                        WHERE cr.DiferenciaLitros < 0 OR cr.DiferenciaReceptoria < 0 OR cr.MermaTotalLitros < 0
-                        ORDER BY ISNULL(cr.DiferenciaLitros, ISNULL(cr.DiferenciaReceptoria, cr.MermaTotalLitros)) ASC, cr.Fecha DESC");
-
-                    if (mayoresMermas.Any())
-                    {
-                        hallazgosDirectos.AppendLine("=== âš ï¸ TICKETS RECIENTES CON MAYORES MERMAS / FALTANTES DETECTADOS ===");
-                        foreach (var m in mayoresMermas)
-                        {
-                            string fStr = m.Fecha != null ? ((DateTime)m.Fecha).ToString("dd/MM/yyyy") : "Sin fecha";
-                            decimal fincasLts = m.TotalLitrosFinca != null ? (decimal)m.TotalLitrosFinca : 0m;
-                            decimal recepLts = m.TotalLitrosReceptoria != null ? (decimal)m.TotalLitrosReceptoria : (m.LitrosRecibidosReceptoria != null ? (decimal)m.LitrosRecibidosReceptoria : 0m);
-                            decimal dif = m.DiferenciaLitros != null ? (decimal)m.DiferenciaLitros : (m.DiferenciaReceptoria != null ? (decimal)m.DiferenciaReceptoria : (recepLts - fincasLts));
-                            hallazgosDirectos.AppendLine($"â€¢ Ticket #{m.Id} ({fStr}) - Chofer: {m.Conductor} | Faltante: {dif:N0} Lts ({m.PorcentajeMerma ?? 0}% Merma) | Fincas: {fincasLts:N0} L -> Recibido: {recepLts:N0} L");
-                        }
-                        hallazgosDirectos.AppendLine("=== FIN DE MAYORES MERMAS ===\n");
-                    }
-                }
-
-                // DetecciÃ³n automÃ¡tica si pide anÃ¡lisis de fincas con problemas, leche Ã¡cida o calidad
-                if ((mensaje ?? "").IndexOf("finca", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    (mensaje ?? "").IndexOf("problema", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    (mensaje ?? "").IndexOf("acida", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    (mensaje ?? "").IndexOf("Ã¡cida", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    (mensaje ?? "").IndexOf("daÃ±ada", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    (mensaje ?? "").IndexOf("calidad", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    (mensaje ?? "").IndexOf("peor", StringComparison.OrdinalIgnoreCase) >= 0)
-                {
-                    var fincasConProblemas = await connection.QueryAsync<dynamic>(@"
-                        SELECT TOP 10 
-                            f.Id, f.Nombre AS Finca,
-                            SUM(CASE WHEN r.EsAcida = 1 THEN r.Litros ELSE 0 END) AS LitrosAcida,
-                            COUNT(CASE WHEN r.EsAcida = 1 THEN 1 END) AS ViajesConAcida,
-                            COUNT(r.Id) AS TotalViajes,
-                            SUM(r.Litros) AS TotalLitros,
-                            MAX(r.Fecha) AS UltimaFecha
-                        FROM TB_RUTAS_RECOLECCION r
-                        JOIN TB_FINCAS f ON r.FincaId = f.Id
-                        GROUP BY f.Id, f.Nombre
-                        HAVING SUM(CASE WHEN r.EsAcida = 1 THEN r.Litros ELSE 0 END) > 0
-                        ORDER BY LitrosAcida DESC");
-
-                    if (fincasConProblemas.Any())
-                    {
-                        hallazgosDirectos.AppendLine("=== âš ï¸ AUDITORÃA DE FINCAS CON MAYORES PROBLEMAS DE LECHE ÃCIDA EN LA BASE DE DATOS ===");
-                        int ranking = 1;
-                        foreach (var fp in fincasConProblemas)
-                        {
-                            decimal ltsAcida = (decimal)(fp.LitrosAcida ?? 0m);
-                            int viajesAcida = (int)(fp.ViajesConAcida ?? 0);
-                            decimal totalLts = (decimal)(fp.TotalLitros ?? 0m);
-                            decimal pctAcida = totalLts > 0 ? (ltsAcida / totalLts) * 100m : 0m;
-                            string ultF = fp.UltimaFecha != null ? ((DateTime)fp.UltimaFecha).ToString("dd/MM/yyyy") : "N/A";
-
-                            hallazgosDirectos.AppendLine($"{ranking}. FINCA: {fp.Finca}");
-                            hallazgosDirectos.AppendLine($"   â€¢ Total Leche Ãcida Descartada: {ltsAcida:N0} Litros en {viajesAcida} viaje(s)");
-                            hallazgosDirectos.AppendLine($"   â€¢ Porcentaje de Leche DaÃ±ada/Ãcida: {pctAcida:N1}% de su producciÃ³n total ({totalLts:N0} Lts)");
-                            hallazgosDirectos.AppendLine($"   â€¢ Ãšltima Incidencia Registrada: {ultF}");
-                            ranking++;
-                        }
-                        hallazgosDirectos.AppendLine("=== FIN DE FINCAS CON PROBLEMA ===\n");
-                    }
-                }
-            }
-            catch { }
-
-            // ====================================================
-            // RECOLECCIÃ“N COMPLETA DEL CONTEXTO DE LA BASE DE DATOS
-            // ====================================================
-
-            // 1. Ciclo Activo
+            // 1. Ciclo Activo (siempre ligero)
             dynamic? cicloActivo = null;
             if (PuedeTabla("TB_CICLOS_OPERATIVOS"))
             {
@@ -324,709 +542,953 @@ namespace TrazaLac.Infrastructure.Repositories
                     ?? await connection.QueryFirstOrDefaultAsync<dynamic>(
                     "SELECT TOP 1 Id, Codigo, FechaInicio, FechaFin, Estado FROM TB_CICLOS_OPERATIVOS ORDER BY Id DESC");
             }
-
             int cicloId = cicloActivo?.Id ?? 0;
             string cicloCodigo = cicloActivo?.Codigo ?? "Sin Ciclo";
-
-            // 2. Tasa BCV
-            decimal tasaBcv = PuedeTabla("TB_HISTORIAL_BCV", "MOD_HISTORIAL_BCV")
-                ? await connection.ExecuteScalarAsync<decimal?>(
-                    "SELECT TOP 1 TasaDolarBs FROM TB_HISTORIAL_BCV ORDER BY Fecha DESC, Id DESC") ?? 0m
-                : 0m;
-
-            // 3. Todos los Choferes/Conductores del sistema
-            var conductores = (PuedeTabla("TB_USUARIOS") && PuedeTabla("TB_RUTAS_RECOLECCION"))
-                ? (await connection.QueryAsync<dynamic>(@"
-                SELECT u.Id, u.NombreCompleto, u.Username, u.Rol,
-                    SUM(ISNULL(r.Litros, 0)) AS TotalLitrosRecolectados,
-                    COUNT(DISTINCT r.FincaId) AS TotalFincasAtendidas,
-                    SUM(CASE WHEN r.EsAcida = 1 THEN r.Litros ELSE 0 END) AS LitrosAcidos
-                FROM TB_USUARIOS u
-                LEFT JOIN TB_RUTAS_RECOLECCION r ON u.Id = r.UsuarioId AND r.CicloId = @cicloId
-                WHERE u.Rol IN ('CONDUCTOR', 'CHOFER', 'OPERADOR') OR u.Id IN (SELECT DISTINCT UsuarioId FROM TB_RUTAS_RECOLECCION WHERE CicloId = @cicloId AND UsuarioId IS NOT NULL)
-                GROUP BY u.Id, u.NombreCompleto, u.Username, u.Rol
-                ORDER BY TotalLitrosRecolectados DESC", new { cicloId })).ToList()
-                : new List<dynamic>();
-
-            // DesempeÃ±o por chofer en rutas
-            var choferesPorRutas = (PuedeTabla("TB_RUTAS_RECOLECCION") && PuedeTabla("TB_USUARIOS") && PuedeTabla("TB_FINCAS"))
-                ? (await connection.QueryAsync<dynamic>(@"
-                SELECT u.Id, u.NombreCompleto, u.Username,
-                    SUM(r.Litros) AS TotalLitros,
-                    COUNT(DISTINCT r.FincaId) AS TotalFincas,
-                    COUNT(r.Id) AS TotalViajes,
-                    SUM(CASE WHEN r.EsAcida = 1 THEN r.Litros ELSE 0 END) AS LitrosAcidos,
-                    (
-                        SELECT STRING_AGG(f2.Nombre, ', ')
-                        FROM (
-                            SELECT DISTINCT f3.Nombre
-                            FROM TB_RUTAS_RECOLECCION r2
-                            INNER JOIN TB_FINCAS f3 ON r2.FincaId = f3.Id
-                            WHERE r2.UsuarioId = u.Id AND r2.CicloId = @cicloId
-                        ) f2
-                    ) AS FincasAtendidas
-                FROM TB_RUTAS_RECOLECCION r
-                INNER JOIN TB_USUARIOS u ON r.UsuarioId = u.Id
-                INNER JOIN TB_FINCAS f ON r.FincaId = f.Id
-                WHERE r.CicloId = @cicloId
-                GROUP BY u.Id, u.NombreCompleto, u.Username
-                ORDER BY TotalLitros DESC", new { cicloId })).ToList()
-                : new List<dynamic>();
-
-            // 4. Todas las Fincas con mÃ©tricas
-            var fincas = (PuedeTabla("TB_FINCAS") && PuedeTabla("TB_RUTAS_RECOLECCION"))
-                ? (await connection.QueryAsync<dynamic>(@"
-                SELECT f.Id, f.Nombre, f.TipoServicioId, ts.Nombre AS TipoServicio,
-                    ISNULL(SUM(r.Litros), 0) AS TotalLitros,
-                    ISNULL(SUM(CASE WHEN r.EsAcida = 1 THEN r.Litros ELSE 0 END), 0) AS LitrosAcidos,
-                    ISNULL(COUNT(r.Id), 0) AS TotalViajes
-                FROM TB_FINCAS f
-                LEFT JOIN TB_TIPO_SERVICIO ts ON f.TipoServicioId = ts.Id
-                LEFT JOIN TB_RUTAS_RECOLECCION r ON f.Id = r.FincaId AND r.CicloId = @cicloId
-                GROUP BY f.Id, f.Nombre, f.TipoServicioId, ts.Nombre
-                ORDER BY TotalLitros DESC", new { cicloId })).ToList()
-                : new List<dynamic>();
-
-            // 5. Entregas a Plantas (Resumen de ReceptorÃ­a / CompaÃ±Ã­as)
-            var entregas = (PuedeTabla("TB_ENTREGAS_COMPANIA", "MOD_RECEPTORIA") && PuedeTabla("TB_COMPANIAS", "MOD_RECEPTORIA"))
-                ? (await connection.QueryAsync<dynamic>(@"
-                SELECT c.Nombre AS Planta, e.Litros, e.Fecha, ts.Nombre AS TipoServicio,
-                    u.NombreCompleto AS Conductor
-                FROM TB_ENTREGAS_COMPANIA e
-                INNER JOIN TB_COMPANIAS c ON e.CompaniaId = c.Id
-                LEFT JOIN TB_TIPO_SERVICIO ts ON c.TipoServicioId = ts.Id
-                LEFT JOIN TB_USUARIOS u ON e.UsuarioId = u.Id
-                WHERE e.CicloId = @cicloId
-                ORDER BY e.Fecha DESC", new { cicloId })).ToList()
-                : new List<dynamic>();
-
-            // 6. TICKETS DETALLADOS DE SALIDA / DESPACHOS A COMPAÃ‘ÃAS (TB_CONTROL_COMPANIAS)
-            var despachosDetallados = PuedeTabla("TB_CONTROL_COMPANIAS", "MOD_RECEPTORIA")
-                ? (await connection.QueryAsync<dynamic>(@"
-                SELECT TOP 300 cc.Id, cc.Fecha, u.NombreCompleto AS Conductor, c.Nombre AS Compania,
-                       cc.LitrosDespachados, cc.LitrosRecibidosCompania, cc.DiferenciaLitros, cc.Estado, cc.Observacion,
-                       co.Codigo AS CicloCodigo
-                FROM TB_CONTROL_COMPANIAS cc
-                LEFT JOIN TB_USUARIOS u ON cc.UsuarioId = u.Id
-                LEFT JOIN TB_COMPANIAS c ON cc.CompaniaId = c.Id
-                LEFT JOIN TB_CICLOS_OPERATIVOS co ON cc.CicloId = co.Id
-                ORDER BY cc.Id DESC")).ToList()
-                : new List<dynamic>();
-
-            // 7. TICKETS DETALLADOS DE ENTREGAS A RECEPTORÃA Y COMPAÃ‘ÃAS (TB_ENTREGAS_COMPANIA)
-            var entregasDetalladas = PuedeTabla("TB_ENTREGAS_COMPANIA", "MOD_RECEPTORIA")
-                ? (await connection.QueryAsync<dynamic>(@"
-                SELECT TOP 300 e.Id, e.Fecha, u.NombreCompleto AS Conductor, c.Nombre AS Compania,
-                       e.Litros, e.Observacion, co.Codigo AS CicloCodigo, ts.Nombre AS TipoServicio
-                FROM TB_ENTREGAS_COMPANIA e
-                INNER JOIN TB_COMPANIAS c ON e.CompaniaId = c.Id
-                LEFT JOIN TB_USUARIOS u ON e.UsuarioId = u.Id
-                LEFT JOIN TB_CICLOS_OPERATIVOS co ON e.CicloId = co.Id
-                LEFT JOIN TB_TIPO_SERVICIO ts ON c.TipoServicioId = ts.Id
-                ORDER BY e.Id DESC")).ToList()
-                : new List<dynamic>();
-
-            // 8. CONTROLES DE VIAJES / ENTRADAS A RECEPTORÃA (TB_CONTROL_RUTAS)
-            var controlesRutasDetallados = PuedeTabla("TB_CONTROL_RUTAS")
-                ? (await connection.QueryAsync<dynamic>(@"
-                SELECT TOP 200 cr.Id, cr.Fecha, u.NombreCompleto AS Conductor,
-                       cr.TotalLitrosFinca, cr.TotalLitrosReceptoria, cr.LitrosRecibidosReceptoria,
-                       cr.DiferenciaLitros, cr.DiferenciaReceptoria, cr.Estado, cr.Observacion,
-                       co.Codigo AS CicloCodigo
-                FROM TB_CONTROL_RUTAS cr
-                LEFT JOIN TB_USUARIOS u ON cr.UsuarioId = u.Id
-                LEFT JOIN TB_CICLOS_OPERATIVOS co ON cr.CicloId = co.Id
-                ORDER BY cr.Id DESC")).ToList()
-                : new List<dynamic>();
-
-            // 9. RECOLECCIONES INDIVIDUALES EN FINCAS (TB_RUTAS_RECOLECCION)
-            var recoleccionesDetalladas = PuedeTabla("TB_RUTAS_RECOLECCION")
-                ? (await connection.QueryAsync<dynamic>(@"
-                SELECT TOP 250 r.Id, r.Fecha, u.NombreCompleto AS Conductor, f.Nombre AS Finca,
-                       r.Litros, r.EsAcida, r.Observacion, co.Codigo AS CicloCodigo
-                FROM TB_RUTAS_RECOLECCION r
-                LEFT JOIN TB_USUARIOS u ON r.UsuarioId = u.Id
-                LEFT JOIN TB_FINCAS f ON r.FincaId = f.Id
-                LEFT JOIN TB_CICLOS_OPERATIVOS co ON r.CicloId = co.Id
-                ORDER BY r.Id DESC")).ToList()
-                : new List<dynamic>();
-
-            // 10. Adelantos Activos
-            var adelantos = PuedeTabla("TB_ADELANTOS", "MOD_LIQUIDACIONES")
-                ? (await connection.QueryAsync<dynamic>(@"
-                SELECT a.Id, a.MontoTotalUSD, a.MontoPendienteUSD, a.FechaSolicitud,
-                    f.Nombre AS Beneficiario, a.TipoEntidad
-                FROM TB_ADELANTOS a
-                INNER JOIN TB_FINCAS f ON a.EntidadId = f.Id
-                WHERE a.Estado = 'ACTIVO' AND a.MontoPendienteUSD > 0
-                ORDER BY a.MontoPendienteUSD DESC", new { cicloId })).ToList()
-                : new List<dynamic>();
-
-            // 11. Historial BCV Ãºltimas fechas
-            var historialBcv = PuedeTabla("TB_HISTORIAL_BCV", "MOD_HISTORIAL_BCV")
-                ? (await connection.QueryAsync<dynamic>(
-                    "SELECT TOP 5 TasaDolarBs, Fecha FROM TB_HISTORIAL_BCV ORDER BY Fecha DESC, Id DESC")).ToList()
-                : new List<dynamic>();
-
-            // 12. HistÃ³rico de Ãšltimos 8 Ciclos (~2 meses)
-            var historicoCiclos = (PuedeTabla("TB_CICLOS_OPERATIVOS") && PuedeTabla("TB_RUTAS_RECOLECCION"))
-                ? (await connection.QueryAsync<dynamic>(@"
-                SELECT TOP 8 c.Id, c.Codigo, c.FechaInicio, c.FechaFin,
-                    ISNULL(SUM(r.Litros), 0) AS TotalLitrosRecolectados,
-                    ISNULL(SUM(CASE WHEN r.EsAcida = 1 THEN r.Litros ELSE 0 END), 0) AS TotalLecheAcida,
-                    (SELECT ISNULL(SUM(e.Litros), 0) FROM TB_ENTREGAS_COMPANIA e WHERE e.CicloId = c.Id) AS TotalLitrosEntregados
-                FROM TB_CICLOS_OPERATIVOS c
-                INNER JOIN TB_RUTAS_RECOLECCION r ON c.Id = r.CicloId
-                GROUP BY c.Id, c.Codigo, c.FechaInicio, c.FechaFin
-                ORDER BY c.Id DESC")).ToList()
-                : new List<dynamic>();
-
-            // 13. HistÃ³rico por chofer en los Ãºltimos 8 ciclos (~2 meses)
-            var historicoChoferesMeses = (PuedeTabla("TB_RUTAS_RECOLECCION") && PuedeTabla("TB_USUARIOS") && PuedeTabla("TB_CICLOS_OPERATIVOS"))
-                ? (await connection.QueryAsync<dynamic>(@"
-                SELECT TOP 50 u.NombreCompleto AS Conductor, c.Codigo AS Ciclo,
-                    SUM(r.Litros) AS TotalLitros,
-                    COUNT(r.Id) AS TotalViajes,
-                    SUM(CASE WHEN r.EsAcida = 1 THEN r.Litros ELSE 0 END) AS LitrosAcidos
-                FROM TB_RUTAS_RECOLECCION r
-                INNER JOIN TB_USUARIOS u ON r.UsuarioId = u.Id
-                INNER JOIN TB_CICLOS_OPERATIVOS c ON r.CicloId = c.Id
-                WHERE r.CicloId IN (
-                    SELECT DISTINCT TOP 8 CicloId
-                    FROM TB_RUTAS_RECOLECCION
-                    ORDER BY CicloId DESC
-                )
-                GROUP BY u.NombreCompleto, c.Codigo, c.Id
-                ORDER BY c.Id DESC, TotalLitros DESC")).ToList()
-                : new List<dynamic>();
+            DateTime cicloInicio = cicloActivo?.FechaInicio != null ? ((DateTime)cicloActivo.FechaInicio).Date : DateTime.Today.AddDays(-6);
+            DateTime cicloFin = cicloActivo?.FechaFin != null ? ((DateTime)cicloActivo.FechaFin).Date : DateTime.Today;
 
             // ====================================================
-            // CONSTRUCCIÃ“N DEL CONTEXTO PARA GEMINI
+            // 1.5. DETECCIÓN DE FINCA, RANGO DE FECHAS Y CLARIFICACIÓN GUIADA
+            // (Conocimiento estructural de TrazaLac: pregunta antes de responder si el pedido es ambiguo)
             // ====================================================
-            var ctx = new System.Text.StringBuilder();
-            ctx.AppendLine("=== BASE DE DATOS OPERATIVA: SISTEMA DE TRANSPORTE Y CONTROL DE LECHE ===");
-            ctx.AppendLine($"Ciclo Activo Actual: {cicloCodigo} | Tasa BCV Oficial: Bs. {tasaBcv:N2}/USD");
-            ctx.AppendLine();
-
-            if (hallazgosDirectos.Length > 0)
+            string textoHiloUsuarios = mensajeNorm;
+            if (request?.Historial != null && request.Historial.Count > 0)
             {
-                ctx.Append(hallazgosDirectos.ToString());
+                var prevUsers = request.Historial
+                    .Where(h => string.Equals(h.Role, "user", StringComparison.OrdinalIgnoreCase))
+                    .TakeLast(3)
+                    .Select(h => NormalizarTexto(h.Text));
+                textoHiloUsuarios = string.Join(" ", prevUsers) + " " + mensajeNorm;
             }
 
-            // Resumen VolumÃ©trico del Ciclo Actual
-            decimal totalFincas = fincas.Sum(f => (decimal)f.TotalLitros);
-            decimal totalEntregas = entregas.Sum(e => (decimal)e.Litros);
-            decimal mermaGlobal = totalFincas - totalEntregas;
-            decimal totalAcidos = fincas.Sum(f => (decimal)f.LitrosAcidos);
-            decimal totalAdelantos = adelantos.Sum(a => (decimal)a.MontoPendienteUSD);
-
-            ctx.AppendLine("--- RESUMEN GLOBAL DEL CICLO ACTUAL ---");
-            ctx.AppendLine($"Total recolectado en fincas: {totalFincas:N0} Lts");
-            ctx.AppendLine($"Total entregado en plantas/receptorÃ­as: {totalEntregas:N0} Lts");
-            ctx.AppendLine($"Merma/Diferencia global: {mermaGlobal:N0} Lts");
-            ctx.AppendLine($"Leche Ã¡cida registrada: {totalAcidos:N0} Lts");
-            ctx.AppendLine($"Adelantos pendientes por cobrar: ${totalAdelantos:N2} USD");
-            ctx.AppendLine();
-
-            // REGISTRO DETALLADO DE TICKETS DE DESPACHO / SALIDA (TB_CONTROL_COMPANIAS)
-            ctx.AppendLine("--- REGISTRO DE TICKETS DE DESPACHO / SALIDA A COMPAÃ‘ÃAS Y QUESERAS (TB_CONTROL_COMPANIAS) ---");
-            if (despachosDetallados.Any())
-            {
-                foreach (var d in despachosDetallados)
-                {
-                    string fStr = d.Fecha != null ? ((DateTime)d.Fecha).ToString("dd/MM/yyyy") : "Sin fecha";
-                    decimal ltsDesp = d.LitrosDespachados != null ? (decimal)d.LitrosDespachados : 0m;
-                    decimal ltsRec = d.LitrosRecibidosCompania != null ? (decimal)d.LitrosRecibidosCompania : 0m;
-                    decimal dif = d.DiferenciaLitros != null ? (decimal)d.DiferenciaLitros : (ltsRec - ltsDesp);
-                    ctx.AppendLine($"Ticket #{d.Id} | Fecha: {fStr} | Chofer: {d.Conductor ?? "Sin asignar"} | Destino: {d.Compania ?? "Sin destino"} | Litros Despachados: {ltsDesp:N0} Lts | Litros Recibidos: {ltsRec:N0} Lts | Diferencia: {dif:N0} Lts | Estado: {d.Estado} | Ciclo: {d.CicloCodigo ?? "N/A"} | Obs: {d.Observacion ?? "Ninguna"}");
-                }
-            }
-            else
-            {
-                ctx.AppendLine("No hay tickets de despacho registrados.");
-            }
-            ctx.AppendLine();
-
-            // REGISTRO DETALLADO DE ENTREGAS A RECEPTORÃA Y COMPAÃ‘ÃAS (TB_ENTREGAS_COMPANIA)
-            ctx.AppendLine("--- REGISTRO DE TICKETS DE ENTREGA A RECEPTORÃA Y COMPAÃ‘ÃAS (TB_ENTREGAS_COMPANIA) ---");
-            if (entregasDetalladas.Any())
-            {
-                foreach (var e in entregasDetalladas)
-                {
-                    string fStr = e.Fecha != null ? ((DateTime)e.Fecha).ToString("dd/MM/yyyy") : "Sin fecha";
-                    decimal lts = e.Litros != null ? (decimal)e.Litros : 0m;
-                    ctx.AppendLine($"Ticket Entrega #{e.Id} | Fecha: {fStr} | Chofer: {e.Conductor ?? "Sin chofer"} | Planta/Destino: {e.Compania} | Litros: {lts:N0} Lts | Ciclo: {e.CicloCodigo ?? "N/A"} | Tipo: {e.TipoServicio ?? "General"} | Obs: {e.Observacion ?? "Ninguna"}");
-                }
-            }
-            else
-            {
-                ctx.AppendLine("No hay entregas registradas.");
-            }
-            ctx.AppendLine();
-
-            // CONTROLES DE VIAJES / ENTRADAS A RECEPTORÃA (TB_CONTROL_RUTAS)
-            ctx.AppendLine("--- REGISTRO DE ENTRADAS DE VIAJE A RECEPTORÃA (TB_CONTROL_RUTAS) ---");
-            if (controlesRutasDetallados.Any())
-            {
-                foreach (var cr in controlesRutasDetallados)
-                {
-                    string fStr = cr.Fecha != null ? ((DateTime)cr.Fecha).ToString("dd/MM/yyyy") : "Sin fecha";
-                    decimal fincasLts = cr.TotalLitrosFinca != null ? (decimal)cr.TotalLitrosFinca : 0m;
-                    decimal recepLts = cr.TotalLitrosReceptoria != null ? (decimal)cr.TotalLitrosReceptoria : (cr.LitrosRecibidosReceptoria != null ? (decimal)cr.LitrosRecibidosReceptoria : 0m);
-                    decimal dif = cr.DiferenciaLitros != null ? (decimal)cr.DiferenciaLitros : (cr.DiferenciaReceptoria != null ? (decimal)cr.DiferenciaReceptoria : (recepLts - fincasLts));
-                    ctx.AppendLine($"Control Viaje #{cr.Id} | Fecha: {fStr} | Chofer: {cr.Conductor ?? "Sin chofer"} | Litros Fincas: {fincasLts:N0} Lts | Litros ReceptorÃ­a: {recepLts:N0} Lts | Diferencia: {dif:N0} Lts | Estado: {cr.Estado} | Ciclo: {cr.CicloCodigo ?? "N/A"} | Obs: {cr.Observacion ?? "Ninguna"}");
-                }
-            }
-            else
-            {
-                ctx.AppendLine("No hay controles de viaje registrados.");
-            }
-            ctx.AppendLine();
-
-            // RECOLECCIONES EN FINCAS (TB_RUTAS_RECOLECCION)
-            ctx.AppendLine("--- REGISTRO DE RECOLECCIONES INDIVIDUALES EN FINCAS (TB_RUTAS_RECOLECCION) ---");
-            foreach (var r in recoleccionesDetalladas.Take(100))
-            {
-                string fStr = r.Fecha != null ? ((DateTime)r.Fecha).ToString("dd/MM/yyyy") : "Sin fecha";
-                decimal lts = r.Litros != null ? (decimal)r.Litros : 0m;
-                bool esAcida = false;
-                try { esAcida = r.EsAcida != null && (r.EsAcida is bool ? (bool)r.EsAcida : Convert.ToInt32(r.EsAcida) == 1); } catch { }
-                string acida = esAcida ? " [ÃCIDA]" : "";
-                ctx.AppendLine($"RecolecciÃ³n #{r.Id} | Fecha: {fStr} | Chofer: {r.Conductor ?? "Sin chofer"} | Finca: {r.Finca ?? "Sin finca"} | Litros: {lts:N0} Lts{acida} | Ciclo: {r.CicloCodigo ?? "N/A"} | Obs: {r.Observacion ?? "Ninguna"}");
-            }
-            ctx.AppendLine();
-
-            // Choferes Ciclo Actual
-            ctx.AppendLine("--- CHOFERES / CONDUCTORES Y SU DESEMPEÃ‘O (CICLO ACTUAL) ---");
-            if (choferesPorRutas.Any())
-            {
-                foreach (var c in choferesPorRutas)
-                {
-                    ctx.AppendLine($"Conductor: {c.NombreCompleto} | Litros recolectados: {c.TotalLitros:N0} | Viajes: {c.TotalViajes} | Fincas atendidas: {c.TotalFincas} | Leche Ã¡cida: {c.LitrosAcidos:N0} Lts");
-                    ctx.AppendLine($"  Fincas: {c.FincasAtendidas}");
-                }
-            }
-            else
-            {
-                ctx.AppendLine("No hay choferes con rutas registradas en este ciclo.");
-            }
-            ctx.AppendLine();
-
-            // Fincas
-            decimal totalRec2Meses = 0;
-            decimal totalEnt2Meses = 0;
-            decimal totalAcida2Meses = 0;
-            foreach (var hc in historicoCiclos)
-            {
-                decimal rec = (decimal)hc.TotalLitrosRecolectados;
-                decimal ent = (decimal)hc.TotalLitrosEntregados;
-                decimal ac = (decimal)hc.TotalLecheAcida;
-                totalRec2Meses += rec;
-                totalEnt2Meses += ent;
-                totalAcida2Meses += ac;
-                ctx.AppendLine($"Ciclo: {hc.Codigo} | Recolectado: {rec:N0} Lts | Entregado: {ent:N0} Lts | Merma: {(rec - ent):N0} Lts | Ãcida: {ac:N0} Lts");
-            }
-            ctx.AppendLine($"TOTAL ACUMULADO 2 MESES (8 CICLOS): Recolectado: {totalRec2Meses:N0} Lts | Entregado: {totalEnt2Meses:N0} Lts | Leche Ãcida: {totalAcida2Meses:N0} Lts");
-            ctx.AppendLine();
-
-            // HistÃ³rico por Choferes en 2 Meses
-            ctx.AppendLine("--- HISTÃ“RICO DE CONDUCTORES EN ÃšLTIMOS 2 MESES ---");
-            var choferesAgrupadosMeses = historicoChoferesMeses.GroupBy(h => (string)h.Conductor);
-            foreach (var gChofer in choferesAgrupadosMeses)
-            {
-                decimal totalLitrosChofer = gChofer.Sum(x => (decimal)x.TotalLitros);
-                int totalViajesChofer = gChofer.Sum(x => (int)x.TotalViajes);
-                decimal totalAcidaChofer = gChofer.Sum(x => (decimal)x.LitrosAcidos);
-                ctx.AppendLine($"Conductor: {gChofer.Key} | Total 2 Meses: {totalLitrosChofer:N0} Lts | Viajes: {totalViajesChofer} | Leche Ãcida Acumulada: {totalAcidaChofer:N0} Lts");
-            }
-            ctx.AppendLine();
-
-            // Adelantos
-            ctx.AppendLine("--- ADELANTOS ACTIVOS ---");
-            foreach (var a in adelantos.Take(15))
-            {
-                ctx.AppendLine($"Beneficiario: {a.Beneficiario} | Monto Total: ${a.MontoTotalUSD:N2} USD | Pendiente: ${a.MontoPendienteUSD:N2} USD | Fecha: {((DateTime)a.FechaSolicitud).ToString("dd/MM/yyyy")}");
-            }
-            ctx.AppendLine();
-
-            // BCV
-            ctx.AppendLine("--- HISTORIAL TASA BCV ---");
-            foreach (var b in historialBcv)
-            {
-                ctx.AppendLine($"Fecha: {((DateTime)b.Fecha).ToString("dd/MM/yyyy")} | Tasa: Bs. {b.TasaDolarBs:N2}");
-            }
-            ctx.AppendLine();
-
-            // Flota, Mantenimiento, Combustible y Repuestos
-            if (PuedeTabla("TB_CAMIONES"))
+            dynamic? fincaDetectada = null;
+            if ((userCtx.PuedeRutas || userCtx.PuedeCatalogos || userCtx.PuedeReportes || userCtx.PuedeReceptoria) && PuedeTabla("TB_FINCAS"))
             {
                 try
                 {
-                    var camionesFlota = await connection.QueryAsync<dynamic>(@"
-                        SELECT c.Placa, c.MarcaModelo, c.Estado, c.Activo, ISNULL(c.OdometroActualKm, 0) AS OdometroActualKm,
-                               c.CapacidadLitros, u.NombreCompleto AS Chofer
-                        FROM TB_CAMIONES c
-                        LEFT JOIN TB_USUARIOS u ON c.UsuarioId = u.Id
-                        ORDER BY c.Placa ASC");
+                    var fincasActivas = (await connection.QueryAsync<dynamic>(@"
+                        SELECT f.Id, f.Nombre, ISNULL(p.Nombre, ISNULL(f.Propietario, 'N/A')) AS Propietario,
+                               ISNULL(f.TipoServicioId, 1) AS TipoServicioId,
+                               ISNULL(f.TrabajaAmbosServicios, 0) AS TrabajaAmbosServicios,
+                               ISNULL(f.PrecioLitroUSD, 0) AS PrecioLitroUSD,
+                               ISNULL(f.PrecioBufalaLitroUSD, 0) AS PrecioBufalaLitroUSD,
+                               ISNULL(f.PrecioTransporteLitroUSD, 0) AS PrecioTransporteLitroUSD,
+                               comp.Nombre AS CompaniaNombre
+                        FROM TB_FINCAS f
+                        LEFT JOIN TB_PROPIETARIOS p ON f.PropietarioId = p.Id
+                        LEFT JOIN TB_COMPANIAS comp ON f.CompaniaId = comp.Id
+                        WHERE ISNULL(f.IsDeleted, 0) = 0")).ToList();
 
-                    ctx.AppendLine("--- FLOTA DE CAMIONES ---");
-                    if (camionesFlota.Any())
+                    // Priorizar coincidencia en el mensaje actual y luego en el historial reciente (nombre más largo primero)
+                    var ordenadas = fincasActivas
+                        .Where(f => !string.IsNullOrWhiteSpace((string?)(f.Nombre ?? "")))
+                        .OrderByDescending(f => ((string)f.Nombre).Length)
+                        .ToList();
+
+                    fincaDetectada = ordenadas.FirstOrDefault(f =>
                     {
-                        foreach (var cam in camionesFlota)
-                        {
-                            ctx.AppendLine($"Placa: {cam.Placa} | {cam.MarcaModelo ?? "Cisterna"} | Estado: {cam.Estado ?? (cam.Activo == true ? "ACTIVO" : "INACTIVO")} | OdÃ³metro: {cam.OdometroActualKm:N0} Km | Cap: {cam.CapacidadLitros:N0} L | Chofer: {cam.Chofer ?? "Sin asignar"}");
-                        }
-                    }
-                    else
+                        var nf = NormalizarTexto((string)f.Nombre);
+                        return nf.Length >= 4 && mensajeNorm.Contains(nf, StringComparison.Ordinal);
+                    }) ?? ordenadas.FirstOrDefault(f =>
                     {
-                        ctx.AppendLine("No hay camiones registrados.");
-                    }
-                    ctx.AppendLine();
+                        var nf = NormalizarTexto((string)f.Nombre);
+                        return nf.Length >= 4 && textoHiloUsuarios.Contains(nf, StringComparison.Ordinal);
+                    });
                 }
                 catch { }
             }
 
-            if (PuedeTabla("TB_MANTENIMIENTO_CAMIONES", "MOD_MANTENIMIENTO"))
-            {
-                try
-                {
-                    var mantenimientosRecientes = await connection.QueryAsync<dynamic>(@"
-                        SELECT TOP 20 m.Id, c.Placa, m.TipoEvento, m.Titulo, m.Estado, m.Urgencia,
-                               m.CostoTotalUSD, m.FechaEvento, m.OdometroKm, m.ProximoKmSugerido, m.TallerOMecanico
-                        FROM TB_MANTENIMIENTO_CAMIONES m
-                        INNER JOIN TB_CAMIONES c ON m.CamionId = c.Id
-                        ORDER BY m.FechaEvento DESC, m.Id DESC");
+            var (rangoDesde, rangoHasta, etiquetaRango) = ExtraerRangoFechas(mensaje, mensajeNorm, cicloInicio, cicloFin);
+            bool tieneRangoFechas = rangoDesde.HasValue && rangoHasta.HasValue;
 
-                    ctx.AppendLine("--- HISTORIAL Y ALERTAS DE MANTENIMIENTO ---");
-                    if (mantenimientosRecientes.Any())
-                    {
-                        foreach (var mt in mantenimientosRecientes)
-                        {
-                            string fMt = mt.FechaEvento != null ? ((DateTime)mt.FechaEvento).ToString("dd/MM/yyyy") : "-";
-                            ctx.AppendLine($"#{mt.Id} | Placa: {mt.Placa} | {mt.TipoEvento}: {mt.Titulo} | Estado: {mt.Estado} ({mt.Urgencia ?? "MEDIA"}) | Costo: ${mt.CostoTotalUSD:N2} | Fecha: {fMt} | Km: {mt.OdometroKm ?? 0} | PrÃ³x Km: {mt.ProximoKmSugerido ?? 0}");
-                        }
-                    }
-                    else
-                    {
-                        ctx.AppendLine("Sin registros de mantenimiento.");
-                    }
-                    ctx.AppendLine();
-                }
-                catch { }
+            // Evaluar si la solicitud es ambigua y requiere clarificación guiada (ej. "reporte de finca" -> General / Litros / Merma)
+            var clarificacion = EvaluarClarificacionGuiada(
+                mensajeNorm,
+                textoHiloUsuarios,
+                fincaDetectada != null ? (string)fincaDetectada.Nombre : null,
+                tieneRangoFechas,
+                cicloCodigo,
+                userCtx,
+                accionesNavegacion);
+            if (clarificacion != null)
+            {
+                return clarificacion;
             }
 
-            if (PuedeTabla("TB_COMBUSTIBLE_INVENTARIO", "MOD_COMBUSTIBLE") || PuedeTabla("TB_COMBUSTIBLE_HISTORIAL", "MOD_COMBUSTIBLE"))
+            decimal tasaBcv = 0m;
+            if (userCtx.PuedeBcv && PuedeTabla("TB_HISTORIAL_BCV", "MOD_HISTORIAL_BCV"))
             {
-                try
-                {
-                    var invCombustible = PuedeTabla("TB_COMBUSTIBLE_INVENTARIO", "MOD_COMBUSTIBLE")
-                        ? await connection.QueryAsync<dynamic>(@"
-                            SELECT TipoCombustible, StockActualLitros, CapacidadTanqueAlmacen
-                            FROM TB_COMBUSTIBLE_INVENTARIO
-                            ORDER BY TipoCombustible ASC")
-                        : Enumerable.Empty<dynamic>();
-
-                    var histCombustible = PuedeTabla("TB_COMBUSTIBLE_HISTORIAL", "MOD_COMBUSTIBLE")
-                        ? await connection.QueryAsync<dynamic>(@"
-                            SELECT TOP 15 h.Fecha, h.TipoMovimiento, h.TipoCombustible, h.Litros, h.StockNuevoLitros,
-                                   c.Placa, h.Proveedor, h.OdometroKm, h.Observaciones
-                            FROM TB_COMBUSTIBLE_HISTORIAL h
-                            LEFT JOIN TB_CAMIONES c ON h.CamionId = c.Id
-                            ORDER BY h.Fecha DESC, h.Id DESC")
-                        : Enumerable.Empty<dynamic>();
-
-                    ctx.AppendLine("--- INVENTARIO Y MOVIMIENTOS DE COMBUSTIBLE ---");
-                    foreach (var ic in invCombustible)
-                    {
-                        decimal cap = ic.CapacidadTanqueAlmacen > 0 ? (decimal)ic.CapacidadTanqueAlmacen : 1m;
-                        decimal pct = Math.Round(((decimal)ic.StockActualLitros / cap) * 100m, 1);
-                        ctx.AppendLine($"Tanque {ic.TipoCombustible}: {ic.StockActualLitros:N0} L / {ic.CapacidadTanqueAlmacen:N0} L ({pct}% lleno)");
-                    }
-                    foreach (var hc in histCombustible)
-                    {
-                        string fHc = hc.Fecha != null ? ((DateTime)hc.Fecha).ToString("dd/MM/yyyy") : "-";
-                        string dest = hc.Placa != null ? $"CamiÃ³n {hc.Placa}" : (hc.Proveedor != null ? $"Prov: {hc.Proveedor}" : "Ajuste");
-                        ctx.AppendLine($"  {fHc} | {hc.TipoMovimiento} | {hc.TipoCombustible}: {hc.Litros:N0} L | {dest} | Stock res: {hc.StockNuevoLitros:N0} L");
-                    }
-                    ctx.AppendLine();
-                }
-                catch { }
+                tasaBcv = await connection.ExecuteScalarAsync<decimal?>(
+                    "SELECT TOP 1 TasaDolarBs FROM TB_HISTORIAL_BCV ORDER BY Fecha DESC, Id DESC") ?? 0m;
             }
 
-            if (PuedeTabla("TB_INVENTARIO_REPUESTOS", "MOD_REPUESTOS") || PuedeTabla("TB_MOVIMIENTOS_REPUESTOS", "MOD_REPUESTOS"))
-            {
-                try
-                {
-                    var repuestosActivos = PuedeTabla("TB_INVENTARIO_REPUESTOS", "MOD_REPUESTOS")
-                        ? await connection.QueryAsync<dynamic>(@"
-                            SELECT Codigo, Nombre, Categoria, StockActual, StockMinimo, CostoUnitarioUSD, UbicacionAlmacen
-                            FROM TB_INVENTARIO_REPUESTOS
-                            WHERE Activo = 1
-                            ORDER BY Nombre ASC")
-                        : Enumerable.Empty<dynamic>();
-
-                    var movRepuestos = PuedeTabla("TB_MOVIMIENTOS_REPUESTOS", "MOD_REPUESTOS")
-                        ? await connection.QueryAsync<dynamic>(@"
-                            SELECT TOP 15 m.Fecha, m.TipoMovimiento, r.Codigo, r.Nombre, m.Cantidad, m.CostoUnitarioUSD, c.Placa
-                            FROM TB_MOVIMIENTOS_REPUESTOS m
-                            INNER JOIN TB_INVENTARIO_REPUESTOS r ON m.RepuestoId = r.Id
-                            LEFT JOIN TB_CAMIONES c ON m.CamionId = c.Id
-                            ORDER BY m.Fecha DESC, m.Id DESC")
-                        : Enumerable.Empty<dynamic>();
-
-                    ctx.AppendLine("--- INVENTARIO DE REPUESTOS Y KÃRDEX ---");
-                    decimal valorAlmacen = repuestosActivos.Sum(r => (decimal)r.StockActual * (decimal)r.CostoUnitarioUSD);
-                    int stockCritico = repuestosActivos.Count(r => (int)r.StockActual <= (int)r.StockMinimo);
-                    ctx.AppendLine($"Total Ã­tems activos: {repuestosActivos.Count()} | En stock crÃ­tico: {stockCritico} | Valorizado: ${valorAlmacen:N2} USD");
-                    foreach (var rp in repuestosActivos.Take(25))
-                    {
-                        string alerta = (int)rp.StockActual <= (int)rp.StockMinimo ? " [STOCK CRÃTICO]" : "";
-                        ctx.AppendLine($"  [{rp.Codigo}] {rp.Nombre} ({rp.Categoria}): {rp.StockActual} unid (MÃ­n: {rp.StockMinimo}) | ${rp.CostoUnitarioUSD:N2}{alerta}");
-                    }
-                    foreach (var mr in movRepuestos)
-                    {
-                        string fMr = mr.Fecha != null ? ((DateTime)mr.Fecha).ToString("dd/MM/yyyy") : "-";
-                        ctx.AppendLine($"  Mov {fMr} | {mr.TipoMovimiento} | {mr.Codigo} - {mr.Nombre} x{mr.Cantidad} | CamiÃ³n: {mr.Placa ?? "AlmacÃ©n"}");
-                    }
-                    ctx.AppendLine();
-                }
-                catch { }
-            }
-
-            ctx.AppendLine($"--- TABLAS HABILITADAS PARA ESTA EMPRESA ({tablasHabilitadas.Count}) ---");
-            ctx.AppendLine(string.Join(", ", tablasHabilitadas));
+            ctx.AppendLine($"Ciclo Operativo Activo: {cicloCodigo} (Id: {cicloId} | {cicloInicio:dd/MM/yyyy} al {cicloFin:dd/MM/yyyy})");
+            if (tieneRangoFechas)
+                ctx.AppendLine($"Rango de Fechas Solicitado: {etiquetaRango} ({rangoDesde!.Value:dd/MM/yyyy} al {rangoHasta!.Value:dd/MM/yyyy})");
+            if (userCtx.PuedeBcv && tasaBcv > 0)
+                ctx.AppendLine($"Tasa BCV Oficial Actual: Bs. {tasaBcv:N4}/USD");
             ctx.AppendLine();
 
-            string contextoCompleto = ctx.ToString();
-
-            // ====================================================
-            // LLAMADA A GEMINI AI CON FALLBACK Y REINTENTOS
-            // ====================================================
-            string respuestaGemini;
-            var problemas = new List<string>();
-            var sugerencias = new List<string>();
-
+            // 1.6. Consulta específica de Reporte de Finca / Litros por Rango / Merma (General o Semanal)
+            var hallazgosDirectos = new StringBuilder();
             try
             {
-                respuestaGemini = await ConsultarGeminiAsync(contextoCompleto, mensaje);
+                bool contextoReporteFinca = ContieneAlguno(textoHiloUsuarios, "finca", "productor", "reporte de finca", "balance general de la finca");
+                bool pideLitrosRango = ContieneAlguno(textoHiloUsuarios, "litros", "recoleccion", "recogido") && tieneRangoFechas;
+                bool pideMermaGeneral = ContieneAlguno(mensajeNorm, "merma general", "merma historica", "historico de merma") ||
+                                        (ContieneAlguno(textoHiloUsuarios, "merma") && ContieneAlguno(mensajeNorm, "general", "historica", "historico", "global"));
+                bool pideMermaSemanal = ContieneAlguno(mensajeNorm, "merma semanal", "merma de la semana", "merma ciclo") ||
+                                        (ContieneAlguno(textoHiloUsuarios, "merma") && ContieneAlguno(mensajeNorm, "semanal", "semana", "ciclo"));
+
+                if (fincaDetectada != null && PuedeTabla("TB_RUTAS_RECOLECCION"))
+                {
+                    int fId = (int)fincaDetectada.Id;
+                    string fNombre = (string)fincaDetectada.Nombre;
+                    string fProp = (string)(fincaDetectada.Propietario ?? "N/A");
+                    int tsId = (int)(fincaDetectada.TipoServicioId ?? 1);
+                    bool ambosServ = Convert.ToBoolean(fincaDetectada.TrabajaAmbosServicios ?? false);
+                    string servTxt = ambosServ ? "DUAL (Ruta + Transporte)" : (tsId == 2 ? $"TRANSPORTE ({fincaDetectada.CompaniaNombre ?? "Externa"})" : "RUTA (Receptoría)");
+
+                    var resumenCicloF = await connection.QueryFirstOrDefaultAsync<dynamic>(@"
+                        SELECT ISNULL(SUM(Litros), 0) AS LtsCiclo,
+                               ISNULL(SUM(CASE WHEN EsAcida = 1 THEN Litros ELSE 0 END), 0) AS AcidaCiclo,
+                               ISNULL(SUM(CASE WHEN UPPER(ISNULL(TipoLeche,'VACA')) = 'BUFALA' THEN Litros ELSE 0 END), 0) AS BufalaCiclo,
+                               COUNT(1) AS EntregasCiclo
+                        FROM TB_RUTAS_RECOLECCION
+                        WHERE FincaId = @fId AND CicloId = @cicloId", new { fId, cicloId });
+
+                    var resumenHistF = await connection.QueryFirstOrDefaultAsync<dynamic>(@"
+                        SELECT ISNULL(SUM(Litros), 0) AS LtsHist,
+                               ISNULL(AVG(CAST(Litros AS FLOAT)), 0) AS PromDiario,
+                               COUNT(1) AS TotalRegistros,
+                               MIN(Fecha) AS PrimeraFecha,
+                               MAX(Fecha) AS UltimaFecha
+                        FROM TB_RUTAS_RECOLECCION
+                        WHERE FincaId = @fId", new { fId });
+
+                    hallazgosDirectos.AppendLine($"=== REPORTE DE FINCA: {fNombre} (Propietario: {fProp} | Servicio: {servTxt}) ===");
+                    hallazgosDirectos.AppendLine($"• Ciclo Activo ({cicloCodigo}): {(decimal)(resumenCicloF?.LtsCiclo ?? 0m):N0} L en {resumenCicloF?.EntregasCiclo ?? 0} recolección(es) (Ácida: {(decimal)(resumenCicloF?.AcidaCiclo ?? 0m):N0} L{(ModuloSaasActivo("MOD_LECHE_BUFALA") ? $" | Búfala: {(decimal)(resumenCicloF?.BufalaCiclo ?? 0m):N0} L" : "")})");
+                    hallazgosDirectos.AppendLine($"• Acumulado Histórico: {(decimal)(resumenHistF?.LtsHist ?? 0m):N0} L en {resumenHistF?.TotalRegistros ?? 0} días | Promedio diario: {(double)(resumenHistF?.PromDiario ?? 0d):N0} L/día");
+
+                    if (userCtx.PuedeFinanzas)
+                    {
+                        decimal precioVaca = (decimal)(fincaDetectada.PrecioLitroUSD ?? 0m);
+                        decimal ltsCicloF = (decimal)(resumenCicloF?.LtsCiclo ?? 0m);
+                        hallazgosDirectos.AppendLine($"• Tarifa configurada: ${precioVaca:N4}/L | Estimado ciclo activo: ${(ltsCicloF * precioVaca):N2} USD");
+                        if (userCtx.PuedeAdelantos && PuedeTabla("TB_ADELANTOS_FINCAS"))
+                        {
+                            var deudaAdel = await connection.ExecuteScalarAsync<decimal?>(
+                                "SELECT ISNULL(SUM(SaldoPendienteUSD), 0) FROM TB_ADELANTOS_FINCAS WHERE FincaId = @fId AND Estado = 'ACTIVO'",
+                                new { fId }) ?? 0m;
+                            if (deudaAdel > 0)
+                                hallazgosDirectos.AppendLine($"• Adelantos activos pendientes: ${deudaAdel:N2} USD");
+                        }
+                    }
+
+                    if (tieneRangoFechas)
+                    {
+                        var detalleRango = (await connection.QueryAsync<dynamic>(@"
+                            SELECT CAST(r.Fecha AS DATE) AS Dia, SUM(r.Litros) AS Litros,
+                                   SUM(CASE WHEN r.EsAcida = 1 THEN r.Litros ELSE 0 END) AS Acida,
+                                   MAX(ISNULL(r.TipoLeche, 'VACA')) AS TipoLeche,
+                                   MAX(ISNULL(u.NombreCompleto, 'N/A')) AS Chofer
+                            FROM TB_RUTAS_RECOLECCION r
+                            LEFT JOIN TB_USUARIOS u ON r.UsuarioId = u.Id
+                            WHERE r.FincaId = @fId AND CAST(r.Fecha AS DATE) BETWEEN @d1 AND @d2
+                            GROUP BY CAST(r.Fecha AS DATE)
+                            ORDER BY Dia ASC",
+                            new { fId, d1 = rangoDesde!.Value.Date, d2 = rangoHasta!.Value.Date })).ToList();
+
+                        decimal totalRangoF = detalleRango.Sum(x => (decimal)(x.Litros ?? 0m));
+                        if (detalleRango.Count == 0)
+                        {
+                            hallazgosDirectos.AppendLine($"• Litros en rango ({rangoDesde.Value:dd/MM/yyyy} al {rangoHasta.Value:dd/MM/yyyy}): 0 L — NO EXISTEN registros de recolección en la base de datos para {fNombre} en esas fechas.");
+                        }
+                        else
+                        {
+                            hallazgosDirectos.AppendLine($"• Litros en rango ({rangoDesde.Value:dd/MM/yyyy} al {rangoHasta.Value:dd/MM/yyyy}): {totalRangoF:N0} L en {detalleRango.Count} día(s):");
+                            foreach (var d in detalleRango.Take(31))
+                            {
+                                string diaStr = ((DateTime)d.Dia).ToString("dd/MM/yyyy");
+                                hallazgosDirectos.AppendLine($"  - {diaStr}: {(decimal)(d.Litros ?? 0m):N0} L ({d.TipoLeche}{(Convert.ToDecimal(d.Acida ?? 0m) > 0 ? $" • Ácida: {d.Acida} L" : "")}) | Chofer: {d.Chofer}");
+                            }
+                        }
+                    }
+
+                    if (pideMermaSemanal || pideMermaGeneral)
+                    {
+                        var whereCiclo = pideMermaSemanal ? "AND cr.CicloId = @cicloId" : "";
+                        var mermasF = (await connection.QueryAsync<dynamic>($@"
+                            SELECT TOP 10 cr.Id, cr.Fecha, co.Codigo AS CicloCodigo, u.NombreCompleto AS Conductor,
+                                   cr.TotalLitrosFinca, cr.LitrosRecibidosReceptoria, cr.DiferenciaLitros, cr.PorcentajeMerma
+                            FROM TB_CONTROL_RUTAS cr
+                            INNER JOIN (SELECT DISTINCT ControlRutaId FROM TB_RUTAS_RECOLECCION WHERE FincaId = @fId AND ControlRutaId IS NOT NULL) rf ON rf.ControlRutaId = cr.Id
+                            LEFT JOIN TB_USUARIOS u ON cr.UsuarioId = u.Id
+                            LEFT JOIN TB_CICLOS_OPERATIVOS co ON cr.CicloId = co.Id
+                            WHERE 1=1 {whereCiclo}
+                            ORDER BY cr.Fecha DESC, cr.Id DESC", new { fId, cicloId })).ToList();
+
+                        if (mermasF.Any())
+                        {
+                            decimal sumMermaF = mermasF.Sum(m => (decimal)(m.DiferenciaLitros ?? 0m));
+                            hallazgosDirectos.AppendLine($"• Merma en tickets donde participó {fNombre} ({(pideMermaSemanal ? "Semanal" : "General últimas 10 rutas")}): Total Dif = {sumMermaF:+0;-0;0} L");
+                            foreach (var m in mermasF.Take(8))
+                            {
+                                hallazgosDirectos.AppendLine($"  - Ticket #{m.Id} ({((DateTime)m.Fecha):dd/MM/yyyy} • {m.CicloCodigo}): Campo {(decimal)(m.TotalLitrosFinca ?? 0m):N0} L -> Recep {(decimal)(m.LitrosRecibidosReceptoria ?? 0m):N0} L | Dif {(decimal)(m.DiferenciaLitros ?? 0m):+0;-0;0} L ({(decimal)(m.PorcentajeMerma ?? 0m):N2}%)");
+                            }
+                        }
+                    }
+
+                    if (userCtx.PuedeCalidad && ModuloSaasActivo("MOD_CALIDAD_LECHE") && PuedeTabla("TB_EXAMENES_LECHE", "MOD_CALIDAD_LECHE"))
+                    {
+                        var ultEx = await connection.QueryFirstOrDefaultAsync<dynamic>(@"
+                            SELECT TOP 1 Fecha, Grasa, Proteina, Densidad, AguaAnadida, EstadoGeneral
+                            FROM TB_EXAMENES_LECHE WHERE FincaId = @fId ORDER BY Fecha DESC, Id DESC", new { fId });
+                        if (ultEx != null)
+                        {
+                            hallazgosDirectos.AppendLine($"• Último Examen Calidad ({((DateTime)ultEx.Fecha):dd/MM/yyyy}): Grasa {ultEx.Grasa}% | Prot {ultEx.Proteina}% | Dens {ultEx.Densidad} | Agua {ultEx.AguaAnadida}% | Estado: {ultEx.EstadoGeneral}");
+                        }
+                    }
+                    hallazgosDirectos.AppendLine();
+                }
+                else if (contextoReporteFinca && pideLitrosRango && PuedeTabla("TB_RUTAS_RECOLECCION"))
+                {
+                    var topFincasRango = (await connection.QueryAsync<dynamic>(@"
+                        SELECT TOP 20 f.Nombre AS Finca, SUM(r.Litros) AS Litros,
+                               SUM(CASE WHEN r.EsAcida = 1 THEN r.Litros ELSE 0 END) AS Acida,
+                               COUNT(DISTINCT CAST(r.Fecha AS DATE)) AS Dias
+                        FROM TB_RUTAS_RECOLECCION r
+                        INNER JOIN TB_FINCAS f ON r.FincaId = f.Id
+                        WHERE CAST(r.Fecha AS DATE) BETWEEN @d1 AND @d2
+                        GROUP BY f.Nombre
+                        ORDER BY SUM(r.Litros) DESC",
+                        new { d1 = rangoDesde!.Value.Date, d2 = rangoHasta!.Value.Date })).ToList();
+
+                    if (topFincasRango.Any())
+                    {
+                        decimal sumAll = topFincasRango.Sum(x => (decimal)(x.Litros ?? 0m));
+                        hallazgosDirectos.AppendLine($"=== REPORTE DE LITROS POR FINCA ({rangoDesde.Value:dd/MM/yyyy} al {rangoHasta.Value:dd/MM/yyyy}) — Top {topFincasRango.Count} (Total: {sumAll:N0} L) ===");
+                        foreach (var rf in topFincasRango)
+                            hallazgosDirectos.AppendLine($"• {rf.Finca}: {(decimal)(rf.Litros ?? 0m):N0} L en {rf.Dias} día(s){(Convert.ToDecimal(rf.Acida ?? 0m) > 0 ? $" (Ácida: {rf.Acida} L)" : "")}");
+                        hallazgosDirectos.AppendLine();
+                    }
+                    else
+                    {
+                        hallazgosDirectos.AppendLine($"=== SIN REGISTROS EN BD: No existen recolecciones registradas entre {rangoDesde.Value:dd/MM/yyyy} y {rangoHasta.Value:dd/MM/yyyy}. ===");
+                        hallazgosDirectos.AppendLine();
+                    }
+                }
+                else if (pideMermaGeneral && PuedeTabla("TB_CONTROL_RUTAS"))
+                {
+                    var histMermas = (await connection.QueryAsync<dynamic>(@"
+                        SELECT TOP 6 co.Codigo AS CicloCodigo,
+                               COUNT(cr.Id) AS Viajes,
+                               ISNULL(SUM(cr.TotalLitrosFinca), 0) AS LtsCampo,
+                               ISNULL(SUM(ISNULL(cr.LitrosRecibidosReceptoria, 0)), 0) AS LtsRecibidos,
+                               ISNULL(SUM(ISNULL(cr.DiferenciaLitros, 0)), 0) AS DifTotal
+                        FROM TB_CONTROL_RUTAS cr
+                        INNER JOIN TB_CICLOS_OPERATIVOS co ON cr.CicloId = co.Id
+                        GROUP BY co.Id, co.Codigo
+                        ORDER BY co.Id DESC")).ToList();
+
+                    if (histMermas.Any())
+                    {
+                        hallazgosDirectos.AppendLine("=== RESUMEN GENERAL DE MERMAS (ÚLTIMAS 6 SEMANAS) ===");
+                        foreach (var hm in histMermas)
+                        {
+                            decimal campo = (decimal)(hm.LtsCampo ?? 0m);
+                            decimal dif = (decimal)(hm.DifTotal ?? 0m);
+                            decimal pct = campo > 0 ? Math.Round(Math.Abs(dif) * 100m / campo, 2) : 0m;
+                            hallazgosDirectos.AppendLine($"• {hm.CicloCodigo}: {hm.Viajes} viajes | Campo {campo:N0} L -> Recep {(decimal)(hm.LtsRecibidos ?? 0m):N0} L | Dif: {dif:+0;-0;0} L ({pct:N2}%)");
+                        }
+                        hallazgosDirectos.AppendLine();
+                    }
+                }
             }
-            catch (Exception)
+            catch { }
+
+            // 2. Búsqueda directa por números (Ticket # o litros exactos) o nombre de chofer
+            try
             {
-                // Fallback inteligente y experto si Gemini estuviera bajo alta demanda
-                respuestaGemini = GenerarRespuestaLocalExperta(mensaje, totalRec2Meses, totalEnt2Meses, totalAcida2Meses, choferesAgrupadosMeses, cicloCodigo, totalFincas, totalEntregas, totalAcidos, totalAdelantos, tasaBcv, hallazgosDirectos.ToString());
+                var matchesNumeros = Regex.Matches(mensaje, @"-?\b\d+(?:[\.,]\d+)?\b");
+                var numerosBuscados = new HashSet<decimal>();
+                foreach (Match m in matchesNumeros)
+                {
+                    string limpia = m.Value.Replace(".", "").Replace(",", ".");
+                    if (decimal.TryParse(limpia, NumberStyles.Any, CultureInfo.InvariantCulture, out decimal n))
+                    {
+                        numerosBuscados.Add(Math.Abs(n));
+                        numerosBuscados.Add(-Math.Abs(n));
+                    }
+                }
+
+                if (numerosBuscados.Any() && (userCtx.PuedeRutas || userCtx.PuedeReceptoria))
+                {
+                    var sqlRutasMatch = await connection.QueryAsync<dynamic>(@"
+                        SELECT TOP 8 cr.Id, cr.Fecha, u.NombreCompleto AS Conductor,
+                               cr.TotalLitrosFinca, cr.TotalLitrosReceptoria, cr.LitrosRecibidosReceptoria,
+                               cr.DiferenciaLitros, cr.DiferenciaReceptoria, cr.Estado, cr.Observacion,
+                               co.Codigo AS CicloCodigo
+                        FROM TB_CONTROL_RUTAS cr
+                        LEFT JOIN TB_USUARIOS u ON cr.UsuarioId = u.Id
+                        LEFT JOIN TB_CICLOS_OPERATIVOS co ON cr.CicloId = co.Id
+                        WHERE cr.TotalLitrosFinca IN @nums OR cr.TotalLitrosReceptoria IN @nums
+                           OR cr.DiferenciaLitros IN @nums OR cr.DiferenciaReceptoria IN @nums
+                           OR cr.Id IN @nums
+                        ORDER BY cr.Fecha DESC, cr.Id DESC", new { nums = numerosBuscados.ToList() });
+
+                    var sqlCompMatch = userCtx.PuedeReceptoria
+                        ? await connection.QueryAsync<dynamic>(@"
+                            SELECT TOP 8 cc.Id, cc.Fecha, u.NombreCompleto AS Conductor, c.Nombre AS Compania,
+                                   cc.LitrosDespachados, cc.LitrosRecibidosCompania, cc.DiferenciaLitros, cc.Estado, cc.Observacion,
+                                   co.Codigo AS CicloCodigo
+                            FROM TB_CONTROL_COMPANIAS cc
+                            LEFT JOIN TB_USUARIOS u ON cc.UsuarioId = u.Id
+                            LEFT JOIN TB_COMPANIAS c ON cc.CompaniaId = c.Id
+                            LEFT JOIN TB_CICLOS_OPERATIVOS co ON cc.CicloId = co.Id
+                            WHERE cc.LitrosDespachados IN @nums OR cc.LitrosRecibidosCompania IN @nums
+                               OR cc.DiferenciaLitros IN @nums OR cc.Id IN @nums
+                            ORDER BY cc.Fecha DESC, cc.Id DESC", new { nums = numerosBuscados.ToList() })
+                        : Enumerable.Empty<dynamic>();
+
+                    if (sqlRutasMatch.Any() || sqlCompMatch.Any())
+                    {
+                        hallazgosDirectos.AppendLine("=== REGISTROS EXACTOS ENCONTRADOS PARA LAS CIFRAS CONSULTADAS ===");
+                        foreach (var rm in sqlRutasMatch)
+                        {
+                            string fStr = rm.Fecha != null ? ((DateTime)rm.Fecha).ToString("dd/MM/yyyy") : "-";
+                            decimal fLts = (decimal)(rm.TotalLitrosFinca ?? 0m);
+                            decimal rLts = (decimal)(rm.TotalLitrosReceptoria ?? rm.LitrosRecibidosReceptoria ?? 0m);
+                            decimal dif = (decimal)(rm.DiferenciaLitros ?? rm.DiferenciaReceptoria ?? (rLts - fLts));
+                            hallazgosDirectos.AppendLine($"• Viaje #{rm.Id} ({fStr}) | Chofer: {rm.Conductor ?? "N/A"} | Ciclo: {rm.CicloCodigo ?? "N/A"} | Fincas: {fLts:N0} L -> Recibido: {rLts:N0} L | Dif: {dif:+0;-0;0} L | Estado: {rm.Estado}");
+                        }
+                        foreach (var cm in sqlCompMatch)
+                        {
+                            string fStr = cm.Fecha != null ? ((DateTime)cm.Fecha).ToString("dd/MM/yyyy") : "-";
+                            decimal lD = (decimal)(cm.LitrosDespachados ?? 0m);
+                            decimal lR = (decimal)(cm.LitrosRecibidosCompania ?? 0m);
+                            hallazgosDirectos.AppendLine($"• Despacho #{cm.Id} ({fStr}) | Chofer: {cm.Conductor ?? "N/A"} | Compañía: {cm.Compania ?? "N/A"} | Desp: {lD:N0} L -> Rec: {lR:N0} L | Dif: {(lR - lD):+0;-0;0} L | Estado: {cm.Estado}");
+                        }
+                        hallazgosDirectos.AppendLine();
+                    }
+                }
+
+                // Búsqueda por nombre de chofer mencionado en la pregunta
+                if (userCtx.PuedeRutas || userCtx.PuedeReceptoria)
+                {
+                    var choferesActivos = await connection.QueryAsync<dynamic>(
+                        "SELECT Id, NombreCompleto FROM TB_USUARIOS WHERE Activo = 1 AND IsDeleted = 0");
+                    var choferMatch = choferesActivos.FirstOrDefault(c =>
+                    {
+                        string n = (string)(c.NombreCompleto ?? "");
+                        if (string.IsNullOrWhiteSpace(n)) return false;
+                        return n.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                                .Any(p => p.Length >= 4 && mensaje.IndexOf(p, StringComparison.OrdinalIgnoreCase) >= 0);
+                    });
+
+                    if (choferMatch != null)
+                    {
+                        int cId = (int)choferMatch.Id;
+                        var viajesC = await connection.QueryAsync<dynamic>(@"
+                            SELECT TOP 6 cr.Id, cr.Fecha, cr.TotalLitrosFinca, cr.LitrosRecibidosReceptoria,
+                                   cr.DiferenciaLitros, cr.PorcentajeMerma, cr.Estado, co.Codigo AS CicloCodigo
+                            FROM TB_CONTROL_RUTAS cr
+                            LEFT JOIN TB_CICLOS_OPERATIVOS co ON cr.CicloId = co.Id
+                            WHERE cr.UsuarioId = @cId
+                            ORDER BY cr.Fecha DESC, cr.Id DESC", new { cId });
+                        if (viajesC.Any())
+                        {
+                            hallazgosDirectos.AppendLine($"=== ÚLTIMOS VIAJES DE {choferMatch.NombreCompleto} ===");
+                            foreach (var v in viajesC)
+                            {
+                                string fStr = v.Fecha != null ? ((DateTime)v.Fecha).ToString("dd/MM/yyyy") : "-";
+                                hallazgosDirectos.AppendLine($"• Viaje #{v.Id} ({fStr}) | Ciclo: {v.CicloCodigo ?? "-"} | Fincas: {(decimal)(v.TotalLitrosFinca ?? 0m):N0} L | Recibido: {(decimal)(v.LitrosRecibidosReceptoria ?? 0m):N0} L | Dif: {(decimal)(v.DiferenciaLitros ?? 0m):+0;-0;0} L | Estado: {v.Estado}");
+                            }
+                            hallazgosDirectos.AppendLine();
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            if (hallazgosDirectos.Length > 0)
+                ctx.Append(hallazgosDirectos.ToString());
+
+            // 3. Resumen Operativo del Ciclo (Volúmenes — sin precios)
+            decimal totalRecCiclo = 0m, totalAcidaCiclo = 0m, totalBufalaCiclo = 0m, totalEntregadoCiclo = 0m;
+            if ((pideMermasOViajes || pideGeneral || pideFinanzas) && PuedeTabla("TB_RUTAS_RECOLECCION"))
+            {
+                try
+                {
+                    var resVol = await connection.QueryFirstOrDefaultAsync<dynamic>(@"
+                        SELECT
+                            ISNULL(SUM(r.Litros), 0) AS TotalLitros,
+                            ISNULL(SUM(CASE WHEN r.EsAcida = 1 THEN r.Litros ELSE 0 END), 0) AS TotalAcida,
+                            ISNULL(SUM(CASE WHEN UPPER(ISNULL(r.TipoLeche, 'VACA')) = 'BUFALA' THEN r.Litros ELSE 0 END), 0) AS TotalBufala,
+                            COUNT(DISTINCT r.FincaId) AS FincasActivas,
+                            COUNT(DISTINCT r.ControlRutaId) AS Viajes
+                        FROM TB_RUTAS_RECOLECCION r
+                        WHERE r.CicloId = @cicloId", new { cicloId });
+
+                    totalRecCiclo = (decimal)(resVol?.TotalLitros ?? 0m);
+                    totalAcidaCiclo = (decimal)(resVol?.TotalAcida ?? 0m);
+                    totalBufalaCiclo = (decimal)(resVol?.TotalBufala ?? 0m);
+
+                    if (PuedeTabla("TB_CONTROL_COMPANIAS", "MOD_RECEPTORIA"))
+                    {
+                        totalEntregadoCiclo = await connection.ExecuteScalarAsync<decimal?>(@"
+                            SELECT ISNULL(SUM(ISNULL(LitrosRecibidosCompania, LitrosDespachados)), 0)
+                            FROM TB_CONTROL_COMPANIAS
+                            WHERE CicloId = @cicloId AND ISNULL(EsPrincipal, 0) = 0", new { cicloId }) ?? 0m;
+                    }
+
+                    ctx.AppendLine($"--- RESUMEN VOLUMÉTRICO DEL CICLO {cicloCodigo} ---");
+                    ctx.AppendLine($"• Recolectado en fincas: {totalRecCiclo:N0} L (Vaca: {(totalRecCiclo - totalBufalaCiclo):N0} L | Búfala: {totalBufalaCiclo:N0} L | Ácida: {totalAcidaCiclo:N0} L)");
+                    ctx.AppendLine($"• Entregado a compañías destino: {totalEntregadoCiclo:N0} L | Fincas atendidas: {resVol?.FincasActivas ?? 0} | Viajes: {resVol?.Viajes ?? 0}");
+
+                    // Confirmaciones pendientes de entrada/salida y top mermas
+                    var pendientesEntrada = await connection.ExecuteScalarAsync<int?>(@"
+                        SELECT COUNT(1) FROM TB_CONTROL_RUTAS
+                        WHERE CicloId = @cicloId AND Estado NOT IN ('FINALIZADO', 'COMPLETADO', 'CERRADO', 'ANULADO')", new { cicloId }) ?? 0;
+                    var pendientesSalida = await connection.ExecuteScalarAsync<int?>(@"
+                        SELECT COUNT(1) FROM TB_CONTROL_COMPANIAS
+                        WHERE CicloId = @cicloId AND ISNULL(EsPrincipal, 0) = 0 AND Estado NOT IN ('CONFIRMADO', 'FINALIZADO', 'COMPLETADO', 'ENTREGADO', 'ANULADO')", new { cicloId }) ?? 0;
+                    ctx.AppendLine($"• Confirmaciones pendientes: {pendientesEntrada} viaje(s) en ruta/receptoría, {pendientesSalida} despacho(s) a compañías.");
+
+                    var topMermas = await connection.QueryAsync<dynamic>(@"
+                        SELECT TOP 6 cr.Id, cr.Fecha, u.NombreCompleto AS Conductor, cr.TotalLitrosFinca, cr.LitrosRecibidosReceptoria,
+                               cr.DiferenciaLitros, cr.PorcentajeMerma, cr.Estado
+                        FROM TB_CONTROL_RUTAS cr
+                        LEFT JOIN TB_USUARIOS u ON cr.UsuarioId = u.Id
+                        WHERE cr.CicloId = @cicloId AND ISNULL(cr.DiferenciaLitros, 0) < 0
+                        ORDER BY cr.DiferenciaLitros ASC", new { cicloId });
+                    if (topMermas.Any())
+                    {
+                        ctx.AppendLine("• Mayores faltantes del ciclo:");
+                        foreach (var m in topMermas)
+                            ctx.AppendLine($"  - Viaje #{m.Id} ({(m.Fecha != null ? ((DateTime)m.Fecha).ToString("dd/MM") : "-")}) | {m.Conductor ?? "N/A"} | Dif: {(decimal)(m.DiferenciaLitros ?? 0m):N0} L ({m.PorcentajeMerma ?? 0}%) | Estado: {m.Estado}");
+                    }
+
+                    // Ranking choferes del ciclo (solo litros)
+                    var choferesCiclo = await connection.QueryAsync<dynamic>(@"
+                        SELECT TOP 10 u.NombreCompleto AS Conductor, SUM(r.Litros) AS Litros,
+                               COUNT(DISTINCT r.ControlRutaId) AS Viajes,
+                               SUM(CASE WHEN r.EsAcida = 1 THEN r.Litros ELSE 0 END) AS Acida
+                        FROM TB_RUTAS_RECOLECCION r
+                        INNER JOIN TB_USUARIOS u ON r.UsuarioId = u.Id
+                        WHERE r.CicloId = @cicloId
+                        GROUP BY u.NombreCompleto
+                        ORDER BY Litros DESC", new { cicloId });
+                    if (choferesCiclo.Any())
+                    {
+                        ctx.AppendLine("• Desempeño de choferes en el ciclo:");
+                        foreach (var ch in choferesCiclo)
+                            ctx.AppendLine($"  - {ch.Conductor}: {(decimal)ch.Litros:N0} L en {ch.Viajes} viaje(s) | Ácida: {(decimal)ch.Acida:N0} L");
+                    }
+
+                    // Histórico 6 ciclos (tendencia para explicar gráficos)
+                    var histCiclos = await connection.QueryAsync<dynamic>(@"
+                        SELECT TOP 6 c.Codigo, ISNULL(SUM(r.Litros), 0) AS Recolectado,
+                               ISNULL(SUM(CASE WHEN r.EsAcida = 1 THEN r.Litros ELSE 0 END), 0) AS Acida
+                        FROM TB_CICLOS_OPERATIVOS c
+                        LEFT JOIN TB_RUTAS_RECOLECCION r ON c.Id = r.CicloId
+                        GROUP BY c.Id, c.Codigo
+                        ORDER BY c.Id DESC");
+                    if (histCiclos.Any())
+                    {
+                        ctx.AppendLine("• Tendencia últimos 6 ciclos: " + string.Join(" | ", histCiclos.Select(h => $"{h.Codigo}: {(decimal)h.Recolectado:N0} L (Ácida {(decimal)h.Acida:N0} L)")));
+                    }
+                    ctx.AppendLine();
+                }
+                catch { }
+            }
+
+            // 4. Control Físico de Tanques / Silos (si tiene permiso de Receptoría)
+            if (userCtx.PuedeReceptoria && (pideMermasOViajes || pideGeneral))
+            {
+                try
+                {
+                    var tanques = await connection.QueryAsync<dynamic>(
+                        "SELECT Nombre, CapacidadLitros FROM TB_TANQUES_RECEPTORIA WHERE Activo = 1 ORDER BY Orden ASC, Id ASC");
+                    if (tanques.Any())
+                    {
+                        decimal capTotal = tanques.Sum(t => (decimal)(t.CapacidadLitros ?? 0m));
+                        ctx.AppendLine($"--- TANQUES / SILOS ACTIVOS ({tanques.Count()} tanques | Capacidad total: {capTotal:N0} L) ---");
+                        ctx.AppendLine(string.Join(" | ", tanques.Select(t => $"{t.Nombre}: {(decimal)(t.CapacidadLitros ?? 0m):N0} L")));
+                        ctx.AppendLine();
+                    }
+                }
+                catch { }
+            }
+
+            // 5. BLOQUE FINANCIERO COMPLETO (ESTRICTO: SOLO SI userCtx.PuedeFinanzas == true)
+            decimal totalPorCobrarCompanias = 0m, totalAdelantosActivos = 0m;
+            if (userCtx.PuedeFinanzas && pideFinanzas)
+            {
+                ctx.AppendLine("--- RESUMEN FINANCIERO Y COBRANZAS (ACCESO AUTORIZADO) ---");
+
+                // 5a. Cobranzas y Compañías Deudoras (despachos + abonos + deudas viejas)
+                if (userCtx.PuedeCobranzas && PuedeTabla("TB_CONTROL_COMPANIAS", "MOD_RECEPTORIA"))
+                {
+                    try
+                    {
+                        var deudores = (await connection.QueryAsync<dynamic>(@"
+                            SELECT
+                                c.Nombre AS Compania,
+                                ISNULL(SUM(ISNULL(cc.LitrosRecibidosCompania, cc.LitrosDespachados)), 0) AS LitrosCiclo,
+                                ISNULL(SUM(ISNULL(cc.LitrosRecibidosCompania, cc.LitrosDespachados) * ISNULL(cc.PrecioLitroUSD, 0)), 0) AS FacturadoUSD,
+                                SUM(CASE WHEN ISNULL(cc.LitrosRecibidosCompania, cc.LitrosDespachados) > 0 AND ISNULL(cc.PrecioLitroUSD, 0) <= 0 THEN 1 ELSE 0 END) AS DespachosSinPrecio,
+                                ISNULL((SELECT SUM(a.MontoUSD) FROM TB_ABONOS_COMPANIAS a WHERE a.CompaniaId = c.Id AND a.CicloId = @cicloId AND a.DeudaViejaId IS NULL), 0) AS AbonadoCicloUSD
+                            FROM TB_CONTROL_COMPANIAS cc
+                            INNER JOIN TB_COMPANIAS c ON cc.CompaniaId = c.Id
+                            WHERE cc.CicloId = @cicloId AND ISNULL(cc.EsPrincipal, 0) = 0
+                            GROUP BY c.Id, c.Nombre
+                            ORDER BY FacturadoUSD DESC", new { cicloId })).ToList();
+
+                        if (deudores.Any())
+                        {
+                            decimal factTotal = deudores.Sum(d => (decimal)d.FacturadoUSD);
+                            decimal abonTotal = deudores.Sum(d => (decimal)d.AbonadoCicloUSD);
+                            totalPorCobrarCompanias = Math.Max(0m, factTotal - abonTotal);
+                            ctx.AppendLine($"• Facturación Ciclo {cicloCodigo}: Esperado ${factTotal:N2} USD | Cobrado (Abonos): ${abonTotal:N2} USD | Saldo por Cobrar: ${totalPorCobrarCompanias:N2} USD");
+                            foreach (var d in deudores.Take(12))
+                            {
+                                decimal saldo = (decimal)d.FacturadoUSD - (decimal)d.AbonadoCicloUSD;
+                                string avisoPrecio = (int)d.DespachosSinPrecio > 0 ? $" [⚠ {d.DespachosSinPrecio} despacho(s) sin precio $0]" : "";
+                                ctx.AppendLine($"  - {d.Compania}: {(decimal)d.LitrosCiclo:N0} L | Facturado: ${(decimal)d.FacturadoUSD:N2} | Abonado: ${(decimal)d.AbonadoCicloUSD:N2} | Saldo: ${saldo:N2}{avisoPrecio}");
+                            }
+                        }
+
+                        var deudasViejas = (await connection.QueryAsync<dynamic>(@"
+                            SELECT c.Nombre AS Compania, dv.MontoUSD,
+                                   ISNULL((SELECT SUM(a.MontoUSD) FROM TB_ABONOS_COMPANIAS a WHERE a.DeudaViejaId = dv.Id), 0) AS AbonadoUSD
+                            FROM TB_DEUDAS_VIEJAS_COMPANIAS dv
+                            INNER JOIN TB_COMPANIAS c ON dv.CompaniaId = c.Id
+                            WHERE dv.Estado <> 'CANCELADA'")).ToList();
+                        if (deudasViejas.Any())
+                        {
+                            ctx.AppendLine("• Deudas Viejas abiertas:");
+                            foreach (var dv in deudasViejas.Take(10))
+                            {
+                                decimal pend = (decimal)dv.MontoUSD - (decimal)dv.AbonadoUSD;
+                                if (pend > 0.01m)
+                                    ctx.AppendLine($"  - {dv.Compania}: Original ${(decimal)dv.MontoUSD:N2} | Pendiente: ${pend:N2} USD");
+                            }
+                        }
+                    }
+                    catch { }
+                }
+
+                // 5b. Liquidaciones / Pagos a Fincas del ciclo
+                if (userCtx.PuedeLiquidaciones)
+                {
+                    try
+                    {
+                        var pagFincas = await connection.QueryFirstOrDefaultAsync<dynamic>(@"
+                            SELECT COUNT(1) AS Pagadas, ISNULL(SUM(TotalNetoUSD), 0) AS TotalPagadoUSD
+                            FROM TB_PAGOS_LIQUIDACION
+                            WHERE CicloId = @cicloId AND Estado = 'PAGADO'", new { cicloId });
+                        ctx.AppendLine($"• Liquidaciones a Fincas ({cicloCodigo}): {pagFincas?.Pagadas ?? 0} finca(s) pagadas por ${(decimal)(pagFincas?.TotalPagadoUSD ?? 0m):N2} USD");
+                    }
+                    catch { }
+                }
+
+                // 5c. Nómina / Pagos a Personal del ciclo
+                if (userCtx.PuedeNomina)
+                {
+                    try
+                    {
+                        var pagNomina = await connection.QueryFirstOrDefaultAsync<dynamic>(@"
+                            SELECT COUNT(1) AS Pagados, ISNULL(SUM(TotalNetoUSD), 0) AS TotalPagadoUSD
+                            FROM TB_PAGOS_USUARIOS
+                            WHERE CicloId = @cicloId AND Estado = 'PAGADO'", new { cicloId });
+                        ctx.AppendLine($"• Nómina Personal ({cicloCodigo}): {pagNomina?.Pagados ?? 0} pago(s) procesados por ${(decimal)(pagNomina?.TotalPagadoUSD ?? 0m):N2} USD");
+                    }
+                    catch { }
+                }
+
+                // 5d. Adelantos Activos (Fincas + Personal — corregido!)
+                if (userCtx.PuedeAdelantos && PuedeTabla("TB_ADELANTOS", "MOD_LIQUIDACIONES"))
+                {
+                    try
+                    {
+                        var adelantos = (await connection.QueryAsync<dynamic>(@"
+                            SELECT TOP 15 a.TipoEntidad, a.MontoTotalUSD, a.MontoPendienteUSD, a.FechaSolicitud,
+                                   COALESCE(f.Nombre, u.NombreCompleto, 'Entidad #' + CAST(a.EntidadId AS VARCHAR)) AS Beneficiario
+                            FROM TB_ADELANTOS a
+                            LEFT JOIN TB_FINCAS f ON UPPER(ISNULL(a.TipoEntidad, 'FINCA')) = 'FINCA' AND a.EntidadId = f.Id
+                            LEFT JOIN TB_USUARIOS u ON UPPER(ISNULL(a.TipoEntidad, '')) IN ('PERSONAL', 'CHOFER', 'USUARIO') AND a.EntidadId = u.Id
+                            WHERE a.Estado = 'ACTIVO' AND a.MontoPendienteUSD > 0
+                            ORDER BY a.MontoPendienteUSD DESC")).ToList();
+
+                        totalAdelantosActivos = adelantos.Sum(a => (decimal)a.MontoPendienteUSD);
+                        ctx.AppendLine($"• Adelantos Activos Totales (Fincas + Personal): ${totalAdelantosActivos:N2} USD ({adelantos.Count} activos)");
+                        foreach (var a in adelantos.Take(10))
+                            ctx.AppendLine($"  - [{a.TipoEntidad}] {a.Beneficiario}: Pendiente ${(decimal)a.MontoPendienteUSD:N2} USD (de ${(decimal)a.MontoTotalUSD:N2})");
+                    }
+                    catch { }
+                }
+                ctx.AppendLine();
+            }
+
+            // 6. Calidad de Leche (Leche Ácida + Exámenes Lactoscan S50)
+            if (pideCalidad)
+            {
+                try
+                {
+                    var topAcida = await connection.QueryAsync<dynamic>(@"
+                        SELECT TOP 8 f.Nombre AS Finca,
+                               SUM(CASE WHEN r.EsAcida = 1 THEN r.Litros ELSE 0 END) AS LitrosAcida,
+                               COUNT(CASE WHEN r.EsAcida = 1 THEN 1 END) AS ViajesAcida,
+                               SUM(r.Litros) AS TotalLitros, MAX(r.Fecha) AS UltimaFecha
+                        FROM TB_RUTAS_RECOLECCION r
+                        INNER JOIN TB_FINCAS f ON r.FincaId = f.Id
+                        GROUP BY f.Id, f.Nombre
+                        HAVING SUM(CASE WHEN r.EsAcida = 1 THEN r.Litros ELSE 0 END) > 0
+                        ORDER BY LitrosAcida DESC");
+                    if (topAcida.Any())
+                    {
+                        ctx.AppendLine("--- FINCAS CON MAYOR INCIDENCIA DE LECHE ÁCIDA ---");
+                        foreach (var fa in topAcida)
+                        {
+                            decimal pct = (decimal)fa.TotalLitros > 0 ? ((decimal)fa.LitrosAcida / (decimal)fa.TotalLitros) * 100m : 0m;
+                            ctx.AppendLine($"• {fa.Finca}: {(decimal)fa.LitrosAcida:N0} L ácida en {fa.ViajesAcida} viaje(s) ({pct:N1}% de su producción | última: {(fa.UltimaFecha != null ? ((DateTime)fa.UltimaFecha).ToString("dd/MM/yyyy") : "-")})");
+                        }
+                    }
+
+                    var examenes = await connection.QueryAsync<dynamic>(@"
+                        SELECT TOP 10 e.Fecha, f.Nombre AS Finca, e.Grasa, e.Proteina, e.Densidad, e.AguaAnadida, e.EstadoResultado
+                        FROM TB_EXAMENES_LECHE e
+                        LEFT JOIN TB_FINCAS f ON e.FincaId = f.Id
+                        ORDER BY e.Fecha DESC, e.Id DESC");
+                    if (examenes.Any())
+                    {
+                        ctx.AppendLine("--- ÚLTIMOS EXÁMENES LACTOSCAN S50 ---");
+                        foreach (var ex in examenes)
+                            ctx.AppendLine($"• {(ex.Fecha != null ? ((DateTime)ex.Fecha).ToString("dd/MM") : "-")} | {ex.Finca ?? "General"} | Grasa: {ex.Grasa ?? 0}% | Prot: {ex.Proteina ?? 0}% | Agua: {ex.AguaAnadida ?? 0}% | Estado: {ex.EstadoResultado ?? "-"}");
+                    }
+                    ctx.AppendLine();
+                }
+                catch { }
+            }
+
+            // 7. Flota, Combustible, Mantenimiento y Repuestos (sin costos USD si !PuedeFinanzas)
+            if (pideFlota)
+            {
+                try
+                {
+                    var flota = await connection.QueryAsync<dynamic>(@"
+                        SELECT c.Placa, c.MarcaModelo, c.Estado, ISNULL(c.OdometroActualKm, 0) AS Km, c.CapacidadLitros, u.NombreCompleto AS Chofer
+                        FROM TB_CAMIONES c LEFT JOIN TB_USUARIOS u ON c.UsuarioId = u.Id WHERE c.IsDeleted = 0 ORDER BY c.Placa");
+                    if (flota.Any())
+                    {
+                        ctx.AppendLine("--- FLOTA DE CAMIONES ---");
+                        foreach (var cam in flota)
+                            ctx.AppendLine($"• {cam.Placa} ({cam.MarcaModelo ?? "Cisterna"}) | {cam.Estado ?? "ACTIVO"} | {cam.Km:N0} Km | Cap: {cam.CapacidadLitros:N0} L | Chofer: {cam.Chofer ?? "Sin asignar"}");
+                    }
+
+                    if (PuedeTabla("TB_COMBUSTIBLE_INVENTARIO", "MOD_COMBUSTIBLE"))
+                    {
+                        var comb = await connection.QueryAsync<dynamic>("SELECT TipoCombustible, StockActualLitros, CapacidadTanqueAlmacen FROM TB_COMBUSTIBLE_INVENTARIO");
+                        if (comb.Any())
+                        {
+                            ctx.AppendLine("--- STOCK DE COMBUSTIBLE ---");
+                            foreach (var ic in comb)
+                                ctx.AppendLine($"• {ic.TipoCombustible}: {(decimal)ic.StockActualLitros:N0} L / {(decimal)ic.CapacidadTanqueAlmacen:N0} L");
+                        }
+                    }
+
+                    if (PuedeTabla("TB_MANTENIMIENTO_CAMIONES", "MOD_MANTENIMIENTO"))
+                    {
+                        var mants = await connection.QueryAsync<dynamic>(@"
+                            SELECT TOP 10 m.Id, c.Placa, m.TipoEvento, m.Titulo, m.Estado, m.Urgencia, m.CostoTotalUSD, m.FechaEvento
+                            FROM TB_MANTENIMIENTO_CAMIONES m INNER JOIN TB_CAMIONES c ON m.CamionId = c.Id
+                            ORDER BY m.FechaEvento DESC, m.Id DESC");
+                        if (mants.Any())
+                        {
+                            ctx.AppendLine("--- MANTENIMIENTOS RECIENTES ---");
+                            foreach (var mt in mants)
+                            {
+                                string costoStr = userCtx.PuedeFinanzas ? $" | Costo: ${(decimal)(mt.CostoTotalUSD ?? 0m):N2}" : "";
+                                ctx.AppendLine($"• #{mt.Id} {mt.Placa} | {mt.TipoEvento}: {mt.Titulo} | {mt.Estado} ({mt.Urgencia ?? "MEDIA"}){costoStr}");
+                            }
+                        }
+                    }
+
+                    if (PuedeTabla("TB_INVENTARIO_REPUESTOS", "MOD_REPUESTOS"))
+                    {
+                        var reps = await connection.QueryAsync<dynamic>(@"
+                            SELECT TOP 15 Codigo, Nombre, StockActual, StockMinimo
+                            FROM TB_INVENTARIO_REPUESTOS WHERE Activo = 1 AND StockActual <= StockMinimo ORDER BY StockActual ASC");
+                        if (reps.Any())
+                        {
+                            ctx.AppendLine("--- REPUESTOS EN STOCK CRÍTICO ---");
+                            foreach (var rp in reps)
+                                ctx.AppendLine($"• [{rp.Codigo}] {rp.Nombre}: {rp.StockActual} unid (Mín: {rp.StockMinimo})");
+                        }
+                    }
+                    ctx.AppendLine();
+                }
+                catch { }
+            }
+
+            // 8. Mapa de Navegación y Guía de Gráficos (filtrado 100% por permisos del usuario)
+            ctx.AppendLine("--- PANTALLAS HABILITADAS PARA ESTE USUARIO EN TRAZALAC ---");
+            foreach (var v in MapaVistas.Where(v => v.Permitida(userCtx) && ModuloSaasActivo(v.ModuloSaas)))
+            {
+                ctx.AppendLine($"• [{v.Grupo}] {v.Nombre} (`{v.Ruta}`): {v.Descripcion}");
+            }
+            ctx.AppendLine();
+
+            if (pideGuiaONavegacion || ContieneAlguno(mensajeNorm, "grafico", "graficos", "tendencia", "dashboard", "evolucion"))
+            {
+                ctx.AppendLine("--- GUÍA PARA EXPLICAR GRÁFICOS DE TRAZALAC ---");
+                ctx.AppendLine("1. Tendencia Operativa Semanal (/dashboard -> pestaña Gráficos Analíticos): compara litros recolectados vs entregados por semana para detectar caídas de producción o aumento de merma.");
+                ctx.AppendLine("2. Desempeño por Chofer: compara volumen recolectado y viajes por conductor para equilibrar rutas y detectar anomalías.");
+                ctx.AppendLine("3. Distribución por Servicio (Ruta vs Transporte): separa leche comprada por la empresa (Ruta) de leche movida solo por flete (Transporte).");
+                ctx.AppendLine("4. Destinos / Compañías: muestra qué plantas concentran el volumen entregado.");
+                ctx.AppendLine("5. Leche Ácida por Finca: identifica fincas reincidentes con problemas de cadena de frío.");
+                ctx.AppendLine("6. Evolución de Fincas (/evolucion-fincas): analiza la curva histórica por finca y recomienda capacidad ideal de cisterna.");
+                ctx.AppendLine();
+            }
+
+            // Resolver clave Gemini personalizada del tenant (TB_PARAMETROS_SISTEMA) con respaldo en config/env
+            string geminiKeyEfectiva = _geminiApiKey;
+            try
+            {
+                var keyDb = await connection.ExecuteScalarAsync<string?>(
+                    "SELECT TOP 1 Valor FROM TB_PARAMETROS_SISTEMA WHERE Clave = 'GEMINI_API_KEY'");
+                if (!string.IsNullOrWhiteSpace(keyDb))
+                    geminiKeyEfectiva = keyDb.Trim();
+            }
+            catch { }
+
+            // ====================================================
+            // LLAMADA A GEMINI CON MEMORIA CONVERSACIONAL
+            // ====================================================
+            string respuesta;
+            try
+            {
+                respuesta = await ConsultarGeminiAsync(ctx.ToString(), mensaje, request?.Historial, userCtx, geminiKeyEfectiva);
+            }
+            catch
+            {
+                respuesta = GenerarRespuestaLocalExperta(mensajeNorm, request?.Historial, userCtx, cicloCodigo, totalRecCiclo, totalEntregadoCiclo, totalAcidaCiclo, totalPorCobrarCompanias, totalAdelantosActivos, tasaBcv, hallazgosDirectos.ToString(), accionesNavegacion);
             }
 
             return new ChatResponseDto
             {
-                Respuesta = respuestaGemini,
-                ProblemasDetectados = problemas,
-                Sugerencias = sugerencias,
+                Respuesta = respuesta,
+                Acciones = accionesNavegacion,
                 Timestamp = DateTime.Now
             };
         }
 
-        private string GenerarRespuestaLocalExperta(string pregunta, decimal totalRec2Meses, decimal totalEnt2Meses, decimal totalAcida2Meses, IEnumerable<dynamic> choferesMeses, string cicloCodigo, decimal totalFincas, decimal totalEntregas, decimal totalAcidos, decimal totalAdelantos, decimal tasaBcv, string hallazgosDirectos = "")
+        private string GenerarRespuestaLocalExperta(
+            string mensajeNorm,
+            List<ChatHistoryItemDto>? historial,
+            ChatUserContextDto userCtx,
+            string cicloCodigo,
+            decimal totalRec,
+            decimal totalEnt,
+            decimal totalAcida,
+            decimal porCobrar,
+            decimal adelantos,
+            decimal tasaBcv,
+            string hallazgosDirectos,
+            List<ChatActionDto> acciones)
         {
-            string p = (pregunta ?? "").ToLower().Trim();
-            var sb = new System.Text.StringBuilder();
-
-            // Si hay hallazgos directos encontrados para una cifra, ticket o auditorÃ­a especÃ­fica, mostrarlos de inmediato
+            var sb = new StringBuilder();
             if (!string.IsNullOrWhiteSpace(hallazgosDirectos))
             {
-                sb.AppendLine("ðŸ“Š **AUDITORÃA DE DATOS EXACTOS ENCONTRADOS EN LA BASE DE DATOS**\n");
+                sb.AppendLine("### 🔎 Hallazgos Directos en Base de Datos");
                 sb.AppendLine(hallazgosDirectos);
+                return sb.ToString();
+            }
 
-                if (hallazgosDirectos.Contains("PROBLEMAS DE LECHE ÃCIDA"))
+            // Mantener el hilo de la conversación combinando el mensaje actual con los últimos 2 mensajes del historial
+            string contextoHilo = mensajeNorm;
+            if (historial != null && historial.Count > 0)
+            {
+                var ultimos = string.Join(" ", historial.TakeLast(2).Select(h => NormalizarTexto(h.Text)));
+                contextoHilo = $"{mensajeNorm} {ultimos}";
+            }
+
+            bool pidePasoAPaso = ContieneAlguno(mensajeNorm, "paso", "como ", "donde ", "agregar", "registrar", "crear", "hacer", "explica", "grafico", "graficos");
+
+            if (pidePasoAPaso)
+            {
+                if (userCtx.PuedeCobranzas && ContieneAlguno(contextoHilo, "abono", "abonos", "cobranza", "deuda", "deudores", "deuda vieja"))
                 {
-                    sb.AppendLine("ðŸ’¡ **Impacto Operativo & Recomendaciones:**");
-                    sb.AppendLine("1. La leche Ã¡cida o descompuesta no se remunera ($0.00 / Litro) para proteger la contabilidad de la empresa, pero genera pÃ©rdida de flete y merma en cisterna.");
-                    sb.AppendLine("2. **InspecciÃ³n TÃ©cnica:** Se recomienda enviar a un supervisor tÃ©cnico a verificar los equipos de enfriamiento y tanques de frÃ­o en las fincas con mayor reincidencia.");
-                    sb.AppendLine("3. **Protocolo del Conductor:** En la App MÃ³vil o formato fÃ­sico, el chofer debe realizar la prueba de alcohol antes de vaciar las pimpinas en el camiÃ³n cisterna para evitar contaminar la leche buena del resto de la ruta.");
+                    sb.AppendLine("### 💰 Paso a paso: Registrar Abonos o Deudas Viejas (`/abonos-companias`)");
+                    sb.AppendLine("1. Abre **Abonos y Cobranzas a Compañías** (`/abonos-companias`) desde el menú **Finanzas** (o con el botón de abajo).");
+                    sb.AppendLine("2. **Para registrar un abono a una semana:** expande la compañía deudora, ubica la semana pendiente y haz clic en **`+ Abonar`**.");
+                    sb.AppendLine("3. Selecciona la **Fecha del Abono** (la tasa BCV se carga automáticamente para esa fecha), elige **Banco / Método**, escribe el monto en **USD o Bs** (se calculan en ambos sentidos) y haz clic en **`Guardar Abono`**.");
+                    sb.AppendLine("4. **Para registrar una Deuda Vieja:** haz clic en **`+ Deuda Vieja`** en la barra superior, selecciona la compañía, ingresa el monto y guarda.");
+                    sb.AppendLine("5. **Para exportar deudores:** usa el menú **`Exportar Deudores ▾`** (Excel, Imagen PNG o PDF).");
+                    return sb.ToString();
                 }
-                else
+
+                if (userCtx.PuedeReportes && ContieneAlguno(contextoHilo, "reporte", "reportes", "exportar", "informe"))
                 {
-                    sb.AppendLine("ðŸ’¡ **Causa del Saldo / Descuadre:**");
-                    sb.AppendLine("Un saldo o merma negativa (como faltante de litros) ocurre cuando el volumen recolectado en las fincas no cuenta con la recepciÃ³n asentada en ReceptorÃ­a o no se completÃ³ el despacho a Planta.");
-                    sb.AppendLine("\n**Â¿CÃ³mo solucionarlo en el sistema?**");
-                    sb.AppendLine("1. Ve a **ðŸ¥› ReceptorÃ­a & Tanque** o **ðŸšš Rutas de RecolecciÃ³n**.");
-                    sb.AppendLine("2. Localiza el Ticket / Control de Viaje correspondiente.");
-                    sb.AppendLine("3. Haz clic en **`âš–ï¸ Recibir en ReceptorÃ­a`** o **`âœï¸ Editar`** para ingresar los litros reales medidos o ajustar la carga.");
+                    sb.AppendLine("### 📄 Paso a paso: Consultar y Exportar Reportes (`/reportes`)");
+                    sb.AppendLine("1. Ve a **Centro de Reportes Oficiales** (`/reportes`) en el menú **Reportes y Sistema**.");
+                    sb.AppendLine("2. Selecciona una **Semana Operativa** (sincroniza automáticamente las fechas *Desde* y *Hasta*) o elige un rango personalizado.");
+                    sb.AppendLine("3. Cambia entre las pestañas disponibles (*Diarios*, *Receptorías*, *Relación Fincas*, *Relación Compañías*, *Choferes*).");
+                    sb.AppendLine("4. Usa el botón de **Exportar Excel / PDF** o abre el detalle de cada fila.");
+                    return sb.ToString();
                 }
-                sb.AppendLine("ðŸš€ **GUÃA PASO A PASO: CÃ³mo Registrar un Viaje / Ruta de RecolecciÃ³n**\n");
-                sb.AppendLine("1. **Ir a la Vista:** En el menÃº lateral izquierdo, haz clic en **ðŸšš Rutas de RecolecciÃ³n** (o pulsa la tecla de acceso directo).");
-                sb.AppendLine("2. **Iniciar Viaje:** Haz clic en el botÃ³n superior azul **`+ Iniciar Nuevo Viaje / Registrar Ruta`**.");
-                sb.AppendLine("3. **Datos de Cabecera:**");
-                sb.AppendLine("   * Selecciona la **Fecha** del viaje.");
-                sb.AppendLine("   * Selecciona el **Conductor / Chofer** en el buscador desplegable.");
-                sb.AppendLine("   * Selecciona el **VehÃ­culo / CamiÃ³n**.");
-                sb.AppendLine("   * Define el **Tipo de Servicio**:");
-                sb.AppendLine("     - **Servicio de Ruta:** La leche va a acopiarse en ReceptorÃ­a.");
-                sb.AppendLine("     - **Servicio de Transporte:** La leche va directa a una CompaÃ±Ã­a/Quesera.");
-                sb.AppendLine("4. **Cargar Fincas:** Haz clic en **`+ Agregar Finca`**, selecciona la finca del catÃ¡logo, ingresa los **Litros Recolectados** y marca la casilla **`ðŸ§ª Es Leche Ãcida`** si la leche no pasÃ³ la prueba de alcohol.");
-                sb.AppendLine("5. **Guardar:** Haz clic en **`ðŸ’¾ Guardar Ticket de Viaje`**. El sistema calcularÃ¡ automÃ¡ticamente los litros totales y lo pondrÃ¡ disponible en el flujo operativo.");
-                return sb.ToString();
+
+                if (ContieneAlguno(contextoHilo, "grafico", "graficos", "dashboard", "tendencia", "tablero"))
+                {
+                    sb.AppendLine("### 📈 Explicación de los Gráficos del Dashboard (`/dashboard`)");
+                    sb.AppendLine("En `/dashboard`, pulsa la pestaña **`Gráficos Analíticos`** para ver:");
+                    sb.AppendLine("1. **Tendencia Operativa Semanal:** compara litros recolectados vs entregados semana a semana para detectar caídas de producción o mermas.");
+                    sb.AppendLine("2. **Desempeño por Chofer:** muestra volumen recolectado y viajes por conductor para balancear cargas.");
+                    sb.AppendLine("3. **Distribución por Servicio:** separa leche de **Ruta** (comprada por la empresa) vs **Transporte** (solo flete).");
+                    sb.AppendLine("4. **Destinos / Compañías:** qué plantas concentran el volumen entregado.");
+                    sb.AppendLine("5. **Leche Ácida por Finca:** fincas reincidentes que requieren revisión de cadena de frío.");
+                    return sb.ToString();
+                }
+
+                if (userCtx.PuedeLiquidaciones && ContieneAlguno(contextoHilo, "liquidacion", "liquidaciones", "pagar finca", "recibo"))
+                {
+                    sb.AppendLine("### 🧾 Paso a paso: Liquidaciones y Pagos a Fincas (`/liquidaciones`)");
+                    sb.AppendLine("1. Ve a **Liquidaciones** (`/liquidaciones`) y selecciona la **Semana Operativa**.");
+                    sb.AppendLine("2. Filtra por estado usando las tarjetas clicables (*Total*, *Pagado*, *Por Pagar*).");
+                    sb.AppendLine("3. Haz clic en **`Pagar`** en la finca (puedes pagar **Vaca**, **Búfala** o **Ambos** por separado) y confirma.");
+                    sb.AppendLine("4. Abre el recibo visual para **Guardar PDF**, **Guardar PNG** o **Enviar por WhatsApp**.");
+                    return sb.ToString();
+                }
+
+                if (userCtx.PuedeAdelantos && ContieneAlguno(contextoHilo, "adelanto", "adelantos", "prestamo", "amortizacion"))
+                {
+                    sb.AppendLine("### 💳 Paso a paso: Adelantos y Amortizaciones (`/adelantos`)");
+                    sb.AppendLine("1. Abre **Adelantos y Préstamos** (`/adelantos`).");
+                    sb.AppendLine("2. Elige la pestaña **Adelantos Fincas**, **Adelantos Personal** o **Amortizaciones (Pagos)**.");
+                    sb.AppendLine("3. Haz clic en **`+ Nuevo Adelanto`**, selecciona beneficiario, monto USD, cuotas semanales y guarda.");
+                    return sb.ToString();
+                }
+
+                if (acciones.Any())
+                {
+                    sb.AppendLine("### 🗺️ Ubicación en TrazaLac");
+                    foreach (var a in acciones)
+                    {
+                        var info = MapaVistas.FirstOrDefault(v => v.Ruta == a.Ruta);
+                        sb.AppendLine($"- **{info?.Nombre ?? a.Label}** (`{a.Ruta}`): {info?.Descripcion}");
+                    }
+                    sb.AppendLine("\nPulsa el botón de acceso directo abajo para abrir la pantalla.");
+                    return sb.ToString();
+                }
             }
 
-            if (p.Contains("receptoria") || p.Contains("recibir") || p.Contains("tanque") || p.Contains("medicion") || p.Contains("regla"))
+            bool pideResumenGeneral = ContieneAlguno(mensajeNorm, "resumen", "diagnostico", "general", "ciclo actual", "como vamos", "estado actual");
+            if (!pideResumenGeneral)
             {
-                sb.AppendLine("ðŸ¥› **GUÃA PASO A PASO: RecepciÃ³n en ReceptorÃ­a y Balance de Tanque**\n");
-                sb.AppendLine("1. **Ir al MÃ³dulo:** Haz clic en **ðŸ¥› ReceptorÃ­a & Tanque** en el menÃº principal.");
-                sb.AppendLine("2. **Localizar el CamiÃ³n:** En la tabla **Pendientes de RecepciÃ³n**, ubica el ticket del chofer.");
-                sb.AppendLine("3. **Medir y Validar:** Haz clic en el botÃ³n **`âš–ï¸ Recibir en ReceptorÃ­a`**.");
-                sb.AppendLine("4. **Ingresar Litros Reales:** Ingresa los litros medidos con regla en tanque. El sistema te mostrarÃ¡ en tiempo real si hay **Cuadre Exacto (0 L)**, **Faltante (- Lts)** o **Sobrante (+ Lts)**.");
-                sb.AppendLine("5. **DecisiÃ³n LogÃ­stica:**");
-                sb.AppendLine("   * **ðŸ  Dejar en ReceptorÃ­a:** Se almacena en los tanques y se suma al inventario disponible.");
-                sb.AppendLine("   * **ðŸ”„ Recargar y Despachar:** Si el camiÃ³n cargarÃ¡ leche adicional del tanque para salir a una o varias queseras/plantas.");
-                sb.AppendLine("6. **Confirmar:** Haz clic en **`Confirmar RecepciÃ³n`**.");
+                sb.AppendLine("🤔 **No pude verificar ese dato exacto en este momento.**");
+                sb.AppendLine();
+                sb.AppendLine("Para no darte información incorrecta, indícame con más detalle qué necesitas (por ejemplo: el **nombre exacto de la finca**, el **número de ticket**, o el **rango de fechas**).");
+                if (acciones.Any())
+                {
+                    sb.AppendLine("\nTambién puedes abrir directamente la pantalla relacionada abajo:");
+                }
                 return sb.ToString();
             }
 
-            if (p.Contains("pagar") || p.Contains("nomina") || p.Contains("sueldo") || p.Contains("chofer") || p.Contains("matera") || p.Contains("flete"))
+            sb.AppendLine($"### 📊 Resumen del Ciclo Actual ({cicloCodigo})");
+            sb.AppendLine($"- **Recolectado en fincas:** {totalRec:N0} L");
+            sb.AppendLine($"- **Entregado a compañías:** {totalEnt:N0} L");
+            sb.AppendLine($"- **Leche ácida:** {totalAcida:N0} L");
+            if (userCtx.PuedeFinanzas)
             {
-                sb.AppendLine("ðŸ’° **GUÃA PASO A PASO: LiquidaciÃ³n y Pagos a Choferes, Materas y Personal**\n");
-                sb.AppendLine("1. **Ir a la Vista:** MenÃº lateral -> **ðŸ’µ Pagos Choferes, Materas & Personal**.");
-                sb.AppendLine("2. **Seleccionar Semana:** En el filtro superior, escoge el ciclo/semana a liquidar.");
-                sb.AppendLine("3. **PestaÃ±as Disponibles:**");
-                sb.AppendLine("   * **ðŸ“„ 1. LiquidaciÃ³n Semanal:** Muestra a todos los trabajadores con sus litros transportados, tarifa por litro, sueldo devengado, cuotas de prÃ©stamos a descontar y neto final en USD y Bs.");
-                sb.AppendLine("   * **âš™ï¸ 2. ConfiguraciÃ³n de Sueldos & Tarifas:** Permite editar el Sueldo Base ($), Tarifa ($/L), Modalidad (Fijo/Variado/Mixto), Frecuencia (Semanal/Quincenal) y Cuentas de Pago MÃ³vil.");
-                sb.AppendLine("4. **Procesar el Pago:** Haz clic en el botÃ³n azul **`Pagar`** en la fila del trabajador.");
-                sb.AppendLine("5. **Confirmar Detalles:** Verifica monto bruto, cuotas de adelantos, ingresa referencia bancaria y haz clic en **`Procesar Pago`**.");
-                sb.AppendLine("6. **Comprobante:** Puedes hacer clic en **`ðŸ§¾ Ver Recibo`** para imprimir o descargar el comprobante de liquidaciÃ³n firmado.");
-                return sb.ToString();
+                if (userCtx.PuedeCobranzas) sb.AppendLine($"- **Saldo por cobrar (ciclo):** ${porCobrar:N2} USD");
+                if (userCtx.PuedeAdelantos) sb.AppendLine($"- **Adelantos activos (Fincas + Personal):** ${adelantos:N2} USD");
+                if (userCtx.PuedeBcv && tasaBcv > 0) sb.AppendLine($"- **Tasa BCV:** Bs. {tasaBcv:N4}/USD");
             }
-
-            if (p.Contains("revertir") || p.Contains("anular") || p.Contains("cancelar") || p.Contains("corregir") || p.Contains("error"))
-            {
-                sb.AppendLine("â†©ï¸ **GUÃA DE AUDITORÃA: CÃ³mo Revertir, Corregir o Anular Operaciones**\n");
-                sb.AppendLine("### ðŸš« **1. Anular un Pago de NÃ³mina / LiquidaciÃ³n:**");
-                sb.AppendLine("- Ve a **Pagos Choferes, Materas & Personal**.");
-                sb.AppendLine("- En la fila del trabajador con estado **PAGADO**, haz clic en el botÃ³n rojo **`ðŸš« Anular Pago`**.");
-                sb.AppendLine("- Escribe el motivo de la anulaciÃ³n para la auditorÃ­a y confirma. El sistema **reabrirÃ¡ automÃ¡ticamente los saldos de los adelantos amortizados** y devolverÃ¡ el estado a PENDIENTE.");
-                sb.AppendLine("\n### âœï¸ **2. Corregir Litros o Fincas en un Viaje:**");
-                sb.AppendLine("- Ve a **Rutas de RecolecciÃ³n** -> localiza el ticket -> haz clic en **`âœï¸ Editar`**.");
-                sb.AppendLine("- Modifica los litros, cambia las fincas o marca/desmarca leche Ã¡cida y guarda.");
-                sb.AppendLine("\n### ðŸ”„ **3. Cambiar Destino de un Viaje (ReceptorÃ­a vs CompaÃ±Ã­a):**");
-                sb.AppendLine("- Edita el viaje y cambia el selector de **Tipo de Servicio** para redirigir directamente.");
-                return sb.ToString();
-            }
-
-            if (p.Contains("traspaso") || p.Contains("traspasar"))
-            {
-                sb.AppendLine("ðŸ”„ **GUÃA: Traspasos de Leche entre Camiones**\n");
-                sb.AppendLine("1. Ve al mÃ³dulo **ðŸšš Rutas de RecolecciÃ³n / Control de Viajes**.");
-                sb.AppendLine("2. Haz clic en el botÃ³n **`ðŸ”„ Traspaso de Leche`** en la barra superior.");
-                sb.AppendLine("3. Selecciona el **Ticket Origen** (el camiÃ³n que cede o transfiere leche).");
-                sb.AppendLine("4. Selecciona el **Ticket Destino** (el camiÃ³n que recibe la carga).");
-                sb.AppendLine("5. Ingresa la cantidad exacta de litros a transferir y el motivo de la operaciÃ³n.");
-                sb.AppendLine("6. Haz clic en **`Confirmar Traspaso`**. El sistema ajustarÃ¡ automÃ¡ticamente los inventarios de ambos camiones.");
-                return sb.ToString();
-            }
-
-            if (p.Contains("adelanto") || p.Contains("prestamo"))
-            {
-                sb.AppendLine("ðŸ’³ **GUÃA: MÃ³dulo de Adelantos y PrÃ©stamos**\n");
-                sb.AppendLine("1. Ve al menÃº lateral -> **ðŸ’³ Adelantos & PrÃ©stamos**.");
-                sb.AppendLine("2. Haz clic en **`+ Nuevo Adelanto`**.");
-                sb.AppendLine("3. Selecciona si es para una **Finca (Productor)** o un **Empleado / Chofer**.");
-                sb.AppendLine("4. Ingresa el **Monto Total en USD**, fecha y nÃºmero de cuotas semanales para amortizar.");
-                sb.AppendLine("5. Al guardar, cada vez que se liquide el pago semanal, el sistema descontarÃ¡ la cuota programada hasta llegar a saldo $0.00.");
-                return sb.ToString();
-            }
-
-            if (p.Contains("leche acida") || p.Contains("acida") || p.Contains("calidad"))
-            {
-                sb.AppendLine("ðŸ§ª **INFORMACIÃ“N CLAVE: Manejo de Leche Ãcida en el Sistema**\n");
-                sb.AppendLine("1. **MediciÃ³n FÃ­sica:** La leche Ã¡cida sÃ­ se cuenta en el volumen fÃ­sico total transportado en el camiÃ³n.");
-                sb.AppendLine("2. **FacturaciÃ³n y Pago:** Por regla de negocio estÃ¡ndar, la leche Ã¡cida tiene precio **$0.00 / Litro** (no se remunera comercialmente) a menos que se defina un acuerdo de rescate.");
-                sb.AppendLine("3. **Reportes:** En la RelaciÃ³n de Pagos de Fincas y de CompaÃ±Ã­as aparece separada claramente en la columna **`TOTAL MALA/ACIDA`** para total transparencia contable.");
-                return sb.ToString();
-            }
-
-            // DiagnÃ³stico general por defecto
-            sb.AppendLine("ðŸ¤– **Asistente Virtual & Analista Experto del Sistema**\n");
-            sb.AppendLine($"### ðŸ“Š **Resumen Operativo Acumulado (Ãšltimos 2 Meses - 8 Ciclos)**");
-            sb.AppendLine($"- **Volumen Total Recolectado:** {totalRec2Meses:N0} Lts");
-            sb.AppendLine($"- **Volumen Total Entregado:** {totalEnt2Meses:N0} Lts");
-            sb.AppendLine($"- **Merma HistÃ³rica Acumulada:** {(totalRec2Meses - totalEnt2Meses):N0} Lts");
-            sb.AppendLine($"- **Leche Ãcida Registrada (2 meses):** {totalAcida2Meses:N0} Lts\n");
-
-            sb.AppendLine($"### ðŸ“ **Estado del Ciclo Actual ({cicloCodigo})**");
-            sb.AppendLine($"- RecolecciÃ³n semanal en fincas: {totalFincas:N0} Lts");
-            sb.AppendLine($"- Entregas en plantas/receptorÃ­as: {totalEntregas:N0} Lts");
-            sb.AppendLine($"- Leche Ã¡cida: {totalAcidos:N0} Lts");
-            sb.AppendLine($"- Adelantos pendientes: ${totalAdelantos:N2} USD");
-            sb.AppendLine($"- Tasa BCV Oficial: Bs. {tasaBcv:N2}/USD\n");
-
-            sb.AppendLine("ðŸ’¡ *Â¿Tienes dudas sobre un proceso? PregÃºntame cÃ³mo registrar viajes, cÃ³mo liquidar nÃ³mina, cÃ³mo hacer traspasos o cÃ³mo revertir cualquier error.*");
             return sb.ToString();
         }
 
-        private async Task<string> ConsultarGeminiAsync(string contexto, string pregunta)
+        private async Task<string> ConsultarGeminiAsync(
+            string contexto,
+            string pregunta,
+            List<ChatHistoryItemDto>? historial,
+            ChatUserContextDto userCtx,
+            string apiKeyEfectiva)
         {
-            string prompt = $@"Eres el 'Asistente Virtual & Analista Experto del Sistema Transporte V2' para la recolecciÃ³n, transporte, recepciÃ³n y comercializaciÃ³n de leche en Venezuela.
-Tienes conocimiento de toda la arquitectura del sistema y acceso directo en tiempo real a las tablas, tickets y registros de la base de datos SQL.
+            if (string.IsNullOrWhiteSpace(apiKeyEfectiva))
+                throw new InvalidOperationException("Gemini API Key no configurada para esta empresa.");
 
-================================================================================
-REGLA DE ORO DE RESPUESTA (MÃXIMA PRIORIDAD):
-================================================================================
-1. SI EL USUARIO PREGUNTA POR UNA CIFRA ESPECÃFICA (ej: '-1774 litros', '3380', '656', etc.), UN DESCUADRE, UN CHOFER O UN TICKET:
-   - ESTÃ TOTALMENTE PROHIBIDO DAR RESPUESTAS TEÃ“RICAS ABSTRACTAS O DE MANUAL (NO respondas '1. Â¿QuÃ© significa un valor negativo?' ni expliques teorÃ­a genÃ©rica).
-   - DEBES IR DIRECTO A LOS REGISTROS REALES DE LA BASE DE DATOS:
-     * Cita el Control de Viaje / Ticket # exacto.
-     * Cita la Fecha y el Chofer responsable.
-     * Muestra el desglose exacto de litros finca por finca vs lo recibido en receptorÃ­a o entregado a planta.
-     * Explica con precisiÃ³n quirÃºrgica por quÃ© se produjo la diferencia (ej: 'El chofer Julio Atencio recolectÃ³ 1.774 L en 5 fincas: Rancho Alegre 116 L, 3 de Mayo 155 L, Repelon 742 L, Punto 11 185 L, La Carolina 576 L, pero en ReceptorÃ­a se registraron 0 L, generando la diferencia de -1.774 L').
-     * Indica la soluciÃ³n exacta en el sistema paso a paso para cuadrarlo.
+            string reglaFinanciera = userCtx.PuedeFinanzas
+                ? "El usuario tiene acceso financiero autorizado. Puedes mostrar precios, USD, Bs, tasa BCV, saldos por cobrar, liquidaciones, nómina y adelantos con total exactitud."
+                : "REGLA DE SEGURIDAD CRÍTICA: Este usuario NO tiene permisos financieros. ESTÁ ESTRICTAMENTE PROHIBIDO mencionar, estimar o responder sobre precios de leche, dólares ($), bolívares, tasa BCV, sueldos, pagos, abonos, deudas o ganancias. Si pregunta algo relacionado, indícale amablemente que esa información es exclusiva de Finanzas/Administración.";
 
-2. SI EL USUARIO PREGUNTA 'CÃ“MO HACER ALGO' O 'CÃ“MO REVERTIR UN ERROR':
-   - GuÃ­alo con pasos numerados claros, nombrando las vistas exactas (#rutas, #receptoria, #pagos-usuarios, etc.) y los botones que debe presionar.
+            string systemPrompt = $@"Eres el Asistente Virtual Experto de **TrazaLac** (sistema de recolección, receptoría, calidad, flota y liquidación láctea).
+Responde SIEMPRE en español claro, profesional, directo y conciso.
 
-3. REGLA DE CONCISIÃ“N Y PRECISIÃ“N (MÃXIMA PRIORIDAD):
-   - RESPONDE DIRECTAMENTE LO SOLICITADO, SIN RODEOS NI EXTENSIÃ“N INNECESARIA.
-   - Si el usuario hace una pregunta puntual (ej: 'cuÃ¡l es la finca con mejor promedio', 'cuÃ¡l es la finca que mÃ¡s problema da', 'cuÃ¡l chofer recolectÃ³ mÃ¡s'), entrega una RESPUESTA PUNTUAL Y DIRECTA:
-     * Ejemplo: 'La finca con mÃ¡s problemas es **SAN PEDRO**, con 2.202 Lts de leche Ã¡cida en 5 viajes (Ãºltima incidencia: 02/11/2026). Si requieres el desglose viaje por viaje o recomendaciones, indÃ­camelo.'
-   - NO agregues tablas gigantes ni explicaciones de manual si el usuario no pidiÃ³ expresamente 'mÃ¡s informaciÃ³n', 'detalles' o 'reporte completo'.
-   - Si el usuario pide explÃ­citamente mÃ¡s detalles o anÃ¡lisis a fondo, entonces sÃ­ desglosa la auditorÃ­a completa.
-   - 100% ESPAÃ‘OL OBLIGATORIO. Profesional, directo y al grano.
+{reglaFinanciera}
 
-=== CONTEXTO COMPLETO DE LA BASE DE DATOS SQL (EN TIEMPO REAL) ===
-{contexto}
-=== FIN DEL CONTEXTO ===
+=== REGLA #0 — CERO INVENCIÓN DE DATOS (OBLIGATORIA, SIN EXCEPCIONES) ===
+- **PROHIBIDO INVENTAR, SUPONER O ESTIMAR DATOS.** Solo puedes afirmar cifras, litros, mermas, fechas, nombres de fincas, choferes, compañías, tickets, precios o saldos que aparezcan **textualmente** en `=== CONTEXTO EN TIEMPO REAL ===`.
+- Si el usuario pregunta por una finca, chofer, compañía, ticket, fecha o métrica que **NO aparece** en el contexto entregado, responde con total honestidad: *""No tengo ese dato registrado en el contexto consultado (o no existen registros en la base de datos para esa búsqueda)""*, y ofrece consultar con otro nombre/rango de fechas o abrir la pantalla correspondiente.
+- Si **no entiendes la pregunta** o es ambigua/incompleta, **dilo con sinceridad** y pide aclaración concreta en lugar de adivinar o rellenar con información falsa.
+- Si un conteo o rango devuelve `0 L` o `SIN REGISTROS EN BD`, informa exactamente `0` / sin registros; jamás completes con números aproximados.
 
-CONSULTA DEL USUARIO: {pregunta}
+ESTRUCTURA DEL SISTEMA TRAZALAC (domínala y úsala para orientar al usuario):
+- **Flujo Operativo (4 Procesos de Ticket):** 1. Recolección en Fincas (Ruta Logística o Libre) ➔ 2. En Receptoría / Silos (validación separada por Vaca, Búfala, Ácida y leche de Transporte) ➔ 3. Despachos / Salidas a Compañías Destino ➔ 4. Cierre / Cuadre Contable.
+- **Tipos de Servicio:** `RUTA` (leche comprada por la empresa que va a Receptoría) vs `TRANSPORTE` (flete hacia compañías externas) vs `DUAL` (fincas que trabajan ambos servicios).
+- **Tipos de Reporte de Finca:** (1) **General** = balance general de la finca (litros ciclo/histórico, promedio diario, servicio, pagos/adelantos si tiene permiso); (2) **Litros** = detalle día por día en un rango de fechas específico; (3) **Merma** = merma Semanal (ciclo activo) o General (histórica); (4) **Calidad** = exámenes Lactoscan (si el módulo está activo).
+- **Otros Reportes y Finanzas:** Balance Volumétrico y Control Físico de Silos (`/balance`, `/control-tanques`), Liquidaciones a Fincas (`/liquidaciones`), Abonos/Cobranzas a Compañías (`/abonos-companias`), Radiografía P&L (`/administracion`), Salud de Flota/Combustible/Taller (`/mantenimiento`, `/combustible`, `/repuestos`).
 
-RESPUESTA DEL ASISTENTE VIRTUAL (100% ESPAÃ‘OL, DIRECTO A LOS DATOS EXACTOS, SIN TEORÃA ABSTRACTA):";
+REGLAS DE RESPUESTA:
+1. **Clarificación Inteligente (MUY IMPORTANTE):** Si el usuario hace una petición amplia o ambigua (ej. ""dame un reporte de finca"", ""quiero ver mermas"", ""reporte de compañía"") sin especificar tipo, alcance o fechas, **pregunta primero de forma breve y estructurada** qué variante necesita (ej. General, Litros con rango de fechas, o Merma General/Semanal). Si ya dio los datos completos, responde directo sin preguntar de más.
+2. **Navegación ('¿Dónde hago X?', '¿Cómo voy a Y?'):** Indica exactamente la ruta habilitada (ej. `/abonos-companias`, `/reportes`, `/liquidaciones`) y los pasos cortos y concretos dentro de esa pantalla. NUNCA recomiendes pantallas que no aparezcan en 'PANTALLAS HABILITADAS PARA ESTE USUARIO'.
+3. **Explicación de Gráficos:** Cuando pidan explicar gráficos, explica qué mide cada gráfico en lenguaje sencillo y qué decisión operativa permite tomar, usando SOLO los datos reales del contexto cuando estén disponibles.
+4. **Análisis y Auditoría:** Cita cifras exactas, tickets (#), fincas, choferes o compañías reales del contexto SQL. Si falta información para responder con certeza, dilo directamente.
+5. **Formato limpio:** Usa negritas, listas cortas y tablas Markdown compactas solo cuando ayuden a comparar cifras.";
+
+            var contents = new List<object>();
+
+            // Incluir últimos 6 mensajes garantizando alternancia estricta user -> model -> user
+            if (historial != null && historial.Count > 0)
+            {
+                string? ultimoRole = null;
+                foreach (var h in historial.TakeLast(6))
+                {
+                    if (string.IsNullOrWhiteSpace(h.Text)) continue;
+                    var role = string.Equals(h.Role, "model", StringComparison.OrdinalIgnoreCase) ? "model" : "user";
+                    if (ultimoRole == null && role == "model") continue;
+                    if (ultimoRole == role) continue;
+                    ultimoRole = role;
+                    contents.Add(new
+                    {
+                        role,
+                        parts = new[] { new { text = h.Text.Length > 1500 ? h.Text.Substring(0, 1500) : h.Text } }
+                    });
+                }
+                // Si terminó en "user", quitar el último para no enviar 2 "user" seguidos
+                if (ultimoRole == "user" && contents.Count > 0)
+                    contents.RemoveAt(contents.Count - 1);
+            }
+
+            contents.Add(new
+            {
+                role = "user",
+                parts = new[]
+                {
+                    new { text = $"=== CONTEXTO EN TIEMPO REAL ===\n{contexto}\n=== PREGUNTA ACTUAL ===\n{pregunta}" }
+                }
+            });
 
             var requestBody = new
             {
-                systemInstruction = new
-                {
-                    parts = new[]
-                    {
-                        new { text = "Eres el Asistente Virtual y Consultor Experto del Sistema Transporte V2. Tienes acceso a datos SQL en vivo. Responde SIEMPRE 100% en ESPAÃ‘OL, DIRECTO A LO QUE SE TE PREGUNTA, de forma CONCISA, EXACTA y SIN RODEOS. Si la pregunta es puntual, responde en 1 o 2 frases con los datos exactos y ofrece dar mÃ¡s detalles si el usuario lo solicita. Solo genera reportes o tablas extensas cuando el usuario pida expresamente mÃ¡s informaciÃ³n." }
-                    }
-                },
-                contents = new[]
-                {
-                    new
-                    {
-                        parts = new[]
-                        {
-                            new { text = prompt }
-                        }
-                    }
-                },
-                generationConfig = new
-                {
-                    temperature = 0.15,
-                    maxOutputTokens = 8192
-                }
+                systemInstruction = new { parts = new[] { new { text = systemPrompt } } },
+                contents,
+                generationConfig = new { temperature = 0.0, maxOutputTokens = 4096 }
             };
 
-            string json = System.Text.Json.JsonSerializer.Serialize(requestBody);
-
-            // Intentar con modelos Gemini ultra-rÃ¡pidos en cascada con reintentos
-            string[] modelos = new[] { "gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3-flash-preview", "gemini-3.5-flash" };
+            string json = JsonSerializer.Serialize(requestBody);
+            string[] modelos = { "gemini-2.5-flash-lite", "gemini-flash-lite-latest", "gemini-2.5-flash", "gemini-2.0-flash" };
             Exception? ultimoError = null;
 
             foreach (var modelo in modelos)
@@ -1035,58 +1497,38 @@ RESPUESTA DEL ASISTENTE VIRTUAL (100% ESPAÃ‘OL, DIRECTO A LOS DATOS EXACTOS, 
                 {
                     try
                     {
-                        var content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
-                        string url = $"https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent?key={_geminiApiKey}";
-
+                        using var content = new StringContent(json, Encoding.UTF8, "application/json");
+                        string url = $"https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent?key={apiKeyEfectiva}";
                         var response = await _httpClient.PostAsync(url, content);
                         string responseBody = await response.Content.ReadAsStringAsync();
 
                         if (response.StatusCode == System.Net.HttpStatusCode.ServiceUnavailable ||
                             response.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
                         {
-                            ultimoError = new Exception($"Modelo {modelo} no disponible (503/429)");
-                            await Task.Delay(1000 * intento);
+                            ultimoError = new Exception($"Modelo {modelo} ocupado ({response.StatusCode})");
+                            await Task.Delay(800 * intento);
                             continue;
                         }
 
                         if (!response.IsSuccessStatusCode)
                         {
                             ultimoError = new Exception($"Modelo {modelo} error {response.StatusCode}");
-                            break; // Probar siguiente modelo
+                            break;
                         }
 
-                        using var doc = System.Text.Json.JsonDocument.Parse(responseBody);
+                        using var doc = JsonDocument.Parse(responseBody);
                         var candidates = doc.RootElement.GetProperty("candidates");
                         if (candidates.GetArrayLength() > 0)
                         {
                             var parts = candidates[0].GetProperty("content").GetProperty("parts");
-                            var sbTexto = new System.Text.StringBuilder();
-
+                            var sbTexto = new StringBuilder();
                             foreach (var part in parts.EnumerateArray())
                             {
-                                if (part.TryGetProperty("text", out var t))
-                                {
-                                    string pText = t.GetString() ?? "";
-                                    // Ignorar si la parte es solo pensamiento o metacogniciÃ³n
-                                    if (!part.TryGetProperty("thought", out _))
-                                    {
-                                        sbTexto.AppendLine(pText);
-                                    }
-                                }
+                                if (part.TryGetProperty("text", out var t) && !part.TryGetProperty("thought", out _))
+                                    sbTexto.AppendLine(t.GetString() ?? "");
                             }
-
-                            string resultadoFinal = sbTexto.ToString().Trim();
-
-                            if (string.IsNullOrWhiteSpace(resultadoFinal))
-                            {
-                                resultadoFinal = candidates[0]
-                                    .GetProperty("content")
-                                    .GetProperty("parts")[0]
-                                    .GetProperty("text")
-                                    .GetString() ?? "";
-                            }
-
-                            return resultadoFinal;
+                            var resText = sbTexto.ToString().Trim();
+                            if (!string.IsNullOrWhiteSpace(resText)) return resText;
                         }
                     }
                     catch (Exception ex)
@@ -1099,8 +1541,4 @@ RESPUESTA DEL ASISTENTE VIRTUAL (100% ESPAÃ‘OL, DIRECTO A LOS DATOS EXACTOS, 
             throw ultimoError ?? new Exception("No se pudo obtener respuesta del modelo de IA.");
         }
     }
-
-    // =====================================================================
-    // INTERFACE: IControlRutasRepository
-    // =====================================================================
 }

@@ -1,4 +1,5 @@
 using System.Data;
+using System.Text.Json;
 using Microsoft.Data.SqlClient;
 using Dapper;
 using Microsoft.Extensions.Configuration;
@@ -18,6 +19,11 @@ namespace TrazaLac.Infrastructure.Repositories
         Task<IEnumerable<dynamic>> ObtenerAdelantosUsuariosAsync(int? usuarioId = null, string? estado = null);
         Task<int> CrearAdelantoUsuarioAsync(int usuarioId, decimal montoTotalUSD, int numeroCuotas, string? observacion, int? operadorId = null);
         Task<IEnumerable<LogPagoUsuarioDto>> ObtenerLogsPagosAsync(int? pagoId = null, int? usuarioId = null);
+        Task<IEnumerable<TabuladorUsuarioNominaDto>> ObtenerTabuladorYCalculoAsync(DateTime? desde = null, DateTime? hasta = null);
+        Task<bool> GuardarTabuladorUsuarioAsync(int usuarioId, GuardarTabuladorUsuarioDto dto);
+        Task<TarifasViajesNominaConfigDto> ObtenerTarifasViajesDefectoAsync();
+        Task<bool> GuardarTarifasViajesDefectoAsync(GuardarTarifasViajesNominaDto dto, string? modificadoPor = null);
+        Task<DetalleViajesSemanaChoferDto> ObtenerDetalleViajesSemanaAsync(int usuarioId, int? cicloId = null);
     }
 
     public class PagosUsuariosRepository : IPagosUsuariosRepository
@@ -628,6 +634,478 @@ namespace TrazaLac.Infrastructure.Repositories
                 ORDER BY l.Fecha DESC, l.Id DESC";
 
             return await connection.QueryAsync<LogPagoUsuarioDto>(sql, new { pagoId, usuarioId });
+        }
+
+        public async Task<IEnumerable<TabuladorUsuarioNominaDto>> ObtenerTabuladorYCalculoAsync(DateTime? desde = null, DateTime? hasta = null)
+        {
+            using var connection = new SqlConnection(_connectionString);
+            DateTime fFin = (hasta ?? DateTime.Today).Date;
+            DateTime fIni = (desde ?? fFin.AddDays(-6)).Date;
+
+            var sqlUsuarios = @"
+                SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
+                SELECT
+                    u.Id AS UsuarioId,
+                    ISNULL(u.NombreCompleto, u.Username) AS NombreCompleto,
+                    u.Cedula,
+                    u.Telefono,
+                    ISNULL(u.Rol, 'OPERADOR') AS Rol,
+                    ISNULL(NULLIF(u.EsquemaPago, ''), 'SUELDO_FIJO') AS EsquemaPago,
+                    ISNULL(NULLIF(u.FrecuenciaPago, ''), 'Semanal') AS FrecuenciaPago,
+                    ISNULL(u.SueldoBase, 0) AS SueldoBase,
+                    ISNULL(u.ValorDiaUSD, 0) AS ValorDiaUSD,
+                    ISNULL(u.TarifaViajeRutaUSD, 0) AS TarifaViajeRutaUSD,
+                    ISNULL(u.TarifaViajeCompaniaUSD, 0) AS TarifaViajeCompaniaUSD,
+                    ISNULL(u.TarifaPorLitro, 0) AS TarifaPorLitro,
+                    ISNULL(rut.ViajesRutaCount, 0) AS ViajesRutaCount,
+                    ISNULL(rut.LitrosRecolectados, 0) AS LitrosRecolectados,
+                    ISNULL(pag.TotalPagadoPeriodoUSD, 0) AS TotalPagadoPeriodoUSD
+                FROM TB_USUARIOS u
+                OUTER APPLY (
+                    SELECT
+                        COUNT(DISTINCT cr.Id) AS ViajesRutaCount,
+                        ISNULL(SUM(COALESCE(NULLIF(cr.TotalLitrosReceptoria, 0), cr.TotalLitrosFinca, 0)), 0) AS LitrosRecolectados
+                    FROM TB_CONTROL_RUTAS cr
+                    WHERE cr.UsuarioId = u.Id
+                      AND CAST(cr.Fecha AS DATE) >= @fIni
+                      AND CAST(cr.Fecha AS DATE) <= @fFin
+                ) rut
+                OUTER APPLY (
+                    SELECT ISNULL(SUM(ISNULL(p.TotalNetoUSD, 0)), 0) AS TotalPagadoPeriodoUSD
+                    FROM TB_PAGOS_USUARIOS p
+                    WHERE p.UsuarioId = u.Id
+                      AND UPPER(ISNULL(p.EstadoPago, '')) <> 'ANULADO'
+                      AND CAST(p.FechaPago AS DATE) >= @fIni
+                      AND CAST(p.FechaPago AS DATE) <= @fFin
+                ) pag
+                WHERE u.Activo = 1
+                ORDER BY u.NombreCompleto ASC;";
+
+            var usuarios = (await connection.QueryAsync<TabuladorUsuarioNominaDto>(sqlUsuarios, new { fIni, fFin })).ToList();
+            if (!usuarios.Any()) return usuarios;
+
+            // Contar viajes a compañías agrupados por chofer y nombre de compañía
+            var sqlComp = @"
+                SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
+                SELECT
+                    cc.UsuarioId,
+                    ISNULL(c.Nombre, 'Compañía') AS CompaniaNombre,
+                    COUNT(*) AS Cantidad
+                FROM TB_CONTROL_COMPANIAS cc
+                LEFT JOIN TB_COMPANIAS c ON cc.CompaniaId = c.Id
+                WHERE cc.UsuarioId IS NOT NULL
+                  AND CAST(cc.Fecha AS DATE) >= @fIni
+                  AND CAST(cc.Fecha AS DATE) <= @fFin
+                GROUP BY cc.UsuarioId, ISNULL(c.Nombre, 'Compañía');";
+
+            var compRows = (await connection.QueryAsync<dynamic>(sqlComp, new { fIni, fFin })).ToList();
+            var compPorUsuario = compRows
+                .GroupBy(r => (int)r.UsuarioId)
+                .ToDictionary(g => g.Key, g => g.ToList());
+
+            // Adelantos activos y cuotas pendientes de cada usuario
+            var sqlAdelantosResumen = @"
+                SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
+                SELECT
+                    a.EntidadId AS UsuarioId,
+                    ISNULL(SUM(ISNULL(a.MontoPendienteUSD, 0)), 0) AS AdelantoPendienteTotalUSD
+                FROM TB_ADELANTOS a
+                WHERE UPPER(ISNULL(a.TipoEntidad, '')) IN ('USUARIO', 'CHOFER', 'MATERA', 'PERSONAL', 'EMPLEADO')
+                  AND UPPER(ISNULL(a.Estado, '')) NOT IN ('PAGADO', 'ANULADO', 'CANCELADO', 'RECHAZADO')
+                  AND ISNULL(a.MontoPendienteUSD, 0) > 0
+                GROUP BY a.EntidadId;";
+
+            var adelantosResumen = (await connection.QueryAsync<dynamic>(sqlAdelantosResumen))
+                .ToDictionary(r => (int)r.UsuarioId, r => Convert.ToDecimal(r.AdelantoPendienteTotalUSD));
+
+            var sqlCuotas = @"
+                SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
+                SELECT
+                    a.EntidadId AS UsuarioId,
+                    c.Id AS CuotaId,
+                    c.AdelantoId,
+                    c.NumeroCuota,
+                    CAST(ISNULL(c.MontoCuotaUSD, 0) - ISNULL(c.MontoCobradoUSD, 0) AS DECIMAL(18,2)) AS MontoCuotaUSD,
+                    a.Observacion
+                FROM TB_ADELANTOS_CUOTAS c
+                INNER JOIN TB_ADELANTOS a ON c.AdelantoId = a.Id
+                WHERE UPPER(ISNULL(a.TipoEntidad, '')) IN ('USUARIO', 'CHOFER', 'MATERA', 'PERSONAL', 'EMPLEADO')
+                  AND UPPER(ISNULL(a.Estado, '')) NOT IN ('PAGADO', 'ANULADO', 'CANCELADO', 'RECHAZADO')
+                  AND UPPER(ISNULL(c.Estado, '')) IN ('PENDIENTE', 'PARCIAL')
+                  AND (ISNULL(c.MontoCuotaUSD, 0) - ISNULL(c.MontoCobradoUSD, 0)) > 0
+                ORDER BY a.Id ASC, c.NumeroCuota ASC;";
+
+            var cuotasRows = (await connection.QueryAsync<dynamic>(sqlCuotas)).ToList();
+            var cuotasPorUsuario = cuotasRows
+                .GroupBy(r => (int)r.UsuarioId)
+                .ToDictionary(
+                    g => g.Key,
+                    g => g.Select(x => new CuotaAdelantoPendienteDto
+                    {
+                        CuotaId = (int)x.CuotaId,
+                        AdelantoId = (int)x.AdelantoId,
+                        NumeroCuota = (int)x.NumeroCuota,
+                        MontoCuotaUSD = Convert.ToDecimal(x.MontoCuotaUSD),
+                        Observacion = x.Observacion?.ToString()
+                    }).ToList()
+                );
+
+            foreach (var u in usuarios)
+            {
+                if (compPorUsuario.TryGetValue(u.UsuarioId, out var listaComp))
+                {
+                    u.ViajesCompaniaCount = listaComp.Sum(x => (int)x.Cantidad);
+                    u.DetalleViajesCompania = string.Join(", ", listaComp.Select(x => $"{x.CompaniaNombre} ({x.Cantidad})"));
+                }
+
+                var esq = (u.EsquemaPago ?? "SUELDO_FIJO").ToUpperInvariant();
+                bool usaFijo = esq == "SUELDO_FIJO" || esq == "MIXTO";
+                bool usaViajes = esq == "POR_VIAJES" || esq == "MIXTO";
+
+                u.MontoSueldoUSD = usaFijo ? Math.Round(u.SueldoBase, 2) : 0;
+                u.MontoViajesRutaUSD = usaViajes ? Math.Round(u.ViajesRutaCount * u.TarifaViajeRutaUSD, 2) : 0;
+                u.MontoViajesCompaniaUSD = usaViajes ? Math.Round(u.ViajesCompaniaCount * u.TarifaViajeCompaniaUSD, 2) : 0;
+                u.MontoPorLitrosUSD = u.TarifaPorLitro > 0 ? Math.Round(u.LitrosRecolectados * u.TarifaPorLitro, 2) : 0;
+                u.TotalSugeridoUSD = Math.Round(
+                    u.MontoSueldoUSD + u.MontoViajesRutaUSD + u.MontoViajesCompaniaUSD + u.MontoPorLitrosUSD,
+                    2);
+
+                if (cuotasPorUsuario.TryGetValue(u.UsuarioId, out var cuotasU) && cuotasU.Any())
+                {
+                    u.CuotasPendientes = cuotasU;
+                    // Sugerir descontar la primera cuota pendiente de cada adelanto activo
+                    u.CuotaAdelantoSugeridaUSD = Math.Round(
+                        cuotasU.GroupBy(c => c.AdelantoId).Sum(g => g.First().MontoCuotaUSD),
+                        2);
+                }
+
+                if (adelantosResumen.TryGetValue(u.UsuarioId, out var totalAdelantoPend))
+                {
+                    u.AdelantoPendienteTotalUSD = Math.Round(totalAdelantoPend, 2);
+                    if (u.CuotaAdelantoSugeridaUSD <= 0 && u.AdelantoPendienteTotalUSD > 0)
+                    {
+                        u.CuotaAdelantoSugeridaUSD = u.AdelantoPendienteTotalUSD;
+                    }
+                }
+                else if (u.CuotasPendientes.Any())
+                {
+                    u.AdelantoPendienteTotalUSD = Math.Round(u.CuotasPendientes.Sum(c => c.MontoCuotaUSD), 2);
+                }
+
+                u.TotalNetoSugeridoUSD = Math.Round(Math.Max(0, u.TotalSugeridoUSD - u.CuotaAdelantoSugeridaUSD), 2);
+            }
+
+            return usuarios;
+        }
+
+        public async Task<bool> GuardarTabuladorUsuarioAsync(int usuarioId, GuardarTabuladorUsuarioDto dto)
+        {
+            using var connection = new SqlConnection(_connectionString);
+            var esquema = string.IsNullOrWhiteSpace(dto.EsquemaPago) ? "SUELDO_FIJO" : dto.EsquemaPago.Trim().ToUpperInvariant();
+            if (esquema != "SUELDO_FIJO" && esquema != "POR_VIAJES" && esquema != "MIXTO")
+                esquema = "SUELDO_FIJO";
+
+            var frecuencia = string.IsNullOrWhiteSpace(dto.FrecuenciaPago) ? "Semanal" : dto.FrecuenciaPago.Trim();
+            var sql = @"
+                UPDATE TB_USUARIOS
+                SET EsquemaPago = @esquema,
+                    FrecuenciaPago = @frecuencia,
+                    SueldoBase = @SueldoBase,
+                    ValorDiaUSD = @ValorDiaUSD,
+                    TarifaViajeRutaUSD = @TarifaViajeRutaUSD,
+                    TarifaViajeCompaniaUSD = @TarifaViajeCompaniaUSD,
+                    TarifaPorLitro = @TarifaPorLitro
+                WHERE Id = @usuarioId;";
+
+            var rows = await connection.ExecuteAsync(sql, new
+            {
+                usuarioId,
+                esquema,
+                frecuencia,
+                dto.SueldoBase,
+                dto.ValorDiaUSD,
+                dto.TarifaViajeRutaUSD,
+                dto.TarifaViajeCompaniaUSD,
+                dto.TarifaPorLitro
+            });
+            return rows > 0;
+        }
+
+        private const string CLAVE_TARIFAS_VIAJES = "NOMINA_TARIFAS_VIAJES_JSON";
+
+        private async Task<GuardarTarifasViajesNominaDto> LeerJsonTarifasViajesAsync(SqlConnection connection)
+        {
+            var json = await connection.QueryFirstOrDefaultAsync<string>(
+                "SELECT TOP 1 Valor FROM TB_PARAMETROS_SISTEMA WHERE Clave = @clave",
+                new { clave = CLAVE_TARIFAS_VIAJES });
+
+            if (string.IsNullOrWhiteSpace(json))
+                return new GuardarTarifasViajesNominaDto();
+
+            try
+            {
+                return JsonSerializer.Deserialize<GuardarTarifasViajesNominaDto>(
+                    json,
+                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true }
+                ) ?? new GuardarTarifasViajesNominaDto();
+            }
+            catch
+            {
+                return new GuardarTarifasViajesNominaDto();
+            }
+        }
+
+        public async Task<TarifasViajesNominaConfigDto> ObtenerTarifasViajesDefectoAsync()
+        {
+            using var connection = new SqlConnection(_connectionString);
+            var saved = await LeerJsonTarifasViajesAsync(connection);
+
+            var rutas = (await connection.QueryAsync<dynamic>(@"
+                SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
+                SELECT Id, Nombre FROM TB_RUTAS_LOGISTICA WHERE Activo = 1 ORDER BY Nombre ASC;")).ToList();
+
+            var companias = (await connection.QueryAsync<dynamic>(@"
+                SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
+                SELECT Id, Nombre FROM TB_COMPANIAS WHERE Activo = 1 ORDER BY Nombre ASC;")).ToList();
+
+            return new TarifasViajesNominaConfigDto
+            {
+                TarifaRutaDefectoUSD = saved.TarifaRutaDefectoUSD,
+                TarifaCompaniaDefectoUSD = saved.TarifaCompaniaDefectoUSD,
+                TarifasPorRuta = rutas.Select(r =>
+                {
+                    int id = (int)r.Id;
+                    saved.TarifasPorRuta.TryGetValue(id, out var tarifa);
+                    return new TarifaRutaItemDto
+                    {
+                        RutaLogisticaId = id,
+                        Nombre = r.Nombre?.ToString() ?? $"Ruta #{id}",
+                        TarifaUSD = tarifa
+                    };
+                }).ToList(),
+                TarifasPorCompania = companias.Select(c =>
+                {
+                    int id = (int)c.Id;
+                    saved.TarifasPorCompania.TryGetValue(id, out var tarifa);
+                    return new TarifaCompaniaItemDto
+                    {
+                        CompaniaId = id,
+                        Nombre = c.Nombre?.ToString() ?? $"Compañía #{id}",
+                        TarifaUSD = tarifa
+                    };
+                }).ToList()
+            };
+        }
+
+        public async Task<bool> GuardarTarifasViajesDefectoAsync(GuardarTarifasViajesNominaDto dto, string? modificadoPor = null)
+        {
+            using var connection = new SqlConnection(_connectionString);
+            var clean = new GuardarTarifasViajesNominaDto
+            {
+                TarifaRutaDefectoUSD = Math.Max(0, Math.Round(dto.TarifaRutaDefectoUSD, 2)),
+                TarifaCompaniaDefectoUSD = Math.Max(0, Math.Round(dto.TarifaCompaniaDefectoUSD, 2)),
+                TarifasPorRuta = (dto.TarifasPorRuta ?? new Dictionary<int, decimal>())
+                    .Where(kv => kv.Key > 0 && kv.Value > 0)
+                    .ToDictionary(kv => kv.Key, kv => Math.Round(kv.Value, 2)),
+                TarifasPorCompania = (dto.TarifasPorCompania ?? new Dictionary<int, decimal>())
+                    .Where(kv => kv.Key > 0 && kv.Value > 0)
+                    .ToDictionary(kv => kv.Key, kv => Math.Round(kv.Value, 2)),
+            };
+
+            var json = JsonSerializer.Serialize(clean);
+            var sql = @"
+                IF EXISTS (SELECT 1 FROM TB_PARAMETROS_SISTEMA WHERE Clave = @Clave)
+                BEGIN
+                    UPDATE TB_PARAMETROS_SISTEMA
+                    SET Valor = @Valor,
+                        TipoDato = 'JSON',
+                        Categoria = 'NOMINA',
+                        FechaModificacion = GETDATE(),
+                        ModificadoPor = @ModificadoPor
+                    WHERE Clave = @Clave;
+                END
+                ELSE
+                BEGIN
+                    INSERT INTO TB_PARAMETROS_SISTEMA (Clave, Valor, TipoDato, Descripcion, Categoria, FechaModificacion, ModificadoPor)
+                    VALUES (@Clave, @Valor, 'JSON', 'Tarifas por defecto de viajes de ruta y compañías para nómina', 'NOMINA', GETDATE(), @ModificadoPor);
+                END";
+
+            await connection.ExecuteAsync(sql, new
+            {
+                Clave = CLAVE_TARIFAS_VIAJES,
+                Valor = json,
+                ModificadoPor = modificadoPor ?? "SISTEMA"
+            });
+
+            return true;
+        }
+
+        public async Task<DetalleViajesSemanaChoferDto> ObtenerDetalleViajesSemanaAsync(int usuarioId, int? cicloId = null)
+        {
+            using var connection = new SqlConnection(_connectionString);
+
+            // 1. Resolver semana operativa (ciclo)
+            dynamic? ciclo = null;
+            if (cicloId.HasValue && cicloId.Value > 0)
+            {
+                ciclo = await connection.QueryFirstOrDefaultAsync<dynamic>(
+                    "SELECT TOP 1 Id, Codigo, FechaInicio, FechaFin FROM TB_CICLOS_OPERATIVOS WHERE Id = @cicloId",
+                    new { cicloId });
+            }
+            if (ciclo == null)
+            {
+                ciclo = await connection.QueryFirstOrDefaultAsync<dynamic>(@"
+                    SELECT TOP 1 Id, Codigo, FechaInicio, FechaFin
+                    FROM TB_CICLOS_OPERATIVOS
+                    ORDER BY CASE WHEN UPPER(ISNULL(Estado, '')) = 'ABIERTO' THEN 0 ELSE 1 END, FechaInicio DESC, Id DESC;");
+            }
+
+            int? resolvedCicloId = ciclo != null ? (int)ciclo.Id : null;
+            DateTime fIni = ciclo != null ? Convert.ToDateTime(ciclo.FechaInicio).Date : DateTime.Today.AddDays(-6);
+            DateTime fFin = ciclo != null ? Convert.ToDateTime(ciclo.FechaFin).Date : DateTime.Today;
+
+            // 2. Tarifas del chofer y tarifas por defecto del sistema
+            var userTarifas = await connection.QueryFirstOrDefaultAsync<dynamic>(@"
+                SELECT ISNULL(TarifaViajeRutaUSD, 0) AS TarifaViajeRutaUSD,
+                       ISNULL(TarifaViajeCompaniaUSD, 0) AS TarifaViajeCompaniaUSD
+                FROM TB_USUARIOS WHERE Id = @usuarioId;", new { usuarioId });
+
+            decimal tarifaChoferRuta = userTarifas != null ? Convert.ToDecimal(userTarifas.TarifaViajeRutaUSD) : 0m;
+            decimal tarifaChoferComp = userTarifas != null ? Convert.ToDecimal(userTarifas.TarifaViajeCompaniaUSD) : 0m;
+            var defaults = await LeerJsonTarifasViajesAsync(connection);
+
+            // 3. Viajes de Ruta de Recolección en la semana
+            var sqlRutas = @"
+                SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
+                SELECT
+                    cr.Id AS ReferenciaId,
+                    cr.Fecha,
+                    cr.RutaLogisticaId,
+                    ISNULL(rl.Nombre, 'Ruta de Recolección #' + CAST(cr.Id AS VARCHAR(20))) AS Descripcion,
+                    COALESCE(NULLIF(cr.TotalLitrosReceptoria, 0), cr.TotalLitrosFinca, 0) AS Litros,
+                    ISNULL(cr.Estado, 'CERRADO') AS Estado
+                FROM TB_CONTROL_RUTAS cr
+                LEFT JOIN TB_RUTAS_LOGISTICA rl ON cr.RutaLogisticaId = rl.Id
+                WHERE cr.UsuarioId = @usuarioId
+                  AND (
+                        (@resolvedCicloId IS NOT NULL AND cr.CicloId = @resolvedCicloId)
+                        OR (cr.CicloId IS NULL AND CAST(cr.Fecha AS DATE) >= @fIni AND CAST(cr.Fecha AS DATE) <= @fFin)
+                        OR (@resolvedCicloId IS NULL AND CAST(cr.Fecha AS DATE) >= @fIni AND CAST(cr.Fecha AS DATE) <= @fFin)
+                      )
+                ORDER BY cr.Fecha ASC, cr.Id ASC;";
+
+            var rutasRows = (await connection.QueryAsync<dynamic>(sqlRutas, new { usuarioId, resolvedCicloId, fIni, fFin })).ToList();
+
+            // 4. Viajes a Compañías en la semana
+            var sqlComp = @"
+                SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
+                SELECT
+                    cc.Id AS ReferenciaId,
+                    cc.Fecha,
+                    cc.CompaniaId,
+                    ISNULL(c.Nombre, 'Compañía Destino') AS Descripcion,
+                    COALESCE(NULLIF(cc.LitrosRecibidosCompania, 0), cc.LitrosDespachados, 0) AS Litros,
+                    ISNULL(cc.Estado, 'ENTREGADO') AS Estado
+                FROM TB_CONTROL_COMPANIAS cc
+                LEFT JOIN TB_COMPANIAS c ON cc.CompaniaId = c.Id
+                WHERE cc.UsuarioId = @usuarioId
+                  AND (
+                        (@resolvedCicloId IS NOT NULL AND cc.CicloId = @resolvedCicloId)
+                        OR (cc.CicloId IS NULL AND CAST(cc.Fecha AS DATE) >= @fIni AND CAST(cc.Fecha AS DATE) <= @fFin)
+                        OR (@resolvedCicloId IS NULL AND CAST(cc.Fecha AS DATE) >= @fIni AND CAST(cc.Fecha AS DATE) <= @fFin)
+                      )
+                ORDER BY cc.Fecha ASC, cc.Id ASC;";
+
+            var compRows = (await connection.QueryAsync<dynamic>(sqlComp, new { usuarioId, resolvedCicloId, fIni, fFin })).ToList();
+
+            var viajes = new List<ViajePagoChoferItemDto>();
+
+            foreach (var r in rutasRows)
+            {
+                int? rutaId = r.RutaLogisticaId != null ? (int?)Convert.ToInt32(r.RutaLogisticaId) : null;
+                decimal tarifa = 0m;
+                string origen = "Sin tarifa";
+
+                if (rutaId.HasValue && defaults.TarifasPorRuta.TryGetValue(rutaId.Value, out var tRuta) && tRuta > 0)
+                {
+                    tarifa = tRuta;
+                    origen = "Tarifa Ruta";
+                }
+                else if (tarifaChoferRuta > 0)
+                {
+                    tarifa = tarifaChoferRuta;
+                    origen = "Tarifa Chofer";
+                }
+                else if (defaults.TarifaRutaDefectoUSD > 0)
+                {
+                    tarifa = defaults.TarifaRutaDefectoUSD;
+                    origen = "Defecto Ruta";
+                }
+
+                viajes.Add(new ViajePagoChoferItemDto
+                {
+                    Tipo = "RUTA",
+                    ReferenciaId = (int)r.ReferenciaId,
+                    Fecha = Convert.ToDateTime(r.Fecha),
+                    Descripcion = r.Descripcion?.ToString() ?? "Ruta de Recolección",
+                    RutaLogisticaId = rutaId,
+                    Litros = Convert.ToDecimal(r.Litros),
+                    Estado = r.Estado?.ToString() ?? "",
+                    TarifaSugeridaUSD = Math.Round(tarifa, 2),
+                    OrigenTarifa = origen
+                });
+            }
+
+            foreach (var c in compRows)
+            {
+                int? compId = c.CompaniaId != null ? (int?)Convert.ToInt32(c.CompaniaId) : null;
+                decimal tarifa = 0m;
+                string origen = "Sin tarifa";
+
+                if (compId.HasValue && defaults.TarifasPorCompania.TryGetValue(compId.Value, out var tComp) && tComp > 0)
+                {
+                    tarifa = tComp;
+                    origen = "Tarifa Compañía";
+                }
+                else if (tarifaChoferComp > 0)
+                {
+                    tarifa = tarifaChoferComp;
+                    origen = "Tarifa Chofer";
+                }
+                else if (defaults.TarifaCompaniaDefectoUSD > 0)
+                {
+                    tarifa = defaults.TarifaCompaniaDefectoUSD;
+                    origen = "Defecto Compañía";
+                }
+
+                viajes.Add(new ViajePagoChoferItemDto
+                {
+                    Tipo = "COMPANIA",
+                    ReferenciaId = (int)c.ReferenciaId,
+                    Fecha = Convert.ToDateTime(c.Fecha),
+                    Descripcion = c.Descripcion?.ToString() ?? "Compañía Destino",
+                    CompaniaId = compId,
+                    Litros = Convert.ToDecimal(c.Litros),
+                    Estado = c.Estado?.ToString() ?? "",
+                    TarifaSugeridaUSD = Math.Round(tarifa, 2),
+                    OrigenTarifa = origen
+                });
+            }
+
+            viajes = viajes.OrderBy(v => v.Fecha).ThenBy(v => v.Tipo).ToList();
+
+            return new DetalleViajesSemanaChoferDto
+            {
+                UsuarioId = usuarioId,
+                CicloId = resolvedCicloId,
+                CicloCodigo = ciclo?.Codigo?.ToString() ?? "",
+                FechaInicio = fIni,
+                FechaFin = fFin,
+                TotalViajesRuta = rutasRows.Count,
+                TotalViajesCompania = compRows.Count,
+                TotalCalculadoUSD = Math.Round(viajes.Sum(v => v.TarifaSugeridaUSD), 2),
+                Viajes = viajes
+            };
         }
     }
 }

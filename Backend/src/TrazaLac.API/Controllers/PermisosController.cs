@@ -21,11 +21,16 @@ namespace TrazaLac.API.Controllers
     {
         private readonly IPermisosRepository _permisosRepo;
         private readonly ITenantService _tenantService;
+        private readonly IAutorizacionPermisosService _authPermisos;
 
-        public PermisosController(IPermisosRepository permisosRepo, ITenantService tenantService)
+        public PermisosController(
+            IPermisosRepository permisosRepo,
+            ITenantService tenantService,
+            IAutorizacionPermisosService authPermisos)
         {
             _permisosRepo = permisosRepo;
             _tenantService = tenantService;
+            _authPermisos = authPermisos;
         }
 
         // ====================================================================
@@ -220,6 +225,7 @@ namespace TrazaLac.API.Controllers
 
             var limpios = (dto.PermisosIds ?? new List<int>()).Where(id => idsPermitidos.Contains(id)).ToList();
             await _permisosRepo.GuardarRolPermisosAsync(dto.RolId, limpios);
+            _authPermisos.InvalidarCacheTenant();
             return Ok(new { message = "Matriz de permisos del rol actualizada exitosamente." });
         }
 
@@ -243,6 +249,7 @@ namespace TrazaLac.API.Controllers
             }
 
             await _permisosRepo.ToggleRolPermisoAsync(dto.RolId, dto.PermisoId, dto.Concedido);
+            _authPermisos.InvalidarCacheTenant();
             return Ok(new { message = "Permiso actualizado para el rol seleccionado." });
         }
         // ====================================================================

@@ -777,15 +777,24 @@ body {
   color: #0f172a !important;
 }
 
-[data-theme="light"] .kpi-card [style*="color: rgb(148, 163, 184)"],
-[data-theme="light"] .kpi-card [style*="color: #94a3b8"],
-[data-theme="light"] .kpi-card [style*="color: rgb(203, 213, 225)"],
-[data-theme="light"] .kpi-card [style*="color: #cbd5e1"],
-[data-theme="light"] .content-card [style*="color: rgb(148, 163, 184)"],
-[data-theme="light"] .content-card [style*="color: #94a3b8"],
-[data-theme="light"] .content-card [style*="color: rgb(203, 213, 225)"],
-[data-theme="light"] .content-card [style*="color: #cbd5e1"] {
+[data-theme="light"] .kpi-card [style*="color: rgb(148, 163, 184)"]:not([style*="linear-gradient"] *),
+[data-theme="light"] .kpi-card [style*="color: #94a3b8"]:not([style*="linear-gradient"] *),
+[data-theme="light"] .kpi-card [style*="color: rgb(203, 213, 225)"]:not([style*="linear-gradient"] *),
+[data-theme="light"] .kpi-card [style*="color: #cbd5e1"]:not([style*="linear-gradient"] *),
+[data-theme="light"] .content-card [style*="color: rgb(148, 163, 184)"]:not([style*="linear-gradient"] *),
+[data-theme="light"] .content-card [style*="color: #94a3b8"]:not([style*="linear-gradient"] *),
+[data-theme="light"] .content-card [style*="color: rgb(203, 213, 225)"]:not([style*="linear-gradient"] *),
+[data-theme="light"] .content-card [style*="color: #cbd5e1"]:not([style*="linear-gradient"] *) {
   color: #334155 !important;
+}
+
+/* Modales con clase legacy .content-card: fondo sólido blanco en tema claro (nunca gris translúcido) */
+[data-theme="light"] .fixed > .content-card,
+[data-theme="light"] [style*="position: fixed"] > .content-card {
+  background: #ffffff !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: 0 25px 50px -12px rgba(15, 23, 42, 0.28) !important;
 }
 
 .destino-row-4col {

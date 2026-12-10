@@ -1,5 +1,6 @@
+import { getHoyLocalYMD } from '@/utils/fechaLocal';
 import React, { useState, useMemo, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import apiClient from '@/api/client';
 import { catalogosApi } from '@/api/catalogos.api';
@@ -84,9 +85,11 @@ const formatearFechaCorta = (f?: string) => {
 
 export const DashboardPage: React.FC = () => {
   const { canCreate: canCreateRutas } = useModulePermissions('RUTAS');
-  const hoyStr = new Date().toISOString().split('T')[0];
+  const hoyStr = getHoyLocalYMD();
 
   const [modoDashboard, setModoDashboard] = useState<'dia' | 'semana'>('dia');
+  const navigate = useNavigate();
+  const [vistaTab, setVistaTab] = useState<'resumen' | 'graficos'>('resumen');
   const [filtroServicio, setFiltroServicio] = useState<'todos' | 'ruta' | 'transporte'>('todos');
   const [fechaFiltro, setFechaFiltro] = useState<string>(hoyStr);
   const [cicloSeleccionado, setCicloSeleccionado] = useState<number | undefined>(undefined);
@@ -141,10 +144,11 @@ export const DashboardPage: React.FC = () => {
     return [...activasOrd, ...cerradasOrd];
   }, [ciclos]);
 
-  // Query de Métricas Históricas Avanzadas (Tendencia Real, Desempeño Conductores, Leche Ácida, Destinos)
+  // Query de Métricas Históricas Avanzadas (solo se consulta al abrir la pestaña Gráficos Analíticos)
   const { data: dashboardAvanzado } = useQuery({
     queryKey: ['dashboard-avanzado', cantSemanasTendencia],
     queryFn: () => sistemaApi.getDashboardAvanzado(cantSemanasTendencia),
+    enabled: vistaTab === 'graficos',
     staleTime: 1000 * 60 * 5,
   });
 
@@ -176,7 +180,13 @@ export const DashboardPage: React.FC = () => {
       ? Number((empresaConfig as any).toleranciaMermaPct)
       : 1.5;
 
-  // Query principal del Dashboard
+  const { data: companiasCache = [] } = useQuery<any[]>({
+    queryKey: ['dashboard-companias-activas'],
+    queryFn: () => catalogosApi.getCompanias(true).catch(() => []),
+    staleTime: 1000 * 60 * 10,
+  });
+
+  // Query principal del Dashboard (4 consultas en paralelo; compañías cacheadas 10 min)
   const { data: dashboardData, isLoading, refetch } = useQuery({
     queryKey: ['dashboard-data', modoDashboard, fechaFiltro, cicloSeleccionado],
     queryFn: async () => {
@@ -193,12 +203,11 @@ export const DashboardPage: React.FC = () => {
         queryParams = `fecha=${fechaFiltro}`;
       }
 
-      const [resRutas, resEntregas, resDespachos, resBalance, resCompanias] = await Promise.all([
+      const [resRutas, resEntregas, resDespachos, resBalance] = await Promise.all([
         apiClient.get<RutaItem[]>(`/rutas/hoy?${queryParams}`).catch(() => ({ data: [] })),
         apiClient.get<EntregaItem[]>(`/receptoria/hoy?${queryParams}`).catch(() => ({ data: [] })),
         apiClient.get<DespachoItem[]>(`/controlcompanias?${queryParams}`).catch(() => ({ data: [] })),
         apiClient.get<any>(`/receptoria/balance-volumetrico?${queryParams}`).catch(() => ({ data: null })),
-        catalogosApi.getCompanias(true).catch(() => []),
       ]);
 
       return {
@@ -206,7 +215,7 @@ export const DashboardPage: React.FC = () => {
         entregas: Array.isArray(resEntregas.data) ? resEntregas.data : [],
         despachos: Array.isArray(resDespachos.data) ? resDespachos.data : [],
         balance: resBalance.data,
-        companias: Array.isArray(resCompanias) ? resCompanias : [],
+        companias: companiasCache,
       };
     },
     staleTime: 1000 * 60 * 3,
@@ -266,7 +275,7 @@ export const DashboardPage: React.FC = () => {
       return esServicioTransporteBase(item);
     };
 
-    const companiasCat = dashboardData?.companias || [];
+    const companiasCat = companiasCache;
     const esReceptoria = (item: any) => {
       if (!item) return false;
       if (esReceptoriaPrincipal(item)) return true;
@@ -325,17 +334,43 @@ export const DashboardPage: React.FC = () => {
         .filter((id) => id > 0)
     );
 
-    // Entregas directas desde ruta confirmadas que NO estén ya en despachosConfirmadosExternos
+    // Litros de finca vs litros ya descargados en Silos por cada ticket (ControlRutaId)
+    // Esto permite distinguir con exactitud:
+    //  - Ticket DIVIDIDO (ej. 8.000 L: 4.000 L a Silos + 4.000 L directo a Quesera) -> el despacho directo SÍ cuenta en ltsRutaDirecta
+    //  - Ticket RECARGA/PASO (ej. 5.000 L: 5.000 L a Silos y luego sale de Silos a Quesera) -> NO cuenta en ltsRutaDirecta (evita doble conteo)
+    const fincasLitrosPorTicket = new Map<number, number>();
+    rutas.forEach((r: any) => {
+      const tid = Number(r?.controlRutaId ?? r?.ControlRutaId ?? 0);
+      if (tid > 0) fincasLitrosPorTicket.set(tid, (fincasLitrosPorTicket.get(tid) || 0) + Number(r.litros || r.litrosLeche || 0));
+    });
+    const silosLitrosPorTicket = new Map<number, number>();
+    descargasSilos.forEach((e: any) => {
+      const tid = Number(e?.controlRutaId ?? e?.ControlRutaId ?? 0);
+      if (tid > 0) silosLitrosPorTicket.set(tid, (silosLitrosPorTicket.get(tid) || 0) + Number(e.litros || e.litrosEntregados || 0));
+    });
+
+    const esSalidaDesdeSilosDeTicket = (item: any, tid: number) => {
+      if (item?.esSalidaDeSilo === true) return true;
+      const ltsSilos = silosLitrosPorTicket.get(tid) || 0;
+      const ltsFinca = fincasLitrosPorTicket.get(tid) || 0;
+      return ltsSilos > 0 && ltsFinca > 0 && ltsSilos >= ltsFinca * 0.95;
+    };
+
+    // Entregas directas desde ruta confirmadas que NO estén ya en despachosConfirmadosExternos ni sean salidas de silos
     const entregasDirectasSinDuplicar = entregasConfirmadas.filter((e: any) => {
       if (esReceptoria(e)) return false;
       const tid = Number(e?.controlRutaId ?? e?.ControlRutaId ?? 0);
       if (tid <= 0) return false;
+      if (esSalidaDesdeSilosDeTicket(e, tid)) return false;
       return !controlRutaIdsEnDespachos.has(tid);
     });
 
-    const despachosDirectosConfirmados = despachosConfirmadosExternos.filter(
-      (d: any) => Number(d?.controlRutaId ?? d?.ControlRutaId ?? 0) > 0
-    );
+    // Solo despachos realmente DIRECTOS (Finca ➔ Planta) — incluye la porción directa de tickets divididos, excluye recargas desde silos
+    const despachosDirectosConfirmados = despachosConfirmadosExternos.filter((d: any) => {
+      const tid = Number(d?.controlRutaId ?? d?.ControlRutaId ?? 0);
+      if (tid <= 0) return false;
+      return !esSalidaDesdeSilosDeTicket(d, tid);
+    });
 
     // Entregas directas confirmadas a planta por servicio (sin duplicar entre tablas)
     const ltsTranspDirecta =
@@ -394,6 +429,7 @@ export const DashboardPage: React.FC = () => {
     const mermaTranspPct = ltsTranspConfirmadaFincas > 0 ? (mermaTranspLitros / ltsTranspConfirmadaFincas) * 100 : 0;
 
     // Stock real en silos desde Balance Volumétrico (ya corregido para respetar Día vs Semana)
+    const stockInicialSilos = Number(bal?.stockInicialTanque ?? 0);
     const stockActualSilos = Number(bal?.stockActualTanque ?? 0);
     const ltsRutaEnTanque = stockActualSilos;
 
@@ -408,11 +444,6 @@ export const DashboardPage: React.FC = () => {
     const totalDespachosGlobalCount = despachosRutaCount + despachosTranspCount;
     const ltsTotalEnTanqueGlobal = stockActualSilos;
 
-    const diffGlobalLitros = diffRutaLitros + diffTranspLitros;
-    const esSobranteGlobal = diffGlobalLitros > 0;
-    const mermaGlobalLitros = Math.abs(diffGlobalLitros);
-    const mermaGlobalPct = ltsTotalConfirmadoGlobal > 0 ? (mermaGlobalLitros / ltsTotalConfirmadoGlobal) * 100 : 0;
-
     // 6. VARIACIÓN EN QUESERAS (Comparando exactamente Despachado vs Recibido sobre los MISMOS despachos confirmados)
     const totalDespachadoQueserasConfirmado = despachosConfirmadosExternos.reduce(
       (sum, d) => sum + Number(d.litrosDespachados || d.litros || 0),
@@ -425,6 +456,21 @@ export const DashboardPage: React.FC = () => {
     const variacionQueseras = totalRecibidoQueseras - totalDespachadoQueserasConfirmado;
     const variacionPct =
       totalDespachadoQueserasConfirmado > 0 ? (Math.abs(variacionQueseras) / totalDespachadoQueserasConfirmado) * 100 : 0;
+
+    // Merma / Sobrante Consolidado (Fuente única del servidor: BalanceVolumetricoCalculator cuando está disponible)
+    const ajusteFinalSiloLitros = Number(bal?.ajusteFinalSiloLitros ?? 0);
+    const diffGlobalLitros =
+      bal && bal.totalMermaConsolidada !== undefined && bal.totalMermaConsolidada !== null
+        ? -Number(bal.totalMermaConsolidada)
+        : diffRutaLitros + diffTranspLitros + variacionQueseras + ajusteFinalSiloLitros;
+    const esSobranteGlobal = diffGlobalLitros > 0;
+    const mermaGlobalLitros = Math.abs(diffGlobalLitros);
+    const mermaGlobalPct =
+      bal && bal.porcentajeMermaConsolidada !== undefined && bal.porcentajeMermaConsolidada !== null
+        ? Number(bal.porcentajeMermaConsolidada)
+        : ltsTotalConfirmadoGlobal > 0
+        ? (mermaGlobalLitros / ltsTotalConfirmadoGlobal) * 100
+        : 0;
 
     return {
       ltsRutaFincas,
@@ -442,6 +488,7 @@ export const DashboardPage: React.FC = () => {
       mermaRutaPct,
       esSobranteRuta,
       ltsRutaEnTanque,
+      stockInicialSilos,
 
       ltsTranspFincas,
       ltsTranspConfirmadaFincas,
@@ -471,6 +518,7 @@ export const DashboardPage: React.FC = () => {
       totalDespachosGlobalCount,
       despachosEnViaCount,
       ltsTotalEnTanqueGlobal,
+      ajusteFinalSiloLitros,
       diffGlobalLitros,
       mermaGlobalLitros,
       mermaGlobalPct,
@@ -485,7 +533,7 @@ export const DashboardPage: React.FC = () => {
         despachosConfirmadosExternos.map((d) => d.companiaId || d.nombreCompania || d.companiaNombre)
       ).size,
     };
-  }, [rutas, entregas, despachos, dashboardData?.balance, dashboardData?.companias, ticketServicioMap]);
+  }, [rutas, entregas, despachos, dashboardData?.balance, companiasCache, ticketServicioMap]);
 
   // Datos para Gráficos (100% sincronizados con filtroServicio + solo confirmados en destinos)
   const rutasFiltradasServicio = useMemo(() => {
@@ -521,25 +569,9 @@ export const DashboardPage: React.FC = () => {
     };
   }, [rutasFiltradasServicio]);
 
-  // 2. Distribución Global por Servicio
-  const serviciosData = useMemo(() => {
-    const total = (metricas.ltsRutaFincas || 0) + (metricas.ltsTranspFincas || 0);
-    return {
-      labels: ['Servicio RUTA', 'Servicio TRANSPORTE'],
-      datasets: [
-        {
-          data: total > 0 ? [metricas.ltsRutaFincas, metricas.ltsTranspFincas] : [0, 0],
-          backgroundColor: ['#0284c7', '#7c3aed'],
-          borderWidth: 2,
-          borderColor: '#ffffff',
-        },
-      ],
-    };
-  }, [metricas]);
-
-  // 3. Destino Logístico (Solo CONFIRMADOS, excluye Receptoría Principal, respeta filtroServicio, cero doble conteo)
+  // 2. Destino Logístico (Solo CONFIRMADOS, excluye Receptoría Principal, respeta filtroServicio, cero doble conteo)
   const companiasData = useMemo(() => {
-    const companiasCat = dashboardData?.companias || [];
+    const companiasCat = companiasCache;
     const esCompaniaReceptoria = (d: any) => {
       if (esReceptoriaPrincipal(d)) return true;
       const cId = Number(d?.companiaId ?? d?.CompaniaId ?? 0);
@@ -579,7 +611,7 @@ export const DashboardPage: React.FC = () => {
         },
       ],
     };
-  }, [despachos, dashboardData?.companias, filtroServicio, ticketServicioMap]);
+  }, [despachos, companiasCache, filtroServicio, ticketServicioMap]);
 
   // 4. Leche Ácida por Finca (Sincronizado con el día/semana y servicio seleccionado)
   const acidaData = useMemo(() => {
@@ -693,75 +725,88 @@ export const DashboardPage: React.FC = () => {
         </div>
       </div>
 
-      {/* BARRA SUPERIOR DE FILTROS Y CONTROLES */}
+      {/* BARRA SUPERIOR DE FILTROS Y CONTROLES (1 SOLA LÍNEA EN DESKTOP, 100% RESPONSIVE) */}
       <div
         className="dashboard-filter-toolbar"
         style={{
           marginBottom: '20px',
+          width: '100%',
+          boxSizing: 'border-box',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
           flexWrap: 'wrap',
-          gap: '12px',
+          gap: '10px',
+          padding: '10px 14px',
         }}
       >
-        {/* LADO IZQUIERDO: Vistas y Servicios */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+        {/* LADO IZQUIERDO: Período + Tipo de Servicio */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', maxWidth: '100%' }}>
           {/* Filtro de Período (Día / Semana) */}
-          <div className="filter-pills-bar">
+          <div className="filter-pills-bar" style={{ padding: '3px', gap: '3px', flexShrink: 0 }}>
             <button
               type="button"
-              className={`filter-pill ${modoDashboard === 'dia' ? 'active' : ''}`}
+              className={`filter-pill whitespace-nowrap ${modoDashboard === 'dia' ? 'active' : ''}`}
               id="btnModoDashboardDia"
               onClick={() => setModoDashboard('dia')}
+              style={{ padding: '6px 11px', fontSize: '12.5px' }}
+              title="Vista por Día"
             >
-              <i className="fa-solid fa-calendar-day"></i> Vista por Día
+              <i className="fa-solid fa-calendar-day"></i> Día
             </button>
             <button
               type="button"
-              className={`filter-pill ${modoDashboard === 'semana' ? 'active' : ''}`}
+              className={`filter-pill whitespace-nowrap ${modoDashboard === 'semana' ? 'active' : ''}`}
               id="btnModoDashboardSemana"
               onClick={() => setModoDashboard('semana')}
+              style={{ padding: '6px 11px', fontSize: '12.5px' }}
+              title="Vista por Semana"
             >
-              <i className="fa-solid fa-calendar-week"></i> Vista por Semana
+              <i className="fa-solid fa-calendar-week"></i> Semana
             </button>
           </div>
 
           {/* Filtro de Tipo de Servicio */}
-          <div className="filter-pills-bar" id="filtroPillsServicioDashboard">
+          <div className="filter-pills-bar" id="filtroPillsServicioDashboard" style={{ padding: '3px', gap: '3px', flexShrink: 0 }}>
             <button
               type="button"
-              className={`filter-pill ${filtroServicio === 'todos' ? 'active' : ''}`}
+              className={`filter-pill whitespace-nowrap ${filtroServicio === 'todos' ? 'active' : ''}`}
               onClick={() => setFiltroServicio('todos')}
+              style={{ padding: '6px 11px', fontSize: '12.5px' }}
+              title="Todos los Servicios"
             >
-              <i className="fa-solid fa-layer-group"></i> Todos los Servicios
+              <i className="fa-solid fa-layer-group"></i> Todos
             </button>
             <button
               type="button"
-              className={`filter-pill ${filtroServicio === 'ruta' ? 'active' : ''}`}
+              className={`filter-pill whitespace-nowrap ${filtroServicio === 'ruta' ? 'active' : ''}`}
               onClick={() => setFiltroServicio('ruta')}
+              style={{ padding: '6px 11px', fontSize: '12.5px' }}
+              title="Servicio RUTA"
             >
-              <i className="fa-solid fa-road" style={{ color: '#0284c7' }}></i> Servicio RUTA
+              <i className="fa-solid fa-road" style={{ color: filtroServicio === 'ruta' ? 'currentColor' : '#0284c7' }}></i> Ruta
             </button>
             <button
               type="button"
-              className={`filter-pill ${filtroServicio === 'transporte' ? 'active' : ''}`}
+              className={`filter-pill whitespace-nowrap ${filtroServicio === 'transporte' ? 'active' : ''}`}
               onClick={() => setFiltroServicio('transporte')}
+              style={{ padding: '6px 11px', fontSize: '12.5px' }}
+              title="Servicio TRANSPORTE"
             >
-              <i className="fa-solid fa-truck-fast" style={{ color: '#7c3aed' }}></i> Servicio TRANSPORTE
+              <i className="fa-solid fa-truck-fast" style={{ color: filtroServicio === 'transporte' ? 'currentColor' : '#7c3aed' }}></i> Transporte
             </button>
           </div>
         </div>
 
-        {/* LADO DERECHO: Selector de Fecha / Semana + Botón de Recarga al lado */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'nowrap' }}>
+        {/* LADO DERECHO: Selector de Fecha / Semana + Botón de Recarga (siempre contenido dentro de la barra) */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: '0 1 auto', maxWidth: '100%' }}>
           {modoDashboard === 'dia' ? (
-            <div id="contenedorFiltroDia" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <div id="contenedorFiltroDia" style={{ display: 'flex', alignItems: 'center', gap: '8px', maxWidth: '100%' }}>
               <input
                 type="date"
                 id="filtroFechaDashboard"
                 className="form-input"
-                style={{ height: '38px', fontSize: '13px', width: '160px', fontWeight: 600 }}
+                style={{ height: '38px', fontSize: '13px', width: '165px', maxWidth: '100%', fontWeight: 600, boxSizing: 'border-box' }}
                 value={fechaFiltro}
                 onChange={(e) => setFechaFiltro(e.target.value)}
               />
@@ -769,29 +814,28 @@ export const DashboardPage: React.FC = () => {
                 type="button"
                 className="btn btn-outline"
                 onClick={() => refetch()}
-                style={{ height: '38px', padding: '0 12px', fontSize: '13px' }}
+                style={{ height: '38px', width: '38px', flexShrink: 0, padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '13px' }}
                 title="Refrescar métricas"
               >
                 <i className={`fa-solid fa-rotate-right ${isLoading ? 'fa-spin' : ''}`}></i>
               </button>
             </div>
           ) : (
-            <div id="contenedorFiltroSemana" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <div style={{ minWidth: '340px' }}>
+            <div id="contenedorFiltroSemana" style={{ display: 'flex', alignItems: 'center', gap: '8px', maxWidth: '100%' }}>
+              <div style={{ width: '290px', maxWidth: 'calc(100vw - 110px)', minWidth: 0 }}>
                 <SearchableSelect
                   value={cicloSeleccionado ? String(cicloSeleccionado) : ''}
                   onChange={(val) => setCicloSeleccionado(val ? Number(val) : undefined)}
-                  placeholder="-- Seleccionar Semana Operativa --"
+                  placeholder="Seleccionar semana..."
                   options={ciclosOrdenados.map((c: any) => {
                     const esActiva = String(c.estado || c.Estado || '').toUpperCase() === 'ABIERTO';
                     const semNum = c.numeroSemana || c.NumeroSemana || c.codigo || c.id;
-                    const anio = c.año || c.Anio || (c.fechaInicio ? new Date(c.fechaInicio).getFullYear() : '');
-                    const rangoFechas = c.fechaInicio && c.fechaFin
-                      ? `${formatearFechaCorta(c.fechaInicio)} al ${formatearFechaCorta(c.fechaFin)}`
-                      : '';
+                    const fIniCorta = c.fechaInicio ? formatearFechaCorta(c.fechaInicio).slice(0, 5) : '';
+                    const fFinCompleta = c.fechaFin ? formatearFechaCorta(c.fechaFin) : '';
+                    const rangoFechas = fIniCorta && fFinCompleta ? `${fIniCorta} – ${fFinCompleta}` : '';
                     return {
                       value: String(c.id),
-                      label: `Semana #${semNum} (${anio})${rangoFechas ? ` • ${rangoFechas}` : ''} ${esActiva ? '★ [ACTIVA]' : ''}`,
+                      label: `Sem. ${semNum}${rangoFechas ? ` • ${rangoFechas}` : ''}${esActiva ? ' ★' : ''}`,
                     };
                   })}
                 />
@@ -800,7 +844,7 @@ export const DashboardPage: React.FC = () => {
                 type="button"
                 className="btn btn-outline"
                 onClick={() => refetch()}
-                style={{ height: '38px', padding: '0 12px', fontSize: '13px' }}
+                style={{ height: '38px', width: '38px', flexShrink: 0, padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '13px' }}
                 title="Refrescar métricas"
               >
                 <i className={`fa-solid fa-rotate-right ${isLoading ? 'fa-spin' : ''}`}></i>
@@ -810,8 +854,66 @@ export const DashboardPage: React.FC = () => {
         </div>
       </div>
 
-      {/* BLOQUE 1: MÉTRICAS DEL SERVICIO DE RUTA */}
-      {puedeVerSeccion('DASHBOARD_METRICAS_RUTA') && (filtroServicio === 'todos' || filtroServicio === 'ruta') && (
+      {/* PESTAÑAS PRINCIPALES: RESUMEN OPERATIVO vs GRÁFICOS ANALÍTICOS */}
+      {puedeVerSeccion('DASHBOARD_GRAFICOS') && (
+        <div
+          style={{
+            display: 'inline-flex',
+            gap: '6px',
+            padding: '4px',
+            borderRadius: '10px',
+            background: 'var(--t-card, #ffffff)',
+            border: '1px solid var(--t-border, #e2e8f0)',
+            marginBottom: '18px',
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => setVistaTab('resumen')}
+            className={`btn btn-sm ${vistaTab === 'resumen' ? 'btn-primary' : ''}`}
+            style={{
+              height: '32px',
+              padding: '0 14px',
+              borderRadius: '7px',
+              fontSize: '12.5px',
+              fontWeight: 700,
+              border: 'none',
+              background: vistaTab === 'resumen' ? undefined : 'transparent',
+              color: vistaTab === 'resumen' ? '#ffffff' : 'var(--t-text-muted, #475569)',
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+            }}
+          >
+            <i className="fa-solid fa-gauge-high"></i> Resumen Operativo
+          </button>
+          <button
+            type="button"
+            onClick={() => setVistaTab('graficos')}
+            className={`btn btn-sm ${vistaTab === 'graficos' ? 'btn-primary' : ''}`}
+            style={{
+              height: '32px',
+              padding: '0 14px',
+              borderRadius: '7px',
+              fontSize: '12.5px',
+              fontWeight: 700,
+              border: 'none',
+              background: vistaTab === 'graficos' ? undefined : 'transparent',
+              color: vistaTab === 'graficos' ? '#ffffff' : 'var(--t-text-muted, #475569)',
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+            }}
+          >
+            <i className="fa-solid fa-chart-line"></i> Gráficos Analíticos
+          </button>
+        </div>
+      )}
+
+      {/* BLOQUE 1: MÉTRICAS DEL SERVICIO DE RUTA (solo cuando el usuario filtra por Ruta) */}
+      {vistaTab === 'resumen' && puedeVerSeccion('DASHBOARD_METRICAS_RUTA') && filtroServicio === 'ruta' && (
         <div id="bloqueMetricsRuta" style={{ marginBottom: '20px' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
             <h3
@@ -895,7 +997,9 @@ export const DashboardPage: React.FC = () => {
                   {metricas.ltsRutaEnTanque.toLocaleString()} <small>Lts</small>
                 </div>
                 <span className="kpi-foot" style={{ color: '#0e7490', fontWeight: 600 }}>
-                  Disponible en tanque
+                  {metricas.stockInicialSilos > 0
+                    ? `Inicial: ${metricas.stockInicialSilos.toLocaleString()} Lts • En tanque`
+                    : 'Disponible en tanque'}
                 </span>
               </div>
             </div>
@@ -911,7 +1015,7 @@ export const DashboardPage: React.FC = () => {
                   {metricas.ltsRutaDespachada.toLocaleString()} <small>Lts</small>
                 </div>
                 <span className="kpi-foot">
-                  {metricas.despachosRutaCount} Despacho{metricas.despachosRutaCount === 1 ? '' : 's'} a {metricas.queserasRutaCount} quesera{metricas.queserasRutaCount === 1 ? '' : 's'}
+                  {metricas.despachosRutaCount} Despacho{metricas.despachosRutaCount === 1 ? '' : 's'} a {metricas.queserasRutaCount} compañía{metricas.queserasRutaCount === 1 ? '' : 's'}
                 </span>
               </div>
             </div>
@@ -980,8 +1084,8 @@ export const DashboardPage: React.FC = () => {
         </div>
       )}
 
-      {/* BLOQUE 2: MÉTRICAS DEL SERVICIO DE TRANSPORTE */}
-      {puedeVerSeccion('DASHBOARD_METRICAS_TRANSPORTE') && (filtroServicio === 'todos' || filtroServicio === 'transporte') && (
+      {/* BLOQUE 2: MÉTRICAS DEL SERVICIO DE TRANSPORTE (solo cuando el usuario filtra por Transporte) */}
+      {vistaTab === 'resumen' && puedeVerSeccion('DASHBOARD_METRICAS_TRANSPORTE') && filtroServicio === 'transporte' && (
         <div id="bloqueMetricsTransporte" style={{ marginBottom: '20px' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
             <h3
@@ -1145,7 +1249,7 @@ export const DashboardPage: React.FC = () => {
       )}
 
       {/* BLOQUE 3: CONSOLIDADO GENERAL (RUTA + TRANSPORTE) */}
-      {puedeVerSeccion('DASHBOARD_METRICAS_CONSOLIDADO') && filtroServicio === 'todos' && (
+      {vistaTab === 'resumen' && puedeVerSeccion('DASHBOARD_METRICAS_CONSOLIDADO') && filtroServicio === 'todos' && (
         <div id="bloqueMetricsConsolidado" style={{ marginBottom: '20px' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
             <h3
@@ -1164,13 +1268,18 @@ export const DashboardPage: React.FC = () => {
               <i className="fa-solid fa-chart-pie"></i> CONSOLIDADO GENERAL (RUTA + TRANSPORTE)
             </h3>
             <span className="badge badge-success" style={{ fontSize: '11px' }}>
-              FINCAS ➔ RECEPTORÍA ➔ SILOS / QUESERAS
+              FINCAS ➔ RECEPTORÍA ➔ SILOS / COMPAÑÍAS
             </span>
           </div>
 
           <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))' }}>
             {/* 1. Total Fincas */}
-            <div className="kpi-card glass-blue">
+            <div
+              className="kpi-card glass-blue"
+              onClick={() => navigate('/viajes')}
+              style={{ cursor: 'pointer' }}
+              title="Ver detalle de recolección en Control de Viajes"
+            >
               <div className="kpi-icon-wrap">
                 <i className="fa-solid fa-droplet"></i>
               </div>
@@ -1179,12 +1288,19 @@ export const DashboardPage: React.FC = () => {
                 <div className="kpi-value">
                   {metricas.ltsTotalLitrosGlobal.toLocaleString()} <small>Lts</small>
                 </div>
-                <span className="kpi-foot">{metricas.totalFincasGlobal} Fincas Totales</span>
+                <span className="kpi-foot">
+                  {metricas.totalFincasGlobal} Fincas · Ruta: {metricas.ltsRutaFincas.toLocaleString()} L · Transp: {metricas.ltsTranspFincas.toLocaleString()} L
+                </span>
               </div>
             </div>
 
             {/* 2. Total Ingresado Silos */}
-            <div className="kpi-card glass-emerald">
+            <div
+              className="kpi-card glass-emerald"
+              onClick={() => navigate('/balance')}
+              style={{ cursor: 'pointer' }}
+              title="Ver entradas a silos en Balance de Leche"
+            >
               <div className="kpi-icon-wrap">
                 <i className="fa-solid fa-truck-ramp-box"></i>
               </div>
@@ -1200,7 +1316,9 @@ export const DashboardPage: React.FC = () => {
             {/* 3. Total en Tanque Global */}
             <div
               className="kpi-card glass-cyan"
-              style={{ background: 'rgba(6, 182, 212, 0.1)', border: '1px solid rgba(6, 182, 212, 0.25)' }}
+              onClick={() => navigate('/balance')}
+              style={{ background: 'rgba(6, 182, 212, 0.1)', border: '1px solid rgba(6, 182, 212, 0.25)', cursor: 'pointer' }}
+              title="Ver stock y ajustes de silos en Balance de Leche"
             >
               <div className="kpi-icon-wrap" style={{ background: 'rgba(6, 182, 212, 0.18)', color: '#0891b2' }}>
                 <i className="fa-solid fa-boxes-stacked"></i>
@@ -1217,21 +1335,32 @@ export const DashboardPage: React.FC = () => {
             </div>
 
             {/* 4. Total Despachado Global */}
-            <div className="kpi-card glass-purple">
+            <div
+              className="kpi-card glass-purple"
+              onClick={() => navigate('/receptoria')}
+              style={{ cursor: 'pointer' }}
+              title="Ver despachos realizados en Receptoría"
+            >
               <div className="kpi-icon-wrap">
                 <i className="fa-solid fa-truck-arrow-right"></i>
               </div>
               <div className="kpi-content">
                 <span className="kpi-title">Total Despachado</span>
                 <div className="kpi-value">
-                  {metricas.ltsTotalDespachado.toLocaleString()} <small>Lts</small>
+                  {metricas.totalDespachadoQueserasConfirmado.toLocaleString()} <small>Lts</small>
                 </div>
-                <span className="kpi-foot">{metricas.totalDespachosGlobalCount} Despachos realizados</span>
+                <span className="kpi-foot">{metricas.despachosExternosCount} Despachos realizados</span>
               </div>
             </div>
 
             {/* 5. Merma / Sobrante Global */}
-            <div className="kpi-card glass-amber" id="cardMermaGlobal">
+            <div
+              className="kpi-card glass-amber"
+              id="cardMermaGlobal"
+              onClick={() => navigate('/balance')}
+              style={{ cursor: 'pointer' }}
+              title="Ver detalle de mermas en Balance de Leche"
+            >
               <div className="kpi-icon-wrap">
                 <i className="fa-solid fa-scale-balanced"></i>
               </div>
@@ -1271,8 +1400,10 @@ export const DashboardPage: React.FC = () => {
           >
             <span>
               <i className="fa-solid fa-scale-balanced" style={{ color: '#059669', marginRight: '6px' }}></i>
-              <strong>Balance Operativo Global (Confirmados):</strong> Recolectado Confirmado: {metricas.ltsTotalConfirmadoGlobal.toLocaleString()} Lts
-              {metricas.ltsTotalPendienteGlobal > 0 ? ` (Pend. confirmar: ${metricas.ltsTotalPendienteGlobal.toLocaleString()} Lts)` : ''} | Entregas (Silos + Directas): {(metricas.ltsTotalReceptoriaGlobal + metricas.ltsTotalDirectaGlobal).toLocaleString()} Lts | Variación: {metricas.diffGlobalLitros > 0 ? '+' : ''}{metricas.diffGlobalLitros.toLocaleString()} Lts
+              <strong>Balance Operativo Global:</strong> Recolectado Confirmado: {metricas.ltsTotalConfirmadoGlobal.toLocaleString()} Lts
+              {metricas.ltsTotalPendienteGlobal > 0 ? ` (Pend. confirmar: ${metricas.ltsTotalPendienteGlobal.toLocaleString()} Lts)` : ''} | Entregas (Silos + Directas): {(metricas.ltsTotalReceptoriaGlobal + metricas.ltsTotalDirectaGlobal).toLocaleString()} Lts
+              {metricas.variacionQueseras !== 0 ? ` | Compañías: ${metricas.variacionQueseras > 0 ? '+' : ''}${metricas.variacionQueseras.toLocaleString()} Lts` : ''}
+              {metricas.ajusteFinalSiloLitros !== 0 ? ` | Ajuste Silo: ${metricas.ajusteFinalSiloLitros > 0 ? '+' : ''}${metricas.ajusteFinalSiloLitros.toLocaleString()} Lts` : ''} | Merma Total: {metricas.diffGlobalLitros > 0 ? '+' : ''}{metricas.diffGlobalLitros.toLocaleString()} Lts ({metricas.mermaGlobalPct.toFixed(2)}%)
             </span>
             <span
               className="badge"
@@ -1293,8 +1424,8 @@ export const DashboardPage: React.FC = () => {
         </div>
       )}
 
-      {/* BLOQUE 4: DESPACHOS Y ENTREGAS A QUESERAS / COMPAÑÍAS */}
-      {puedeVerSeccion('DASHBOARD_METRICAS_CONSOLIDADO') && (
+      {/* BLOQUE 4: RECEPCIÓN Y VARIACIÓN EN COMPAÑÍAS (2 tarjetas sin repetir Total Despachado) */}
+      {vistaTab === 'resumen' && puedeVerSeccion('DASHBOARD_METRICAS_CONSOLIDADO') && (
       <div id="bloqueMetricsCompanias" style={{ marginBottom: '24px' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
           <h3
@@ -1310,7 +1441,7 @@ export const DashboardPage: React.FC = () => {
               gap: '8px',
             }}
           >
-            <i className="fa-solid fa-truck-ramp-box"></i> DESPACHOS Y BALANCE DE PLANTA / QUESERAS
+            <i className="fa-solid fa-building-circle-check"></i> RECEPCIÓN Y BALANCE EN COMPAÑÍAS
           </h3>
           <span
             className="badge"
@@ -1322,43 +1453,41 @@ export const DashboardPage: React.FC = () => {
               fontSize: '11px',
             }}
           >
-            RECEPTORÍA ➔ QUESERAS
+            RECEPTORÍA ➔ COMPAÑÍAS
           </span>
         </div>
 
-        <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))' }}>
-          <div className="kpi-card glass-purple">
-            <div className="kpi-icon-wrap">
-              <i className="fa-solid fa-truck-arrow-right"></i>
-            </div>
-            <div className="kpi-content">
-              <span className="kpi-title">Total Despachado Receptoría</span>
-              <div className="kpi-value">
-                {metricas.ltsTotalDespachado.toLocaleString()} <small>Lts</small>
-              </div>
-              <span className="kpi-foot">{metricas.despachosExternosCount} Despachos realizados</span>
-            </div>
-          </div>
-
-          <div className="kpi-card glass-emerald">
+        <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))' }}>
+          <div
+            className="kpi-card glass-emerald"
+            onClick={() => navigate('/receptoria')}
+            style={{ cursor: 'pointer' }}
+            title="Ver entregas y despachos en Receptoría"
+          >
             <div className="kpi-icon-wrap">
               <i className="fa-solid fa-building-circle-check"></i>
             </div>
             <div className="kpi-content">
-              <span className="kpi-title">Total Recibido en Queseras</span>
+              <span className="kpi-title">Total Recibido en Compañías</span>
               <div className="kpi-value">
                 {metricas.totalRecibidoQueseras.toLocaleString()} <small>Lts</small>
               </div>
-              <span className="kpi-foot">{metricas.queserasExternasCount} Queseras / Plantas</span>
+              <span className="kpi-foot">{metricas.queserasExternasCount} Compañías / Plantas · {metricas.despachosExternosCount} Despachos</span>
             </div>
           </div>
 
-          <div className="kpi-card glass-green" id="cardVariacionCompanias">
+          <div
+            className="kpi-card glass-green"
+            id="cardVariacionCompanias"
+            onClick={() => navigate('/balance')}
+            style={{ cursor: 'pointer' }}
+            title="Ver detalle de variación en Balance de Leche"
+          >
             <div className="kpi-icon-wrap" id="iconWrapVariacionCompanias">
               <i className="fa-solid fa-scale-balanced"></i>
             </div>
             <div className="kpi-content">
-              <span className="kpi-title">Balance / Variación Queseras</span>
+              <span className="kpi-title">Balance / Variación Compañías</span>
               <div className="kpi-value">
                 {metricas.variacionQueseras.toLocaleString()} <small>Lts</small>
               </div>
@@ -1369,8 +1498,8 @@ export const DashboardPage: React.FC = () => {
       </div>
       )}
 
-      {/* TABLERO DE CONTROL 5 GRÁFICOS CRÍTICOS */}
-      {puedeVerSeccion('DASHBOARD_GRAFICOS') && (
+      {/* TABLERO DE CONTROL: GRÁFICOS ANALÍTICOS (Pestaña 2) */}
+      {vistaTab === 'graficos' && puedeVerSeccion('DASHBOARD_GRAFICOS') && (
         <>
           {/* 1. GRÁFICO ANCHO COMPLETO: TENDENCIA OPERATIVA HISTÓRICA */}
       <div className="content-card" style={{ marginBottom: '20px', padding: '20px' }}>
@@ -1492,56 +1621,7 @@ export const DashboardPage: React.FC = () => {
           </div>
         </div>
 
-        {/* 3. DISTRIBUCIÓN GLOBAL POR TIPO DE SERVICIO */}
-        <div className="content-card" style={{ marginBottom: 0, padding: '18px' }}>
-          <div
-            className="card-head"
-            style={{
-              marginBottom: '14px',
-              paddingBottom: '10px',
-              borderBottom: '1px solid var(--border-color)',
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-            }}
-          >
-            <h3 className="card-title" style={{ fontSize: '14.5px', margin: 0, fontWeight: 800 }}>
-              <i className="fa-solid fa-chart-pie" style={{ color: '#8b5cf6', marginRight: '8px' }}></i>
-              3. Distribución Global por Tipo de Servicio
-            </h3>
-            <span
-              className="badge"
-              style={{
-                background: 'rgba(139, 92, 246, 0.15)',
-                color: '#a78bfa',
-                border: '1px solid rgba(139, 92, 246, 0.3)',
-                fontWeight: 700,
-                fontSize: '11px',
-              }}
-            >
-              Ruta vs. Transporte
-            </span>
-          </div>
-          <div
-            style={{
-              position: 'relative',
-              height: '290px',
-              display: 'flex',
-              justifyContent: 'center',
-              alignItems: 'center',
-            }}
-          >
-            <Doughnut
-              data={serviciosData}
-              options={{
-                responsive: true,
-                maintainAspectRatio: false,
-              }}
-            />
-          </div>
-        </div>
-
-        {/* 4. SALIDAS A COMPAÑÍAS / QUESERAS */}
+        {/* 3. SALIDAS A COMPAÑÍAS */}
         <div className="content-card" style={{ marginBottom: 0, padding: '18px' }}>
           <div
             className="card-head"
@@ -1556,7 +1636,7 @@ export const DashboardPage: React.FC = () => {
           >
             <h3 className="card-title" style={{ fontSize: '14.5px', margin: 0, fontWeight: 800 }}>
               <i className="fa-solid fa-building-circle-check" style={{ color: '#10b981', marginRight: '8px' }}></i>
-              4. Salidas a Compañías / Queseras
+              3. Salidas a Compañías
             </h3>
             <span className="badge badge-success" style={{ fontSize: '11px' }}>
               Destino Logístico
@@ -1596,7 +1676,7 @@ export const DashboardPage: React.FC = () => {
           >
             <h3 className="card-title" style={{ fontSize: '14.5px', margin: 0, fontWeight: 800 }}>
               <i className="fa-solid fa-flask-vial" style={{ color: '#f43f5e', marginRight: '8px' }}></i>
-              5. Control de Calidad y Pérdidas (Leche Ácida)
+              4. Control de Calidad y Pérdidas (Leche Ácida)
             </h3>
             <span
               className="badge"

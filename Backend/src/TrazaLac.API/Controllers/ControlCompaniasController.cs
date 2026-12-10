@@ -158,7 +158,7 @@ namespace TrazaLac.API.Controllers
         /// Pasa el estado a 'DESPACHO'.
         /// </summary>
         [HttpPost("{id:long}/validar-entrega")]
-        [RequirePermission("ENTREGAS_CREAR", "ENTREGAS_EDITAR")]
+        [RequirePermission("ENTREGAS_CREAR", "ENTREGAS_EDITAR", "CONTROL_RUTAS_CREAR", "CONTROL_RUTAS_EDITAR", "APP_MOVIL_VER")]
         public async Task<IActionResult> ValidarEntrega([FromRoute] long id, [FromBody] ValidarEntregaCompaniaDto dto)
         {
             int userId = 1;
@@ -167,6 +167,17 @@ namespace TrazaLac.API.Controllers
 
             try
             {
+                var despachoExistente = await _controlCompaniasRepository.ObtenerPorIdAsync(id);
+                if (despachoExistente == null) return NotFound(new { message = "Despacho no encontrado." });
+
+                // Si el usuario NO tiene permiso de Receptoría/Entregas ni es Admin/SuperAdmin, solo puede validar sus propias entregas
+                var rolUpper = (User.FindFirstValue(ClaimTypes.Role) ?? "").ToUpperInvariant();
+                bool esAdmin = rolUpper.Contains("ADMIN") || rolUpper == "SUPERADMIN" || rolUpper == "SUPERVISOR" || rolUpper == "RECEPTOR" || rolUpper == "RECEPTORIA";
+                if (!esAdmin && despachoExistente.UsuarioId > 0 && despachoExistente.UsuarioId != userId)
+                {
+                    return StatusCode(403, new { message = "Solo puede validar y subir recibos de sus propias entregas asignadas." });
+                }
+
                 var ltsValidar = dto.Desgloses != null && dto.Desgloses.Count > 0
                     ? dto.Desgloses.Sum(d => d.LitrosRecibidos)
                     : (dto.LitrosRecibidosCompania > 0

@@ -8,6 +8,7 @@ namespace TrazaLac.Core.DTOs
     {
         public string Username { get; set; } = string.Empty;
         public string Password { get; set; } = string.Empty;
+        public bool EsMovil { get; set; } = false;
     }
 
     public class LoginResponseDto
@@ -34,6 +35,7 @@ namespace TrazaLac.Core.DTOs
         public string Rol { get; set; } = string.Empty;
         public string? Cedula { get; set; }
         public string? Telefono { get; set; }
+        public DateTime? FechaNacimiento { get; set; }
         public string? FotoUrl { get; set; }
         public bool PermisoCrearViaje { get; set; } = false;
         public string? BancoNombre { get; set; }
@@ -49,6 +51,7 @@ namespace TrazaLac.Core.DTOs
         public string NombreCompleto { get; set; } = string.Empty;
         public string? Cedula { get; set; }
         public string? Telefono { get; set; }
+        public DateTime? FechaNacimiento { get; set; }
         public string? FotoUrl { get; set; }
         public string? BancoNombre { get; set; }
         public string? NumeroCuenta { get; set; }
@@ -173,6 +176,7 @@ namespace TrazaLac.Core.DTOs
         public int? ProcesoTicketId { get; set; }
         public int? CicloId { get; set; }
         public int? CicloLiquidacionId { get; set; }
+        public string? CicloLiquidacionCodigo { get; set; }
         public bool EsDiferido { get; set; }
         public long? RecoleccionOrigenId { get; set; }
         public int? LitrosOriginales { get; set; }
@@ -224,9 +228,15 @@ namespace TrazaLac.Core.DTOs
         public int TotalLitrosBufala { get; set; }
         public int TotalLitrosAcidos { get; set; }
         public bool TieneDosTiposLeche { get; set; } = false;
+        public bool TrabajaAmbosServicios { get; set; } = false;
         public decimal PrecioLitroUSD { get; set; }
+        public decimal PrecioTransporteLitroUSD { get; set; }
+        public decimal TotalTransporteUSD { get; set; }
+        public decimal TotalTransporteBs { get; set; }
         public decimal PrecioLitroBufalaUSD { get; set; } = 1.02m;
         public decimal PrecioLitroAcidaUSD { get; set; }
+        public decimal TotalVacaUSD { get; set; }
+        public decimal TotalBufalaUSD { get; set; }
         public decimal TotalUSD { get; set; }
         public decimal TotalBrutoBs { get; set; }
         public decimal TotalAdelantosBs { get; set; }
@@ -243,8 +253,13 @@ namespace TrazaLac.Core.DTOs
         public decimal DeudaRestanteUSD { get; set; }
         public decimal DeudaRestanteBs { get; set; }
         public bool EsPagado { get; set; } = false;
+        public bool EsPagadoVaca { get; set; } = false;
+        public bool EsPagadoBufala { get; set; } = false;
+        public bool EsPagadoParcial { get; set; } = false;
         public int? PagoId { get; set; }
         public DateTime? FechaPago { get; set; }
+        public DateTime? FechaPagoVaca { get; set; }
+        public DateTime? FechaPagoBufala { get; set; }
         public int? PropietarioId { get; set; }
         public decimal? PaidTasaBcv { get; set; }
         public decimal TasaBcv { get; set; }
@@ -358,6 +373,10 @@ namespace TrazaLac.Core.DTOs
         public bool Pagado { get; set; } = true;
         public decimal? TasaBcv { get; set; }
         public string? Observacion { get; set; }
+        /// <summary>
+        /// Opcional: "VACA", "BUFALA", "AMBOS" o null/"TODOS" (pago clásico completo).
+        /// </summary>
+        public string? TipoLeche { get; set; }
     }
 
     public class PagoLiquidacionHistorialDto
@@ -473,6 +492,12 @@ namespace TrazaLac.Core.DTOs
     public class ActualizarStockInicialDto
     {
         public decimal StockInicial { get; set; }
+    }
+
+    public class ActualizarAjusteFinalSiloDto
+    {
+        public decimal AjusteLitros { get; set; }
+        public string? Motivo { get; set; }
     }
 
     public class ResumenCierreCicloDto
@@ -754,6 +779,8 @@ namespace TrazaLac.Core.DTOs
         public decimal PrecioLitroAcidaUSD { get; set; }
         public bool TieneDosTiposLeche { get; set; } = false;
         public decimal? PrecioBufalaLitroUSD { get; set; } = 0.0000m;
+        public bool TrabajaAmbosServicios { get; set; } = false;
+        public decimal? PrecioTransporteLitroUSD { get; set; }
         public decimal? Latitud { get; set; }
         public decimal? Longitud { get; set; }
         public bool Activo { get; set; } = true;
@@ -781,6 +808,8 @@ namespace TrazaLac.Core.DTOs
         public decimal PrecioLitroAcidaUSD { get; set; }
         public bool TieneDosTiposLeche { get; set; } = false;
         public decimal? PrecioBufalaLitroUSD { get; set; } = 0.0000m;
+        public bool TrabajaAmbosServicios { get; set; } = false;
+        public decimal? PrecioTransporteLitroUSD { get; set; }
         public decimal? Latitud { get; set; }
         public decimal? Longitud { get; set; }
         public bool Activo { get; set; } = true;
@@ -804,6 +833,8 @@ namespace TrazaLac.Core.DTOs
         public decimal? PrecioLitroAcidaUSD { get; set; }
         public bool? TieneDosTiposLeche { get; set; }
         public decimal? PrecioBufalaLitroUSD { get; set; }
+        public bool? TrabajaAmbosServicios { get; set; }
+        public decimal? PrecioTransporteLitroUSD { get; set; }
         public decimal? Latitud { get; set; }
         public decimal? Longitud { get; set; }
         public bool? Activo { get; set; }

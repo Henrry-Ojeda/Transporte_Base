@@ -34,6 +34,9 @@ namespace TrazaLac.Infrastructure.Repositories
         Task<IEnumerable<dynamic>> ObtenerResumenCobranzasPorSemanaAsync(int? companiaId = null, int? cicloId = null);
         Task<IEnumerable<dynamic>> ObtenerDespachosSemanaCompaniaAsync(int companiaId, int cicloId);
         Task<bool> ActualizarPreciosDespachosSemanaAsync(ActualizarPreciosDespachosSemanaDto dto);
+        Task<int> CrearDeudaViejaCompaniaAsync(GuardarDeudaViejaCompaniaDto dto, int? usuarioId = null);
+        Task<bool> ActualizarDeudaViejaCompaniaAsync(int id, GuardarDeudaViejaCompaniaDto dto);
+        Task<bool> EliminarDeudaViejaCompaniaAsync(int id);
 
         // Bancos
         Task<IEnumerable<BancoDto>> ObtenerBancosAsync();
@@ -56,6 +59,7 @@ namespace TrazaLac.Infrastructure.Repositories
         Task<CicloOperativo?> ObtenerCicloActivoAsync();
         Task<IEnumerable<BalanceMermaDto>> ObtenerMermasHoyAsync(DateTime? fecha = null, DateTime? fechaInicio = null, DateTime? fechaFin = null, int? choferId = null);
         Task<IEnumerable<PreLiquidacionDto>> ObtenerPreLiquidacionSemanaAsync(int? cicloId = null, string? cicloIds = null, DateTime? fechaInicio = null, DateTime? fechaFin = null);
+        Task<IEnumerable<DetalleDiarioLiquidacionDto>> ObtenerDetalleDiarioPreLiquidacionAsync(int fincaId, int? cicloId = null);
         Task<bool> AjustarPreLiquidacionFincaAsync(AjustarPreLiquidacionFincaDto dto);
         Task<int> ActualizarTasaFincasPendientesAsync(ActualizarTasaPendientesDto dto);
         Task<bool> ProcesarPagoLiquidacionAsync(ProcesarPagoLiquidacionDto dto, int? usuarioId = null);
@@ -70,13 +74,18 @@ namespace TrazaLac.Infrastructure.Repositories
     {
         private readonly string _connectionString;
         private readonly TrazaLac.Core.Interfaces.ITenantService? _tenantService;
-        public CatalogosRepository(IConfiguration configuration, TrazaLac.Core.Interfaces.ITenantService? tenantService = null)
+        private readonly ICobranzasCompaniasRepository _cobranzasCompaniasRepository;
+        public CatalogosRepository(
+            IConfiguration configuration,
+            TrazaLac.Core.Interfaces.ITenantService? tenantService = null,
+            ICobranzasCompaniasRepository? cobranzasCompaniasRepository = null)
         {
             _tenantService = tenantService;
             _connectionString = tenantService?.GetConnectionString() 
                 ?? configuration.GetConnectionString("DefaultConnection") 
                 ?? configuration.GetConnectionString("BD_TRANSPORTE") 
                 ?? "Server=localhost;Database=BD_TRANSPORTE;Trusted_Connection=True;TrustServerCertificate=True;";
+            _cobranzasCompaniasRepository = cobranzasCompaniasRepository ?? new CobranzasCompaniasRepository(configuration, tenantService);
         }
 
         // --- FINCAS ---
@@ -99,6 +108,8 @@ namespace TrazaLac.Infrastructure.Repositories
                     f.PrecioLitroUSD, f.PrecioLitroAcidaUSD, 
                     ISNULL(f.TieneDosTiposLeche, 0) AS TieneDosTiposLeche,
                     ISNULL(f.PrecioBufalaLitroUSD, 0) AS PrecioBufalaLitroUSD,
+                    ISNULL(f.TrabajaAmbosServicios, 0) AS TrabajaAmbosServicios,
+                    f.PrecioTransporteLitroUSD,
                     f.Latitud, f.Longitud,
                     ISNULL((SELECT CAST(ROUND(AVG(CAST(r.Litros AS FLOAT)), 0) AS INT) FROM TB_RUTAS_RECOLECCION r WHERE r.FincaId = f.Id AND r.Fecha >= DATEADD(day, -60, GETDATE())), ISNULL((SELECT CAST(ROUND(AVG(CAST(sub.Litros AS FLOAT)), 0) AS INT) FROM (SELECT TOP 15 r2.Litros FROM TB_RUTAS_RECOLECCION r2 WHERE r2.FincaId = f.Id ORDER BY r2.Fecha DESC) sub), 0)) AS PromedioLitrosDiarios,
                     ISNULL((SELECT TOP 1 r.Litros FROM TB_RUTAS_RECOLECCION r WHERE r.FincaId = f.Id ORDER BY r.Fecha DESC), 0) AS UltimoLitros,
@@ -151,6 +162,8 @@ namespace TrazaLac.Infrastructure.Repositories
                     f.PrecioLitroUSD, f.PrecioLitroAcidaUSD, 
                     ISNULL(f.TieneDosTiposLeche, 0) AS TieneDosTiposLeche,
                     ISNULL(f.PrecioBufalaLitroUSD, 0) AS PrecioBufalaLitroUSD,
+                    ISNULL(f.TrabajaAmbosServicios, 0) AS TrabajaAmbosServicios,
+                    f.PrecioTransporteLitroUSD,
                     f.Latitud, f.Longitud,
                     ISNULL((SELECT CAST(ROUND(AVG(CAST(r.Litros AS FLOAT)), 0) AS INT) FROM TB_RUTAS_RECOLECCION r WHERE r.FincaId = f.Id AND r.Fecha >= DATEADD(day, -30, GETDATE())), 0) AS PromedioLitrosDiarios,
                     ISNULL((SELECT TOP 1 r.Litros FROM TB_RUTAS_RECOLECCION r WHERE r.FincaId = f.Id ORDER BY r.Fecha DESC), 0) AS UltimoLitros,
@@ -197,9 +210,9 @@ namespace TrazaLac.Infrastructure.Repositories
             var sql = @"
                 DECLARE @InsertedId INT;
                 INSERT INTO TB_FINCAS 
-                (Codigo, Nombre, PropietarioId, Propietario, CedulaRIF, Telefono, BancoId, NumeroCuenta, TipoServicioId, CompaniaId, RutaId, PrecioLitroUSD, PrecioLitroAcidaUSD, TieneDosTiposLeche, PrecioBufalaLitroUSD, Latitud, Longitud, Activo, IsDeleted, CreatedAt)
+                (Codigo, Nombre, PropietarioId, Propietario, CedulaRIF, Telefono, BancoId, NumeroCuenta, TipoServicioId, CompaniaId, RutaId, PrecioLitroUSD, PrecioLitroAcidaUSD, TieneDosTiposLeche, PrecioBufalaLitroUSD, TrabajaAmbosServicios, PrecioTransporteLitroUSD, Latitud, Longitud, Activo, IsDeleted, CreatedAt)
                 VALUES 
-                ('', @Nombre, @PropietarioId, @Propietario, @CedulaRIF, @Telefono, @BancoId, @NumeroCuenta, @TipoServicioId, @CompaniaId, @RutaId, @PrecioLitroUSD, @PrecioLitroAcidaUSD, @TieneDosTiposLeche, @PrecioBufalaLitroUSD, @Latitud, @Longitud, @Activo, 0, GETDATE());
+                ('', @Nombre, @PropietarioId, @Propietario, @CedulaRIF, @Telefono, @BancoId, @NumeroCuenta, @TipoServicioId, @CompaniaId, @RutaId, @PrecioLitroUSD, @PrecioLitroAcidaUSD, @TieneDosTiposLeche, @PrecioBufalaLitroUSD, @TrabajaAmbosServicios, @PrecioTransporteLitroUSD, @Latitud, @Longitud, @Activo, 0, GETDATE());
                 SET @InsertedId = SCOPE_IDENTITY();
                 
                 UPDATE TB_FINCAS 
@@ -304,6 +317,8 @@ namespace TrazaLac.Infrastructure.Repositories
                     PrecioLitroAcidaUSD = COALESCE(@PrecioLitroAcidaUSD, PrecioLitroAcidaUSD),
                     TieneDosTiposLeche = COALESCE(@TieneDosTiposLeche, TieneDosTiposLeche),
                     PrecioBufalaLitroUSD = COALESCE(@PrecioBufalaLitroUSD, PrecioBufalaLitroUSD),
+                    TrabajaAmbosServicios = COALESCE(@TrabajaAmbosServicios, TrabajaAmbosServicios),
+                    PrecioTransporteLitroUSD = COALESCE(@PrecioTransporteLitroUSD, PrecioTransporteLitroUSD),
                     Latitud = COALESCE(@Latitud, Latitud),
                     Longitud = COALESCE(@Longitud, Longitud),
                     Activo = COALESCE(@Activo, Activo)
@@ -324,6 +339,8 @@ namespace TrazaLac.Infrastructure.Repositories
                 dto.PrecioLitroAcidaUSD,
                 dto.TieneDosTiposLeche,
                 dto.PrecioBufalaLitroUSD,
+                dto.TrabajaAmbosServicios,
+                dto.PrecioTransporteLitroUSD,
                 dto.Latitud,
                 dto.Longitud,
                 dto.Activo
@@ -740,501 +757,18 @@ namespace TrazaLac.Infrastructure.Repositories
             return rows > 0;
         }
 
-        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _ensuredAbonosSchema = new();
-
-        private static async Task EnsureAbonosCompaniasSchemaAsync(SqlConnection connection)
-        {
-            var dbKey = connection.Database ?? "default";
-            if (_ensuredAbonosSchema.ContainsKey(dbKey)) return;
-            const string ddl = @"
-                IF OBJECT_ID('dbo.TB_ABONOS_COMPANIAS', 'U') IS NULL
-                BEGIN
-                    CREATE TABLE dbo.TB_ABONOS_COMPANIAS (
-                        Id INT IDENTITY(1,1) PRIMARY KEY,
-                        CompaniaId INT NOT NULL,
-                        CicloId INT NULL,
-                        Fecha DATETIME NOT NULL DEFAULT GETDATE(),
-                        MontoUSD DECIMAL(18,2) NOT NULL,
-                        MontoBs DECIMAL(18,2) NULL DEFAULT 0,
-                        TasaBcv DECIMAL(18,4) NULL DEFAULT 1,
-                        ReferenciaBancaria NVARCHAR(120) NULL,
-                        BancoId INT NULL,
-                        ControlCompaniaId BIGINT NULL,
-                        FechaLecheAbonada DATE NULL,
-                        LitrosAbonados INT NULL DEFAULT 0,
-                        Observaciones NVARCHAR(500) NULL,
-                        TipoPago NVARCHAR(50) NULL DEFAULT 'TRANSFERENCIA',
-                        CreatedBy INT NULL,
-                        CreatedAt DATETIME NOT NULL DEFAULT GETDATE()
-                    );
-                END
-                ELSE IF COL_LENGTH('dbo.TB_ABONOS_COMPANIAS', 'CicloId') IS NULL
-                BEGIN
-                    ALTER TABLE dbo.TB_ABONOS_COMPANIAS ADD CicloId INT NULL;
-                END
-                IF COL_LENGTH('dbo.TB_CONTROL_COMPANIAS', 'PrecioLitroUSD') IS NULL
-                BEGIN
-                    ALTER TABLE dbo.TB_CONTROL_COMPANIAS ADD PrecioLitroUSD DECIMAL(18,4) NULL;
-                END";
-            await connection.ExecuteAsync(ddl);
-            _ensuredAbonosSchema[dbKey] = true;
-        }
-
-        private static int CalcularOffsetDiasSemana(string? diaAperturaSemana)
-        {
-            var dia = (diaAperturaSemana ?? "Martes").Trim().ToUpperInvariant()
-                .Replace("Á", "A").Replace("É", "E").Replace("Í", "I").Replace("Ó", "O").Replace("Ú", "U");
-            return dia switch
-            {
-                "LUNES" => -1,
-                "DOMINGO" => -2,
-                "SABADO" => -3,
-                "MIERCOLES" => 1,
-                "JUEVES" => 2,
-                "VIERNES" => 3,
-                _ => 0, // Martes por defecto
-            };
-        }
-
-        private static string FormatearSemanaCodigoCompania(string? codigoBase, DateTime? fechaInicio, DateTime? fechaFin, int offsetDias)
-        {
-            if (offsetDias == 0 || !fechaInicio.HasValue || !fechaFin.HasValue)
-                return string.IsNullOrWhiteSpace(codigoBase) ? "Sin Semana" : codigoBase;
-
-            var baseName = string.IsNullOrWhiteSpace(codigoBase) ? "Semana" : codigoBase;
-            var idxParen = baseName.IndexOf('(');
-            var prefijo = (idxParen > 0 ? baseName.Substring(0, idxParen) : baseName).Trim();
-            return $"{prefijo} ({fechaInicio.Value:yyyy-MM-dd} al {fechaFin.Value:yyyy-MM-dd})";
-        }
-
-        private static List<dynamic> AplicarSemanaPersonalizada(IEnumerable<dynamic> rows)
-        {
-            var list = rows.ToList();
-            foreach (var row in list)
-            {
-                if (row is IDictionary<string, object> dict)
-                {
-                    var diaAp = dict.TryGetValue("DiaAperturaSemana", out var dObj) ? dObj?.ToString() : null;
-                    var offset = CalcularOffsetDiasSemana(diaAp);
-                    if (offset != 0)
-                    {
-                        DateTime? fIni = dict.TryGetValue("FechaInicio", out var iniObj) && iniObj is DateTime dtIni ? dtIni : null;
-                        DateTime? fFin = dict.TryGetValue("FechaFin", out var finObj) && finObj is DateTime dtFin ? dtFin : null;
-                        var codBase = dict.TryGetValue("SemanaCodigo", out var codObj) ? codObj?.ToString() : null;
-                        dict["SemanaCodigo"] = FormatearSemanaCodigoCompania(codBase, fIni, fFin, offset);
-                    }
-                }
-            }
-            return list;
-        }
-
-        public async Task<IEnumerable<dynamic>> ObtenerAbonosCompaniasAsync(int? companiaId = null)
-        {
-            using var connection = new SqlConnection(_connectionString);
-            await EnsureAbonosCompaniasSchemaAsync(connection);
-            var sql = @"
-                SELECT 
-                    a.Id,
-                    a.CompaniaId,
-                    c.Nombre AS CompaniaNombre,
-                    ISNULL(c.DiaAperturaSemana, 'Martes') AS DiaAperturaSemana,
-                    ISNULL(c.DiaCierreSemana, 'Lunes') AS DiaCierreSemana,
-                    a.CicloId,
-                    cic.Codigo AS SemanaCodigo,
-                    DATEADD(DAY, compOffset.DiasOffset, cic.FechaInicio) AS FechaInicio,
-                    DATEADD(DAY, compOffset.DiasOffset, cic.FechaFin) AS FechaFin,
-                    a.Fecha,
-                    a.MontoUSD,
-                    a.MontoBs,
-                    a.TasaBcv,
-                    a.ReferenciaBancaria,
-                    a.BancoId,
-                    b.Nombre AS BancoNombre,
-                    a.ControlCompaniaId,
-                    a.FechaLecheAbonada,
-                    a.LitrosAbonados,
-                    a.Observaciones,
-                    a.TipoPago,
-                    a.CreatedAt
-                FROM TB_ABONOS_COMPANIAS a
-                INNER JOIN TB_COMPANIAS c ON a.CompaniaId = c.Id
-                CROSS APPLY (
-                    SELECT CASE 
-                        WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) = 'LUNES' THEN -1
-                        WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) = 'DOMINGO' THEN -2
-                        WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) IN ('SABADO', 'SÁBADO') THEN -3
-                        WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) IN ('MIERCOLES', 'MIÉRCOLES') THEN 1
-                        WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) = 'JUEVES' THEN 2
-                        WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) = 'VIERNES' THEN 3
-                        ELSE 0
-                    END AS DiasOffset
-                ) compOffset
-                LEFT JOIN TB_CICLOS_OPERATIVOS cic ON a.CicloId = cic.Id
-                LEFT JOIN TB_BANCOS b ON a.BancoId = b.Id
-                WHERE (@companiaId IS NULL OR a.CompaniaId = @companiaId)
-                ORDER BY a.Fecha DESC, a.Id DESC";
-            var rows = await connection.QueryAsync(sql, new { companiaId });
-            return AplicarSemanaPersonalizada(rows);
-        }
-
-        public async Task<int> CrearAbonoCompaniaAsync(GuardarAbonoCompaniaDto dto, int? usuarioId = null)
-        {
-            using var connection = new SqlConnection(_connectionString);
-            await EnsureAbonosCompaniasSchemaAsync(connection);
-
-            var items = (dto.DistribucionSemanas != null && dto.DistribucionSemanas.Any(x => x.MontoUSD > 0))
-                ? dto.DistribucionSemanas.Where(x => x.MontoUSD > 0).ToList()
-                : new List<AbonoSemanaItemDto> { new AbonoSemanaItemDto { CicloId = dto.CicloId ?? 0, MontoUSD = dto.MontoUSD } };
-
-            decimal totalUsdItems = items.Sum(x => x.MontoUSD);
-            decimal tasa = dto.TasaBcv.HasValue && dto.TasaBcv.Value > 0 ? dto.TasaBcv.Value : 1m;
-            decimal totalBs = dto.MontoBs.HasValue && dto.MontoBs.Value > 0 ? dto.MontoBs.Value : Math.Round(totalUsdItems * tasa, 2);
-
-            const string sql = @"
-                INSERT INTO TB_ABONOS_COMPANIAS (
-                    CompaniaId, CicloId, Fecha, MontoUSD, MontoBs, TasaBcv, 
-                    ReferenciaBancaria, BancoId, ControlCompaniaId, 
-                    FechaLecheAbonada, LitrosAbonados, Observaciones, 
-                    TipoPago, CreatedBy, CreatedAt
-                )
-                VALUES (
-                    @CompaniaId, @CicloId, @Fecha, @MontoUSD, @MontoBs, @TasaBcv,
-                    @ReferenciaBancaria, @BancoId, @ControlCompaniaId,
-                    @FechaLecheAbonada, @LitrosAbonados, @Observaciones,
-                    @TipoPago, @CreatedBy, GETDATE()
-                );
-                SELECT CAST(SCOPE_IDENTITY() AS INT);";
-
-            int primerId = 0;
-            foreach (var it in items)
-            {
-                decimal proporcion = totalUsdItems > 0 ? (it.MontoUSD / totalUsdItems) : 1m;
-                decimal montoBsItem = Math.Round(totalBs * proporcion, 2);
-                int? cId = it.CicloId > 0 ? it.CicloId : (dto.CicloId.HasValue && dto.CicloId.Value > 0 ? dto.CicloId.Value : (int?)null);
-
-                int newId = await connection.ExecuteScalarAsync<int>(sql, new
-                {
-                    CompaniaId = dto.CompaniaId,
-                    CicloId = cId,
-                    Fecha = dto.Fecha ?? DateTime.UtcNow,
-                    MontoUSD = it.MontoUSD,
-                    MontoBs = montoBsItem,
-                    TasaBcv = tasa,
-                    ReferenciaBancaria = dto.ReferenciaBancaria,
-                    BancoId = dto.BancoId,
-                    ControlCompaniaId = dto.ControlCompaniaId,
-                    FechaLecheAbonada = dto.FechaLecheAbonada,
-                    LitrosAbonados = dto.LitrosAbonados ?? 0,
-                    Observaciones = dto.Observaciones,
-                    TipoPago = dto.TipoPago ?? "TRANSFERENCIA",
-                    CreatedBy = usuarioId
-                });
-                if (primerId == 0) primerId = newId;
-            }
-            return primerId;
-        }
-
-        public async Task<bool> ActualizarAbonoCompaniaAsync(int id, GuardarAbonoCompaniaDto dto)
-        {
-            using var connection = new SqlConnection(_connectionString);
-            await EnsureAbonosCompaniasSchemaAsync(connection);
-
-            decimal tasa = dto.TasaBcv.HasValue && dto.TasaBcv.Value > 0 ? dto.TasaBcv.Value : 1m;
-            decimal montoBs = dto.MontoBs.HasValue && dto.MontoBs.Value > 0
-                ? dto.MontoBs.Value
-                : Math.Round(dto.MontoUSD * tasa, 2);
-
-            const string sql = @"
-                UPDATE TB_ABONOS_COMPANIAS
-                SET Fecha = ISNULL(@Fecha, Fecha),
-                    MontoUSD = @MontoUSD,
-                    MontoBs = @MontoBs,
-                    TasaBcv = @TasaBcv,
-                    TipoPago = ISNULL(@TipoPago, TipoPago),
-                    BancoId = @BancoId,
-                    ReferenciaBancaria = @ReferenciaBancaria,
-                    Observaciones = @Observaciones
-                WHERE Id = @Id;";
-
-            var rows = await connection.ExecuteAsync(sql, new
-            {
-                Id = id,
-                Fecha = dto.Fecha,
-                MontoUSD = dto.MontoUSD,
-                MontoBs = montoBs,
-                TasaBcv = tasa,
-                TipoPago = string.IsNullOrWhiteSpace(dto.TipoPago) ? null : dto.TipoPago.Trim(),
-                BancoId = dto.BancoId.HasValue && dto.BancoId.Value > 0 ? dto.BancoId : (int?)null,
-                ReferenciaBancaria = string.IsNullOrWhiteSpace(dto.ReferenciaBancaria) ? null : dto.ReferenciaBancaria.Trim(),
-                Observaciones = string.IsNullOrWhiteSpace(dto.Observaciones) ? null : dto.Observaciones.Trim(),
-            });
-            return rows > 0;
-        }
-
-        public async Task<bool> EliminarAbonoCompaniaAsync(int id)
-        {
-            using var connection = new SqlConnection(_connectionString);
-            await EnsureAbonosCompaniasSchemaAsync(connection);
-            var rows = await connection.ExecuteAsync("DELETE FROM TB_ABONOS_COMPANIAS WHERE Id = @id", new { id });
-            return rows > 0;
-        }
-
-        public async Task<IEnumerable<dynamic>> ObtenerResumenCobranzasCompaniasAsync()
-        {
-            using var connection = new SqlConnection(_connectionString);
-            await EnsureAbonosCompaniasSchemaAsync(connection);
-            var sql = @"
-                SELECT 
-                    c.Id AS CompaniaId,
-                    c.Nombre AS CompaniaNombre,
-                    ISNULL(c.PrecioCompraLitroUSD, 0) AS PrecioLitroUSD,
-                    ISNULL(desp.TotalLitrosDespachados, 0) AS TotalLitrosDespachados,
-                    ISNULL(desp.TotalFacturadoUSD, 0) AS TotalFacturadoUSD,
-                    ISNULL(abo.TotalAbonadoUSD, 0) AS TotalAbonadoUSD,
-                    (ISNULL(desp.TotalFacturadoUSD, 0) - ISNULL(abo.TotalAbonadoUSD, 0)) AS SaldoPendienteUSD,
-                    abo.UltimoAbonoFecha,
-                    desp.UltimoDespachoFecha
-                FROM TB_COMPANIAS c
-                LEFT JOIN (
-                    SELECT 
-                        cc.CompaniaId,
-                        SUM(ISNULL(cc.LitrosRecibidosCompania, cc.LitrosDespachados)) AS TotalLitrosDespachados,
-                        SUM(
-                            ISNULL(cc.LitrosRecibidosCompania, cc.LitrosDespachados) * 
-                            CASE 
-                                WHEN UPPER(ISNULL(cc.TipoLeche, 'VACA')) = 'BUFALA' AND ISNULL(c2.PrecioBufalaLitroUSD, 0) > 0 
-                                    THEN c2.PrecioBufalaLitroUSD
-                                ELSE ISNULL(c2.PrecioCompraLitroUSD, 0)
-                            END
-                        ) AS TotalFacturadoUSD,
-                        MAX(cc.Fecha) AS UltimoDespachoFecha
-                    FROM TB_CONTROL_COMPANIAS cc
-                    INNER JOIN TB_COMPANIAS c2 ON cc.CompaniaId = c2.Id
-                    GROUP BY cc.CompaniaId
-                ) desp ON c.Id = desp.CompaniaId
-                LEFT JOIN (
-                    SELECT 
-                        CompaniaId,
-                        SUM(MontoUSD) AS TotalAbonadoUSD,
-                        MAX(Fecha) AS UltimoAbonoFecha
-                    FROM TB_ABONOS_COMPANIAS
-                    GROUP BY CompaniaId
-                ) abo ON c.Id = abo.CompaniaId
-                WHERE c.IsDeleted = 0
-                  AND ISNULL(c.EsPrincipal, 0) = 0
-                ORDER BY c.Nombre ASC";
-            return await connection.QueryAsync(sql);
-        }
-
-        public async Task<IEnumerable<dynamic>> ObtenerResumenCobranzasPorSemanaAsync(int? companiaId = null, int? cicloId = null)
-        {
-            using var connection = new SqlConnection(_connectionString);
-            await EnsureAbonosCompaniasSchemaAsync(connection);
-            var sql = @"
-                WITH DespachosSem AS (
-                    SELECT 
-                        cc.CompaniaId,
-                        COALESCE(cicFecha.Id, NULLIF(cc.CicloId, 0), 0) AS CicloId,
-                        SUM(cc.LitrosDespachados) AS LitrosDespachados,
-                        SUM(ISNULL(cc.LitrosRecibidosCompania, cc.LitrosDespachados)) AS LitrosRecibidos,
-                        SUM(CASE WHEN UPPER(ISNULL(cc.TipoLeche, 'VACA')) NOT IN ('BUFALA', 'ACIDA') THEN ISNULL(cc.LitrosRecibidosCompania, cc.LitrosDespachados) ELSE 0 END) AS LitrosVaca,
-                        SUM(CASE WHEN UPPER(ISNULL(cc.TipoLeche, 'VACA')) = 'BUFALA' THEN ISNULL(cc.LitrosRecibidosCompania, cc.LitrosDespachados) ELSE 0 END) AS LitrosBufala,
-                        SUM(CASE WHEN UPPER(ISNULL(cc.TipoLeche, 'VACA')) = 'ACIDA' THEN ISNULL(cc.LitrosRecibidosCompania, cc.LitrosDespachados) ELSE 0 END) AS LitrosAcida,
-                        SUM(
-                            ISNULL(cc.LitrosRecibidosCompania, cc.LitrosDespachados) *
-                            COALESCE(
-                                NULLIF(cc.PrecioLitroUSD, 0),
-                                CASE 
-                                    WHEN UPPER(ISNULL(cc.TipoLeche, 'VACA')) = 'BUFALA' AND ISNULL(c.PrecioBufalaLitroUSD, 0) > 0 
-                                        THEN c.PrecioBufalaLitroUSD
-                                    WHEN UPPER(ISNULL(cc.TipoLeche, 'VACA')) = 'ACIDA' AND ISNULL(c.PrecioAcidaLitroUSD, 0) > 0 
-                                        THEN c.PrecioAcidaLitroUSD
-                                    ELSE ISNULL(c.PrecioCompraLitroUSD, 0)
-                                END
-                            )
-                        ) AS TotalFacturadoUSD,
-                        COUNT(*) AS CantidadDespachos
-                    FROM TB_CONTROL_COMPANIAS cc
-                    INNER JOIN TB_COMPANIAS c ON cc.CompaniaId = c.Id
-                    CROSS APPLY (
-                        SELECT CASE 
-                            WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) = 'LUNES' THEN -1
-                            WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) = 'DOMINGO' THEN -2
-                            WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) IN ('SABADO', 'SÁBADO') THEN -3
-                            WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) IN ('MIERCOLES', 'MIÉRCOLES') THEN 1
-                            WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) = 'JUEVES' THEN 2
-                            WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) = 'VIERNES' THEN 3
-                            ELSE 0
-                        END AS DiasOffset
-                    ) compOffset
-                    OUTER APPLY (
-                        SELECT TOP 1 cicF.Id
-                        FROM TB_CICLOS_OPERATIVOS cicF
-                        WHERE CAST(cc.Fecha AS DATE) BETWEEN DATEADD(DAY, compOffset.DiasOffset, cicF.FechaInicio) AND DATEADD(DAY, compOffset.DiasOffset, cicF.FechaFin)
-                        ORDER BY cicF.Id DESC
-                    ) cicFecha
-                    WHERE c.IsDeleted = 0
-                      AND ISNULL(c.EsPrincipal, 0) = 0
-                      AND (@companiaId IS NULL OR cc.CompaniaId = @companiaId)
-                      AND (@cicloId IS NULL OR COALESCE(cicFecha.Id, NULLIF(cc.CicloId, 0), 0) = @cicloId)
-                    GROUP BY cc.CompaniaId, COALESCE(cicFecha.Id, NULLIF(cc.CicloId, 0), 0)
-                ),
-                AbonosSem AS (
-                    SELECT 
-                        a.CompaniaId,
-                        ISNULL(a.CicloId, 0) AS CicloId,
-                        SUM(a.MontoUSD) AS TotalAbonadoUSD,
-                        MAX(a.Fecha) AS UltimoAbonoFecha
-                    FROM TB_ABONOS_COMPANIAS a
-                    WHERE (@companiaId IS NULL OR a.CompaniaId = @companiaId)
-                      AND (@cicloId IS NULL OR a.CicloId = @cicloId)
-                    GROUP BY a.CompaniaId, ISNULL(a.CicloId, 0)
-                ),
-                Pares AS (
-                    SELECT CompaniaId, CicloId FROM DespachosSem
-                    UNION
-                    SELECT CompaniaId, CicloId FROM AbonosSem
-                )
-                SELECT 
-                    p.CompaniaId,
-                    c.Nombre AS CompaniaNombre,
-                    ISNULL(c.DiaAperturaSemana, 'Martes') AS DiaAperturaSemana,
-                    ISNULL(c.DiaCierreSemana, 'Lunes') AS DiaCierreSemana,
-                    ISNULL(c.PrecioCompraLitroUSD, 0) AS PrecioLitroUSD,
-                    ISNULL(c.PrecioBufalaLitroUSD, 0) AS PrecioBufalaLitroUSD,
-                    ISNULL(c.PrecioAcidaLitroUSD, 0) AS PrecioAcidaLitroUSD,
-                    p.CicloId,
-                    ISNULL(cic.Codigo, 'Sin Semana') AS SemanaCodigo,
-                    DATEADD(DAY, compOffset.DiasOffset, cic.FechaInicio) AS FechaInicio,
-                    DATEADD(DAY, compOffset.DiasOffset, cic.FechaFin) AS FechaFin,
-                    ISNULL(d.LitrosDespachados, 0) AS LitrosDespachados,
-                    ISNULL(d.LitrosRecibidos, 0) AS LitrosRecibidos,
-                    ISNULL(d.LitrosVaca, 0) AS LitrosVaca,
-                    ISNULL(d.LitrosBufala, 0) AS LitrosBufala,
-                    ISNULL(d.LitrosAcida, 0) AS LitrosAcida,
-                    ISNULL(d.CantidadDespachos, 0) AS CantidadDespachos,
-                    ISNULL(d.TotalFacturadoUSD, 0) AS TotalFacturadoUSD,
-                    ISNULL(a.TotalAbonadoUSD, 0) AS TotalAbonadoUSD,
-                    (ISNULL(d.TotalFacturadoUSD, 0) - ISNULL(a.TotalAbonadoUSD, 0)) AS SaldoPendienteUSD,
-                    a.UltimoAbonoFecha
-                FROM Pares p
-                INNER JOIN TB_COMPANIAS c ON p.CompaniaId = c.Id
-                CROSS APPLY (
-                    SELECT CASE 
-                        WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) = 'LUNES' THEN -1
-                        WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) = 'DOMINGO' THEN -2
-                        WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) IN ('SABADO', 'SÁBADO') THEN -3
-                        WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) IN ('MIERCOLES', 'MIÉRCOLES') THEN 1
-                        WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) = 'JUEVES' THEN 2
-                        WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) = 'VIERNES' THEN 3
-                        ELSE 0
-                    END AS DiasOffset
-                ) compOffset
-                LEFT JOIN TB_CICLOS_OPERATIVOS cic ON p.CicloId = cic.Id
-                LEFT JOIN DespachosSem d ON p.CompaniaId = d.CompaniaId AND p.CicloId = d.CicloId
-                LEFT JOIN AbonosSem a ON p.CompaniaId = a.CompaniaId AND p.CicloId = a.CicloId
-                WHERE ISNULL(c.EsPrincipal, 0) = 0
-                ORDER BY p.CicloId DESC, c.Nombre ASC";
-            var rows = await connection.QueryAsync(sql, new { companiaId, cicloId });
-            return AplicarSemanaPersonalizada(rows);
-        }
-
-        public async Task<IEnumerable<dynamic>> ObtenerDespachosSemanaCompaniaAsync(int companiaId, int cicloId)
-        {
-            using var connection = new SqlConnection(_connectionString);
-            await EnsureAbonosCompaniasSchemaAsync(connection);
-            var sql = @"
-                SELECT 
-                    cc.Id,
-                    cc.Fecha,
-                    UPPER(ISNULL(cc.TipoLeche, 'VACA')) AS TipoLeche,
-                    cc.LitrosDespachados,
-                    ISNULL(cc.LitrosRecibidosCompania, cc.LitrosDespachados) AS LitrosRecibidos,
-                    COALESCE(
-                        NULLIF(cc.PrecioLitroUSD, 0),
-                        CASE 
-                            WHEN UPPER(ISNULL(cc.TipoLeche, 'VACA')) = 'BUFALA' AND ISNULL(c.PrecioBufalaLitroUSD, 0) > 0 
-                                THEN c.PrecioBufalaLitroUSD
-                            WHEN UPPER(ISNULL(cc.TipoLeche, 'VACA')) = 'ACIDA' AND ISNULL(c.PrecioAcidaLitroUSD, 0) > 0 
-                                THEN c.PrecioAcidaLitroUSD
-                            ELSE ISNULL(c.PrecioCompraLitroUSD, 0)
-                        END
-                    ) AS PrecioLitroUSD,
-                    (
-                        ISNULL(cc.LitrosRecibidosCompania, cc.LitrosDespachados) *
-                        COALESCE(
-                            NULLIF(cc.PrecioLitroUSD, 0),
-                            CASE 
-                                WHEN UPPER(ISNULL(cc.TipoLeche, 'VACA')) = 'BUFALA' AND ISNULL(c.PrecioBufalaLitroUSD, 0) > 0 
-                                    THEN c.PrecioBufalaLitroUSD
-                                WHEN UPPER(ISNULL(cc.TipoLeche, 'VACA')) = 'ACIDA' AND ISNULL(c.PrecioAcidaLitroUSD, 0) > 0 
-                                    THEN c.PrecioAcidaLitroUSD
-                                ELSE ISNULL(c.PrecioCompraLitroUSD, 0)
-                            END
-                        )
-                    ) AS MontoUSD,
-                    cc.Observacion
-                FROM TB_CONTROL_COMPANIAS cc
-                INNER JOIN TB_COMPANIAS c ON cc.CompaniaId = c.Id
-                CROSS APPLY (
-                    SELECT CASE 
-                        WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) = 'LUNES' THEN -1
-                        WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) = 'DOMINGO' THEN -2
-                        WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) IN ('SABADO', 'SÁBADO') THEN -3
-                        WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) IN ('MIERCOLES', 'MIÉRCOLES') THEN 1
-                        WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) = 'JUEVES' THEN 2
-                        WHEN UPPER(LTRIM(RTRIM(ISNULL(c.DiaAperturaSemana, 'Martes')))) = 'VIERNES' THEN 3
-                        ELSE 0
-                    END AS DiasOffset
-                ) compOffset
-                OUTER APPLY (
-                    SELECT TOP 1 cicF.Id
-                    FROM TB_CICLOS_OPERATIVOS cicF
-                    WHERE CAST(cc.Fecha AS DATE) BETWEEN DATEADD(DAY, compOffset.DiasOffset, cicF.FechaInicio) AND DATEADD(DAY, compOffset.DiasOffset, cicF.FechaFin)
-                    ORDER BY cicF.Id DESC
-                ) cicFecha
-                WHERE cc.CompaniaId = @companiaId
-                  AND COALESCE(cicFecha.Id, NULLIF(cc.CicloId, 0), 0) = @cicloId
-                ORDER BY cc.Fecha ASC, cc.Id ASC";
-            return await connection.QueryAsync(sql, new { companiaId, cicloId });
-        }
-
-        public async Task<bool> ActualizarPreciosDespachosSemanaAsync(ActualizarPreciosDespachosSemanaDto dto)
-        {
-            using var connection = new SqlConnection(_connectionString);
-            await EnsureAbonosCompaniasSchemaAsync(connection);
-            await connection.OpenAsync();
-            using var tx = connection.BeginTransaction();
-            try
-            {
-                foreach (var item in dto.Items)
-                {
-                    if (item.DespachoId <= 0 || item.PrecioLitroUSD < 0) continue;
-                    await connection.ExecuteAsync(@"
-                        UPDATE TB_CONTROL_COMPANIAS
-                        SET PrecioLitroUSD = @PrecioLitroUSD,
-                            TipoLeche = COALESCE(NULLIF(@TipoLeche, ''), TipoLeche),
-                            ModifiedAt = GETDATE()
-                        WHERE Id = @DespachoId
-                          AND CompaniaId = @CompaniaId",
-                        new
-                        {
-                            item.PrecioLitroUSD,
-                            TipoLeche = item.TipoLeche?.Trim().ToUpperInvariant(),
-                            item.DespachoId,
-                            dto.CompaniaId,
-                            dto.CicloId
-                        }, tx);
-                }
-                tx.Commit();
-                return true;
-            }
-            catch
-            {
-                tx.Rollback();
-                throw;
-            }
-        }
+        // --- COBRANZAS, ABONOS Y DEUDAS VIEJAS (delegado a CobranzasCompaniasRepository) ---
+        public Task<IEnumerable<dynamic>> ObtenerAbonosCompaniasAsync(int? companiaId = null) => _cobranzasCompaniasRepository.ObtenerAbonosCompaniasAsync(companiaId);
+        public Task<int> CrearAbonoCompaniaAsync(GuardarAbonoCompaniaDto dto, int? usuarioId = null) => _cobranzasCompaniasRepository.CrearAbonoCompaniaAsync(dto, usuarioId);
+        public Task<bool> ActualizarAbonoCompaniaAsync(int id, GuardarAbonoCompaniaDto dto) => _cobranzasCompaniasRepository.ActualizarAbonoCompaniaAsync(id, dto);
+        public Task<bool> EliminarAbonoCompaniaAsync(int id) => _cobranzasCompaniasRepository.EliminarAbonoCompaniaAsync(id);
+        public Task<IEnumerable<dynamic>> ObtenerResumenCobranzasCompaniasAsync() => _cobranzasCompaniasRepository.ObtenerResumenCobranzasCompaniasAsync();
+        public Task<IEnumerable<dynamic>> ObtenerResumenCobranzasPorSemanaAsync(int? companiaId = null, int? cicloId = null) => _cobranzasCompaniasRepository.ObtenerResumenCobranzasPorSemanaAsync(companiaId, cicloId);
+        public Task<int> CrearDeudaViejaCompaniaAsync(GuardarDeudaViejaCompaniaDto dto, int? usuarioId = null) => _cobranzasCompaniasRepository.CrearDeudaViejaCompaniaAsync(dto, usuarioId);
+        public Task<bool> ActualizarDeudaViejaCompaniaAsync(int id, GuardarDeudaViejaCompaniaDto dto) => _cobranzasCompaniasRepository.ActualizarDeudaViejaCompaniaAsync(id, dto);
+        public Task<bool> EliminarDeudaViejaCompaniaAsync(int id) => _cobranzasCompaniasRepository.EliminarDeudaViejaCompaniaAsync(id);
+        public Task<IEnumerable<dynamic>> ObtenerDespachosSemanaCompaniaAsync(int companiaId, int cicloId) => _cobranzasCompaniasRepository.ObtenerDespachosSemanaCompaniaAsync(companiaId, cicloId);
+        public Task<bool> ActualizarPreciosDespachosSemanaAsync(ActualizarPreciosDespachosSemanaDto dto) => _cobranzasCompaniasRepository.ActualizarPreciosDespachosSemanaAsync(dto);
 
         // --- BANCOS ---
         public async Task<IEnumerable<BancoDto>> ObtenerBancosAsync()
@@ -2061,42 +1595,6 @@ namespace TrazaLac.Infrastructure.Repositories
                 {
                     tasaActual = tasaMaxRuta.Value;
                 }
-
-                // Sincronizar automÃ¡ticamente precios de recolecciÃ³n de rutas de los ciclos seleccionados
-                var sqlSyncPrecios = @"
-                    UPDATE f
-                    SET f.PrecioBufalaLitroUSD = 1.02
-                    FROM TB_FINCAS f
-                    WHERE (f.Nombre LIKE '%TARITA%' OR f.Nombre LIKE '%BUFAL%') AND (f.PrecioBufalaLitroUSD IS NULL OR f.PrecioBufalaLitroUSD = 0);
-
-                    UPDATE r
-                    SET r.TipoLeche = 'BUFALA',
-                        r.PrecioLitroUSDAplicado = CASE WHEN ISNULL(f.PrecioBufalaLitroUSD, 0) > 0 THEN f.PrecioBufalaLitroUSD ELSE 1.02 END
-                    FROM TB_RUTAS_RECOLECCION r
-                    INNER JOIN TB_FINCAS f ON r.FincaId = f.Id
-                    WHERE r.CicloId IN @listaCiclos
-                      AND (f.Nombre LIKE '%TARITA%' OR (ISNULL(f.TieneDosTiposLeche, 0) = 0 AND ISNULL(f.PrecioBufalaLitroUSD, 0) > 0 AND ISNULL(f.PrecioLitroUSD, 0) = 0))
-                      AND (r.TipoLeche <> 'BUFALA' OR r.TipoLeche IS NULL OR r.PrecioLitroUSDAplicado IS NULL OR r.PrecioLitroUSDAplicado <= 0);
-
-                    UPDATE r
-                    SET r.PrecioLitroUSDAplicado = CASE WHEN ISNULL(f.PrecioBufalaLitroUSD, 0) > 0 THEN f.PrecioBufalaLitroUSD ELSE 1.02 END
-                    FROM TB_RUTAS_RECOLECCION r
-                    INNER JOIN TB_FINCAS f ON r.FincaId = f.Id
-                    WHERE r.CicloId IN @listaCiclos
-                      AND r.TipoLeche = 'BUFALA'
-                      AND (r.EsAcida = 0 OR r.EsAcida IS NULL)
-                      AND (r.PrecioLitroUSDAplicado IS NULL OR r.PrecioLitroUSDAplicado <= 0 OR (ISNULL(f.PrecioBufalaLitroUSD, 0) > 0 AND r.PrecioLitroUSDAplicado <> f.PrecioBufalaLitroUSD));
-
-                    UPDATE r
-                    SET r.PrecioLitroUSDAplicado = f.PrecioLitroUSD
-                    FROM TB_RUTAS_RECOLECCION r
-                    INNER JOIN TB_FINCAS f ON r.FincaId = f.Id
-                    WHERE r.CicloId IN @listaCiclos
-                      AND ISNULL(f.PrecioLitroUSD, 0) > 0
-                      AND (r.TipoLeche = 'VACA' OR r.TipoLeche IS NULL)
-                      AND (r.EsAcida = 0 OR r.EsAcida IS NULL)
-                      AND (r.PrecioLitroUSDAplicado IS NULL OR r.PrecioLitroUSDAplicado <> f.PrecioLitroUSD);";
-                try { await connection.ExecuteAsync(sqlSyncPrecios, new { listaCiclos }, commandTimeout: 60); } catch { }
             }
 
             var sql = @"
@@ -2115,23 +1613,43 @@ namespace TrazaLac.Infrastructure.Repositories
                         p.TotalLitros,
                         p.TotalLitrosBuenos,
                         p.TotalLitrosAcidos,
-                        p.TotalUSD
+                        p.TotalUSD,
+                        UPPER(ISNULL(p.TipoLeche, 'TODOS')) AS TipoLeche
                     FROM TB_PAGOS_LIQUIDACION p
                     WHERE (@usaFiltroCiclos = 0 OR p.CicloId IN @listaCiclos)
                       AND p.EstadoPago = 'PAGADO'
                 ),
-                FincasCiclosPendientes AS (
-                    SELECT DISTINCT 
+                TiposPorFincaCiclo AS (
+                    SELECT
                         r.FincaId,
-                        ISNULL(r.CicloLiquidacionId, r.CicloId) AS CicloId
+                        ISNULL(r.CicloLiquidacionId, r.CicloId) AS CicloId,
+                        MAX(CASE WHEN (UPPER(ISNULL(r.TipoLeche, 'VACA')) <> 'BUFALA' OR r.EsAcida = 1) THEN 1 ELSE 0 END) AS TieneVaca,
+                        MAX(CASE WHEN UPPER(ISNULL(r.TipoLeche, 'VACA')) = 'BUFALA' AND ISNULL(r.EsAcida, 0) = 0 THEN 1 ELSE 0 END) AS TieneBufala
                     FROM TB_RUTAS_RECOLECCION r
                     WHERE (@usaFiltroCiclos = 0 OR ISNULL(r.CicloLiquidacionId, r.CicloId) IN @listaCiclos)
                       AND r.Litros > 0
-                      AND NOT EXISTS (
-                          SELECT 1 
-                          FROM CiclosPagadosPorFinca cp 
-                          WHERE cp.FincaId = r.FincaId AND cp.CicloId = ISNULL(r.CicloLiquidacionId, r.CicloId)
-                      )
+                    GROUP BY r.FincaId, ISNULL(r.CicloLiquidacionId, r.CicloId)
+                ),
+                FincasCiclosPendientes AS (
+                    SELECT DISTINCT
+                        t.FincaId,
+                        t.CicloId
+                    FROM TiposPorFincaCiclo t
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM CiclosPagadosPorFinca cp
+                        WHERE cp.FincaId = t.FincaId AND cp.CicloId = t.CicloId AND cp.TipoLeche = 'TODOS'
+                    )
+                    AND (
+                        (t.TieneVaca = 1 AND NOT EXISTS (
+                            SELECT 1 FROM CiclosPagadosPorFinca cp
+                            WHERE cp.FincaId = t.FincaId AND cp.CicloId = t.CicloId AND cp.TipoLeche = 'VACA'
+                        ))
+                        OR
+                        (t.TieneBufala = 1 AND NOT EXISTS (
+                            SELECT 1 FROM CiclosPagadosPorFinca cp
+                            WHERE cp.FincaId = t.FincaId AND cp.CicloId = t.CicloId AND cp.TipoLeche = 'BUFALA'
+                        ))
+                    )
                 ),
                 CicloActualActivo AS (
                     SELECT TOP 1 Id, FechaInicio 
@@ -2197,6 +1715,16 @@ namespace TrazaLac.Infrastructure.Repositories
                     )
                     GROUP BY cp.FincaId
                 ),
+                FincasPagosTipoCTE AS (
+                    SELECT
+                        cp.FincaId,
+                        MAX(CASE WHEN cp.TipoLeche IN ('TODOS', 'VACA') THEN 1 ELSE 0 END) AS PaidVaca,
+                        MAX(CASE WHEN cp.TipoLeche IN ('TODOS', 'BUFALA') THEN 1 ELSE 0 END) AS PaidBufala,
+                        MAX(CASE WHEN cp.TipoLeche IN ('TODOS', 'VACA') THEN cp.FechaPago ELSE NULL END) AS FechaPagoVaca,
+                        MAX(CASE WHEN cp.TipoLeche IN ('TODOS', 'BUFALA') THEN cp.FechaPago ELSE NULL END) AS FechaPagoBufala
+                    FROM CiclosPagadosPorFinca cp
+                    GROUP BY cp.FincaId
+                ),
                 DeduccionesCTE AS (
                     SELECT 
                         d.FincaId,
@@ -2236,6 +1764,8 @@ namespace TrazaLac.Infrastructure.Repositories
                     ISNULL(bp.Nombre, 'Sin Banco') AS PropietarioBancoNombre,
                     ISNULL(p.NumeroCuenta, 'N/A') AS PropietarioNumeroCuenta,
                     ISNULL(f.PrecioLitroUSD, 0) AS PrecioLitroUSD,
+                    ISNULL(f.TrabajaAmbosServicios, 0) AS TrabajaAmbosServicios,
+                    ISNULL(f.PrecioTransporteLitroUSD, 0) AS PrecioTransporteLitroUSD,
                     ISNULL(f.PrecioBufalaLitroUSD, CASE WHEN f.Nombre LIKE '%TARITA%' THEN 1.02 ELSE 0 END) AS PrecioBufalaLitroUSD,
                     ISNULL(f.TieneDosTiposLeche, 0) AS TieneDosTiposLeche,
                     ISNULL(f.PrecioLitroAcidaUSD, 0) AS PrecioLitroAcidaUSD,
@@ -2260,6 +1790,15 @@ namespace TrazaLac.Infrastructure.Repositories
                     ISNULL(SUM(CASE WHEN (r.TipoLeche = 'VACA' OR (r.TipoLeche IS NULL AND f.Nombre NOT LIKE '%TARITA%')) AND r.EsAcida = 0 AND f.Nombre NOT LIKE '%TARITA%' THEN r.Litros ELSE 0 END), 0) AS TotalLitrosVaca,
                     ISNULL(SUM(CASE WHEN (r.TipoLeche = 'BUFALA' OR f.Nombre LIKE '%TARITA%') AND r.EsAcida = 0 THEN r.Litros ELSE 0 END), 0) AS TotalLitrosBufala,
 
+                    ISNULL(SUM(CASE WHEN NOT ((r.TipoLeche = 'BUFALA' OR f.Nombre LIKE '%TARITA%') AND r.EsAcida = 0) THEN r.Litros * CASE 
+                        WHEN r.EsAcida = 1 THEN CASE WHEN ISNULL(f.PrecioLitroAcidaUSD, 0) > 0 THEN f.PrecioLitroAcidaUSD WHEN ISNULL(r.PrecioLitroUSDAplicado, 0) > 0 THEN r.PrecioLitroUSDAplicado ELSE 0.42 END
+                        ELSE CASE WHEN ISNULL(f.PrecioLitroUSD, 0) > 0 THEN f.PrecioLitroUSD WHEN ISNULL(r.PrecioLitroUSDAplicado, 0) > 0 THEN r.PrecioLitroUSDAplicado ELSE 0.84 END
+                    END ELSE 0 END), 0) AS TotalVacaUSD,
+
+                    ISNULL(SUM(CASE WHEN (r.TipoLeche = 'BUFALA' OR f.Nombre LIKE '%TARITA%') AND r.EsAcida = 0 THEN r.Litros * CASE 
+                        WHEN ISNULL(r.PrecioLitroUSDAplicado, 0) > 0 THEN r.PrecioLitroUSDAplicado WHEN ISNULL(f.PrecioBufalaLitroUSD, 0) > 0 THEN f.PrecioBufalaLitroUSD ELSE 1.02 END
+                    ELSE 0 END), 0) AS TotalBufalaUSD,
+
                     CASE 
                         WHEN pag.FincaId IS NOT NULL THEN ISNULL(pag.PaidTotalLitrosAcidos, 0)
                         ELSE ISNULL(SUM(CASE WHEN r.EsAcida = 1 THEN r.Litros ELSE 0 END), 0)
@@ -2282,6 +1821,10 @@ namespace TrazaLac.Infrastructure.Repositories
                     f.PropietarioId AS PropietarioId,
 
                     CAST(CASE WHEN pag.FincaId IS NOT NULL THEN 1 ELSE 0 END AS BIT) AS EsPagado,
+                    CAST(ISNULL(pt.PaidVaca, 0) AS BIT) AS EsPagadoVaca,
+                    CAST(ISNULL(pt.PaidBufala, 0) AS BIT) AS EsPagadoBufala,
+                    pt.FechaPagoVaca AS FechaPagoVaca,
+                    pt.FechaPagoBufala AS FechaPagoBufala,
                     ISNULL(pag.PagoId, 0) AS PagoId,
                     pag.FechaPago AS FechaPago,
                     pag.PaidTasaBcv AS PaidTasaBcv,
@@ -2298,10 +1841,10 @@ namespace TrazaLac.Infrastructure.Repositories
                 LEFT JOIN TB_BANCOS b ON f.BancoId = b.Id
                 LEFT JOIN TB_BANCOS bp ON p.BancoId = bp.Id
                 LEFT JOIN FincasPagadasSummary pag ON f.Id = pag.FincaId
-                LEFT JOIN FincasCiclosPendientes fcp ON f.Id = fcp.FincaId
+                LEFT JOIN FincasPagosTipoCTE pt ON f.Id = pt.FincaId
                 LEFT JOIN SemanasPendientesCTE sp ON f.Id = sp.FincaId
                 LEFT JOIN SemanasPagadasCTE spg ON f.Id = spg.FincaId
-                LEFT JOIN TB_RUTAS_RECOLECCION r ON fcp.FincaId = r.FincaId AND fcp.CicloId = ISNULL(r.CicloLiquidacionId, r.CicloId) AND r.Litros > 0
+                LEFT JOIN TB_RUTAS_RECOLECCION r ON f.Id = r.FincaId AND (@usaFiltroCiclos = 0 OR ISNULL(r.CicloLiquidacionId, r.CicloId) IN @listaCiclos) AND r.Litros > 0
                 LEFT JOIN DeduccionesCTE ded ON f.Id = ded.FincaId
                 LEFT JOIN AdelantosCTE ad ON f.Id = ad.FincaId
                 WHERE (
@@ -2312,7 +1855,7 @@ namespace TrazaLac.Infrastructure.Repositories
                   AND UPPER(ISNULL(f.Propietario, '')) NOT LIKE '%CHOFER%'
                   AND f.Id <> 68
                   AND ISNULL(f.TipoServicioId, 1) = 1
-                GROUP BY f.Id, f.Nombre, f.Propietario, p.Nombre, f.PropietarioId, f.CedulaRIF, p.CedulaRIF, f.BancoId, p.BancoId, b.Nombre, bp.Nombre, f.NumeroCuenta, p.NumeroCuenta, f.PrecioLitroUSD, f.PrecioBufalaLitroUSD, f.TieneDosTiposLeche, f.PrecioLitroAcidaUSD, ded.OtrasDeduccionesBs, ded.ConceptoDeducciones, ad.TotalAdelantosBs, ad.TotalAdelantosUSD, ad.CuotasDetalle, pag.FincaId, pag.PagoId, pag.FechaPago, pag.PaidTasaBcv, pag.PaidTotalBrutoBs, pag.PaidTotalAdelantosBs, pag.PaidOtrasDeduccionesBs, pag.PaidTotalNetoBs, pag.PaidTotalLitros, pag.PaidTotalLitrosBuenos, pag.PaidTotalLitrosAcidos, pag.PaidTotalUSD, sp.SemanasPendientes, sp.CantidadSemanasPendientes, spg.SemanasPagadas, spg.CantidadSemanasPagadas
+                GROUP BY f.Id, f.Nombre, f.Propietario, p.Nombre, f.PropietarioId, f.CedulaRIF, p.CedulaRIF, f.BancoId, p.BancoId, b.Nombre, bp.Nombre, f.NumeroCuenta, p.NumeroCuenta, f.PrecioLitroUSD, f.TrabajaAmbosServicios, f.PrecioTransporteLitroUSD, f.PrecioBufalaLitroUSD, f.TieneDosTiposLeche, f.PrecioLitroAcidaUSD, ded.OtrasDeduccionesBs, ded.ConceptoDeducciones, ad.TotalAdelantosBs, ad.TotalAdelantosUSD, ad.CuotasDetalle, pag.FincaId, pag.PagoId, pag.FechaPago, pag.PaidTasaBcv, pag.PaidTotalBrutoBs, pag.PaidTotalAdelantosBs, pag.PaidOtrasDeduccionesBs, pag.PaidTotalNetoBs, pag.PaidTotalLitros, pag.PaidTotalLitrosBuenos, pag.PaidTotalLitrosAcidos, pag.PaidTotalUSD, pt.PaidVaca, pt.PaidBufala, pt.FechaPagoVaca, pt.FechaPagoBufala, sp.SemanasPendientes, sp.CantidadSemanasPendientes, spg.SemanasPagadas, spg.CantidadSemanasPagadas
                 ORDER BY f.Nombre";
 
             int minCicloId = listaCiclos.Any() ? listaCiclos.Min() : 0;
@@ -2356,7 +1899,17 @@ namespace TrazaLac.Infrastructure.Repositories
                     row.TotalNetoBs = Math.Max(0, row.TotalBrutoBs - row.TotalAdelantosBs - row.OtrasDeduccionesBs);
                 }
 
-                // CÃ¡lculo explÃ­cito de saldo deudor restante para visualizaciÃ³n clara
+                // Estado parcial si tiene 2 tipos de leche y solo se pagó uno
+                bool tieneVacaYBufala = (row.TotalLitrosVaca > 0 || row.TotalLitrosAcidos > 0) && row.TotalLitrosBufala > 0;
+                row.EsPagadoParcial = tieneVacaYBufala && !row.EsPagado && (row.EsPagadoVaca || row.EsPagadoBufala);
+
+                // Servicio TRANSPORTE separado para fincas duales (TrabajaAmbosServicios)
+                var (transpUsd, transpBs) = TrazaLac.Core.Services.ValoracionLecheCalculator.CalcularServicioTransporteSeparado(
+                    row.TrabajaAmbosServicios, row.TotalLitros, row.PrecioTransporteLitroUSD, row.TasaBcv);
+                row.TotalTransporteUSD = transpUsd;
+                row.TotalTransporteBs = transpBs;
+
+                // Cálculo explícito de saldo deudor restante para visualización clara
                 if (row.TotalAdelantosUSD > row.TotalUSD)
                 {
                     row.DeudaRestanteUSD = Math.Round(row.TotalAdelantosUSD - row.TotalUSD, 2);
@@ -2625,20 +2178,31 @@ namespace TrazaLac.Infrastructure.Repositories
                     ? dto.TasaBcv.Value
                     : await connection.ExecuteScalarAsync<decimal?>("SELECT TOP 1 TasaDolarBs FROM TB_HISTORIAL_BCV ORDER BY Fecha DESC", transaction: transaction) ?? 1.0m;
 
+                string tipoLecheReq = TrazaLac.Core.Services.ValoracionLecheCalculator.NormalizarTipoLechePago(dto.TipoLeche);
+
                 if (!dto.Pagado)
                 {
-                    // Revertir pago en todos los ciclos indicados
+                    // Revertir pago en todos los ciclos indicados (respetando TipoLeche si se especificó)
                     foreach (var cId in listaCiclos)
                     {
-                        await connection.ExecuteAsync(@"
+                        string filtroTipoRev = tipoLecheReq == "BUFALA"
+                            ? "AND UPPER(ISNULL(TipoLeche, 'TODOS')) = 'BUFALA'"
+                            : tipoLecheReq == "VACA"
+                                ? "AND UPPER(ISNULL(TipoLeche, 'TODOS')) IN ('VACA', 'TODOS')"
+                                : "";
+
+                        await connection.ExecuteAsync($@"
                             UPDATE TB_PAGOS_LIQUIDACION
                             SET EstadoPago = 'ANULADO',
                                 Observacion = 'Pago revertido por usuario'
-                            WHERE FincaId = @FincaId AND CicloId = @cId AND EstadoPago = 'PAGADO'",
+                            WHERE FincaId = @FincaId AND CicloId = @cId AND EstadoPago = 'PAGADO' {filtroTipoRev}",
                             new { dto.FincaId, cId }, transaction);
                     }
 
-                    // Si se generaron adelantos automÃ¡ticos de saldo deudor para ciclos siguientes que no se hayan cobrado aÃºn, anularlos
+                    // Los adelantos siempre aplican a VACA / TODOS; solo revertirlos si no fue reversión exclusiva de BUFALA
+                    if (tipoLecheReq != "BUFALA")
+                    {
+                    // Si se generaron adelantos automáticos de saldo deudor para ciclos siguientes que no se hayan cobrado aún, anularlos
                     int maxCicloIdRev = listaCiclos.Max();
                     var nextCiclosRev = (await connection.QueryAsync<int>(@"
                         SELECT Id FROM TB_CICLOS_OPERATIVOS WHERE Id > @maxCicloIdRev", new { maxCicloIdRev }, transaction)).ToList();
@@ -2721,8 +2285,9 @@ namespace TrazaLac.Infrastructure.Repositories
                                 WHERE Id = @aId", new { totalCobrado, pend, st, aId }, transaction);
                         }
                     }
+                    } // fin if (tipoLecheReq != "BUFALA")
 
-                    // Registrar en TB_LOGS_PAGOS_LIQUIDACION la reversiÃ³n
+                    // Registrar en TB_LOGS_PAGOS_LIQUIDACION la reversión
                     foreach (var cId in listaCiclos)
                     {
                         await connection.ExecuteAsync(@"
@@ -2763,14 +2328,26 @@ namespace TrazaLac.Infrastructure.Repositories
                 decimal precioAcidaUSD = (decimal)(finca.PrecioLitroAcidaUSD ?? (precioGoodUSD / 2m));
                 decimal precioBufalaUSD = (decimal)(finca.PrecioBufalaLitroUSD ?? 1.02m);
 
-                // Filtrar los ciclos que realmente estÃ¡n pendientes para esta finca
+                string[] tiposAProcesar = tipoLecheReq == "AMBOS"
+                    ? new[] { "VACA", "BUFALA" }
+                    : new[] { tipoLecheReq };
+
+                foreach (var tipoActual in tiposAProcesar)
+                {
+                bool aplicaAdelantosYDeducciones = TrazaLac.Core.Services.ValoracionLecheCalculator.AplicaAdelantosYDeducciones(tipoActual);
+
+                // Filtrar los ciclos que realmente están pendientes para esta finca y tipo de leche
                 var ciclosPendientesFinca = (await connection.QueryAsync<int>(@"
                     SELECT DISTINCT ISNULL(r.CicloLiquidacionId, r.CicloId) AS CicloId
                     FROM TB_RUTAS_RECOLECCION r
                     WHERE r.FincaId = @FincaId AND ISNULL(r.CicloLiquidacionId, r.CicloId) IN @listaCiclos
                       AND NOT EXISTS (
-                          SELECT 1 FROM TB_PAGOS_LIQUIDACION p WHERE p.FincaId = r.FincaId AND p.CicloId = ISNULL(r.CicloLiquidacionId, r.CicloId) AND p.EstadoPago = 'PAGADO'
-                      )", new { dto.FincaId, listaCiclos }, transaction)).ToList();
+                          SELECT 1 FROM TB_PAGOS_LIQUIDACION p
+                          WHERE p.FincaId = r.FincaId
+                            AND p.CicloId = ISNULL(r.CicloLiquidacionId, r.CicloId)
+                            AND p.EstadoPago = 'PAGADO'
+                            AND UPPER(ISNULL(p.TipoLeche, 'TODOS')) IN ('TODOS', @tipoActual)
+                      )", new { dto.FincaId, listaCiclos, tipoActual }, transaction)).ToList();
 
                 var ciclosAProcesar = ciclosPendientesFinca.Any() ? ciclosPendientesFinca : listaCiclos;
 
@@ -2788,32 +2365,33 @@ namespace TrazaLac.Infrastructure.Repositories
                         int l = (int)r.Litros;
                         bool acida = (bool)r.EsAcida;
                         string tLeche = (string)(r.TipoLeche ?? "VACA");
-                        decimal p = (decimal)r.PrecioLitroUSDAplicado;
-                        if (p <= 0)
-                        {
-                            if (acida) p = precioAcidaUSD;
-                            else if (tLeche.ToUpper().Contains("BUFAL")) p = precioBufalaUSD;
-                            else p = precioGoodUSD;
-                        }
+                        if (!TrazaLac.Core.Services.ValoracionLecheCalculator.CoincideTipoLeche(acida, tLeche, tipoActual)) continue;
+                        decimal p = TrazaLac.Core.Services.ValoracionLecheCalculator.ResolverPrecioRutaUSD(
+                            tLeche, acida, (decimal)r.PrecioLitroUSDAplicado, precioGoodUSD, precioBufalaUSD, precioAcidaUSD);
                         totalUSDLecheDisponible += l * p;
                     }
                 }
 
-                // Cuotas de adelanto acumuladas: ÃšNICAMENTE cuotas asignadas a los ciclos en pago o cuotas pasadas pendientes (< minCicloId).
-                // NUNCA cuotas futuras (> maxCicloId).
+                // Si se pidió AMBOS y uno de los tipos no tiene litros, omitirlo limpiamente
+                if (tipoLecheReq == "AMBOS" && totalUSDLecheDisponible <= 0m) continue;
+
+                // Cuotas de adelanto acumuladas: solo aplican a VACA / TODOS (regla de negocio)
                 int minCicloId = listaCiclos.Min();
-                var cuotasAdelanto = (await connection.QueryAsync<dynamic>(@"
-                    SELECT c.Id, c.AdelantoId, c.MontoCuotaUSD, c.NumeroCuota, a.NumeroCuotas, a.MontoTotalUSD, c.SemanaOperativaId
-                    FROM TB_ADELANTOS_CUOTAS c
-                    INNER JOIN TB_ADELANTOS a ON c.AdelantoId = a.Id
-                    WHERE a.TipoEntidad = 'FINCA' AND a.EntidadId = @FincaId
-                      AND (
-                          c.SemanaOperativaId IN @listaCiclos
-                          OR (c.SemanaOperativaId IS NULL AND c.Estado = 'PENDIENTE' AND a.Estado = 'ACTIVO')
-                          OR (@minCicloId > 0 AND c.SemanaOperativaId < @minCicloId AND c.Estado = 'PENDIENTE' AND a.Estado = 'ACTIVO')
-                      )
-                      AND c.Estado <> 'POSPUESTO'
-                      AND c.Estado <> 'ANULADA'", new { dto.FincaId, listaCiclos, minCicloId }, transaction)).ToList();
+                var cuotasAdelanto = aplicaAdelantosYDeducciones
+                    ? (await connection.QueryAsync<dynamic>(@"
+                        SELECT c.Id, c.AdelantoId, c.MontoCuotaUSD, c.NumeroCuota, a.NumeroCuotas, a.MontoTotalUSD, c.SemanaOperativaId
+                        FROM TB_ADELANTOS_CUOTAS c
+                        INNER JOIN TB_ADELANTOS a ON c.AdelantoId = a.Id
+                        WHERE a.TipoEntidad = 'FINCA' AND a.EntidadId = @FincaId
+                          AND (
+                              c.SemanaOperativaId IN @listaCiclos
+                              OR (c.SemanaOperativaId IS NULL AND c.Estado = 'PENDIENTE' AND a.Estado = 'ACTIVO')
+                              OR (@minCicloId > 0 AND c.SemanaOperativaId < @minCicloId AND c.Estado = 'PENDIENTE' AND a.Estado = 'ACTIVO')
+                          )
+                          AND c.Estado <> 'POSPUESTO'
+                          AND c.Estado <> 'ANULADA'
+                          AND c.Estado <> 'COBRADO'", new { dto.FincaId, listaCiclos, minCicloId }, transaction)).ToList()
+                    : new List<dynamic>();
 
                 decimal totalAdelantosUSD = 0m;
                 decimal totalAdelantosBs = 0m;
@@ -3007,8 +2585,9 @@ namespace TrazaLac.Infrastructure.Repositories
 
                     await connection.ExecuteAsync(@"
                         UPDATE TB_PAGOS_LIQUIDACION SET EstadoPago = 'ANULADO' 
-                        WHERE FincaId = @FincaId AND CicloId = @cicloId AND EstadoPago = 'PAGADO'",
-                        new { dto.FincaId, cicloId }, transaction);
+                        WHERE FincaId = @FincaId AND CicloId = @cicloId AND EstadoPago = 'PAGADO'
+                          AND UPPER(ISNULL(TipoLeche, 'TODOS')) = @tipoActual",
+                        new { dto.FincaId, cicloId, tipoActual }, transaction);
 
                     var recolecciones = (await connection.QueryAsync<dynamic>(@"
                         SELECT Litros, EsAcida, TipoLeche, ISNULL(PrecioLitroUSDAplicado, 0) AS PrecioLitroUSDAplicado
@@ -3023,13 +2602,9 @@ namespace TrazaLac.Infrastructure.Repositories
                         int l = (int)r.Litros;
                         bool acida = (bool)r.EsAcida;
                         string tLeche = (string)(r.TipoLeche ?? "VACA");
-                        decimal p = (decimal)r.PrecioLitroUSDAplicado;
-                        if (p <= 0)
-                        {
-                            if (acida) p = precioAcidaUSD;
-                            else if (tLeche.ToUpper().Contains("BUFAL")) p = precioBufalaUSD;
-                            else p = precioGoodUSD;
-                        }
+                        if (!TrazaLac.Core.Services.ValoracionLecheCalculator.CoincideTipoLeche(acida, tLeche, tipoActual)) continue;
+                        decimal p = TrazaLac.Core.Services.ValoracionLecheCalculator.ResolverPrecioRutaUSD(
+                            tLeche, acida, (decimal)r.PrecioLitroUSDAplicado, precioGoodUSD, precioBufalaUSD, precioAcidaUSD);
 
                         totalLitros += l;
                         if (acida) litrosAcidos += l; else litrosBuenos += l;
@@ -3038,20 +2613,28 @@ namespace TrazaLac.Infrastructure.Repositories
 
                     decimal totalBrutoBs = Math.Round(totalUSD * tasaActual, 2);
 
-                    var deducciones = (await connection.QueryAsync<dynamic>(@"
-                        SELECT MontoBs, Concepto FROM TB_DEDUCCIONES_FINCA_CICLO
-                        WHERE FincaId = @FincaId AND CicloId = @cicloId", new { dto.FincaId, cicloId }, transaction)).ToList();
+                    decimal otrasDeduccionesBs = 0m;
+                    string conceptoDeducciones = "";
+                    if (aplicaAdelantosYDeducciones)
+                    {
+                        var deducciones = (await connection.QueryAsync<dynamic>(@"
+                            SELECT MontoBs, Concepto FROM TB_DEDUCCIONES_FINCA_CICLO
+                            WHERE FincaId = @FincaId AND CicloId = @cicloId", new { dto.FincaId, cicloId }, transaction)).ToList();
 
-                    decimal otrasDeduccionesBs = deducciones.Sum(d => (decimal)d.MontoBs);
-                    string conceptoDeducciones = string.Join(", ", deducciones.Select(d => (string)d.Concepto));
+                        otrasDeduccionesBs = deducciones.Sum(d => (decimal)d.MontoBs);
+                        conceptoDeducciones = string.Join(", ", deducciones.Select(d => (string)d.Concepto));
+                    }
 
-                    decimal adelantoCicloUSD = Math.Min(totalUSD, adelantoRestantePorAplicarUSD);
-                    decimal adelantoCicloBs = Math.Min(totalBrutoBs, adelantoRestantePorAplicarBs);
+                    decimal adelantoCicloUSD = aplicaAdelantosYDeducciones ? Math.Min(totalUSD, adelantoRestantePorAplicarUSD) : 0m;
+                    decimal adelantoCicloBs = aplicaAdelantosYDeducciones ? Math.Min(totalBrutoBs, adelantoRestantePorAplicarBs) : 0m;
                     adelantoRestantePorAplicarUSD -= adelantoCicloUSD;
                     adelantoRestantePorAplicarBs -= adelantoCicloBs;
 
                     decimal totalNetoBs = Math.Max(0, totalBrutoBs - adelantoCicloBs - otrasDeduccionesBs);
-                    string observacion = dto.Observacion ?? (listaCiclos.Count > 1 ? $"Pago Unificado Multi-Semana ({string.Join("+", listaCiclos)})" : "Pago registrado desde Pre-LiquidaciÃ³n");
+                    string sufijoTipo = tipoActual == "TODOS" ? "" : $" [{tipoActual}]";
+                    string observacion = (dto.Observacion ?? (listaCiclos.Count > 1 ? $"Pago Unificado Multi-Semana ({string.Join("+", listaCiclos)})" : "Pago registrado desde Pre-Liquidación")) + sufijoTipo;
+
+                    decimal precioGuardar = tipoActual == "BUFALA" ? precioBufalaUSD : precioGoodUSD;
 
                     var sqlInsertPago = @"
                         INSERT INTO TB_PAGOS_LIQUIDACION (
@@ -3061,25 +2644,25 @@ namespace TrazaLac.Infrastructure.Repositories
                             PrecioLitroUSD, PrecioLitroAcidaUSD, TotalUSD, TasaBcv, TotalBrutoBs,
                             TotalAdelantosUSD, TotalAdelantosBs, CuotasDetalle, CanceladoTotalAdelanto,
                             OtrasDeduccionesBs, ConceptoDeducciones, TotalNetoBs,
-                            EstadoPago, FechaPago, UsuarioId, Observacion, CreatedAt
+                            EstadoPago, FechaPago, UsuarioId, Observacion, CreatedAt, TipoLeche
                         ) VALUES (
                             @cicloId, @cicloNombre, @fInicio, @fFin,
                             @FincaId, @fincaNombre, @propietario, @cedulaRIF, @bancoNombre, @numeroCuenta,
                             @totalLitros, @litrosBuenos, @litrosAcidos,
-                            @precioGoodUSD, @precioAcidaUSD, @totalUSD, @tasaActual, @totalBrutoBs,
+                            @precioGuardar, @precioAcidaUSD, @totalUSD, @tasaActual, @totalBrutoBs,
                             @adelantoCicloUSD, @adelantoCicloBs, @cuotasDetalle, @canceladoTotalAdelanto,
                             @otrasDeduccionesBs, @conceptoDeducciones, @totalNetoBs,
-                            'PAGADO', GETDATE(), @usuarioId, @observacion, GETDATE()
+                            'PAGADO', GETDATE(), @usuarioId, @observacion, GETDATE(), @tipoActual
                         );";
 
                     await connection.ExecuteAsync(sqlInsertPago, new {
                         cicloId, cicloNombre, fInicio, fFin,
                         dto.FincaId, fincaNombre, propietario, cedulaRIF, bancoNombre, numeroCuenta,
                         totalLitros, litrosBuenos, litrosAcidos,
-                        precioGoodUSD, precioAcidaUSD, totalUSD, tasaActual, totalBrutoBs,
+                        precioGuardar, precioAcidaUSD, totalUSD, tasaActual, totalBrutoBs,
                         adelantoCicloUSD, adelantoCicloBs, cuotasDetalle, canceladoTotalAdelanto,
                         otrasDeduccionesBs, conceptoDeducciones, totalNetoBs,
-                        usuarioId, observacion
+                        usuarioId, observacion, tipoActual
                     }, transaction);
 
                     // Sincronizar tasa aplicada a las rutas recolectadas de este ciclo
@@ -3108,6 +2691,7 @@ namespace TrazaLac.Infrastructure.Repositories
                             observacion, usuarioId
                         }, transaction);
                 }
+                } // fin foreach (var tipoActual in tiposAProcesar)
 
                 transaction.Commit();
                 return true;
@@ -3160,8 +2744,8 @@ namespace TrazaLac.Infrastructure.Repositories
             using var connection = new SqlConnection(_connectionString);
             var sql = @"
                 SELECT TOP 1 
-                    Id, Nombre, Rif, Direccion, Telefono, Email, LogoUrl, FechaActualizacion,
-                    FechaVencimientoLicencia, ModulosHabilitados
+                    Id, Nombre, Rif, Direccion, Telefono, Email, LogoUrl, ReciboConfigJson,
+                    FechaActualizacion, FechaVencimientoLicencia, ModulosHabilitados
                 FROM TB_EMPRESA_CONFIG
                 ORDER BY Id ASC";
             var config = await connection.QueryFirstOrDefaultAsync<EmpresaConfigDto>(sql);
@@ -3242,13 +2826,14 @@ namespace TrazaLac.Infrastructure.Repositories
                         Telefono = @Telefono,
                         Email = @Email,
                         LogoUrl = @LogoUrl,
+                        ReciboConfigJson = @ReciboConfigJson,
                         FechaActualizacion = GETDATE()
                     WHERE Id = 1 OR Id = @Id;
                 END
                 ELSE
                 BEGIN
-                    INSERT INTO TB_EMPRESA_CONFIG (Nombre, Rif, Direccion, Telefono, Email, LogoUrl, FechaActualizacion)
-                    VALUES (@Nombre, @Rif, @Direccion, @Telefono, @Email, @LogoUrl, GETDATE());
+                    INSERT INTO TB_EMPRESA_CONFIG (Nombre, Rif, Direccion, Telefono, Email, LogoUrl, ReciboConfigJson, FechaActualizacion)
+                    VALUES (@Nombre, @Rif, @Direccion, @Telefono, @Email, @LogoUrl, @ReciboConfigJson, GETDATE());
                 END";
             var rows = await connection.ExecuteAsync(sql, dto);
 
@@ -3268,6 +2853,50 @@ namespace TrazaLac.Infrastructure.Repositories
             catch { }
 
             return rows > 0;
+        }
+
+        public async Task<IEnumerable<DetalleDiarioLiquidacionDto>> ObtenerDetalleDiarioPreLiquidacionAsync(int fincaId, int? cicloId = null)
+        {
+            using var connection = new SqlConnection(_connectionString);
+            int targetCicloId = cicloId ?? 0;
+            if (targetCicloId <= 0)
+            {
+                targetCicloId = await connection.ExecuteScalarAsync<int?>(
+                    "SELECT TOP 1 Id FROM TB_CICLOS_OPERATIVOS WHERE Estado = 'ABIERTO' ORDER BY FechaInicio DESC, Id DESC")
+                    ?? await connection.ExecuteScalarAsync<int?>(
+                        "SELECT TOP 1 Id FROM TB_CICLOS_OPERATIVOS ORDER BY FechaInicio DESC, Id DESC")
+                    ?? 0;
+            }
+            if (targetCicloId <= 0 || fincaId <= 0)
+                return Enumerable.Empty<DetalleDiarioLiquidacionDto>();
+
+            var sql = @"
+                SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
+                SELECT
+                    CAST(r.Fecha AS DATE) AS Fecha,
+                    ISNULL(SUM(CASE WHEN UPPER(ISNULL(r.TipoLeche, 'VACA')) <> 'BUFALA' AND ISNULL(r.EsAcida, 0) = 0 THEN r.Litros ELSE 0 END), 0) AS LitrosVaca,
+                    ISNULL(SUM(CASE WHEN UPPER(ISNULL(r.TipoLeche, 'VACA')) = 'BUFALA' AND ISNULL(r.EsAcida, 0) = 0 THEN r.Litros ELSE 0 END), 0) AS LitrosBufala,
+                    ISNULL(SUM(CASE WHEN ISNULL(r.EsAcida, 0) = 1 THEN r.Litros ELSE 0 END), 0) AS LitrosAcida,
+                    MAX(ISNULL(f.PrecioLitroUSD, 0)) AS PrecioVacaUSD,
+                    MAX(ISNULL(f.PrecioBufalaLitroUSD, 0)) AS PrecioBufalaUSD,
+                    MAX(ISNULL(f.PrecioLitroAcidaUSD, 0)) AS PrecioAcidaUSD
+                FROM TB_RUTAS_RECOLECCION r
+                INNER JOIN TB_FINCAS f ON r.FincaId = f.Id
+                WHERE r.FincaId = @fincaId
+                  AND ISNULL(r.CicloLiquidacionId, r.CicloId) = @targetCicloId
+                  AND r.Litros > 0
+                GROUP BY CAST(r.Fecha AS DATE)
+                ORDER BY CAST(r.Fecha AS DATE) ASC;";
+
+            var rows = (await connection.QueryAsync<DetalleDiarioLiquidacionDto>(sql, new { fincaId, targetCicloId })).ToList();
+            foreach (var row in rows)
+            {
+                row.SubtotalVacaUSD = Math.Round(row.LitrosVaca * row.PrecioVacaUSD, 2);
+                row.SubtotalBufalaUSD = Math.Round(row.LitrosBufala * row.PrecioBufalaUSD, 2);
+                row.SubtotalAcidaUSD = Math.Round(row.LitrosAcida * row.PrecioAcidaUSD, 2);
+                row.TotalDiaUSD = Math.Round(row.SubtotalVacaUSD + row.SubtotalBufalaUSD + row.SubtotalAcidaUSD, 2);
+            }
+            return rows;
         }
     }
 

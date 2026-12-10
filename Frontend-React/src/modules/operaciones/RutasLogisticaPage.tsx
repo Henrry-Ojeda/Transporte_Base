@@ -1,5 +1,5 @@
+import { getHoyLocalYMD, formatFechaLocalYMD } from '@/utils/fechaLocal';
 import React, { useState, useMemo } from 'react';
-import { Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import Swal from 'sweetalert2';
 import { confirmDeleteOrDeactivate } from '@/lib/sweetalert';
@@ -74,11 +74,11 @@ export const RutasLogisticaPage: React.FC = () => {
   });
 
   // Fechas para cálculo dinámico en vivo del promedio de las últimas 15 recolecciones
-  const fechaHoyStr = useMemo(() => new Date().toISOString().split('T')[0], []);
+  const fechaHoyStr = useMemo(() => getHoyLocalYMD(), []);
   const fecha15DiasAtrasStr = useMemo(() => {
     const d = new Date();
     d.setDate(d.getDate() - 90);
-    return d.toISOString().split('T')[0];
+    return formatFechaLocalYMD(d);
   }, []);
 
   const { data: reporteFincas15Dias = [] } = useQuery({
@@ -114,8 +114,7 @@ export const RutasLogisticaPage: React.FC = () => {
       return mapaPromedios15Dias.get(fincaId)!;
     }
     const directo = Number(f?.promedioLitrosDiarios || f?.ultimoLitros || 0);
-    if (directo > 0) return directo;
-    return promedioGlobalReferencia;
+    return directo > 0 ? directo : 0;
   };
 
   const { data: fincasRaw = [] } = useQuery<FincaDto[]>({
@@ -524,15 +523,43 @@ export const RutasLogisticaPage: React.FC = () => {
       ),
     },
     {
+      header: 'Servicio',
+      accessorKey: 'tipoServicioId',
+      sortable: true,
+      cell: (row) => {
+        const ambos = Boolean((row as any).trabajaAmbosServicios);
+        const esTransp = Number(row.tipoServicioId) === 2;
+        if (ambos) {
+          return (
+            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200 whitespace-nowrap">
+              RUTA + TRANSPORTE
+            </span>
+          );
+        }
+        return esTransp ? (
+          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap">
+            TRANSPORTE
+          </span>
+        ) : (
+          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-sky-50 text-sky-800 border border-sky-200 whitespace-nowrap">
+            RUTA
+          </span>
+        );
+      },
+    },
+    {
       header: 'Promedio Litros / Día',
       accessorKey: 'promedioLitrosDiarios',
       sortable: true,
+      className: 'text-right',
       cell: (row) => {
         const lts = getPromedioReal15Dias(row.id, row);
         return (
-          <span className="font-extrabold text-blue-700 text-sm">
-            {lts.toLocaleString()} <small className="text-gray-500 font-normal">Lts/d</small>
-          </span>
+          <div className="text-right">
+            <span className={`font-extrabold text-sm font-mono ${lts > 0 ? 'text-blue-700' : 'text-slate-400'}`}>
+              {lts.toLocaleString('es-VE')} <small className="text-gray-500 font-normal">Lts/d</small>
+            </span>
+          </div>
         );
       },
     },
@@ -592,97 +619,29 @@ export const RutasLogisticaPage: React.FC = () => {
   ];
 
   return (
-    <div className="space-y-6">
-      {/* HEADER DE PLANIFICACIÓN DE RUTAS 1:1 */}
-      <div className="view-header">
+    <div className="space-y-4">
+      {/* HEADER COMPACTO DE CIRCUITOS Y RUTAS BASE */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-            <span
-              className="badge"
-              style={{
-                background: 'linear-gradient(135deg, #4f46e5, #3b82f6)',
-                color: '#ffffff',
-                fontSize: '11px',
-                fontWeight: 800,
-                padding: '4px 10px',
-                borderRadius: '20px',
-                letterSpacing: '0.05em',
-                textTransform: 'uppercase',
-              }}
-            >
-              <RouteIcon className="w-3.5 h-3.5 inline mr-1" /> Circuitos de Transporte
-            </span>
-            <span
-              className="badge"
-              style={{
-                background: '#ecfdf5',
-                color: '#047857',
-                border: '1px solid #a7f3d0',
-                fontWeight: 800,
-                fontSize: '11px',
-                padding: '4px 10px',
-                borderRadius: '20px',
-              }}
-            >
-              {resumenRutas.totalRutas} Rutas Planificadas
-            </span>
-          </div>
-
-          <h1 className="view-title">
-            <RouteIcon className="inline-block text-blue-600 mr-2 w-6 h-6" />
-            Logísticas — Circuitos y Rutas Base
+          <h1 className="text-lg font-extrabold text-slate-900 flex items-center gap-2 m-0">
+            <RouteIcon className="w-5 h-5 text-blue-600" />
+            Circuitos y Rutas Base
           </h1>
-          <p className="view-subtitle">
-            Definición de circuitos lecheros, vinculación de fincas ganaderas y asignación logística flexible de cisternas y conductores.
+          <p className="text-xs text-slate-500 mt-0.5 mb-0">
+            Definición de circuitos lecheros, fincas asociadas y asignación predeterminada de cisternas y conductores.
           </p>
         </div>
 
-        <div className="view-actions" style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <Link
-            to="/planificacion-rutas-choferes"
-            className="btn"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '8px',
-              fontWeight: 700,
-              borderRadius: '10px',
-              padding: '9px 16px',
-              background: '#ecfdf5',
-              color: '#047857',
-              border: '1.5px solid #a7f3d0',
-              textDecoration: 'none',
-              fontSize: '12px',
-            }}
+        {canCreate && (
+          <button
+            type="button"
+            onClick={abrirModalCrear}
+            className="h-9 px-4 rounded-lg text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-xs inline-flex items-center gap-1.5 cursor-pointer"
           >
-            <Truck className="w-4 h-4 text-emerald-600" />
-            Planificación Rutas-Choferes
-          </Link>
-
-          {canCreate && (
-            <button
-              type="button"
-              onClick={abrirModalCrear}
-              className="btn btn-primary"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '8px',
-                fontWeight: 700,
-                borderRadius: '10px',
-                padding: '9px 18px',
-                background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
-                border: 'none',
-                boxShadow: '0 4px 14px rgba(37, 99, 235, 0.35)',
-                color: '#ffffff',
-                cursor: 'pointer',
-              }}
-            >
-              <PlusCircle className="w-4 h-4" />
-              Nueva Ruta
-            </button>
-          )}
-        </div>
+            <PlusCircle className="w-4 h-4" />
+            Nueva Ruta
+          </button>
+        )}
       </div>
 
       {/* TARJETAS KPI RESUMEN DE PLANIFICACIÓN */}
@@ -831,36 +790,37 @@ export const RutasLogisticaPage: React.FC = () => {
       </div>
 
       {/* ========================================================================= */}
-      {/* MODAL CREAR / EDITAR RUTA — AUTO-AJUSTABLE CON TAILWIND (MAX-H / SCROLL)   */}
+      {/* MODAL CREAR / EDITAR RUTA — 3 COLUMNAS AMPLIAS, CAMIÓN/CHOFER OPCIONALES  */}
       {/* ========================================================================= */}
       {modalAbierto && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-2 sm:p-4 bg-slate-950/70 backdrop-blur-sm overflow-y-auto">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-3xl lg:max-w-4xl max-h-[92vh] flex flex-col overflow-hidden my-auto border border-slate-200 animate-in fade-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-2 sm:p-4 bg-slate-950/70 backdrop-blur-sm">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-6xl h-[92vh] lg:h-[86vh] flex flex-col overflow-hidden border border-slate-200 animate-in fade-in zoom-in-95 duration-150">
             {/* Header del Modal - Fijo */}
-            <div className="px-6 py-4 bg-gradient-to-r from-blue-600 to-indigo-700 text-white flex items-center justify-between flex-shrink-0">
+            <div className="px-6 py-4 bg-gradient-to-r from-blue-700 via-blue-600 to-indigo-700 text-white flex items-center justify-between flex-shrink-0">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center text-white">
+                <div className="w-10 h-10 rounded-xl bg-white/15 border border-white/20 flex items-center justify-center text-white">
                   <RouteIcon className="w-5 h-5 text-white" />
                 </div>
                 <div>
-                  <h3 className="text-base font-extrabold text-white leading-tight">
+                  <h3 className="text-base sm:text-lg font-extrabold text-white leading-tight">
                     {modoEdicionId ? 'Editar Ruta Logística' : 'Planificar Nueva Ruta de Recolección'}
                   </h3>
                   <span className="text-xs text-blue-100 font-medium">
-                    Asignación de unidad de transporte, chofer y circuito de fincas ganaderas
+                    Configura el circuito de fincas ganaderas (camión y chofer son opcionales)
                   </span>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={cerrarModal}
-                className="text-white/80 hover:text-white p-1 rounded-lg hover:bg-white/10 transition-colors cursor-pointer"
+                className="text-white/80 hover:text-white p-1.5 rounded-lg hover:bg-white/15 transition-colors cursor-pointer"
+                title="Cerrar"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            {/* Formulario / Body - Auto-ajustable con Scroll interno */}
+            {/* Formulario / Body - 3 Columnas en Desktop con scroll independiente */}
             <form
               id="form-ruta-logistica"
               onSubmit={(e) => {
@@ -874,31 +834,22 @@ export const RutasLogisticaPage: React.FC = () => {
                   });
                   return;
                 }
-                if (!form.camionPredeterminadoId) {
-                  Swal.fire({
-                    icon: 'warning',
-                    title: 'Camión Cisterna Obligatorio',
-                    text: 'Debe seleccionar un camión cisterna obligatorio para la ruta.',
-                    confirmButtonColor: '#2563eb',
-                  });
-                  return;
-                }
-                if (!form.choferPredeterminadoId) {
-                  Swal.fire({
-                    icon: 'warning',
-                    title: 'Chofer Obligatorio',
-                    text: 'Debe seleccionar un chofer habitual obligatorio para la ruta.',
-                    confirmButtonColor: '#2563eb',
-                  });
-                  return;
-                }
                 guardarMutation.mutate(form);
               }}
-              className="flex-1 overflow-y-auto p-5 sm:p-6"
+              className="flex-1 min-h-0 overflow-y-auto lg:overflow-hidden p-4 sm:p-5 bg-slate-50/60"
             >
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
-                {/* COLUMNA IZQUIERDA: DATOS GENERALES Y TRANSPORTE */}
-                <div className="space-y-4">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:h-full">
+                {/* COLUMNA 1: DATOS GENERALES Y TRANSPORTE (OPCIONAL) */}
+                <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-4 flex flex-col gap-3.5 lg:overflow-y-auto shadow-2xs">
+                  <div className="flex items-center gap-2 pb-2 border-b border-slate-100">
+                    <span className="w-6 h-6 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center text-xs font-black">
+                      1
+                    </span>
+                    <span className="text-xs font-extrabold text-slate-800 uppercase tracking-wider">
+                      Datos de la Ruta
+                    </span>
+                  </div>
+
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1">
                       Nombre de la Ruta <span className="text-red-500">*</span>
@@ -908,7 +859,7 @@ export const RutasLogisticaPage: React.FC = () => {
                       value={form.nombre}
                       onChange={(e) => setForm({ ...form, nombre: e.target.value })}
                       placeholder="Ej: Ruta 1 - Sector Norte"
-                      className="form-input w-full h-10 text-sm"
+                      className="form-input w-full h-10 text-sm font-semibold"
                       required
                     />
                   </div>
@@ -926,53 +877,64 @@ export const RutasLogisticaPage: React.FC = () => {
                     />
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Camión Cisterna Asignado <span className="text-red-500 font-bold">*</span>
-                    </label>
-                    <CamionSelect
-                      value={form.camionPredeterminadoId}
-                      onChange={(id, camion) => {
-                        setForm({
-                          ...form,
-                          camionPredeterminadoId: id || undefined,
-                          choferPredeterminadoId: camion?.usuarioId || form.choferPredeterminadoId,
-                        });
-                      }}
-                      placeholder="-- Seleccionar camión cisterna obligatorio --"
-                      allowClear
-                    />
-                  </div>
+                  <div className="pt-1 border-t border-slate-100 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-extrabold text-slate-500 uppercase tracking-wider">
+                        Transporte Predeterminado
+                      </span>
+                      <span className="text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+                        Opcional
+                      </span>
+                    </div>
 
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Chofer Habitual de Ruta <span className="text-red-500 font-bold">*</span>
-                    </label>
-                    <ChoferSelect
-                      value={form.choferPredeterminadoId}
-                      onChange={(id) => {
-                        const camMatch = camiones.find((c) => c.usuarioId === id);
-                        setForm({
-                          ...form,
-                          choferPredeterminadoId: id || undefined,
-                          camionPredeterminadoId: form.camionPredeterminadoId || camMatch?.id,
-                        });
-                      }}
-                      placeholder="-- Seleccionar chofer obligatorio --"
-                      allowClear
-                    />
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        Camión Cisterna Asignado
+                      </label>
+                      <CamionSelect
+                        value={form.camionPredeterminadoId}
+                        onChange={(id, camion) => {
+                          setForm({
+                            ...form,
+                            camionPredeterminadoId: id || undefined,
+                            choferPredeterminadoId: camion?.usuarioId || form.choferPredeterminadoId,
+                          });
+                        }}
+                        placeholder="-- Sin camión fijo (opcional) --"
+                        allowClear
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        Chofer Habitual de Ruta
+                      </label>
+                      <ChoferSelect
+                        value={form.choferPredeterminadoId}
+                        onChange={(id) => {
+                          const camMatch = camiones.find((c) => c.usuarioId === id);
+                          setForm({
+                            ...form,
+                            choferPredeterminadoId: id || undefined,
+                            camionPredeterminadoId: form.camionPredeterminadoId || camMatch?.id,
+                          });
+                        }}
+                        placeholder="-- Sin chofer fijo (opcional) --"
+                        allowClear
+                      />
+                    </div>
                   </div>
 
                   {/* Panel de Aprovechamiento de Cisterna */}
-                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-extrabold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                  <div className="mt-auto bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-extrabold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
                         <Truck className="w-3.5 h-3.5 text-blue-600" />
-                        Aprovechamiento de Cisterna
+                        Capacidad & Volumen
                       </span>
                       {capacidadCisterna > 0 ? (
                         <span
-                          className={`text-xs font-bold px-2 py-0.5 rounded-md border ${
+                          className={`text-[11px] font-bold px-2 py-0.5 rounded-md border ${
                             porcentajeUtilizacion > 100
                               ? 'bg-red-50 text-red-700 border-red-200'
                               : porcentajeUtilizacion >= 75
@@ -982,22 +944,24 @@ export const RutasLogisticaPage: React.FC = () => {
                               : 'bg-amber-50 text-amber-700 border-amber-200'
                           }`}
                         >
-                          {porcentajeUtilizacion}% Capacidad
+                          {porcentajeUtilizacion}% uso
                         </span>
                       ) : (
-                        <span className="text-xs text-slate-400 font-medium">Sin camión asignado</span>
+                        <span className="text-[11px] text-slate-400 font-semibold">Opcional</span>
                       )}
                     </div>
 
                     <div className="grid grid-cols-2 gap-2 text-xs">
-                      <div className="bg-white p-2 rounded-lg border border-slate-200">
-                        <span className="text-slate-500 text-[11px] block">Litros Estimados:</span>
-                        <strong className="text-slate-900 text-sm font-extrabold">{totalLitrosRutaEstimados.toLocaleString()} Lts</strong>
+                      <div className="bg-white p-2.5 rounded-lg border border-slate-200">
+                        <span className="text-slate-500 text-[11px] block">Litros Estimados</span>
+                        <strong className="text-emerald-700 text-sm font-black">
+                          {totalLitrosRutaEstimados.toLocaleString()} Lts
+                        </strong>
                       </div>
-                      <div className="bg-white p-2 rounded-lg border border-slate-200">
-                        <span className="text-slate-500 text-[11px] block">Capacidad Cisterna:</span>
-                        <strong className="text-slate-900 text-sm font-extrabold">
-                          {capacidadCisterna > 0 ? `${capacidadCisterna.toLocaleString()} Lts` : 'No asignado'}
+                      <div className="bg-white p-2.5 rounded-lg border border-slate-200">
+                        <span className="text-slate-500 text-[11px] block">Capacidad Cisterna</span>
+                        <strong className="text-slate-900 text-sm font-black">
+                          {capacidadCisterna > 0 ? `${capacidadCisterna.toLocaleString()} Lts` : 'Sin asignar'}
                         </strong>
                       </div>
                     </div>
@@ -1021,203 +985,226 @@ export const RutasLogisticaPage: React.FC = () => {
                   </div>
                 </div>
 
-                {/* COLUMNA DERECHA: FINCAS SEPARADAS (SELECCIONADAS vs DISPONIBLES) */}
-                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 flex flex-col space-y-4">
-                  {/* SECCIÓN 1: FINCAS YA SELECCIONADAS */}
-                  <div>
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-xs font-extrabold text-emerald-800 uppercase tracking-wider flex items-center gap-1.5">
-                        <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                        Fincas Seleccionadas en la Ruta ({fincasEnModal.seleccionadas.length})
+                {/* COLUMNA 2: FINCAS SELECCIONADAS EN LA RUTA */}
+                <div className="lg:col-span-4 bg-white border border-emerald-200/80 rounded-xl p-4 flex flex-col min-h-[280px] lg:min-h-0 shadow-2xs">
+                  <div className="flex items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-emerald-100 flex-shrink-0">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="w-6 h-6 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center text-xs font-black flex-shrink-0">
+                        2
                       </span>
-                      <span className="text-xs font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full border border-emerald-200">
-                        ~{totalLitrosRutaEstimados.toLocaleString()} Lts/d
+                      <span className="text-xs font-extrabold text-emerald-900 uppercase tracking-wider truncate">
+                        En esta Ruta ({fincasEnModal.seleccionadas.length})
                       </span>
                     </div>
-
-                    {fincasEnModal.seleccionadas.length === 0 ? (
-                      <div className="p-3 bg-white rounded-lg border border-dashed border-slate-300 text-center text-xs text-slate-400">
-                        No hay fincas seleccionadas aún. Agrega fincas del listado inferior.
-                      </div>
-                    ) : (
-                      <div className="max-h-40 overflow-y-auto space-y-1.5 pr-1">
-                        {fincasEnModal.seleccionadas.map((f) => {
-                          const lts = getPromedioReal15Dias(f.id, f);
-                          const esAlterna = fincasAlternas.includes(f.id);
-                          return (
-                            <div
-                              key={f.id}
-                              className={`flex items-center justify-between p-2 bg-white rounded-lg border shadow-2xs transition-all text-xs ${
-                                esAlterna ? 'border-amber-200 bg-amber-50/30' : 'border-emerald-200'
-                              }`}
-                            >
-                              <div className="flex-1 pr-2">
-                                <div className="flex items-center gap-1.5 font-bold text-slate-900">
-                                  <span>{f.nombre}</span>
-                                  <button
-                                    type="button"
-                                    onClick={() => toggleHabitualAlterna(f.id)}
-                                    className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold uppercase border cursor-pointer transition-colors ${
-                                      esAlterna
-                                        ? 'bg-amber-100 text-amber-800 border-amber-300 hover:bg-amber-200'
-                                        : 'bg-emerald-100 text-emerald-800 border-emerald-300 hover:bg-emerald-200'
-                                    }`}
-                                    title={
-                                      esAlterna
-                                        ? 'Ruta Alterna: No suma al volumen diario estimado fijo. Clic para cambiar a Habitual'
-                                        : 'Ruta Habitual: Suma al volumen diario estimado fijo. Clic para cambiar a Alterna'
-                                    }
-                                  >
-                                    {esAlterna ? '🔄 Alterna' : '📍 Habitual'}
-                                  </button>
-                                </div>
-                                <div className="text-[11px] text-slate-500 flex items-center gap-2 mt-0.5">
-                                  <span>{(f as any).propietario || f.propietarioNombre || 'Productor'}</span>
-                                  <span className={`font-semibold ${esAlterna ? 'text-amber-700' : 'text-emerald-700'}`}>
-                                    ~{lts} Lts/d {esAlterna ? '(Op)' : ''}
-                                  </span>
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => removerFincaSeleccionada(f.id)}
-                                className="text-red-500 hover:text-red-700 p-1 hover:bg-red-50 rounded transition-colors"
-                                title="Quitar finca de la ruta"
-                              >
-                                <X className="w-4 h-4" />
-                              </button>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
+                    <span className="text-[11px] font-extrabold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200 flex-shrink-0">
+                      ~{totalLitrosRutaEstimados.toLocaleString()} Lts/d
+                    </span>
                   </div>
 
-                  {/* SECCIÓN 2: FINCAS DISPONIBLES PARA AGREGAR */}
-                  <div className="pt-3 border-t border-slate-200">
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-xs font-extrabold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
-                        <Landmark className="w-4 h-4 text-blue-600" />
-                        Fincas Disponibles para Agregar ({fincasEnModal.disponibles.length})
+                  {fincasEnModal.seleccionadas.length === 0 ? (
+                    <div className="flex-1 flex flex-col items-center justify-center p-6 bg-slate-50/70 rounded-xl border border-dashed border-slate-300 text-center">
+                      <CheckCircle2 className="w-8 h-8 text-slate-300 mb-2" />
+                      <p className="text-xs font-bold text-slate-600">Sin fincas en esta ruta</p>
+                      <p className="text-[11px] text-slate-400 mt-1">
+                        Agrega fincas desde la columna derecha.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-1">
+                      {fincasEnModal.seleccionadas.map((f) => {
+                        const lts = getPromedioReal15Dias(f.id, f);
+                        const esAlterna = fincasAlternas.includes(f.id);
+                        return (
+                          <div
+                            key={f.id}
+                            className={`flex items-center justify-between gap-2 p-2.5 rounded-xl border transition-all text-xs ${
+                              esAlterna
+                                ? 'border-amber-200 bg-amber-50/40'
+                                : 'border-emerald-200/80 bg-emerald-50/20'
+                            }`}
+                          >
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="font-extrabold text-slate-900 truncate">{f.nombre}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleHabitualAlterna(f.id)}
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold uppercase border cursor-pointer transition-colors ${
+                                    esAlterna
+                                      ? 'bg-amber-100 text-amber-800 border-amber-300 hover:bg-amber-200'
+                                      : 'bg-emerald-100 text-emerald-800 border-emerald-300 hover:bg-emerald-200'
+                                  }`}
+                                  title={
+                                    esAlterna
+                                      ? 'Ruta Alterna: clic para cambiar a Habitual'
+                                      : 'Ruta Habitual: clic para cambiar a Alterna'
+                                  }
+                                >
+                                  {esAlterna ? '🔄 Alterna' : '📍 Habitual'}
+                                </button>
+                              </div>
+                              <div className="text-[11px] text-slate-500 flex items-center gap-2 mt-1 truncate">
+                                <span className="truncate">
+                                  {(f as any).propietario || f.propietarioNombre || 'Productor'}
+                                </span>
+                                <span className={`font-bold flex-shrink-0 ${esAlterna ? 'text-amber-700' : 'text-emerald-700'}`}>
+                                  ~{lts} Lts/d
+                                </span>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => removerFincaSeleccionada(f.id)}
+                              className="text-slate-400 hover:text-red-600 p-1.5 hover:bg-red-50 rounded-lg transition-colors flex-shrink-0 cursor-pointer"
+                              title="Quitar finca de la ruta"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* COLUMNA 3: FINCAS DISPONIBLES PARA AGREGAR */}
+                <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-4 flex flex-col min-h-[300px] lg:min-h-0 shadow-2xs">
+                  <div className="flex items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-slate-100 flex-shrink-0">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="w-6 h-6 rounded-lg bg-indigo-50 text-indigo-700 flex items-center justify-center text-xs font-black flex-shrink-0">
+                        3
+                      </span>
+                      <span className="text-xs font-extrabold text-slate-800 uppercase tracking-wider truncate">
+                        Disponibles ({fincasEnModal.disponibles.length})
                       </span>
                     </div>
+                  </div>
 
-                    {/* Buscador de fincas con soporte de flechas y Enter */}
-                    <div className="relative mb-2">
-                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
-                      <input
-                        type="text"
-                        value={busquedaFincasModal}
-                        onChange={(e) => {
-                          setBusquedaFincasModal(e.target.value);
-                          setFocusedFincaIndex(0);
-                        }}
-                        onKeyDown={(e) => {
-                          const total = fincasEnModal.disponibles.length;
-                          if (total === 0) return;
-                          if (e.key === 'ArrowDown') {
-                            e.preventDefault();
-                            setFocusedFincaIndex((prev) => (prev + 1) % total);
-                          } else if (e.key === 'ArrowUp') {
-                            e.preventDefault();
-                            setFocusedFincaIndex((prev) => (prev - 1 + total) % total);
-                          } else if (e.key === 'Enter') {
-                            e.preventDefault();
-                            const targetFinca =
-                              fincasEnModal.disponibles[focusedFincaIndex] ||
-                              fincasEnModal.disponibles[0];
-                            if (targetFinca) {
-                              agregarFincaSeleccionada(targetFinca.id);
-                              setFocusedFincaIndex(0);
-                            }
+                  {/* Buscador de fincas con soporte de flechas y Enter */}
+                  <div className="relative mb-2.5 flex-shrink-0">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                    <input
+                      type="text"
+                      value={busquedaFincasModal}
+                      onChange={(e) => {
+                        setBusquedaFincasModal(e.target.value);
+                        setFocusedFincaIndex(0);
+                      }}
+                      onKeyDown={(e) => {
+                        const total = fincasEnModal.disponibles.length;
+                        if (total === 0) return;
+                        if (e.key === 'ArrowDown') {
+                          e.preventDefault();
+                          setFocusedFincaIndex((prev) => (prev + 1) % total);
+                        } else if (e.key === 'ArrowUp') {
+                          e.preventDefault();
+                          setFocusedFincaIndex((prev) => (prev - 1 + total) % total);
+                        } else if (e.key === 'Enter') {
+                          e.preventDefault();
+                          const targetFinca =
+                            fincasEnModal.disponibles[focusedFincaIndex] ||
+                            fincasEnModal.disponibles[0];
+                          if (targetFinca) {
+                            agregarFincaSeleccionada(targetFinca.id);
+                            setFocusedFincaIndex(0);
                           }
-                        }}
-                        placeholder="Buscar finca (Usa ↑↓ y Enter para agregar)..."
-                        className="form-input w-full pl-8 h-8 text-xs bg-white"
-                      />
-                    </div>
+                        }
+                      }}
+                      placeholder="Buscar finca o productor (↑↓ y Enter)..."
+                      className="form-input w-full pl-9 h-9 text-xs bg-slate-50 focus:bg-white"
+                    />
+                  </div>
 
-                    <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
-                      {fincasEnModal.disponibles.length === 0 ? (
-                        <div className="p-3 bg-white rounded-lg border border-dashed border-slate-200 text-center text-xs text-slate-400">
-                          No se encontraron fincas disponibles con ese criterio de búsqueda.
-                        </div>
-                      ) : (
-                        fincasEnModal.disponibles.map((f, idx) => {
-                          const lts = getPromedioReal15Dias(f.id, f);
-                          const tieneOtraRuta = f.rutaId && f.rutaId !== modoEdicionId;
-                          const isFocused = idx === focusedFincaIndex;
-                          return (
-                            <div
-                              key={f.id}
-                              onMouseEnter={() => setFocusedFincaIndex(idx)}
-                              className={`flex items-center justify-between p-2 rounded-lg border transition-all text-xs ${
+                  <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-1">
+                    {fincasEnModal.disponibles.length === 0 ? (
+                      <div className="p-6 bg-slate-50 rounded-xl border border-dashed border-slate-200 text-center text-xs text-slate-400">
+                        No se encontraron fincas disponibles con ese criterio.
+                      </div>
+                    ) : (
+                      fincasEnModal.disponibles.map((f, idx) => {
+                        const lts = getPromedioReal15Dias(f.id, f);
+                        const tieneOtraRuta = f.rutaId && f.rutaId !== modoEdicionId;
+                        const isFocused = idx === focusedFincaIndex;
+                        return (
+                          <div
+                            key={f.id}
+                            onMouseEnter={() => setFocusedFincaIndex(idx)}
+                            className={`flex items-center justify-between gap-2 p-2.5 rounded-xl border transition-all text-xs ${
+                              isFocused
+                                ? 'bg-blue-50/80 border-blue-400 shadow-2xs'
+                                : 'bg-white border-slate-200 hover:border-blue-300 hover:bg-blue-50/30'
+                            }`}
+                          >
+                            <div className="flex-1 min-w-0">
+                              <div className="font-bold text-slate-900 truncate">{f.nombre}</div>
+                              <div className="text-[11px] text-slate-500 flex items-center gap-1.5 mt-0.5 flex-wrap">
+                                <span className="truncate">
+                                  {(f as any).propietario || f.propietarioNombre || 'Productor'}
+                                </span>
+                                <span className="font-semibold text-slate-700">~{lts} Lts/d</span>
+                                {tieneOtraRuta && (
+                                  <span className="text-[10px] font-bold bg-amber-50 text-amber-700 px-1.5 py-0.5 rounded border border-amber-200">
+                                    En otra ruta
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => agregarFincaSeleccionada(f.id)}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all flex-shrink-0 cursor-pointer ${
                                 isFocused
-                                  ? 'bg-blue-50 border-blue-500 ring-1 ring-blue-400'
-                                  : 'bg-white border-slate-200 hover:border-blue-300 hover:bg-blue-50/30'
+                                  ? 'bg-blue-600 text-white shadow-2xs'
+                                  : 'bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white'
                               }`}
                             >
-                              <div className="flex-1 pr-2">
-                                <div className="font-semibold text-slate-900">{f.nombre}</div>
-                                <div className="text-[11px] text-slate-500 flex items-center gap-2">
-                                  <span>{(f as any).propietario || f.propietarioNombre || 'Productor'}</span>
-                                  <span className="font-medium text-slate-600">~{lts} Lts/d</span>
-                                  {tieneOtraRuta && (
-                                    <span className="text-[10px] bg-amber-50 text-amber-700 px-1.5 py-0.2 rounded border border-amber-200">
-                                      En otra ruta
-                                    </span>
-                                  )}
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => agregarFincaSeleccionada(f.id)}
-                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-bold transition-all cursor-pointer ${
-                                  isFocused
-                                    ? 'bg-blue-600 text-white shadow-2xs'
-                                    : 'bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white'
-                                }`}
-                              >
-                                <PlusCircle className="w-3.5 h-3.5" />
-                                Agregar
-                              </button>
-                            </div>
-                          );
-                        })
-                      )}
-                    </div>
+                              <PlusCircle className="w-3.5 h-3.5" />
+                              Agregar
+                            </button>
+                          </div>
+                        );
+                      })
+                    )}
                   </div>
                 </div>
               </div>
             </form>
 
             {/* Footer del Modal - Fijo */}
-            <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-3 flex-shrink-0">
-              <button
-                type="button"
-                onClick={cerrarModal}
-                className="btn btn-outline text-xs h-9 px-4 font-semibold"
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                form="form-ruta-logistica"
-                disabled={guardarMutation.isPending}
-                className="btn btn-primary text-xs h-9 px-5 font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-sm flex items-center gap-2 cursor-pointer"
-              >
-                {guardarMutation.isPending ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    Guardando...
-                  </>
-                ) : (
-                  <>
-                    <CheckCircle2 className="w-4 h-4" />
-                    Guardar Cambios de Ruta
-                  </>
-                )}
-              </button>
+            <div className="px-6 py-3.5 bg-white border-t border-slate-200 flex items-center justify-between gap-3 flex-shrink-0">
+              <div className="hidden sm:flex items-center gap-2 text-xs text-slate-500 font-semibold">
+                <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 font-extrabold border border-emerald-200">
+                  {fincasEnModal.seleccionadas.length} fincas
+                </span>
+                <span>~{totalLitrosRutaEstimados.toLocaleString()} Lts/d estimados</span>
+              </div>
+              <div className="flex items-center gap-3 ml-auto">
+                <button
+                  type="button"
+                  onClick={cerrarModal}
+                  className="btn btn-outline text-xs h-9 px-4 font-semibold"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  form="form-ruta-logistica"
+                  disabled={guardarMutation.isPending}
+                  className="btn btn-primary text-xs h-9 px-5 font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-sm flex items-center gap-2 cursor-pointer"
+                >
+                  {guardarMutation.isPending ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Guardando...
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-4 h-4" />
+                      Guardar Cambios de Ruta
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
           </div>
         </div>

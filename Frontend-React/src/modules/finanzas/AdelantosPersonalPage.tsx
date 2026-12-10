@@ -1,9 +1,12 @@
+import { getHoyLocalYMD } from '@/utils/fechaLocal';
 import React, { useState, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import Swal from 'sweetalert2';
 import { toast } from 'sonner';
 import { finanzasApi } from '@/api/finanzas.api';
 import { catalogosApi } from '@/api/catalogos.api';
+import { sistemaApi } from '@/api/sistema.api';
 import { bcvApi } from '@/api/bcv.api';
 import { DataTable, type ColumnDef } from '@/components/common/DataTable';
 import { SearchableSelect } from '@/components/common/SearchableSelect';
@@ -23,7 +26,7 @@ export const AdelantosPersonalPage: React.FC = () => {
   const [usuarioId, setUsuarioId] = useState<string>('');
   const [montoUSD, setMontoUSD] = useState<number>(0);
   const [numeroCuotas, setNumeroCuotas] = useState<number>(1);
-  const [fechaSolicitud, setFechaSolicitud] = useState<string>(() => new Date().toISOString().split('T')[0]);
+  const [fechaSolicitud, setFechaSolicitud] = useState<string>(() => getHoyLocalYMD());
   const [motivo, setMotivo] = useState<string>('');
   const [loadingGuardar, setLoadingGuardar] = useState(false);
 
@@ -33,10 +36,14 @@ export const AdelantosPersonalPage: React.FC = () => {
     queryFn: () => finanzasApi.getAdelantos('PERSONAL'),
   });
 
-  // 2. Cargar Choferes / Usuarios
+  // 2. Cargar todo el personal activo (usuarios + choferes sin duplicar)
   const { data: choferes = [] } = useQuery<ChoferDto[]>({
     queryKey: ['choferes'],
     queryFn: () => catalogosApi.getChoferes(),
+  });
+  const { data: usuariosSistema = [] } = useQuery<any[]>({
+    queryKey: ['usuarios-activos-adelantos'],
+    queryFn: () => sistemaApi.getUsuarios(undefined, true),
   });
 
   // 3. Tasa BCV
@@ -213,12 +220,26 @@ export const AdelantosPersonalPage: React.FC = () => {
   };
 
   const choferesOptions = useMemo(() => {
-    return choferes.map((c) => ({
-      value: String(c.id),
-      label: c.nombreCompleto || (c as any).nombre,
-      sublabel: c.cedula ? `C.I. ${c.cedula}` : undefined,
-    }));
-  }, [choferes]);
+    const map = new Map<string, { value: string; label: string; sublabel?: string }>();
+    for (const u of usuariosSistema) {
+      const id = String(u.id ?? u.Id ?? '');
+      if (!id) continue;
+      const nombre = u.nombreCompleto || u.NombreCompleto || u.username || u.Username || `Usuario #${id}`;
+      const rol = u.rol || u.Rol || '';
+      map.set(id, { value: id, label: nombre, sublabel: rol || undefined });
+    }
+    for (const c of choferes) {
+      const id = String(c.id);
+      if (!map.has(id)) {
+        map.set(id, {
+          value: id,
+          label: c.nombreCompleto || (c as any).nombre,
+          sublabel: c.cedula ? `C.I. ${c.cedula}` : 'Conductor',
+        });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.label.localeCompare(b.label));
+  }, [usuariosSistema, choferes]);
 
   // Columnas exactas 1:1 con tab-adelantos-usuarios
   const columns = useMemo<ColumnDef<any>[]>(() => [
@@ -420,7 +441,7 @@ export const AdelantosPersonalPage: React.FC = () => {
             Adelantos &amp; Préstamos de Personal
           </h1>
           <p className="view-subtitle">
-            Control de préstamos a choferes, materas y operadores con amortización automática en cuotas semanales de liquidación
+            Préstamos a choferes, operadores y personal con amortización automática en nómina.
           </p>
         </div>
         <div className="view-actions">
@@ -431,22 +452,32 @@ export const AdelantosPersonalPage: React.FC = () => {
             style={{
               display: 'flex',
               alignItems: 'center',
-              gap: '8px',
+              gap: '6px',
               fontWeight: 700,
-              padding: '9px 16px',
-              background: 'linear-gradient(135deg, #d97706, #b45309)',
+              padding: '8px 16px',
+              background: '#d97706',
               border: 'none',
-              boxShadow: '0 4px 12px rgba(217, 119, 6, 0.35)',
+              borderRadius: '8px',
+              color: '#ffffff',
+              fontSize: '12.5px',
+              cursor: 'pointer',
             }}
           >
-            <i className="fa-solid fa-plus-circle"></i> + Nuevo Préstamo / Adelanto
+            <i className="fa-solid fa-plus"></i> Nuevo Préstamo / Adelanto
           </button>
         </div>
       </div>
 
-      {/* 3 TARJETAS KPI (1:1 V2_3_11_26) */}
-      <div className="kpi-grid" style={{ marginBottom: '24px' }}>
-        <div className="kpi-card glass-blue">
+      {/* 3 TARJETAS KPI (CLICABLES) */}
+      <div className="kpi-grid" style={{ marginBottom: '20px' }}>
+        <div
+          className="kpi-card glass-blue"
+          role="button"
+          tabIndex={0}
+          onClick={() => setFiltroEstado('')}
+          style={{ cursor: 'pointer', outline: filtroEstado === '' ? '2px solid #2563eb' : 'none' }}
+          title="Ver todos los préstamos"
+        >
           <div className="kpi-icon-wrap"><i className="fa-solid fa-hand-holding-dollar"></i></div>
           <div className="kpi-content">
             <span className="kpi-title">Total Préstamos Otorgados</span>
@@ -457,7 +488,14 @@ export const AdelantosPersonalPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="kpi-card glass-emerald">
+        <div
+          className="kpi-card glass-emerald"
+          role="button"
+          tabIndex={0}
+          onClick={() => setFiltroEstado((p) => (p === 'PAGADO' ? 'ACTIVO' : 'PAGADO'))}
+          style={{ cursor: 'pointer', outline: filtroEstado === 'PAGADO' ? '2px solid #059669' : 'none' }}
+          title="Filtrar pagados"
+        >
           <div className="kpi-icon-wrap"><i className="fa-solid fa-circle-check"></i></div>
           <div className="kpi-content">
             <span className="kpi-title">Total Amortizado (Cobrado)</span>
@@ -468,7 +506,14 @@ export const AdelantosPersonalPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="kpi-card glass-amber">
+        <div
+          className="kpi-card glass-amber"
+          role="button"
+          tabIndex={0}
+          onClick={() => setFiltroEstado('ACTIVO')}
+          style={{ cursor: 'pointer', outline: filtroEstado === 'ACTIVO' ? '2px solid #d97706' : 'none' }}
+          title="Filtrar activos/pendientes"
+        >
           <div className="kpi-icon-wrap"><i className="fa-solid fa-clock-rotate-left"></i></div>
           <div className="kpi-content">
             <span className="kpi-title">Saldo Total Pendiente</span>
@@ -525,65 +570,68 @@ export const AdelantosPersonalPage: React.FC = () => {
       </div>
 
       {/* MODAL CREAR PRÉSTAMO / ADELANTO A PERSONAL */}
-      {modalCrearOpen && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 10000,
-            background: 'rgba(15, 23, 42, 0.75)',
-            backdropFilter: 'blur(4px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '16px',
-          }}
-        >
+      {modalCrearOpen &&
+        createPortal(
           <div
             style={{
-              background: '#ffffff',
-              borderRadius: '16px',
-              width: '100%',
-              maxWidth: '520px',
-              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
-              overflow: 'hidden',
+              position: 'fixed',
+              inset: 0,
+              zIndex: 9999,
+              background: 'rgba(15, 23, 42, 0.72)',
+              backdropFilter: 'blur(3px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '16px',
             }}
+            onClick={() => setModalCrearOpen(false)}
           >
             <div
               style={{
-                background: 'linear-gradient(135deg, #d97706, #b45309)',
-                padding: '16px 20px',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                color: '#fff',
+                background: '#ffffff',
+                borderRadius: '16px',
+                width: '100%',
+                maxWidth: '520px',
+                boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.28)',
               }}
+              onClick={(e) => e.stopPropagation()}
             >
-              <div>
-                <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800 }}>
-                  <i className="fa-solid fa-hand-holding-dollar" style={{ marginRight: '6px' }}></i>
-                  Registrar Préstamo / Adelanto a Personal
-                </h3>
-                <span style={{ fontSize: '11px', color: '#fef3c7' }}>
-                  Descuento automático en nómina de choferes u operadores
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setModalCrearOpen(false)}
+              <div
                 style={{
-                  background: 'rgba(255,255,255,0.2)',
-                  border: 'none',
+                  background: '#0f172a',
+                  padding: '16px 20px',
+                  borderRadius: '16px 16px 0 0',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
                   color: '#ffffff',
-                  width: '28px',
-                  height: '28px',
-                  borderRadius: '6px',
-                  cursor: 'pointer',
                 }}
               >
-                <i className="fa-solid fa-xmark"></i>
-              </button>
-            </div>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#ffffff' }}>
+                    <i className="fa-solid fa-hand-holding-dollar" style={{ marginRight: '8px', color: '#fbbf24' }}></i>
+                    Registrar Préstamo / Adelanto a Personal
+                  </h3>
+                  <span style={{ fontSize: '11.5px', color: '#cbd5e1' }}>
+                    Descuento automático en nómina de choferes, operadores o personal
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setModalCrearOpen(false)}
+                  style={{
+                    background: 'rgba(255,255,255,0.16)',
+                    border: 'none',
+                    color: '#ffffff',
+                    width: '30px',
+                    height: '30px',
+                    borderRadius: '8px',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <i className="fa-solid fa-xmark"></i>
+                </button>
+              </div>
 
             <form onSubmit={crearAdelantoUsuario} style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
               <div>
@@ -691,63 +739,67 @@ export const AdelantosPersonalPage: React.FC = () => {
               </div>
             </form>
           </div>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
 
       {/* MODAL AMORTIZAR DIRECTO */}
-      {modalAmortizarOpen && adelantoSeleccionado && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 10000,
-            background: 'rgba(15, 23, 42, 0.75)',
-            backdropFilter: 'blur(4px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '16px',
-          }}
-        >
+      {modalAmortizarOpen && adelantoSeleccionado &&
+        createPortal(
           <div
             style={{
-              background: '#ffffff',
-              borderRadius: '16px',
-              width: '100%',
-              maxWidth: '440px',
-              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
-              overflow: 'hidden',
+              position: 'fixed',
+              inset: 0,
+              zIndex: 9999,
+              background: 'rgba(15, 23, 42, 0.72)',
+              backdropFilter: 'blur(3px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '16px',
             }}
+            onClick={() => setModalAmortizarOpen(false)}
           >
             <div
               style={{
-                background: 'linear-gradient(135deg, #10b981, #059669)',
-                padding: '16px 20px',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                color: '#fff',
+                background: '#ffffff',
+                borderRadius: '16px',
+                width: '100%',
+                maxWidth: '440px',
+                boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.28)',
               }}
+              onClick={(e) => e.stopPropagation()}
             >
-              <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800 }}>
-                Abonar a Préstamo #{adelantoSeleccionado.id}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setModalAmortizarOpen(false)}
+              <div
                 style={{
-                  background: 'rgba(255,255,255,0.2)',
-                  border: 'none',
+                  background: '#0f172a',
+                  padding: '16px 20px',
+                  borderRadius: '16px 16px 0 0',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
                   color: '#ffffff',
-                  width: '28px',
-                  height: '28px',
-                  borderRadius: '6px',
-                  cursor: 'pointer',
                 }}
               >
-                <i className="fa-solid fa-xmark"></i>
-              </button>
-            </div>
+                <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#ffffff' }}>
+                  Abonar a Préstamo #{adelantoSeleccionado.id}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setModalAmortizarOpen(false)}
+                  style={{
+                    background: 'rgba(255,255,255,0.16)',
+                    border: 'none',
+                    color: '#ffffff',
+                    width: '30px',
+                    height: '30px',
+                    borderRadius: '8px',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <i className="fa-solid fa-xmark"></i>
+                </button>
+              </div>
 
             <div style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
               <div style={{ background: '#f8fafc', padding: '12px', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
@@ -796,8 +848,9 @@ export const AdelantosPersonalPage: React.FC = () => {
               </div>
             </div>
           </div>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
     </div>
   );
 };

@@ -1,3 +1,4 @@
+import { formatFechaLocalYMD } from '@/utils/fechaLocal';
 import React, { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
@@ -50,8 +51,8 @@ function getDefaultMartesALunes() {
   const lunes = new Date(martes);
   lunes.setDate(martes.getDate() + 6);
 
-  const fInicioStr = martes.toISOString().split('T')[0];
-  const fFinStr = lunes.toISOString().split('T')[0];
+  const fInicioStr = formatFechaLocalYMD(martes);
+  const fFinStr = formatFechaLocalYMD(lunes);
 
   return {
     codigo: `Semana (${fInicioStr} al ${fFinStr})`,
@@ -195,8 +196,8 @@ export const SemanasPage: React.FC = () => {
 
       items.push({
         num: `Semana ${String(sem).padStart(2, '0')}`,
-        fIni: fIni.toISOString().split('T')[0],
-        fFin: fFin.toISOString().split('T')[0],
+        fIni: formatFechaLocalYMD(fIni),
+        fFin: formatFechaLocalYMD(fFin),
       });
       cursor.setDate(cursor.getDate() + 7);
     }
@@ -659,47 +660,27 @@ export const SemanasPage: React.FC = () => {
             <button
               type="button"
               className="btn btn-outline"
-              id="btnModalCrearSemana"
-              onClick={handleAbrirCrear}
-            >
-              <i className="fa-solid fa-plus"></i> Nueva Semana Manual
-            </button>
-          )}
-          {canCreate && (
-            <button
-              type="button"
-              className="btn btn-gradient-purple"
               id="btnModalGenerar52"
               onClick={() => setModalGenerar52(true)}
               style={{
-                background: 'linear-gradient(135deg, #7c3aed, #6d28d9)',
-                color: '#ffffff',
-                border: 'none',
+                borderColor: '#7c3aed',
+                color: '#6d28d9',
                 fontWeight: 700,
-                boxShadow: '0 4px 12px rgba(124, 58, 237, 0.3)',
               }}
             >
-              <i className="fa-solid fa-wand-magic-sparkles"></i> Generar 52 Semanas (Año Completo)
+              <i className="fa-solid fa-wand-magic-sparkles"></i> Calendario Anual (52 Sem.)
             </button>
           )}
           {canCreate && (
             <button
               type="button"
-              className="btn"
-              id="btnCompletar52"
-              onClick={handleCompletar52}
-              disabled={completar52Mutation.isPending}
-              style={{
-                background: 'linear-gradient(135deg, #0284c7, #0369a1)',
-                color: '#ffffff',
-                border: 'none',
-                fontWeight: 700,
-              boxShadow: '0 4px 12px rgba(2, 132, 199, 0.3)',
-            }}
-          >
-            <i className={completar52Mutation.isPending ? 'fa-solid fa-spinner fa-spin' : 'fa-solid fa-calendar-check'}></i>{' '}
-            {completar52Mutation.isPending ? 'Completando...' : 'Terminar las 52 Semanas'}
-          </button>
+              className="btn btn-primary"
+              id="btnModalCrearSemana"
+              onClick={handleAbrirCrear}
+              style={{ fontWeight: 700 }}
+            >
+              <i className="fa-solid fa-plus"></i> Nueva Semana
+            </button>
           )}
         </div>
       </div>
@@ -921,10 +902,10 @@ export const SemanasPage: React.FC = () => {
                   marginBottom: '4px',
                 }}
               >
-                PLANTAS RECEPTORAS
+                COMPAÑÍAS DESTINO
               </span>
               <div style={{ fontSize: '16px', fontWeight: 800, color: '#0284c7' }}>
-                {Number(semanaActiva.totalCompaniasParticipantes ?? semanaActiva.TotalCompaniasParticipantes ?? 0)} Plantas
+                {Number(semanaActiva.totalCompaniasParticipantes ?? semanaActiva.TotalCompaniasParticipantes ?? 0)} Compañías
               </div>
             </div>
           </div>
@@ -1108,7 +1089,8 @@ export const SemanasPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setModalCrear(false)}
-                style={{ background: 'none', border: 'none', color: '#cbd5e1', fontSize: '22px', cursor: 'pointer' }}
+                className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white border-0 flex items-center justify-center text-lg cursor-pointer"
+                aria-label="Cerrar"
               >
                 &times;
               </button>
@@ -1130,7 +1112,7 @@ export const SemanasPage: React.FC = () => {
                     className="form-input"
                     value={formCrear.codigo}
                     onChange={(e) => setFormCrear({ ...formCrear, codigo: e.target.value })}
-                    placeholder="Ej: Semana 33 (2026-08-18 al 2026-08-24)"
+                    placeholder={`Ej: Semana 33 (${ANIO_ACTUAL}-08-18 al ${ANIO_ACTUAL}-08-24)`}
                     required
                     style={{ width: '100%', height: '40px', fontWeight: 600 }}
                   />
@@ -1381,27 +1363,45 @@ export const SemanasPage: React.FC = () => {
                   borderTop: '1px solid #e2e8f0',
                   borderRadius: '0 0 16px 16px',
                   display: 'flex',
-                  justifyContent: 'flex-end',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
                   gap: '10px',
                 }}
               >
-                <button type="button" className="btn btn-outline" onClick={() => setModalGenerar52(false)}>
-                  Cancelar
-                </button>
                 <button
-                  type="submit"
-                  className="btn"
-                  disabled={generar52Mutation.isPending}
-                  style={{
-                    background: 'linear-gradient(135deg, #7c3aed, #6d28d9)',
-                    color: '#ffffff',
-                    fontWeight: 800,
-                    border: 'none',
+                  type="button"
+                  id="btnCompletar52"
+                  onClick={() => {
+                    setModalGenerar52(false);
+                    handleCompletar52();
                   }}
+                  disabled={completar52Mutation.isPending}
+                  className="btn btn-outline"
+                  style={{ borderColor: '#0284c7', color: '#0369a1', fontWeight: 700, fontSize: '12px' }}
                 >
-                  <i className="fa-solid fa-wand-magic-sparkles"></i>{' '}
-                  {generar52Mutation.isPending ? 'Planificando...' : 'Generar las 52 Semanas'}
+                  <i className={completar52Mutation.isPending ? 'fa-solid fa-spinner fa-spin' : 'fa-solid fa-calendar-check'}></i>{' '}
+                  {completar52Mutation.isPending ? 'Completando...' : 'Solo Completar Faltantes'}
                 </button>
+                <div style={{ display: 'flex', gap: '10px' }}>
+                  <button type="button" className="btn btn-outline" onClick={() => setModalGenerar52(false)}>
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn"
+                    disabled={generar52Mutation.isPending}
+                    style={{
+                      background: 'linear-gradient(135deg, #7c3aed, #6d28d9)',
+                      color: '#ffffff',
+                      fontWeight: 800,
+                      border: 'none',
+                    }}
+                  >
+                    <i className="fa-solid fa-wand-magic-sparkles"></i>{' '}
+                    {generar52Mutation.isPending ? 'Planificando...' : 'Generar las 52 Semanas'}
+                  </button>
+                </div>
               </div>
             </form>
           </div>

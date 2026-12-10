@@ -165,5 +165,48 @@ namespace TrazaLac.Core.Services
             decimal pct = Math.Round((merma / recolectadoOrigen) * 100m, 2);
             return (merma, pct, pct > toleranciaPct);
         }
+
+        /// <summary>
+        /// Regla única para identificar si una compañía corresponde a la Receptoría Principal (silos).
+        /// </summary>
+        public static bool EsCompaniaReceptoria(bool esPrincipal, string? nombreCompania)
+        {
+            if (esPrincipal) return true;
+            if (string.IsNullOrWhiteSpace(nombreCompania)) return false;
+            return nombreCompania.IndexOf("RECEPTORIA", StringComparison.OrdinalIgnoreCase) >= 0
+                || nombreCompania.IndexOf("RECEPTORÍA", StringComparison.OrdinalIgnoreCase) >= 0
+                || nombreCompania.IndexOf("PLANTA PRINCIPAL", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        /// <summary>
+        /// Regla única para distinguir si un despacho a planta externa salió físicamente de silos de Receptoría
+        /// o fue entregado directo desde finca (incluyendo tickets mixtos / split-route).
+        /// </summary>
+        public static bool EsSalidaDesdeSilo(
+            long? controlRutaId,
+            string? observacion,
+            decimal litrosSilosMismaRuta = 0m,
+            decimal litrosFincaMismaRuta = 0m)
+        {
+            if (!controlRutaId.HasValue || controlRutaId.Value <= 0)
+                return true;
+
+            if (!string.IsNullOrWhiteSpace(observacion))
+            {
+                if (observacion.IndexOf("Recarga y Despacho", StringComparison.OrdinalIgnoreCase) >= 0
+                    || observacion.IndexOf("Despachado desde Receptor", StringComparison.OrdinalIgnoreCase) >= 0
+                    || observacion.IndexOf("Desde Receptor", StringComparison.OrdinalIgnoreCase) >= 0
+                    || observacion.IndexOf("Despacho desde Silo", StringComparison.OrdinalIgnoreCase) >= 0
+                    || observacion.IndexOf("Salida de Tanque", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return true;
+                }
+            }
+
+            if (litrosSilosMismaRuta > 0m && litrosFincaMismaRuta > 0m && litrosSilosMismaRuta >= litrosFincaMismaRuta * 0.95m)
+                return true;
+
+            return false;
+        }
     }
 }

@@ -105,6 +105,47 @@ export const sistemaApi = {
     return res.data;
   },
 
+  crearModulo: async (dto: {
+    codigo: string;
+    nombre: string;
+    icono?: string;
+    orden?: number;
+    activo?: boolean;
+  }): Promise<{ id: number; message: string }> => {
+    const res = await apiClient.post('/permisos/modulos', dto);
+    return res.data;
+  },
+
+  actualizarModulo: async (
+    id: number,
+    dto: { codigo: string; nombre: string; icono?: string; orden?: number; activo?: boolean }
+  ): Promise<{ message: string }> => {
+    const res = await apiClient.put(`/permisos/modulos/${id}`, dto);
+    return res.data;
+  },
+
+  eliminarModulo: async (id: number): Promise<{ message: string }> => {
+    const res = await apiClient.delete(`/permisos/modulos/${id}`);
+    return res.data;
+  },
+
+  crearPermiso: async (dto: {
+    moduloId: number;
+    codigo: string;
+    nombre: string;
+    accion: string;
+    descripcion?: string;
+    activo?: boolean;
+  }): Promise<{ id: number; message: string }> => {
+    const res = await apiClient.post('/permisos', dto);
+    return res.data;
+  },
+
+  eliminarPermiso: async (id: number): Promise<{ message: string }> => {
+    const res = await apiClient.delete(`/permisos/${id}`);
+    return res.data;
+  },
+
   // CONFIGURACIÓN GLOBAL
   getConfiguracion: async (): Promise<any[]> => {
     const res = await apiClient.get<any[]>('/configuracion/parametros');
@@ -421,6 +462,19 @@ export const sistemaApi = {
 
   getBcvHoy: async (): Promise<any> => {
     const res = await apiClient.get<any>('/bcv/hoy').catch(() => ({ data: { tasaDolarBs: 889.5754, tasa: 889.5754 } }));
+    return res.data;
+  },
+
+  getPlanConsumo: async (): Promise<{
+    planNombre: string;
+    maxUsuarios: number | null;
+    usuariosActivos: number;
+    maxCamiones: number | null;
+    camionesActivos: number;
+    fechaVencimiento?: string;
+    diasRestantes?: number;
+  }> => {
+    const res = await apiClient.get('/configuracion/plan-consumo');
     return res.data;
   },
 };

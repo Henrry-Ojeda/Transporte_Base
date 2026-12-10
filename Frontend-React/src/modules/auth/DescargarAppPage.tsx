@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Smartphone, Download, Copy, Check, ShieldCheck, FolderDown, Globe, ExternalLink } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Smartphone, Download, Copy, Check, ShieldCheck, FolderDown, Globe, ExternalLink, ArrowLeft } from 'lucide-react';
 import { authApi } from '@/api/auth.api';
 import { apiClient } from '@/api/client';
 
@@ -27,12 +28,14 @@ const getOrigin = () =>
 export const DescargarAppPage: React.FC = () => {
   const [copiadoTipo, setCopiadoTipo] = useState<'PWA' | 'EXPO' | null>(null);
   const [empresaNombre, setEmpresaNombre] = useState('TrazaLac');
+  const [empresaLogo, setEmpresaLogo] = useState<string | null>(null);
 
   useEffect(() => {
     authApi
       .getTenantInfo()
       .then((info) => {
         if (info?.nombre) setEmpresaNombre(info.nombre);
+        if (info?.logoUrl) setEmpresaLogo(info.logoUrl);
       })
       .catch(() => {});
   }, []);
@@ -71,6 +74,24 @@ export const DescargarAppPage: React.FC = () => {
             borderTop: '3px solid #38bdf8',
           }}
         >
+          {empresaLogo && (
+            <div
+              style={{
+                width: '56px',
+                height: '56px',
+                borderRadius: '14px',
+                background: '#ffffff',
+                padding: '6px',
+                margin: '0 auto 10px auto',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                boxShadow: '0 6px 16px rgba(0,0,0,0.25)',
+              }}
+            >
+              <img src={empresaLogo} alt={empresaNombre} style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+            </div>
+          )}
           <h1 style={{ margin: 0, fontSize: '20px', fontWeight: 900 }}>{empresaNombre}</h1>
           <p style={{ margin: '4px 0 0 0', fontSize: '12.5px', color: '#cbd5e1' }}>
             Centro Oficial de Aplicaciones Móviles
@@ -272,6 +293,24 @@ export const DescargarAppPage: React.FC = () => {
             <br />
             2. Toca <b>trazalac-app-movil.apk</b> e instala (acepta Cámara, Fotos y GPS).
           </div>
+        </div>
+
+        <div style={{ textAlign: 'center', marginTop: '4px' }}>
+          <Link
+            to="/login"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              fontSize: '12.5px',
+              fontWeight: 700,
+              color: '#475569',
+              textDecoration: 'none',
+            }}
+          >
+            <ArrowLeft size={14} />
+            <span>Ir al inicio de sesión</span>
+          </Link>
         </div>
       </div>
     </div>

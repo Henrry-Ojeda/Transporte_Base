@@ -7,6 +7,8 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Dapper;
+using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 using TrazaLac.Core.DTOs;
 using TrazaLac.Core.Interfaces;
@@ -23,30 +25,52 @@ namespace TrazaLac.Infrastructure.Services
     {
         private readonly HttpClient _httpClient;
         private readonly string _apiKey;
+        private readonly string _connectionString;
         private readonly ITenantService? _tenantService;
 
         public GeminiOcrService(IConfiguration configuration, HttpClient httpClient, ITenantService? tenantService = null)
         {
             _httpClient = httpClient;
             _tenantService = tenantService;
+            _connectionString = tenantService?.GetConnectionString()
+                ?? configuration.GetConnectionString("DefaultConnection")
+                ?? configuration.GetConnectionString("BD_TRANSPORTE")
+                ?? string.Empty;
             _apiKey = configuration["Gemini:ApiKey"] 
                 ?? Environment.GetEnvironmentVariable("GEMINI_API_KEY") 
                 ?? string.Empty;
+        }
+
+        private async Task<string> ObtenerApiKeyEfectivaAsync()
+        {
+            if (!string.IsNullOrWhiteSpace(_connectionString))
+            {
+                try
+                {
+                    using var conn = new SqlConnection(_connectionString);
+                    var keyDb = await conn.ExecuteScalarAsync<string?>(
+                        "SELECT TOP 1 Valor FROM TB_PARAMETROS_SISTEMA WHERE Clave = 'GEMINI_API_KEY'");
+                    if (!string.IsNullOrWhiteSpace(keyDb))
+                        return keyDb.Trim();
+                }
+                catch { }
+            }
+            return _apiKey;
         }
 
         public async Task<ResultadoOcrRutaDto> ProcesarPlanillaImagenAsync(string base64Imagen, IEnumerable<FincaDto> fincasSistema)
         {
             var fincasList = fincasSistema.Select(f => new { f.Id, f.Nombre }).ToList();
             var cleanBase64 = base64Imagen.Contains(",") ? base64Imagen.Split(',')[1] : base64Imagen;
+            var apiKeyEfectiva = await ObtenerApiKeyEfectivaAsync();
 
-            if (!string.IsNullOrWhiteSpace(_apiKey))
+            if (!string.IsNullOrWhiteSpace(apiKeyEfectiva))
             {
                 var modelEndpoints = new[]
                 {
-                    $"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key={_apiKey}",
-                    $"https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent?key={_apiKey}",
-                    $"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent?key={_apiKey}",
-                    $"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={_apiKey}"
+                    $"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={apiKeyEfectiva}",
+                    $"https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent?key={apiKeyEfectiva}",
+                    $"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={apiKeyEfectiva}"
                 };
 
                 var empresaNombre = _tenantService?.GetTenantName();
@@ -361,18 +385,19 @@ Devuelve ÚNICAMENTE un JSON estricto con esta estructura (sin markdown ni expli
         public async Task<OcrLactoscanResponseDto> ProcesarTicketLactoscanAsync(string base64Imagen)
         {
             var result = new OcrLactoscanResponseDto { Exito = false };
-            if (string.IsNullOrWhiteSpace(_apiKey))
+            var apiKeyEfectiva = await ObtenerApiKeyEfectivaAsync();
+            if (string.IsNullOrWhiteSpace(apiKeyEfectiva))
             {
-                result.Mensaje = "Gemini API Key no configurada en el servidor. Puedes ingresar los valores manualmente.";
+                result.Mensaje = "Gemini API Key no configurada. Puedes configurarla en Sistema > Configuración o ingresar los valores manualmente.";
                 return result;
             }
 
             var cleanBase64 = base64Imagen.Contains(",") ? base64Imagen.Split(',')[1] : base64Imagen;
             var modelEndpoints = new[]
             {
-                $"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={_apiKey}",
-                $"https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent?key={_apiKey}",
-                $"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={_apiKey}"
+                $"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={apiKeyEfectiva}",
+                $"https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent?key={apiKeyEfectiva}",
+                $"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={apiKeyEfectiva}"
             };
 
             const string prompt = @"Eres un lector OCR de tickets térmicos de analizadores de leche (ej. Lactoscan S50 / Milkotester).

@@ -1,5 +1,5 @@
 {
-  "version": "1.6.1",
-  "apkUrl": "https://transporte-vergel-carrillo.vercel.app/downloads/trazalac-app-movil.apk",
-  "notas": "v1.6.1: TrazaLac Carbono Fleet Pro, paridad PWA 1:1, calendario nativo, semana operativa, notificaciones sincronizadas y regla de ticket único abierto."
+  "version": "2.0.1",
+  "apkUrl": "https://transporte-base.vercel.app/downloads/trazalac-app-movil.apk",
+  "notas": "v2.0.1: Arranque directo sin flash de Login, bloqueo anti-doble descarga en notificaciones de actualización y Receptoría móvil desglosada por Vaca, Búfala, Ácida y Transporte."
 }

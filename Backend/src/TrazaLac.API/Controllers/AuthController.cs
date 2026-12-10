@@ -136,18 +136,29 @@ namespace TrazaLac.API.Controllers
                 new Claim("empresa_codigo", tenantCode)
             };
 
+            if (dto.EsMovil)
+            {
+                claims.Add(new Claim("dispositivo_movil", "true"));
+            }
+
             foreach (var perm in permisos)
             {
                 claims.Add(new Claim("permiso", perm));
             }
 
-            var issuer = _config["Jwt:Issuer"] ?? "TransporteAPI";
-            var audience = _config["Jwt:Audience"] ?? "TransporteApp";
+            var issuer = _config["Jwt:Issuer"] ?? "TrazaLacAPI";
+            var audience = _config["Jwt:Audience"] ?? "TrazaLacApp";
+
+            // Móvil (PWA/Expo): sesión permanente (365 días). Web: respaldo máximo de 12 horas en servidor
+            // (el cierre fino por inactividad lo aplica el cliente según Tiempo de Sesión).
+            var expiresUtc = dto.EsMovil
+                ? DateTime.UtcNow.AddDays(365)
+                : DateTime.UtcNow.AddHours(12);
 
             var tokenDescriptor = new SecurityTokenDescriptor
             {
                 Subject = new ClaimsIdentity(claims),
-                Expires = DateTime.UtcNow.AddDays(7),
+                Expires = expiresUtc,
                 Issuer = issuer,
                 Audience = audience,
                 SigningCredentials = new SigningCredentials(new SymmetricSecurityKey(key), SecurityAlgorithms.HmacSha256Signature)

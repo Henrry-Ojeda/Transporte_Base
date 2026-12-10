@@ -91,5 +91,28 @@ namespace TrazaLac.Tests
             Assert.Equal(1.00m, pctOk);
             Assert.False(excedeOk);
         }
+
+        [Fact]
+        public void Distingue_SalidaDeSilo_Vs_EntregaDirecta_Y_TicketMixtoSplitRoute()
+        {
+            // Sin ControlRutaId => siempre sale de silos
+            Assert.True(BalanceVolumetricoCalculator.EsSalidaDesdeSilo(null, ""));
+            // Con recarga explícita desde receptoría => sale de silos
+            Assert.True(BalanceVolumetricoCalculator.EsSalidaDesdeSilo(21400, "Recarga y Despacho desde Receptoría (Viaje #21400)"));
+            // Ticket completo pasó por silos (>= 95% de finca) => sale de silos
+            Assert.True(BalanceVolumetricoCalculator.EsSalidaDesdeSilo(21401, "", litrosSilosMismaRuta: 4900, litrosFincaMismaRuta: 5000));
+            // Ticket mixto (split-route: 1,000 L a silos y 4,000 L directo a quesera) => NO sale de silos
+            Assert.False(BalanceVolumetricoCalculator.EsSalidaDesdeSilo(21402, "", litrosSilosMismaRuta: 1000, litrosFincaMismaRuta: 5000));
+            // Entrega directa pura (0 L en silos) => NO sale de silos
+            Assert.False(BalanceVolumetricoCalculator.EsSalidaDesdeSilo(21403, "Entrega directa", litrosSilosMismaRuta: 0, litrosFincaMismaRuta: 3000));
+        }
+
+        [Fact]
+        public void Identifica_CompaniaReceptoria_PorFlagEsPrincipalONombre()
+        {
+            Assert.True(BalanceVolumetricoCalculator.EsCompaniaReceptoria(true, "Planta Central"));
+            Assert.True(BalanceVolumetricoCalculator.EsCompaniaReceptoria(false, "Receptoría Principal"));
+            Assert.False(BalanceVolumetricoCalculator.EsCompaniaReceptoria(false, "Quesera Pablo Marín"));
+        }
     }
 }

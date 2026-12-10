@@ -113,5 +113,33 @@ namespace TrazaLac.API.Controllers
                 return StatusCode(500, new { message = ex.Message });
             }
         }
+
+        [HttpPost("sincronizar-faltantes")]
+        [RequirePermission("HISTORIAL_BCV_CREAR", "CONFIGURACION_EDITAR")]
+        public async Task<IActionResult> SincronizarFaltantes([FromQuery] int dias = 30)
+        {
+            int? usuarioId = null;
+            var claimId = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+            if (int.TryParse(claimId, out int uid)) usuarioId = uid;
+
+            try
+            {
+                var (insertados, ultimaTasa, ultimaFecha) = await _bcvRepository.SincronizarFaltantesAsync(usuarioId, dias);
+                var msg = insertados > 0
+                    ? $"Se agregaron {insertados} tasa(s) BCV faltante(s) (última: Bs. {ultimaTasa:N4})."
+                    : "Tu historial BCV ya está al día (0 tasas faltantes).";
+                return Ok(new
+                {
+                    insertados,
+                    ultimaTasa,
+                    ultimaFecha,
+                    message = msg
+                });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(502, new { message = "No se pudo consultar el histórico BCV: " + ex.Message });
+            }
+        }
     }
 }

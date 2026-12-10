@@ -39,17 +39,24 @@ export const CamionSelect: React.FC<CamionSelectProps> = ({
       const inactivo = (c.estado || '').toUpperCase() === 'INACTIVO';
       const noDisponible = enTaller || inactivo;
 
-      let prefix = '';
+      const marcaModelo = String(
+        (c as any).marcaModelo || [c.marca, c.modelo].filter(Boolean).join(' ') || ''
+      ).trim();
+
       let suffix = '';
       if (enTaller) suffix = ' [EN TALLER - NO DISPONIBLE]';
       else if (inactivo) suffix = ' [INACTIVO - NO DISPONIBLE]';
 
+      const etiquetaPrincipal = marcaModelo
+        ? `${marcaModelo} · ${c.placa}`
+        : `${c.placa} · Cisterna`;
+
       return {
         value: c.id,
-        label: `${c.placa} - ${c.marca || 'Cisterna'} ${c.modelo || ''}${suffix}`.trim(),
+        label: `${etiquetaPrincipal}${suffix}`.trim(),
         subLabel: enTaller
           ? '⚠️ Camión en taller / mantenimiento correctivo'
-          : `Chofer: ${c.choferNombre || 'Sin chofer asignado'} | Capacidad: ${(c.capacidadLitros || 0).toLocaleString()} Lts`,
+          : `Chofer habitual: ${c.choferNombre || 'Sin asignar'} | ${(c.capacidadLitros || 0).toLocaleString()} Lts`,
         badge: enTaller ? 'TALLER' : inactivo ? 'INACTIVO' : `${(c.capacidadLitros || 0).toLocaleString()} L`,
         disabled: noDisponible,
       };

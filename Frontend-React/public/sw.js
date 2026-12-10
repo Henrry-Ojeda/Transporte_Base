@@ -1,5 +1,5 @@
 // Service Worker para Rutas Móvil (Offline-First / PWA Ultra-Resiliente)
-const CACHE_NAME = 'trazalac-movil-v3.94.2-mx1c7yt0';
+const CACHE_NAME = 'trazalac-movil-v3.94.4-mxguxja2';
 const STATIC_ASSETS = [
   "/",
   "/app",
@@ -10,26 +10,26 @@ const STATIC_ASSETS = [
   "/favicon.png",
   "/icon-192.png",
   "/apple-touch-icon.png",
-  "/assets/index-CI6AIcXV.js",
-  "/assets/index-BlrYsf9h.css",
+  "/assets/index-OdztmDAu.js",
+  "/assets/index-GoAMC_YR.css",
   "/assets/rolldown-runtime-XKyaHtl9.js",
-  "/assets/vendor-react-DPdpWilE.js",
+  "/assets/vendor-react-CDtbrUPr.js",
   "/assets/vendor-query-CaLwJ_AT.js",
-  "/assets/vendor-ui-Doqqrm34.js",
-  "/assets/AppMovilPage-CH0Ybgdp.js",
+  "/assets/vendor-ui-BX28uN-m.js",
+  "/assets/AppMovilPage-DTtL9MsD.js",
   "/assets/html2canvas-DtUBZbwz.js",
-  "/assets/catalogos.api-C28UkG9E.js",
-  "/assets/operaciones.api-BSX1V82j.js",
-  "/assets/sistema.api-ZsZBUegi.js",
-  "/assets/mantenimiento.api-C9EbSQ0f.js",
-  "/assets/combustible.api-CLfy8qNa.js",
-  "/assets/mapaRutas.api-BB5kjmsa.js",
-  "/assets/finanzas.api-DIq8W8Zb.js",
+  "/assets/catalogos.api-vV2PX_mt.js",
+  "/assets/operaciones.api-DwDX74SH.js",
+  "/assets/sistema.api-mw0aiiM5.js",
+  "/assets/mantenimiento.api-DxDwWsoK.js",
+  "/assets/combustible.api-CU_QLKCt.js",
+  "/assets/mapaRutas.api-DPB_J2Ju.js",
+  "/assets/finanzas.api-Dq9avr30.js",
   "/assets/procesoViaje-BXHymK1A.js",
-  "/assets/SearchableSelect-BauJHu0W.js",
-  "/assets/SemaforoToleranciaBadge-B7VqQwXi.js",
-  "/assets/timelapseUtils-BJZlPALh.js",
-  "/assets/CompaniaSelect-Czaiwybu.js",
+  "/assets/SearchableSelect-byak9C8Z.js",
+  "/assets/SemaforoToleranciaBadge-J1mqHCZ4.js",
+  "/assets/timelapseUtils-CggYhuGC.js",
+  "/assets/CompaniaSelect-YTtAtI_-.js",
   "https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css"
 ];
 
@@ -96,7 +96,9 @@ self.addEventListener('fetch', (event) => {
     const extAsset = url.pathname.split('.').pop()?.toLowerCase();
     const esJsOCss = extAsset === 'js' || extAsset === 'mjs' || extAsset === 'css';
     const esRespuestaValida = (res) => {
-      if (!res || res.status !== 200) return false;
+      if (!res) return false;
+      if (res.type === 'opaque') return true;
+      if (res.status !== 200) return false;
       if (esJsOCss) {
         const ct = (res.headers.get('content-type') || '').toLowerCase();
         if (ct.includes('text/html')) return false;

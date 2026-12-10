@@ -167,6 +167,12 @@ namespace TrazaLac.Core.DTOs
         public string? Observaciones { get => Observacion; set => Observacion = value; }
     }
 
+    public class AdjuntarFotoFincaDto
+    {
+        public string? FotoComprobante { get; set; }
+        public int? FincaId { get; set; }
+    }
+
     public class AgregarFincaViajeDto
     {
         public long ControlRutaId { get; set; }
@@ -214,6 +220,7 @@ namespace TrazaLac.Core.DTOs
         public int? CamionId { get; set; }
         public string Modo { get; set; } = "LIBRE"; // "RUTA" | "LIBRE"
         public int? RutaLogisticaId { get; set; }
+        public List<int>? RutasLogisticasIds { get; set; }
         public string? Observacion { get; set; }
         public List<FincaPaqueteSyncDto> Fincas { get; set; } = new();
     }
@@ -408,9 +415,23 @@ namespace TrazaLac.Core.DTOs
         public string? Observacion { get; set; }
     }
 
+    public class DesgloseTransporteReceptoriaDto
+    {
+        public int? CompaniaId { get; set; }
+        public string CompaniaNombre { get; set; } = string.Empty;
+        public string TipoLeche { get; set; } = "VACA";
+        public int LitrosCampo { get; set; }
+        public int LitrosRecibidos { get; set; }
+    }
+
     public class RecibirEnReceptoriaDto
     {
         public int LitrosRecibidos { get; set; }
+        public string? TipoLeche { get; set; }
+        public int? LitrosRecibidosVaca { get; set; }
+        public int? LitrosRecibidosBufala { get; set; }
+        public int? LitrosRecibidosAcida { get; set; }
+        public List<DesgloseTransporteReceptoriaDto>? DesgloseTransporte { get; set; }
         public string Accion { get; set; } = "DEJAR_EN_RECEPTORIA"; // "DEJAR_EN_RECEPTORIA" o "RECARGAR_Y_DESPACHAR"
         public int? LitrosCargadosAdicional { get; set; }
         public int? CompaniaDestinoId { get; set; }
@@ -471,6 +492,7 @@ namespace TrazaLac.Core.DTOs
         public long? ControlRutaId { get; set; }
         public string? CodigoTicket { get; set; }
         public bool? EsPrincipal { get; set; }
+        public bool EsSalidaDeSilo { get; set; }
         public string? FotoReciboUrl { get; set; }
         public string? FotoExamenLeche { get; set; }
         public string? FotoReciboCompania { get; set; }

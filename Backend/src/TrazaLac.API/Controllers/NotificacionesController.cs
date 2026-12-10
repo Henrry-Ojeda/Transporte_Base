@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc;
 using TrazaLac.API.Security;
 using TrazaLac.Core.DTOs;
 using TrazaLac.Infrastructure.Repositories;
+using TrazaLac.Infrastructure.Services;
 
 namespace TrazaLac.API.Controllers
 {
@@ -15,10 +16,14 @@ namespace TrazaLac.API.Controllers
     public class NotificacionesController : ControllerBase
     {
         private readonly INotificacionesRepository _notificacionesRepository;
+        private readonly IFirebaseFcmService _fcmService;
 
-        public NotificacionesController(INotificacionesRepository notificacionesRepository)
+        public NotificacionesController(
+            INotificacionesRepository notificacionesRepository,
+            IFirebaseFcmService fcmService)
         {
             _notificacionesRepository = notificacionesRepository;
+            _fcmService = fcmService;
         }
 
         private int GetCurrentUserId()
@@ -95,6 +100,80 @@ namespace TrazaLac.API.Controllers
             return Ok(new { success = ok, message = "Dispositivo suscrito a notificaciones Push a nivel de SO." });
         }
 
+        [HttpPost("push/registrar-token")]
+        public async Task<IActionResult> RegistrarTokenFcm([FromBody] RegistrarTokenFcmRequest dto)
+        {
+            var userId = GetCurrentUserId();
+            if (userId <= 0) return Unauthorized(new { message = "Usuario no identificado." });
+            if (string.IsNullOrWhiteSpace(dto?.Token))
+                return BadRequest(new { message = "Token FCM requerido." });
+
+            var ok = await _notificacionesRepository.GuardarTokenFcmAsync(
+                userId,
+                dto.Token,
+                string.IsNullOrWhiteSpace(dto.Plataforma) ? "android" : dto.Plataforma,
+                dto.AppVersion);
+            return Ok(new { success = ok });
+        }
+
+        [HttpPost("push/enviar-actualizacion")]
+        [Authorize(Roles = "ADMIN,SUPERADMIN")]
+        public async Task<IActionResult> EnviarPushActualizacion([FromBody] EnviarPushActualizacionRequest dto)
+        {
+            if (!_fcmService.EstaConfigurado)
+                return StatusCode(503, new { message = "Firebase FCM no está configurado en el servidor." });
+
+            var version = string.IsNullOrWhiteSpace(dto?.Version) ? "nueva" : dto.Version.Trim();
+            var apkUrl = string.IsNullOrWhiteSpace(dto?.ApkUrl)
+                ? "https://transporte-base.vercel.app/downloads/trazalac-app-movil.apk"
+                : dto.ApkUrl.Trim();
+            var titulo = string.IsNullOrWhiteSpace(dto?.Titulo)
+                ? $"🚀 Nueva actualización TrazaLac v{version}"
+                : dto.Titulo.Trim();
+            var cuerpo = string.IsNullOrWhiteSpace(dto?.Notas)
+                ? "Hay una nueva versión disponible. Toca aquí para descargar e instalar sin perder tus datos."
+                : dto.Notas.Trim();
+
+            var tokens = (await _notificacionesRepository.ObtenerTokensFcmActivosAsync(dto?.UsuarioId)).ToList();
+            int enviados = 0;
+            int fallidos = 0;
+            int desactivados = 0;
+
+            var data = new Dictionary<string, string>
+            {
+                ["tipo"] = "ACTUALIZACION_APP",
+                ["version"] = version,
+                ["apkUrl"] = apkUrl
+            };
+
+            foreach (var item in tokens)
+            {
+                var (ok, invalido, _) = await _fcmService.EnviarPushAsync(item.Token, titulo, cuerpo, data);
+                if (ok)
+                {
+                    enviados++;
+                }
+                else
+                {
+                    fallidos++;
+                    if (invalido)
+                    {
+                        await _notificacionesRepository.DesactivarTokenFcmAsync(item.Token);
+                        desactivados++;
+                    }
+                }
+            }
+
+            return Ok(new
+            {
+                success = true,
+                totalDispositivos = tokens.Count,
+                enviados,
+                fallidos,
+                desactivados
+            });
+        }
+
         [HttpGet("vapid-public-key")]
         [AllowAnonymous]
         public IActionResult ObtenerVapidPublicKey()
@@ -125,6 +204,22 @@ namespace TrazaLac.API.Controllers
 
             return Ok(new { success = true, message = $"Notificación programada en {segundos} segundos. ¡Bloquea tu pantalla ahora para probarla!" });
         }
+    }
+
+    public class RegistrarTokenFcmRequest
+    {
+        public string Token { get; set; } = string.Empty;
+        public string? Plataforma { get; set; }
+        public string? AppVersion { get; set; }
+    }
+
+    public class EnviarPushActualizacionRequest
+    {
+        public string Version { get; set; } = string.Empty;
+        public string? ApkUrl { get; set; }
+        public string? Titulo { get; set; }
+        public string? Notas { get; set; }
+        public int? UsuarioId { get; set; }
     }
 }
 

@@ -1,4 +1,6 @@
-import React, { useState, useMemo } from 'react';
+import { getHoyLocalYMD } from '@/utils/fechaLocal';
+import React, { useState, useMemo, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { operacionesApi } from '@/api/operaciones.api';
@@ -10,12 +12,34 @@ import { useModulePermissions } from '@/hooks/useModulePermissions';
 import { SearchableSelect } from '@/components/common/SearchableSelect';
 import { SemaforoToleranciaBadge } from '@/components/common/SemaforoToleranciaBadge';
 import { CamionSelect, ChoferSelect, CompaniaSelect, TipoLecheSelect } from '@/components/selectors';
-import { confirmDeleteOrDeactivate } from '@/lib/sweetalert';
+import { confirmDeleteOrDeactivate, confirmDialog } from '@/lib/sweetalert';
 import Swal from 'sweetalert2';
 import type { CompaniaDto, CamionDto, UsuarioDto, DespachoCompaniaDto, ControlRutaDto } from '@/types';
 import { viajeEstaEnviadoAReceptoria, esReceptoriaPrincipal, esTicketVisibleEnReceptoria } from '@/utils/procesoViaje';
 import { ExamenLecheModal } from './components/ExamenLecheModal';
 import { comprimirImagenArchivo } from '@/api/examenesLeche.api';
+
+const getOrigenDespacho = (item: any) => {
+  const esDesdeReceptoria =
+    typeof item?.esSalidaDeSilo === 'boolean'
+      ? item.esSalidaDeSilo
+      : Number(item?.controlRutaId || 0) <= 0;
+
+  if (esDesdeReceptoria) {
+    return {
+      label: '🏭 SALE DE RECEPTORÍA',
+      bg: '#ede9fe',
+      color: '#6d28d9',
+      border: '#ddd6fe',
+    };
+  }
+  return {
+    label: '🚜 DIRECTO DE FINCA',
+    bg: '#fef3c7',
+    color: '#b45309',
+    border: '#fde68a',
+  };
+};
 
 export const ReceptoriaPage: React.FC = () => {
   const queryClient = useQueryClient();
@@ -23,7 +47,7 @@ export const ReceptoriaPage: React.FC = () => {
   const { canCreate: canCreateEntregas, canEdit: canEditEntregas, canDelete: canDeleteEntregas } = useModulePermissions('ENTREGAS');
   const hasBufala = useAuthStore((state) => state.hasTenantModule('MOD_LECHE_BUFALA'));
   const hasCalidadLeche = useAuthStore((state) => state.hasTenantModule('MOD_CALIDAD_LECHE'));
-  const hoyStr = new Date().toISOString().split('T')[0];
+  const hoyStr = getHoyLocalYMD();
 
   // Calidad de Leche (Exámenes y Recibos opcionales en Receptoría)
   const [modalExamenLecheOpen, setModalExamenLecheOpen] = useState(false);
@@ -33,6 +57,7 @@ export const ReceptoriaPage: React.FC = () => {
 
   // Filtros globales de la vista
   const [filtroFecha, setFiltroFecha] = useState<string>(hoyStr);
+  const navigate = useNavigate();
   const [filtroEstado, setFiltroEstado] = useState<string>('TODOS');
   const [busquedaBandeja, setBusquedaBandeja] = useState<string>('');
   const [segmentoActivo, setSegmentoActivo] = useState<'ENTRADAS' | 'SALIDAS' | 'HISTORIAL'>('ENTRADAS');
@@ -80,7 +105,7 @@ export const ReceptoriaPage: React.FC = () => {
   }
 
   const [despachoCamionId, setDespachoCamionId] = useState<number>(0);
-  const [fechaDespacho, setFechaDespacho] = useState<string>(() => new Date().toISOString().split('T')[0]);
+  const [fechaDespacho, setFechaDespacho] = useState<string>(() => getHoyLocalYMD());
   const [modalEditarDespacho, setModalEditarDespacho] = useState(false);
   const [despachoAEditar, setDespachoAEditar] = useState<any>(null);
   const [despachoUsuarioId, setDespachoUsuarioId] = useState<number>(0);
@@ -103,9 +128,164 @@ export const ReceptoriaPage: React.FC = () => {
     { id: '1', companiaId: 0, litrosDespachados: 0, tipoLeche: 'VACA', numeroGuiaSADA: '', observacion: '' }
   ]);
   const [obsRecepcionInput, setObsRecepcionInput] = useState<string>('');
+  const [tipoLecheRecepcion, setTipoLecheRecepcion] = useState<'VACA' | 'BUFALA' | 'ACIDA'>('VACA');
+  const [tipoLecheRecepcionValidado, setTipoLecheRecepcionValidado] = useState<boolean>(false);
+  const [litrosRecibidosVaca, setLitrosRecibidosVaca] = useState<number>(0);
+  const [litrosRecibidosBufala, setLitrosRecibidosBufala] = useState<number>(0);
+  const [litrosRecibidosAcida, setLitrosRecibidosAcida] = useState<number>(0);
+  const [confirmadoVaca, setConfirmadoVaca] = useState<boolean>(false);
+  const [confirmadoBufala, setConfirmadoBufala] = useState<boolean>(false);
+  const [confirmadoAcida, setConfirmadoAcida] = useState<boolean>(false);
+  const [litrosRecibidosTransporte, setLitrosRecibidosTransporte] = useState<Record<string, number>>({});
+  const [confirmadoTransporte, setConfirmadoTransporte] = useState<Record<string, boolean>>({});
   const [fincasViajeVerificar, setFincasViajeVerificar] = useState<any[]>([]);
   const [fincasVerificadasIds, setFincasVerificadasIds] = useState<Set<number>>(new Set());
   const [cargandoFincasViaje, setCargandoFincasViaje] = useState<boolean>(false);
+
+  // Desglose real de litros de campo por tipo de leche + compañías de Transporte enviadas a Receptoría (100% dinámico)
+  const desgloseCampoTicket = useMemo(() => {
+    let campoVaca = 0;
+    let campoBufala = 0;
+    let campoAcida = 0;
+    let fincasVaca = 0;
+    let fincasBufala = 0;
+    let fincasAcida = 0;
+    const mapTransporte: Record<
+      string,
+      {
+        key: string;
+        companiaId: number;
+        companiaNombre: string;
+        tipoLeche: 'VACA' | 'BUFALA';
+        campo: number;
+        fincas: number;
+      }
+    > = {};
+
+    for (const f of fincasViajeVerificar) {
+      const l = Number(f.litros || f.litrosLeche || 0);
+      if (l <= 0) continue;
+      const t = String(f.tipoLeche || 'VACA').toUpperCase();
+      const tipoServ = Number(f.tipoServicioId || f.TipoServicioId || 1);
+      const compId = Number(f.companiaId || f.CompaniaId || 0);
+      const compNomRaw = String(f.companiaNombre || f.CompaniaNombre || '').trim();
+      const compNomUpper = compNomRaw.toUpperCase();
+      const esCompReceptoria =
+        !compNomUpper ||
+        compNomUpper.includes('RECEPTOR') ||
+        compNomUpper.includes('PLANTA PRINCIPAL');
+      const esTransporteExterno = !f.esAcida && (tipoServ === 2 || (compId > 0 && !esCompReceptoria));
+
+      if (f.esAcida) {
+        campoAcida += l;
+        fincasAcida++;
+      } else if (esTransporteExterno) {
+        const tipoBase: 'VACA' | 'BUFALA' = hasBufala && t.includes('BUFAL') ? 'BUFALA' : 'VACA';
+        const nombreEtiqueta = compNomRaw || (compId > 0 ? `Compañía #${compId}` : 'Transporte');
+        const key = `TRANSPORTE_${compId || nombreEtiqueta.toUpperCase()}_${tipoBase}`;
+        if (!mapTransporte[key]) {
+          mapTransporte[key] = {
+            key,
+            companiaId: compId,
+            companiaNombre: nombreEtiqueta,
+            tipoLeche: tipoBase,
+            campo: 0,
+            fincas: 0,
+          };
+        }
+        mapTransporte[key].campo += l;
+        mapTransporte[key].fincas += 1;
+      } else if (hasBufala && t.includes('BUFAL')) {
+        campoBufala += l;
+        fincasBufala++;
+      } else {
+        campoVaca += l;
+        fincasVaca++;
+      }
+    }
+    const gruposTransporte = Object.values(mapTransporte).filter((g) => g.campo > 0);
+    if (fincasViajeVerificar.length === 0 && viajeParaRecibir) {
+      campoVaca = Number(viajeParaRecibir.totalLitrosRecogidos || viajeParaRecibir.totalLitrosFinca || 0);
+    }
+    const tieneVaca = campoVaca > 0 || (campoBufala === 0 && campoAcida === 0 && gruposTransporte.length === 0);
+    const tieneBufala = hasBufala && campoBufala > 0;
+    const tieneAcida = campoAcida > 0;
+    const cantidadTipos =
+      (tieneVaca ? 1 : 0) + (tieneBufala ? 1 : 0) + (tieneAcida ? 1 : 0) + gruposTransporte.length;
+    return {
+      campoVaca,
+      campoBufala,
+      campoAcida,
+      fincasVaca,
+      fincasBufala,
+      fincasAcida,
+      gruposTransporte,
+      tieneVaca,
+      tieneBufala,
+      tieneAcida,
+      tieneTransporte: gruposTransporte.length > 0,
+      esMixto: cantidadTipos > 1,
+    };
+  }, [fincasViajeVerificar, viajeParaRecibir, hasBufala]);
+
+  const todosTiposConfirmados =
+    (!desgloseCampoTicket.tieneVaca || (confirmadoVaca && Number(litrosRecibidosVaca) > 0)) &&
+    (!desgloseCampoTicket.tieneBufala || (confirmadoBufala && Number(litrosRecibidosBufala) > 0)) &&
+    (!desgloseCampoTicket.tieneAcida || (confirmadoAcida && Number(litrosRecibidosAcida) > 0)) &&
+    desgloseCampoTicket.gruposTransporte.every(
+      (g) => Boolean(confirmadoTransporte[g.key]) && Number(litrosRecibidosTransporte[g.key] || 0) > 0
+    );
+
+  const totalLitrosRecibidosPorTipo =
+    (desgloseCampoTicket.tieneVaca ? Number(litrosRecibidosVaca || 0) : 0) +
+    (desgloseCampoTicket.tieneBufala ? Number(litrosRecibidosBufala || 0) : 0) +
+    (desgloseCampoTicket.tieneAcida ? Number(litrosRecibidosAcida || 0) : 0) +
+    desgloseCampoTicket.gruposTransporte.reduce(
+      (acc, g) => acc + Number(litrosRecibidosTransporte[g.key] || 0),
+      0
+    );
+
+  // Auto-inicializar litros y confirmaciones por tipo de leche y compañías de transporte al abrir recepción o cargar fincas
+  useEffect(() => {
+    if (!modalVerificarViaje) return;
+    setLitrosRecibidosVaca(desgloseCampoTicket.tieneVaca ? desgloseCampoTicket.campoVaca : 0);
+    setLitrosRecibidosBufala(desgloseCampoTicket.tieneBufala ? desgloseCampoTicket.campoBufala : 0);
+    setLitrosRecibidosAcida(desgloseCampoTicket.tieneAcida ? desgloseCampoTicket.campoAcida : 0);
+    const initTransp: Record<string, number> = {};
+    const initConfTransp: Record<string, boolean> = {};
+    let totalTranspCampo = 0;
+    for (const g of desgloseCampoTicket.gruposTransporte) {
+      initTransp[g.key] = g.campo;
+      initConfTransp[g.key] = false;
+      totalTranspCampo += g.campo;
+    }
+    setLitrosRecibidosTransporte(initTransp);
+    setConfirmadoTransporte(initConfTransp);
+    setConfirmadoVaca(false);
+    setConfirmadoBufala(false);
+    setConfirmadoAcida(false);
+    setTipoLecheRecepcionValidado(false);
+    setLitrosRecibidosInput(
+      desgloseCampoTicket.campoVaca +
+        desgloseCampoTicket.campoBufala +
+        desgloseCampoTicket.campoAcida +
+        totalTranspCampo
+    );
+    if (desgloseCampoTicket.tieneAcida && !desgloseCampoTicket.tieneVaca && !desgloseCampoTicket.tieneBufala) {
+      setTipoLecheRecepcion('ACIDA');
+    } else if (desgloseCampoTicket.tieneBufala && !desgloseCampoTicket.tieneVaca) {
+      setTipoLecheRecepcion('BUFALA');
+    } else {
+      setTipoLecheRecepcion('VACA');
+    }
+  }, [modalVerificarViaje, viajeParaRecibir?.id, desgloseCampoTicket]);
+
+  // Mantener sincronizado litrosRecibidosInput y tipoLecheRecepcionValidado con la confirmación por tipo
+  useEffect(() => {
+    if (!modalVerificarViaje) return;
+    setLitrosRecibidosInput(totalLitrosRecibidosPorTipo);
+    setTipoLecheRecepcionValidado(todosTiposConfirmados);
+  }, [modalVerificarViaje, totalLitrosRecibidosPorTipo, todosTiposConfirmados]);
 
   // Modal Nueva Entrada por Tercero (Conductor OTROS / Camión OTROS)
   const [modalEntradaTercero, setModalEntradaTercero] = useState<boolean>(false);
@@ -501,11 +681,43 @@ export const ReceptoriaPage: React.FC = () => {
     onSuccess: (data) => {
       toast.success(data.message || 'Entrega eliminada');
       queryClient.invalidateQueries({ queryKey: ['receptoria-hoy'] });
+      queryClient.invalidateQueries({ queryKey: ['despachos-companias'] });
+      queryClient.invalidateQueries({ queryKey: ['abonos-resumen-semanas'] });
+      queryClient.invalidateQueries({ queryKey: ['abonos-despachos-semana'] });
     },
     onError: (err: any) => {
       toast.error(err.response?.data?.message || 'Error al eliminar entrega');
     },
   });
+
+  const eliminarDespachoMutation = useMutation({
+    mutationFn: (id: number) => operacionesApi.eliminarDespachoCompania(id),
+    onSuccess: (data) => {
+      toast.success(data.message || 'Despacho eliminado');
+      queryClient.invalidateQueries({ queryKey: ['despachos-companias'] });
+      queryClient.invalidateQueries({ queryKey: ['receptoria-hoy'] });
+      queryClient.invalidateQueries({ queryKey: ['control-rutas'] });
+      queryClient.invalidateQueries({ queryKey: ['abonos-resumen-semanas'] });
+      queryClient.invalidateQueries({ queryKey: ['abonos-despachos-semana'] });
+    },
+    onError: (err: any) => {
+      toast.error(err.response?.data?.message || 'Error al eliminar despacho');
+    },
+  });
+
+  const handleEliminarDespacho = async (despacho: any) => {
+    const nombreComp = despacho.nombreCompania || despacho.companiaNombre || 'Planta';
+    const litros = Number(despacho.litrosRecibidosCompania || despacho.litrosConfirmados || despacho.litrosDespachados || 0);
+    const confirmed = await confirmDialog({
+      title: `¿Eliminar Despacho #${despacho.id}?`,
+      html: `Se eliminará el despacho de <strong>${litros.toLocaleString('es-VE')} L</strong> hacia <strong>${nombreComp}</strong> tanto de <b>Salidas / Receptoría</b> como de <b>Abonos Compañías</b>.`,
+      confirmButtonText: 'Sí, eliminar despacho',
+      danger: true,
+    });
+    if (confirmed) {
+      eliminarDespachoMutation.mutate(Number(despacho.id));
+    }
+  };
 
   const abrirModalValidarFincas = (viaje: any, companiaIdFiltro?: number, despachoRef?: any) => {
     // REGLA OBLIGATORIA: Los procesos se respetan (incluso para ADMIN y SUPER ADMIN)
@@ -890,9 +1102,32 @@ export const ReceptoriaPage: React.FC = () => {
       if (fincasViajeVerificar.length > 0 && !ticketsFincasValidadas.has(viajeParaRecibir.id) && fincasVerificadasIds.size < fincasViajeVerificar.length) {
         throw new Error('Debe validar y confirmar los litros y recibos de las fincas del ticket antes de finalizar la recepción.');
       }
+      if (!todosTiposConfirmados) {
+        throw new Error('Debe confirmar los litros recibidos de cada tipo de leche por separado antes de continuar.');
+      }
+      const ltsVacaSend = desgloseCampoTicket.tieneVaca ? Math.round(Number(litrosRecibidosVaca || 0)) : 0;
+      const ltsBufalaSend = desgloseCampoTicket.tieneBufala ? Math.round(Number(litrosRecibidosBufala || 0)) : 0;
+      const ltsAcidaSend = desgloseCampoTicket.tieneAcida ? Math.round(Number(litrosRecibidosAcida || 0)) : 0;
+      const desgloseTransporteSend = desgloseCampoTicket.gruposTransporte
+        .map((g) => ({
+          companiaId: g.companiaId > 0 ? g.companiaId : undefined,
+          companiaNombre: g.companiaNombre,
+          tipoLeche: g.tipoLeche,
+          litrosCampo: Math.round(g.campo),
+          litrosRecibidos: Math.round(Number(litrosRecibidosTransporte[g.key] || 0)),
+        }))
+        .filter((x) => x.litrosRecibidos > 0);
+      const totalTransporteSend = desgloseTransporteSend.reduce((acc, x) => acc + x.litrosRecibidos, 0);
+      const totalSend = ltsVacaSend + ltsBufalaSend + ltsAcidaSend + totalTransporteSend;
+
       const payload: any = {
-        litrosRecibidos: Math.round(Number(litrosRecibidosInput)),
+        litrosRecibidos: totalSend,
+        litrosRecibidosVaca: ltsVacaSend > 0 ? ltsVacaSend : undefined,
+        litrosRecibidosBufala: ltsBufalaSend > 0 ? ltsBufalaSend : undefined,
+        litrosRecibidosAcida: ltsAcidaSend > 0 ? ltsAcidaSend : undefined,
+        desgloseTransporte: desgloseTransporteSend.length > 0 ? desgloseTransporteSend : undefined,
         accion: modoRecepcion,
+        tipoLeche: desgloseCampoTicket.esMixto ? 'MIXTO' : tipoLecheRecepcion,
         litrosCargadosAdicional: modoRecepcion === 'RECARGAR_Y_DESPACHAR' ? Math.round(Number(recargaSilosInput)) : 0,
         observacion: obsRecepcionInput,
         fotoExamenLeche: fotoExamenTicket || undefined,
@@ -1437,140 +1672,186 @@ export const ReceptoriaPage: React.FC = () => {
 
   return (
     <section id="tab-receptoria" className="tab-content" style={{ display: 'block' }}>
-      {/* CABECERA VISTA */}
-      <div className="view-header">
+      {/* CABECERA LIMPIA CON 2 CTAS PRINCIPALES EN EL HEADER */}
+      <div
+        className="view-header"
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: '12px',
+          marginBottom: '14px',
+        }}
+      >
         <div>
-          <h1 className="view-title">Control de Entregas en Receptoría</h1>
-          <p className="view-subtitle">
-            Registro y control de entregas de leche en plantas y compañías receptoras
+          <h1 className="view-title" style={{ margin: 0 }}>Control de Receptoría</h1>
+          <p className="view-subtitle" style={{ margin: '2px 0 0 0' }}>
+            Recepción en silos, entradas de terceros y despachos a compañías
           </p>
+        </div>
+
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={() => navigate('/balance')}
+            className="btn btn-outline"
+            style={{ height: '36px', padding: '0 12px', fontSize: '12px', fontWeight: 700, borderRadius: '8px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+            title="Ir al cierre volumétrico y merma en Balance de Leche"
+          >
+            <i className="fa-solid fa-scale-balanced text-cyan-600"></i> Balance <i className="fa-solid fa-arrow-up-right-from-square text-[10px] opacity-60"></i>
+          </button>
+
+          {canCreateEntregas && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditandoEntradaTerceroId(null);
+                setFormEntradaTercero({
+                  fecha: filtroFecha || hoyStr,
+                  fincaId: 0,
+                  crearFincaNueva: false,
+                  nuevaFincaNombre: '',
+                  nuevaFincaPropietario: '',
+                  nuevaFincaPrecioLitro: '',
+                  tipoLeche: 'VACA',
+                  litros: '',
+                  observacion: '',
+                });
+                setModalEntradaTercero(true);
+              }}
+              style={{
+                height: '36px',
+                fontWeight: 800,
+                fontSize: '12.5px',
+                background: 'linear-gradient(135deg, #059669, #047857)',
+                color: '#ffffff',
+                border: 'none',
+                borderRadius: '8px',
+                padding: '0 14px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                boxShadow: '0 2px 8px rgba(5,150,105,0.28)',
+                cursor: 'pointer',
+              }}
+            >
+              <i className="fa-solid fa-plus-circle"></i> Entrada Tercero
+            </button>
+          )}
+          {canCreateEntregas && (
+            <button
+              type="button"
+              onClick={() => setModalNuevoDespacho(true)}
+              style={{
+                height: '36px',
+                fontWeight: 800,
+                fontSize: '12.5px',
+                background: 'linear-gradient(135deg, #9333ea, #7e22ce)',
+                color: '#ffffff',
+                border: 'none',
+                borderRadius: '8px',
+                padding: '0 14px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                boxShadow: '0 2px 8px rgba(147,51,234,0.28)',
+                cursor: 'pointer',
+              }}
+            >
+              <i className="fa-solid fa-truck-arrow-right"></i> Salida / Envío
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              queryClient.invalidateQueries({ queryKey: ['receptoria-hoy'] });
+              queryClient.invalidateQueries({ queryKey: ['rutas-hoy'] });
+              queryClient.invalidateQueries({ queryKey: ['despachos-companias'] });
+              queryClient.invalidateQueries({ queryKey: ['viajes-activos-receptoria'] });
+            }}
+            style={{
+              height: '36px',
+              width: '36px',
+              background: '#ffffff',
+              color: '#334155',
+              border: '1px solid #cbd5e1',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              borderRadius: '8px',
+              cursor: 'pointer',
+            }}
+            title="Actualizar bandejas de Receptoría"
+          >
+            <i className="fa-solid fa-arrows-rotate"></i>
+          </button>
         </div>
       </div>
 
       {/* SECCIÓN BANDEJAS ACTIVAS EN RECEPTORÍA */}
       <div id="seccionBandejasReceptoria" style={{ marginBottom: '20px' }}>
-        {/* BARRA DE CONTROL GLOBAL */}
+        {/* BARRA ÚNICA DE FILTROS (FECHA + BUSCADOR + RESUMEN DEL DÍA) */}
         <div
           className="content-card"
           style={{
-            marginBottom: '14px',
-            padding: '12px 18px',
-            borderRadius: '12px',
+            marginBottom: '12px',
+            padding: '10px 14px',
+            borderRadius: '10px',
             background: '#ffffff',
             border: '1px solid #e2e8f0',
-            boxShadow: '0 2px 6px rgba(0,0,0,0.04)',
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
             flexWrap: 'wrap',
-            gap: '14px',
+            gap: '10px',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-            {/* Filtro de Estado */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <label
-                htmlFor="filtroEstadoBandejaReceptoria"
-                style={{
-                  fontSize: '12px',
-                  fontWeight: 700,
-                  color: '#475569',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  margin: 0,
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.03em',
-                }}
-              >
-                <i className="fa-solid fa-filter" style={{ color: '#0284c7' }}></i> Vista:
-              </label>
-              <div style={{ minWidth: '250px' }}>
-                <SearchableSelect
-                  value={filtroEstado}
-                  onChange={(val) => handleCambiarVista(String(val || 'TODOS'))}
-                  options={[
-                    { value: 'TODOS', label: '⚡ Flujo Operativo Completo' },
-                    { value: 'ENTRADAS_ESPERA', label: '⏳ 1. Entradas (En Silos / Por Recibir)' },
-                    { value: 'ENTRADAS_RECIBIDAS', label: '✅ 1. Entradas Recepcionadas' },
-                    { value: 'SALIDAS_VIA', label: '🚚 2. Salidas (En Tránsito a Queseras)' },
-                    { value: 'SALIDAS_ENTREGADAS', label: '🏢 2. Salidas Entregadas / Confirmadas' },
-                  ]}
-                  placeholder="Seleccionar vista..."
-                />
-              </div>
-            </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <input
+              type="date"
+              id="filtroFechaBandejaReceptoria"
+              className="form-input"
+              value={filtroFecha}
+              onChange={(e) => setFiltroFecha(e.target.value)}
+              style={{ height: '34px', fontSize: '12.5px', width: '138px', borderRadius: '8px', border: '1.5px solid #cbd5e1' }}
+            />
+            <button
+              type="button"
+              className="btn btn-sm btn-outline"
+              onClick={() => setFiltroFecha(hoyStr)}
+              title="Ver fecha de hoy"
+              style={{ height: '34px', padding: '0 10px', fontSize: '12px', fontWeight: 700, borderRadius: '8px' }}
+            >
+              Hoy
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-outline"
+              onClick={() => setFiltroFecha('')}
+              title="Ver histórico / todas las fechas"
+              style={{ height: '34px', padding: '0 10px', fontSize: '12px', fontWeight: 600, borderRadius: '8px' }}
+            >
+              Todas
+            </button>
 
-            {/* Filtro de Fecha Sincronizado */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <label
-                htmlFor="filtroFechaBandejaReceptoria"
-                style={{
-                  fontSize: '12px',
-                  fontWeight: 700,
-                  color: '#475569',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  margin: 0,
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.03em',
-                }}
-              >
-                <i className="fa-regular fa-calendar" style={{ color: '#0284c7' }}></i> Fecha:
-              </label>
-              <input
-                type="date"
-                id="filtroFechaBandejaReceptoria"
-                className="form-input"
-                value={filtroFecha}
-                onChange={(e) => setFiltroFecha(e.target.value)}
-                style={{ height: '36px', fontSize: '13px', width: '145px', borderRadius: '8px', border: '1.5px solid #cbd5e1' }}
-              />
-              <button
-                type="button"
-                className="btn btn-sm btn-outline"
-                onClick={() => setFiltroFecha(hoyStr)}
-                title="Ver fecha de hoy"
-                style={{ height: '36px', padding: '0 10px', fontSize: '12px', fontWeight: 700, borderRadius: '8px' }}
-              >
-                Hoy
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm btn-outline"
-                onClick={() => setFiltroFecha('')}
-                title="Ver histórico / todas las fechas"
-                style={{ height: '36px', padding: '0 10px', fontSize: '12px', fontWeight: 600, borderRadius: '8px' }}
-              >
-                Todas
-              </button>
-            </div>
-
-            {/* Buscador Rápido de Tickets / Chofer / Camión / Ruta */}
             <div style={{ display: 'flex', alignItems: 'center', position: 'relative' }}>
               <i
                 className="fa-solid fa-magnifying-glass"
-                style={{
-                  position: 'absolute',
-                  left: '10px',
-                  color: '#94a3b8',
-                  fontSize: '12px',
-                  pointerEvents: 'none',
-                }}
+                style={{ position: 'absolute', left: '10px', color: '#94a3b8', fontSize: '12px', pointerEvents: 'none' }}
               ></i>
               <input
                 type="text"
                 className="form-input"
-                placeholder="Buscar chofer, camión, ticket o ruta..."
+                placeholder="Buscar chofer, camión, ticket..."
                 value={busquedaBandeja}
                 onChange={(e) => setBusquedaBandeja(e.target.value)}
                 style={{
-                  height: '36px',
-                  paddingLeft: '30px',
-                  paddingRight: busquedaBandeja ? '28px' : '10px',
-                  fontSize: '13px',
-                  width: '240px',
+                  height: '34px',
+                  paddingLeft: '28px',
+                  paddingRight: busquedaBandeja ? '26px' : '10px',
+                  fontSize: '12.5px',
+                  width: '220px',
                   borderRadius: '8px',
                   border: '1.5px solid #cbd5e1',
                   background: '#f8fafc',
@@ -1580,16 +1861,7 @@ export const ReceptoriaPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setBusquedaBandeja('')}
-                  style={{
-                    position: 'absolute',
-                    right: '8px',
-                    background: 'transparent',
-                    border: 'none',
-                    color: '#94a3b8',
-                    cursor: 'pointer',
-                    fontSize: '12px',
-                    padding: '2px',
-                  }}
+                  style={{ position: 'absolute', right: '7px', background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: '12px' }}
                   title="Limpiar búsqueda"
                 >
                   <i className="fa-solid fa-xmark"></i>
@@ -1598,145 +1870,7 @@ export const ReceptoriaPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Botones de Acción (Entrada primero en Esmeralda, Salida segundo en Púrpura, Actualizar neutro) */}
-          <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
-            {canCreateEntregas && (
-              <button
-                type="button"
-                onClick={() => {
-                  setEditandoEntradaTerceroId(null);
-                  setFormEntradaTercero({
-                    fecha: filtroFecha || hoyStr,
-                    fincaId: 0,
-                    crearFincaNueva: false,
-                    nuevaFincaNombre: '',
-                    nuevaFincaPropietario: '',
-                    nuevaFincaPrecioLitro: '',
-                    tipoLeche: 'VACA',
-                    litros: '',
-                    observacion: '',
-                  });
-                  setModalEntradaTercero(true);
-                }}
-                style={{
-                  height: '36px',
-                  fontWeight: 800,
-                  fontSize: '12.5px',
-                  background: 'linear-gradient(135deg, #059669, #047857)',
-                  color: '#ffffff',
-                  border: 'none',
-                  borderRadius: '8px',
-                  padding: '0 16px',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  boxShadow: '0 2px 8px rgba(5,150,105,0.28)',
-                  cursor: 'pointer',
-                }}
-              >
-                <i className="fa-solid fa-plus-circle"></i> Nuevo Ticket Entrada (Tercero)
-              </button>
-            )}
-            {canCreateEntregas && (
-              <button
-                type="button"
-                onClick={() => setModalNuevoDespacho(true)}
-                style={{
-                  height: '36px',
-                  fontWeight: 800,
-                  fontSize: '12.5px',
-                  background: 'linear-gradient(135deg, #9333ea, #7e22ce)',
-                  color: '#ffffff',
-                  border: 'none',
-                  borderRadius: '8px',
-                  padding: '0 16px',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  boxShadow: '0 2px 8px rgba(147,51,234,0.28)',
-                  cursor: 'pointer',
-                }}
-              >
-                <i className="fa-solid fa-truck-arrow-right"></i> Nuevo Ticket Salida / ENVÍO
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                queryClient.invalidateQueries({ queryKey: ['receptoria-hoy'] });
-                queryClient.invalidateQueries({ queryKey: ['rutas-hoy'] });
-                queryClient.invalidateQueries({ queryKey: ['despachos-companias'] });
-                queryClient.invalidateQueries({ queryKey: ['viajes-activos-receptoria'] });
-              }}
-              style={{
-                height: '36px',
-                fontWeight: 700,
-                fontSize: '12.5px',
-                background: '#ffffff',
-                color: '#334155',
-                border: '1px solid #cbd5e1',
-                padding: '0 14px',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                borderRadius: '8px',
-                cursor: 'pointer',
-              }}
-            >
-              <i className="fa-solid fa-arrows-rotate"></i> Actualizar
-            </button>
-          </div>
-        </div>
-
-        {/* ACCESOS RÁPIDOS POR SEGMENTOS OPERATIVOS (3 PESTAÑAS LIMPIAS) */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '10px' }}>
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-            {[
-              { id: 'ENTRADAS', label: '1. Entradas a Silos', icon: 'fa-truck-ramp-box', count: conteosEntradas.total, color: '#0284c7', bg: '#e0f2fe' },
-              { id: 'SALIDAS', label: '2. Salidas a Plantas', icon: 'fa-building-wheat', count: conteosSalidas.total, color: '#9333ea', bg: '#f3e8ff' },
-              { id: 'HISTORIAL', label: '3. Control Diario / Historial', icon: 'fa-table-list', count: entregasHoy.length, color: '#0f766e', bg: '#ccfbf1' },
-            ].map((seg) => {
-              const esActivo = segmentoActivo === seg.id;
-              return (
-                <button
-                  key={seg.id}
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => setSegmentoActivo(seg.id as any)}
-                  style={{
-                    borderRadius: '20px',
-                    fontWeight: 700,
-                    padding: '6px 16px',
-                    fontSize: '12.5px',
-                    border: `1.5px solid ${esActivo ? seg.color : '#cbd5e1'}`,
-                    background: esActivo ? seg.color : '#ffffff',
-                    color: esActivo ? '#ffffff' : '#475569',
-                    cursor: 'pointer',
-                    transition: 'all 0.2s',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                  }}
-                >
-                  <i className={`fa-solid ${seg.icon}`} style={{ color: esActivo ? '#ffffff' : seg.color }}></i>
-                  {seg.label}
-                  <span
-                    className="badge"
-                    style={{
-                      background: esActivo ? 'rgba(255,255,255,0.25)' : seg.bg,
-                      color: esActivo ? '#ffffff' : seg.color,
-                      marginLeft: '4px',
-                      fontSize: '11px',
-                    }}
-                  >
-                    {seg.count}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Barra Resumen Stock/Balance en Tiempo Real */}
+          {/* Resumen único del día (sin repetir en Control Diario) */}
           <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', fontSize: '12px', fontWeight: 700 }}>
             <span style={{ background: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0', padding: '4px 10px', borderRadius: '8px' }}>
               Entradas: +{totalEntradasReceptoria.toLocaleString('es-VE')} L
@@ -1748,6 +1882,53 @@ export const ReceptoriaPage: React.FC = () => {
               Stock Día: {diferenciaBalance > 0 ? `+${diferenciaBalance.toLocaleString('es-VE')}` : diferenciaBalance.toLocaleString('es-VE')} L
             </span>
           </div>
+        </div>
+
+        {/* 3 PESTAÑAS OPERATIVAS LIMPIAS (SIN DROPDOWN DUPLICADO) */}
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', marginBottom: '12px' }}>
+          {[
+            { id: 'ENTRADAS', label: '1. Entradas a Silos', icon: 'fa-truck-ramp-box', count: conteosEntradas.total, color: '#0284c7', bg: '#e0f2fe' },
+            { id: 'SALIDAS', label: '2. Salidas a Compañías', icon: 'fa-building-wheat', count: conteosSalidas.total, color: '#9333ea', bg: '#f3e8ff' },
+            { id: 'HISTORIAL', label: '3. Control Diario', icon: 'fa-table-list', count: entregasHoy.length, color: '#0f766e', bg: '#ccfbf1' },
+          ].map((seg) => {
+            const esActivo = segmentoActivo === seg.id;
+            return (
+              <button
+                key={seg.id}
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setSegmentoActivo(seg.id as any)}
+                style={{
+                  borderRadius: '20px',
+                  fontWeight: 700,
+                  padding: '6px 16px',
+                  fontSize: '12.5px',
+                  border: `1.5px solid ${esActivo ? seg.color : '#cbd5e1'}`,
+                  background: esActivo ? seg.color : '#ffffff',
+                  color: esActivo ? '#ffffff' : '#475569',
+                  cursor: 'pointer',
+                  transition: 'all 0.2s',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                }}
+              >
+                <i className={`fa-solid ${seg.icon}`} style={{ color: esActivo ? '#ffffff' : seg.color }}></i>
+                {seg.label}
+                <span
+                  className="badge"
+                  style={{
+                    background: esActivo ? 'rgba(255,255,255,0.25)' : seg.bg,
+                    color: esActivo ? '#ffffff' : seg.color,
+                    marginLeft: '4px',
+                    fontSize: '11px',
+                  }}
+                >
+                  {seg.count}
+                </span>
+              </button>
+            );
+          })}
         </div>
 
         {/* BANDEJA 1: ENTRADAS - CAMIONES EN ESPERA */}
@@ -2334,7 +2515,7 @@ export const ReceptoriaPage: React.FC = () => {
             <div style={{ marginBottom: '14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                 <h3 style={{ fontSize: '15px', fontWeight: 800, color: '#9333ea', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <i className="fa-solid fa-building-wheat"></i> 2. SALIDAS: DESPACHOS A COMPAÑÍAS Y QUESERAS (CONTROL COMPAÑÍAS)
+                  <i className="fa-solid fa-building-wheat"></i> 2. SALIDAS: DESPACHOS A COMPAÑÍAS (CONTROL COMPAÑÍAS)
                 </h3>
                 <span className="badge" style={{ background: '#f3e8ff', color: '#9333ea', fontWeight: 800, border: '1px solid #e9d5ff' }}>
                   {salidasTransito.length + salidasFinalizadas.length} {salidasTransito.length + salidasFinalizadas.length === 1 ? 'Salida' : 'Salidas'}
@@ -2393,7 +2574,7 @@ export const ReceptoriaPage: React.FC = () => {
             {salidasTransito.length === 0 ? (
               <div style={{ padding: '20px', textAlign: 'center', color: '#94a3b8', fontSize: '13px' }}>
                 <i className="fa-solid fa-circle-check" style={{ color: '#10b981', marginRight: '6px' }}></i>
-                No hay viajes a queseras en tránsito para la fecha seleccionada.
+                No hay viajes a compañías en tránsito para la fecha seleccionada.
               </div>
             ) : (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '14px' }}>
@@ -2441,6 +2622,20 @@ export const ReceptoriaPage: React.FC = () => {
                                 {(d.tipoLeche || '').toUpperCase().includes('BUFAL') ? '🐃 BÚFALA' : '🥛 VACA'}
                               </span>
                             )}
+                            <span
+                              className="badge"
+                              style={{
+                                background: getOrigenDespacho(d).bg,
+                                color: getOrigenDespacho(d).color,
+                                border: `1px solid ${getOrigenDespacho(d).border}`,
+                                fontWeight: 800,
+                                fontSize: '10px',
+                                padding: '2px 7px',
+                                borderRadius: '6px',
+                              }}
+                            >
+                              {getOrigenDespacho(d).label}
+                            </span>
                             <span
                               className="badge"
                               style={{
@@ -2657,6 +2852,33 @@ export const ReceptoriaPage: React.FC = () => {
                             <i className="fa-solid fa-arrow-rotate-left"></i> Devolver Ticket al Chofer
                           </button>
                         )}
+
+                        {canDeleteEntregas && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={eliminarDespachoMutation.isPending}
+                            onClick={() => handleEliminarDespacho(d)}
+                            style={{
+                              width: '100%',
+                              fontWeight: 700,
+                              fontSize: '11px',
+                              background: '#fef2f2',
+                              color: '#b91c1c',
+                              border: '1px solid #fca5a5',
+                              padding: '6px',
+                              borderRadius: '6px',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: '6px',
+                              cursor: 'pointer',
+                            }}
+                            title="Eliminar definitivamente este ticket de despacho y su entrega asociada"
+                          >
+                            <i className="fa-solid fa-trash-can"></i> Eliminar Despacho
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -2718,6 +2940,20 @@ export const ReceptoriaPage: React.FC = () => {
                                 {((f.tipoLeche || f.observacion || '').toUpperCase().includes('BUFAL')) ? '🐃 BÚFALA' : '🥛 VACA'}
                               </span>
                             )}
+                            <span
+                              className="badge"
+                              style={{
+                                background: getOrigenDespacho(f).bg,
+                                color: getOrigenDespacho(f).color,
+                                border: `1px solid ${getOrigenDespacho(f).border}`,
+                                fontWeight: 800,
+                                fontSize: '10px',
+                                padding: '2px 7px',
+                                borderRadius: '6px',
+                              }}
+                            >
+                              {getOrigenDespacho(f).label}
+                            </span>
                             <span className="badge" style={{ background: '#ecfdf5', color: '#047857', fontWeight: 800, fontSize: '10.5px' }}>
                               FINALIZADO
                             </span>
@@ -2772,6 +3008,33 @@ export const ReceptoriaPage: React.FC = () => {
                           <div style={{ fontSize: '11px', color: '#94a3b8', fontStyle: 'italic', textAlign: 'center', padding: '4px' }}>
                             Sin comprobante fotográfico adjunto
                           </div>
+                        )}
+
+                        {canDeleteEntregas && (
+                          <button
+                            type="button"
+                            disabled={eliminarDespachoMutation.isPending}
+                            onClick={() => handleEliminarDespacho(f)}
+                            style={{
+                              width: '100%',
+                              marginTop: '8px',
+                              background: '#fef2f2',
+                              border: '1px solid #fca5a5',
+                              color: '#b91c1c',
+                              borderRadius: '8px',
+                              padding: '6px 10px',
+                              fontSize: '11.5px',
+                              fontWeight: 700,
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: '6px',
+                              cursor: 'pointer',
+                            }}
+                            title="Eliminar este despacho finalizado de Receptoría y Abonos Compañías"
+                          >
+                            <i className="fa-solid fa-trash-can"></i> Eliminar Despacho
+                          </button>
                         )}
                       </div>
                     );
@@ -2982,54 +3245,6 @@ export const ReceptoriaPage: React.FC = () => {
                 </button>
               ))}
             </div>
-            <span
-              style={{
-                background: 'rgba(15, 23, 42, 0.55)',
-                border: '1px solid rgba(52, 211, 153, 0.45)',
-                padding: '5px 12px',
-                borderRadius: '8px',
-                fontWeight: 600,
-                color: '#ffffff',
-              }}
-            >
-              Entradas: <strong style={{ color: '#34d399', fontWeight: 800, fontSize: '15px' }}>+{totalEntradasReceptoria.toLocaleString('es-VE')}</strong> Lts
-            </span>
-            <span
-              style={{
-                background: 'rgba(15, 23, 42, 0.55)',
-                border: '1px solid rgba(248, 113, 113, 0.45)',
-                padding: '5px 12px',
-                borderRadius: '8px',
-                fontWeight: 600,
-                color: '#ffffff',
-              }}
-            >
-              Salidas: <strong style={{ color: '#fca5a5', fontWeight: 800, fontSize: '15px' }}>-{totalSalidasReceptoria.toLocaleString('es-VE')}</strong> Lts
-            </span>
-            <span
-              style={{
-                background: 'rgba(15, 23, 42, 0.55)',
-                border: '1px solid rgba(255, 255, 255, 0.3)',
-                padding: '5px 12px',
-                borderRadius: '8px',
-                fontWeight: 600,
-                color: '#ffffff',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-              }}
-            >
-              Balance:{' '}
-              <strong
-                style={{
-                  color: diferenciaBalance === 0 ? '#34d399' : diferenciaBalance < 0 ? '#f87171' : '#fde047',
-                  fontWeight: 800,
-                  fontSize: '15px',
-                }}
-              >
-                {diferenciaBalance > 0 ? `+${diferenciaBalance.toLocaleString('es-VE')}` : diferenciaBalance.toLocaleString('es-VE')} Lts
-              </strong>
-            </span>
             {totalFiltradoLts !== totalLitrosReceptoria && (
               <span
                 style={{
@@ -3047,27 +3262,13 @@ export const ReceptoriaPage: React.FC = () => {
           </div>
         </div>
 
-        {/* 3 Filtros: Fecha, Chofer, Compañía */}
-        <div style={{ padding: '18px 20px 0 20px' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '14px', marginBottom: '14px' }}>
-            {/* 1. Fecha */}
+        {/* 2 Filtros complementarios (Fecha ya está sincronizada en la barra superior) */}
+        <div style={{ padding: '14px 20px 0 20px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px', marginBottom: '14px' }}>
+            {/* 1. Chofer Desplegable Buscable */}
             <div>
               <label style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', marginBottom: '4px', display: 'block' }}>
-                <i className="fa-regular fa-calendar"></i> 1. Fecha de Consulta
-              </label>
-              <input
-                type="date"
-                className="form-input"
-                value={filtroFecha}
-                onChange={(e) => setFiltroFecha(e.target.value)}
-                style={{ height: '38px', fontSize: '13px', borderRadius: '8px' }}
-              />
-            </div>
-
-            {/* 2. Chofer Desplegable Buscable */}
-            <div>
-              <label style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', marginBottom: '4px', display: 'block' }}>
-                <i className="fa-solid fa-user"></i> 2. Filtrar por Chofer
+                <i className="fa-solid fa-user"></i> Filtrar por Chofer
               </label>
               <SearchableSelect
                 options={filtroChoferOptions}
@@ -3591,7 +3792,7 @@ export const ReceptoriaPage: React.FC = () => {
             >
               <div>
                 <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#ffffff', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <i className="fa-solid fa-truck-arrow-right"></i> Nuevo Ticket Salida a Quesera / Compañía
+                  <i className="fa-solid fa-truck-arrow-right"></i> Nuevo Ticket Salida a Compañía
                 </h3>
                 <span style={{ fontSize: '11.5px', color: '#e9d5ff', marginTop: '2px', display: 'block' }}>
                   Despacho desde tanques de receptoría hacia plantas procesadoras (Soporta múltiples destinos)
@@ -4001,7 +4202,7 @@ export const ReceptoriaPage: React.FC = () => {
                 }}
               >
                 <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#ffffff', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <i className="fa-solid fa-clipboard-check"></i> Validar Entrega en Queseras / Destinos
+                  <i className="fa-solid fa-clipboard-check"></i> Validar Entrega en Compañías / Destinos
                 </h3>
                 <button
                   type="button"
@@ -4170,7 +4371,7 @@ export const ReceptoriaPage: React.FC = () => {
                 {/* OBSERVACIONES */}
                 <div style={{ marginBottom: '16px' }}>
                   <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
-                    OBSERVACIÓN GENERAL / TICKET DE PESAJE QUESERA
+                    OBSERVACIÓN GENERAL / TICKET DE PESAJE COMPAÑÍA
                   </label>
                   <textarea
                     className="form-input"
@@ -5132,379 +5333,356 @@ export const ReceptoriaPage: React.FC = () => {
           <div
             style={{
               background: '#ffffff',
-              borderRadius: '16px',
-              maxWidth: '820px',
+              borderRadius: '20px',
+              maxWidth: '1080px',
               width: '100%',
-              maxHeight: '92vh',
+              height: '90vh',
+              maxHeight: '820px',
               display: 'flex',
               flexDirection: 'column',
-              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
+              boxShadow: '0 25px 60px rgba(15, 23, 42, 0.42)',
+              border: '1px solid #e2e8f0',
               overflow: 'hidden',
             }}
           >
-            {/* ENCABEZADO DEL MODAL */}
+            {/* ENCABEZADO DEL MODAL FIJO */}
             <div
               style={{
-                background: 'linear-gradient(135deg, #0284c7, #0369a1)',
+                flexShrink: 0,
+                background: 'linear-gradient(135deg, #0369a1 0%, #0284c7 100%)',
                 color: '#ffffff',
-                padding: '16px 22px',
+                padding: '15px 22px',
                 display: 'flex',
                 justifyContent: 'space-between',
                 alignItems: 'center',
+                gap: '12px',
               }}
             >
-              <div>
-                <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#ffffff', display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
+                <div
+                  style={{
+                    width: '40px',
+                    height: '40px',
+                    borderRadius: '11px',
+                    background: 'rgba(255, 255, 255, 0.18)',
+                    border: '1px solid rgba(255, 255, 255, 0.28)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontSize: '18px',
+                    flexShrink: 0,
+                  }}
+                >
                   <i className="fa-solid fa-truck-ramp-box"></i>
-                  Verificación y Recepción en Planta / Receptoría
-                </h3>
-                <p style={{ margin: '4px 0 0', fontSize: '12px', color: '#e0f2fe', fontWeight: 500 }}>
-                  Viaje #{viajeParaRecibir.id} • {viajeParaRecibir.camionPlaca || 'Camión Cisterna'} • Conductor: {viajeParaRecibir.choferNombre || 'Asignado'}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setModalVerificarViaje(false)}
-                style={{ background: 'transparent', border: 'none', color: '#ffffff', fontSize: '18px', cursor: 'pointer' }}
-              >
-                <i className="fa-solid fa-xmark"></i>
-              </button>
-            </div>
-
-            {/* CUERPO DEL MODAL */}
-            <div style={{ padding: '20px', overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: '16px' }}>
-              {/* BANNER DE VALIDACIÓN DE FINCAS */}
-              <div style={{ background: '#f0fdf4', border: '1.5px solid #bbf7d0', borderRadius: '10px', padding: '10px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#15803d', fontSize: '12.5px', fontWeight: 700 }}>
-                  <i className="fa-solid fa-circle-check" style={{ fontSize: '16px' }}></i>
-                  <span>Fincas y Recibos Validados: {fincasVerificadasIds.size} de {fincasViajeVerificar.length} paradas auditadas</span>
                 </div>
+                <div style={{ minWidth: 0 }}>
+                  <h3 style={{ margin: 0, fontSize: '16.5px', fontWeight: 900, color: '#ffffff', lineHeight: 1.2 }}>
+                    Verificación y Recepción en Planta / Receptoría
+                  </h3>
+                  <p style={{ margin: '3px 0 0', fontSize: '12px', color: '#e0f2fe', fontWeight: 600 }}>
+                    Viaje #{viajeParaRecibir.id} • {viajeParaRecibir.camionPlaca || 'Camión Cisterna'} • Conductor: {viajeParaRecibir.choferNombre || 'Asignado'}
+                  </p>
+                </div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+                <span
+                  style={{
+                    fontSize: '11px',
+                    fontWeight: 800,
+                    padding: '4px 10px',
+                    borderRadius: '999px',
+                    background: fincasVerificadasIds.size === fincasViajeVerificar.length ? 'rgba(16, 185, 129, 0.25)' : 'rgba(255,255,255,0.16)',
+                    border: '1px solid rgba(255,255,255,0.3)',
+                    color: '#ffffff',
+                  }}
+                >
+                  <i className="fa-solid fa-check-circle mr-1"></i>
+                  {fincasVerificadasIds.size}/{fincasViajeVerificar.length} fincas
+                </span>
                 <button
                   type="button"
-                  onClick={() => {
-                    setModalVerificarViaje(false);
-                    setModalValidarFincasTicket(true);
+                  onClick={() => setModalVerificarViaje(false)}
+                  title="Cerrar"
+                  style={{
+                    background: 'rgba(255, 255, 255, 0.16)',
+                    border: '1px solid rgba(255, 255, 255, 0.25)',
+                    color: '#ffffff',
+                    width: '34px',
+                    height: '34px',
+                    borderRadius: '10px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontSize: '16px',
+                    cursor: 'pointer',
                   }}
-                  className="btn btn-sm"
-                  style={{ fontSize: '11px', fontWeight: 700, padding: '4px 10px', background: '#ffffff', border: '1px solid #86efac', color: '#15803d', borderRadius: '6px', cursor: 'pointer' }}
                 >
-                  <i className="fa-solid fa-list-check mr-1"></i> Revisar Fincas y Recibos
+                  <i className="fa-solid fa-xmark"></i>
                 </button>
               </div>
+            </div>
 
-              {/* COMPARATIVA DE LITROS FINCA VS RECEPTORÍA */}
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-                <div style={{ background: '#f8fafc', border: '1.5px solid #e2e8f0', borderRadius: '10px', padding: '12px 14px' }}>
-                  <span style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>
-                    Litros Recogidos en Finca
-                  </span>
-                  <div style={{ fontSize: '20px', fontWeight: 900, color: '#0f172a', marginTop: '4px' }}>
-                    {(Number(viajeParaRecibir.totalLitrosRecogidos || viajeParaRecibir.totalLitrosFinca || 0)).toLocaleString()}{' '}
-                    <small style={{ fontSize: '12px', color: '#64748b' }}>Lts</small>
-                  </div>
-                  <span style={{ fontSize: '11px', color: '#94a3b8' }}>Reportado por conductor</span>
-                </div>
-
-                <div style={{ background: '#f0f9ff', border: '1.5px solid #bae6fd', borderRadius: '10px', padding: '12px 14px' }}>
-                  <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: '#0369a1', textTransform: 'uppercase', marginBottom: '4px' }}>
-                    Litros Recibidos en Planta *
-                  </label>
-                  <input
-                    type="number"
-                    className="form-input"
-                    required
-                    style={{ fontSize: '18px', fontWeight: 900, color: '#0369a1', height: '38px' }}
-                    value={litrosRecibidosInput || ''}
-                    onChange={(e) => {
-                      const val = Number(e.target.value);
-                      setLitrosRecibidosInput(val);
-                      if (modoRecepcion === 'RECARGAR_Y_DESPACHAR' && destinosRecarga.length === 1) {
-                        setDestinosRecarga([{ ...destinosRecarga[0], litrosDespachados: val + (Number(recargaSilosInput) || 0) }]);
-                      }
-                    }}
-                  />
-                  {/* Badge de diferencia */}
-                  {(() => {
-                    const lFinca = Number(viajeParaRecibir.totalLitrosRecogidos || viajeParaRecibir.totalLitrosFinca || 0);
-                    const dif = (Number(litrosRecibidosInput) || 0) - lFinca;
-                    const pct = lFinca > 0 ? ((Math.abs(dif) * 100) / lFinca).toFixed(2) : '0.00';
-                    if (dif === 0) {
-                      return (
-                        <div style={{ marginTop: '6px', fontSize: '11px', fontWeight: 700, color: '#059669' }}>
-                          <i className="fa-solid fa-circle-check"></i> 100% Cuadrado (0 Lts de diferencia)
+            {/* CUERPO DEL MODAL EN 2 COLUMNAS LIMPIAS */}
+            <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 bg-slate-50/70">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                {/* COLUMNA IZQUIERDA (7 cols): AUDITORÍA DE FINCAS + CALIDAD/EVIDENCIAS */}
+                <div className="lg:col-span-7 flex flex-col gap-4">
+                  {/* 1. TABLA DE VERIFICACIÓN DE FINCAS, LITROS Y RECIBOS */}
+                  <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '14px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <span style={{ width: '22px', height: '22px', borderRadius: '6px', background: '#eff6ff', color: '#2563eb', fontSize: '11px', fontWeight: 900, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                          1
+                        </span>
+                        <div>
+                          <span style={{ fontSize: '12.5px', fontWeight: 800, color: '#0f172a', textTransform: 'uppercase' }}>
+                            Fincas y Comprobantes ({fincasVerificadasIds.size}/{fincasViajeVerificar.length})
+                          </span>
+                          <p style={{ margin: 0, fontSize: '11px', color: '#64748b' }}>
+                            Audita litros reportados, tipo de leche y recibo de cada parada
+                          </p>
                         </div>
-                      );
-                    }
-                    if (dif < 0) {
-                      return (
-                        <div style={{ marginTop: '6px', fontSize: '11px', fontWeight: 700, color: '#e11d48' }}>
-                          <i className="fa-solid fa-triangle-exclamation"></i> Merma de Ruta: {dif.toLocaleString()} Lts (-{pct}%)
-                        </div>
-                      );
-                    }
-                    return (
-                      <div style={{ marginTop: '6px', fontSize: '11px', fontWeight: 700, color: '#0284c7' }}>
-                        <i className="fa-solid fa-circle-info"></i> Favorable: +{dif.toLocaleString()} Lts (+{pct}%)
                       </div>
-                    );
-                  })()}
-                </div>
-              </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setModalVerificarViaje(false);
+                            setModalValidarFincasTicket(true);
+                          }}
+                          className="btn btn-sm"
+                          style={{ height: '30px', fontSize: '11px', fontWeight: 700, padding: '0 10px', background: '#f8fafc', border: '1px solid #cbd5e1', color: '#334155', borderRadius: '8px', cursor: 'pointer' }}
+                        >
+                          <i className="fa-solid fa-expand mr-1"></i> Vista Detallada
+                        </button>
+                        {fincasViajeVerificar.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (fincasVerificadasIds.size === fincasViajeVerificar.length) {
+                                setFincasVerificadasIds(new Set());
+                              } else {
+                                setFincasVerificadasIds(new Set(fincasViajeVerificar.map((f, idx) => Number(f.id || f.fincaId || idx))));
+                              }
+                            }}
+                            className="btn btn-sm"
+                            style={{
+                              height: '30px',
+                              padding: '0 10px',
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              borderRadius: '8px',
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '5px',
+                              background: fincasVerificadasIds.size === fincasViajeVerificar.length ? '#f0fdf4' : '#eff6ff',
+                              color: fincasVerificadasIds.size === fincasViajeVerificar.length ? '#16a34a' : '#2563eb',
+                              border: fincasVerificadasIds.size === fincasViajeVerificar.length ? '1px solid #86efac' : '1px solid #bfdbfe',
+                            }}
+                          >
+                            <i className={fincasVerificadasIds.size === fincasViajeVerificar.length ? "fa-solid fa-square-check" : "fa-regular fa-square"}></i>
+                            {fincasVerificadasIds.size === fincasViajeVerificar.length ? 'Quitar Todas' : 'Verificar Todas'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
 
-              {/* TABLA DE VERIFICACIÓN DE FINCAS, LITROS Y RECIBOS */}
-              <div style={{ background: '#f8fafc', border: '1.5px solid #e2e8f0', borderRadius: '12px', padding: '14px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-                  <div>
-                    <span style={{ fontSize: '12.5px', fontWeight: 800, color: '#0f172a', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <i className="fa-solid fa-clipboard-check" style={{ color: '#2563eb' }}></i>
-                      Verificación de Fincas y Comprobantes ({fincasVerificadasIds.size} de {fincasViajeVerificar.length} verificadas)
-                    </span>
-                    <p style={{ margin: '2px 0 0', fontSize: '11px', color: '#64748b' }}>
-                      Verifique los litros reportados y foto del ticket/recibo de cada finca (una a una o todas):
-                    </p>
-                  </div>
-                  {fincasViajeVerificar.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (fincasVerificadasIds.size === fincasViajeVerificar.length) {
-                          setFincasVerificadasIds(new Set());
-                        } else {
-                          setFincasVerificadasIds(new Set(fincasViajeVerificar.map((f, idx) => Number(f.id || f.fincaId || idx))));
-                        }
-                      }}
-                      className="btn btn-sm"
-                      style={{
-                        height: '30px',
-                        padding: '0 12px',
-                        fontSize: '11.5px',
-                        fontWeight: 700,
-                        borderRadius: '8px',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '6px',
-                        background: fincasVerificadasIds.size === fincasViajeVerificar.length ? '#f0fdf4' : '#eff6ff',
-                        color: fincasVerificadasIds.size === fincasViajeVerificar.length ? '#16a34a' : '#2563eb',
-                        border: fincasVerificadasIds.size === fincasViajeVerificar.length ? '1.5px solid #86efac' : '1.5px solid #bfdbfe',
-                      }}
-                    >
-                      <i className={fincasVerificadasIds.size === fincasViajeVerificar.length ? "fa-solid fa-square-check" : "fa-regular fa-square"}></i>
-                      {fincasVerificadasIds.size === fincasViajeVerificar.length ? 'Deseleccionar Todas' : 'Verificar TODAS'}
-                    </button>
-                  )}
-                </div>
-
-                {cargandoFincasViaje ? (
-                  <div style={{ padding: '20px', textAlign: 'center', color: '#64748b', fontSize: '12px' }}>
-                    <i className="fa-solid fa-spinner fa-spin" style={{ marginRight: '6px' }}></i> Cargando fincas del ticket...
-                  </div>
-                ) : fincasViajeVerificar.length === 0 ? (
-                  <div style={{ padding: '16px', textAlign: 'center', color: '#94a3b8', fontSize: '12px', background: '#ffffff', borderRadius: '8px', border: '1px dashed #cbd5e1' }}>
-                    No hay fincas individuales registradas en este ticket.
-                  </div>
-                ) : (
-                  <div style={{ maxHeight: '210px', overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: '8px', background: '#ffffff' }}>
-                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
-                      <thead style={{ background: '#f1f5f9', position: 'sticky', top: 0, zIndex: 2 }}>
-                        <tr style={{ borderBottom: '1.5px solid #cbd5e1', textAlign: 'left' }}>
-                          <th style={{ padding: '8px 10px', width: '38px', textAlign: 'center' }}>
-                            <input
-                              type="checkbox"
-                              title="Marcar / Desmarcar Todas"
-                              checked={fincasViajeVerificar.length > 0 && fincasVerificadasIds.size === fincasViajeVerificar.length}
-                              onChange={(e) => {
-                                if (e.target.checked) {
-                                  setFincasVerificadasIds(new Set(fincasViajeVerificar.map((f, idx) => Number(f.id || f.fincaId || idx))));
-                                } else {
-                                  setFincasVerificadasIds(new Set());
-                                }
-                              }}
-                              style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: '#2563eb' }}
-                            />
-                          </th>
-                          <th style={{ padding: '8px 10px', fontWeight: 700, color: '#475569' }}>Finca / Productor</th>
-                          <th style={{ padding: '8px 10px', fontWeight: 700, color: '#475569', textAlign: 'right' }}>Litros Campo</th>
-                          <th style={{ padding: '8px 10px', fontWeight: 700, color: '#475569', textAlign: 'center' }}>Tipo / Observación</th>
-                          <th style={{ padding: '8px 10px', fontWeight: 700, color: '#475569', textAlign: 'center' }}>Recibo / Foto</th>
-                          <th style={{ padding: '8px 10px', fontWeight: 700, color: '#475569', textAlign: 'center' }}>Estado</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {fincasViajeVerificar.map((f, idx) => {
-                          const fid = Number(f.id || f.fincaId || idx);
-                          const verificado = fincasVerificadasIds.has(fid);
-                          const foto = f.fotoComprobante || f.fotoReciboUrl;
-                          const lts = Number(f.litros || f.litrosLeche || 0);
-                          const nomFinca = f.fincaNombre || f.nombre || `Finca #${f.fincaId || fid}`;
-                          const prop = f.propietarioNombre || f.propietario || '';
-                          const catF = (fincasCatalogo || []).find((fc: any) => Number(fc.id) === Number(f.fincaId || f.FincaId || f.id));
-                          const esTransp = Number(f.tipoServicioId || catF?.tipoServicioId || 1) === 2;
-
-                          return (
-                            <tr
-                              key={fid}
-                              onClick={() => {
-                                setFincasVerificadasIds((prev) => {
-                                  const next = new Set(prev);
-                                  if (next.has(fid)) next.delete(fid);
-                                  else next.add(fid);
-                                  return next;
-                                });
-                              }}
-                              style={{
-                                borderBottom: '1px solid #f1f5f9',
-                                background: verificado ? '#f0fdf4' : idx % 2 === 0 ? '#ffffff' : '#fafafa',
-                                cursor: 'pointer',
-                                transition: 'background-color 0.15s',
-                              }}
-                            >
-                              <td style={{ padding: '8px 10px', textAlign: 'center' }} onClick={(e) => e.stopPropagation()}>
+                    {cargandoFincasViaje ? (
+                      <div style={{ padding: '20px', textAlign: 'center', color: '#64748b', fontSize: '12px' }}>
+                        <i className="fa-solid fa-spinner fa-spin" style={{ marginRight: '6px' }}></i> Cargando fincas del ticket...
+                      </div>
+                    ) : fincasViajeVerificar.length === 0 ? (
+                      <div style={{ padding: '16px', textAlign: 'center', color: '#94a3b8', fontSize: '12px', background: '#f8fafc', borderRadius: '8px', border: '1px dashed #cbd5e1' }}>
+                        No hay fincas individuales registradas en este ticket.
+                      </div>
+                    ) : (
+                      <div style={{ maxHeight: '280px', overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: '10px', background: '#ffffff' }}>
+                        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
+                          <thead style={{ background: '#f8fafc', position: 'sticky', top: 0, zIndex: 2 }}>
+                            <tr style={{ borderBottom: '1px solid #e2e8f0', textAlign: 'left' }}>
+                              <th style={{ padding: '8px', width: '34px', textAlign: 'center' }}>
                                 <input
                                   type="checkbox"
-                                  checked={verificado}
+                                  title="Marcar / Desmarcar Todas"
+                                  checked={fincasViajeVerificar.length > 0 && fincasVerificadasIds.size === fincasViajeVerificar.length}
                                   onChange={(e) => {
+                                    if (e.target.checked) {
+                                      setFincasVerificadasIds(new Set(fincasViajeVerificar.map((f, idx) => Number(f.id || f.fincaId || idx))));
+                                    } else {
+                                      setFincasVerificadasIds(new Set());
+                                    }
+                                  }}
+                                  style={{ width: '15px', height: '15px', cursor: 'pointer', accentColor: '#2563eb' }}
+                                />
+                              </th>
+                              <th style={{ padding: '8px', fontWeight: 700, color: '#475569' }}>Finca</th>
+                              <th style={{ padding: '8px', fontWeight: 700, color: '#475569', textAlign: 'right' }}>Litros</th>
+                              <th style={{ padding: '8px', fontWeight: 700, color: '#475569', textAlign: 'center' }}>Tipo Leche</th>
+                              <th style={{ padding: '8px', fontWeight: 700, color: '#475569', textAlign: 'center' }}>Recibo / Examen</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {fincasViajeVerificar.map((f, idx) => {
+                              const fid = Number(f.id || f.fincaId || idx);
+                              const verificado = fincasVerificadasIds.has(fid);
+                              const foto = f.fotoComprobante || f.fotoReciboUrl;
+                              const lts = Number(f.litros || f.litrosLeche || 0);
+                              const nomFinca = f.fincaNombre || f.nombre || `Finca #${f.fincaId || fid}`;
+                              const prop = f.propietarioNombre || f.propietario || '';
+                              const catF = (fincasCatalogo || []).find((fc: any) => Number(fc.id) === Number(f.fincaId || f.FincaId || f.id));
+                              const esTransp = Number(f.tipoServicioId || catF?.tipoServicioId || 1) === 2;
+                              const tipoStr = String(f.tipoLeche || 'VACA').toUpperCase();
+                              const esBuf = hasBufala && tipoStr.includes('BUFAL');
+
+                              return (
+                                <tr
+                                  key={fid}
+                                  onClick={() => {
                                     setFincasVerificadasIds((prev) => {
                                       const next = new Set(prev);
-                                      if (e.target.checked) next.add(fid);
-                                      else next.delete(fid);
+                                      if (next.has(fid)) next.delete(fid);
+                                      else next.add(fid);
                                       return next;
                                     });
                                   }}
-                                  style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: '#16a34a' }}
-                                />
-                              </td>
-                              <td style={{ padding: '8px 10px' }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                                  <span style={{ fontWeight: 700, color: '#1e293b' }}>{nomFinca}</span>
-                                  <span
-                                    style={{
-                                      fontSize: '9.5px',
-                                      fontWeight: 800,
-                                      padding: '1px 6px',
-                                      borderRadius: '4px',
-                                      background: esTransp ? '#f3e8ff' : '#dbeafe',
-                                      color: esTransp ? '#7e22ce' : '#1d4ed8',
-                                      border: esTransp ? '1px solid #d8b4fe' : '1px solid #bfdbfe',
-                                    }}
-                                  >
-                                    {esTransp ? 'TRANSPORTE' : 'RUTA'}
-                                  </span>
-                                </div>
-                                {prop && <div style={{ fontSize: '10.5px', color: '#64748b' }}>{prop}</div>}
-                              </td>
-                              <td style={{ padding: '8px 10px', textAlign: 'right', fontWeight: 800, color: '#0f172a' }}>
-                                {lts.toLocaleString()} Lts
-                              </td>
-                              <td style={{ padding: '8px 10px', textAlign: 'center' }}>
-                                <span style={{ fontSize: '11px', padding: '2px 6px', borderRadius: '4px', background: f.esAcida ? '#fee2e2' : '#f1f5f9', color: f.esAcida ? '#dc2626' : '#475569', fontWeight: 600 }}>
-                                  {f.tipoLeche || 'VACA'} {f.esAcida ? '(Ácida)' : ''}
-                                </span>
-                                {f.observacion && (
-                                  <div style={{ fontSize: '10px', color: '#94a3b8', fontStyle: 'italic', maxWidth: '140px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', margin: '2px auto 0' }}>
-                                    {f.observacion}
-                                  </div>
-                                )}
-                              </td>
-                              <td style={{ padding: '8px 10px', textAlign: 'center' }} onClick={(e) => e.stopPropagation()}>
-                                {foto ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => setModalVerFotoRecibo(foto)}
-                                    className="btn btn-sm"
-                                    title="Ver foto del ticket / recibo"
-                                    style={{
-                                      padding: '3px 8px',
-                                      fontSize: '11px',
-                                      fontWeight: 700,
-                                      borderRadius: '6px',
-                                      color: '#16a34a',
-                                      borderColor: '#86efac',
-                                      background: '#f0fdf4',
-                                      cursor: 'pointer',
-                                      display: 'inline-flex',
-                                      alignItems: 'center',
-                                      gap: '4px',
-                                    }}
-                                  >
-                                    <i className="fa-solid fa-camera"></i> Ver Foto
-                                  </button>
-                                ) : (
-                                  <span style={{ color: '#94a3b8', fontSize: '11px' }}>Sin foto</span>
-                                )}
-                                {hasCalidadLeche && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setExamenLecheDefaults({
-                                        nivelPrueba: 'FINCA',
-                                        controlRutaId: Number(viajeParaRecibir.id),
-                                        rutaRecoleccionId: Number(f.id) || null,
-                                        fincaId: Number(f.fincaId || f.FincaId || f.id),
-                                        fincaNombre: nomFinca,
-                                        choferId: Number(viajeParaRecibir.usuarioId || viajeParaRecibir.choferId || 0) || null,
-                                        camionId: Number(viajeParaRecibir.camionId || 0) || null,
-                                        litrosAsociados: lts,
-                                        fecha: viajeParaRecibir.fecha || hoyStr,
-                                        tipoLeche: f.tipoLeche || 'VACA',
-                                        fincasTicket: fincasViajeVerificar.map((fv: any, idxFv: number) => ({
-                                          fincaId: Number(fv.fincaId || fv.FincaId || fv.id || idxFv),
-                                          nombre: fv.fincaNombre || fv.nombre || `Finca #${fv.fincaId || fv.id || idxFv}`,
-                                          litros: Number(fv.litros || fv.litrosLeche || 0),
-                                          tipoLeche: fv.tipoLeche || 'VACA',
-                                          rutaRecoleccionId: Number(fv.id) || null,
-                                        })),
-                                      });
-                                      setModalExamenLecheOpen(true);
-                                    }}
-                                    style={{
-                                      marginLeft: '4px',
-                                      padding: '3px 8px',
-                                      fontSize: '11px',
-                                      fontWeight: 700,
-                                      borderRadius: '6px',
-                                      color: '#0891b2',
-                                      border: '1px solid #67e8f9',
-                                      background: '#ecfeff',
-                                      cursor: 'pointer',
-                                      display: 'inline-flex',
-                                      alignItems: 'center',
-                                      gap: '4px',
-                                    }}
-                                    title="Registrar Examen de Leche (Lactoscan S50) para esta finca"
-                                  >
-                                    <i className="fa-solid fa-flask-vial"></i> Examen
-                                  </button>
-                                )}
-                              </td>
-                              <td style={{ padding: '8px 10px', textAlign: 'center' }}>
-                                {verificado ? (
-                                  <span style={{ fontSize: '11px', fontWeight: 700, color: '#16a34a', background: '#dcfce7', padding: '3px 8px', borderRadius: '6px', display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
-                                    <i className="fa-solid fa-circle-check"></i> Verificado
-                                  </span>
-                                ) : (
-                                  <span style={{ fontSize: '11px', fontWeight: 600, color: '#94a3b8', background: '#f1f5f9', padding: '3px 8px', borderRadius: '6px' }}>
-                                    Pendiente
-                                  </span>
-                                )}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
+                                  style={{
+                                    borderBottom: '1px solid #f1f5f9',
+                                    background: verificado ? '#f0fdf4' : idx % 2 === 0 ? '#ffffff' : '#fafafa',
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  <td style={{ padding: '8px', textAlign: 'center' }} onClick={(e) => e.stopPropagation()}>
+                                    <input
+                                      type="checkbox"
+                                      checked={verificado}
+                                      onChange={(e) => {
+                                        setFincasVerificadasIds((prev) => {
+                                          const next = new Set(prev);
+                                          if (e.target.checked) next.add(fid);
+                                          else next.delete(fid);
+                                          return next;
+                                        });
+                                      }}
+                                      style={{ width: '15px', height: '15px', cursor: 'pointer', accentColor: '#16a34a' }}
+                                    />
+                                  </td>
+                                  <td style={{ padding: '8px' }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
+                                      <span style={{ fontWeight: 700, color: '#0f172a' }}>{nomFinca}</span>
+                                      <span
+                                        style={{
+                                          fontSize: '9px',
+                                          fontWeight: 800,
+                                          padding: '1px 5px',
+                                          borderRadius: '4px',
+                                          background: esTransp ? '#f3e8ff' : '#dbeafe',
+                                          color: esTransp ? '#7e22ce' : '#1d4ed8',
+                                        }}
+                                      >
+                                        {esTransp ? 'TRANSP.' : 'RUTA'}
+                                      </span>
+                                    </div>
+                                    {prop && <div style={{ fontSize: '10.5px', color: '#64748b' }}>{prop}</div>}
+                                  </td>
+                                  <td style={{ padding: '8px', textAlign: 'right', fontWeight: 800, color: '#0f172a', whiteSpace: 'nowrap' }}>
+                                    {lts.toLocaleString()} L
+                                  </td>
+                                  <td style={{ padding: '8px', textAlign: 'center' }}>
+                                    <span
+                                      style={{
+                                        fontSize: '10.5px',
+                                        padding: '2px 7px',
+                                        borderRadius: '999px',
+                                        background: f.esAcida ? '#fee2e2' : esBuf ? '#f3e8ff' : '#e0f2fe',
+                                        color: f.esAcida ? '#dc2626' : esBuf ? '#7e22ce' : '#0369a1',
+                                        fontWeight: 800,
+                                        whiteSpace: 'nowrap',
+                                      }}
+                                    >
+                                      {f.esAcida ? '🍋 ÁCIDA' : esBuf ? '🐃 BÚFALA' : '🥛 VACA'}
+                                    </span>
+                                  </td>
+                                  <td style={{ padding: '8px', textAlign: 'center', whiteSpace: 'nowrap' }} onClick={(e) => e.stopPropagation()}>
+                                    {foto ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => setModalVerFotoRecibo(foto)}
+                                        style={{
+                                          padding: '3px 7px',
+                                          fontSize: '11px',
+                                          fontWeight: 700,
+                                          borderRadius: '6px',
+                                          color: '#16a34a',
+                                          border: '1px solid #86efac',
+                                          background: '#f0fdf4',
+                                          cursor: 'pointer',
+                                        }}
+                                      >
+                                        <i className="fa-solid fa-camera mr-1"></i> Foto
+                                      </button>
+                                    ) : (
+                                      <span style={{ color: '#94a3b8', fontSize: '10.5px' }}>Sin foto</span>
+                                    )}
+                                    {hasCalidadLeche && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setExamenLecheDefaults({
+                                            nivelPrueba: 'FINCA',
+                                            controlRutaId: Number(viajeParaRecibir.id),
+                                            rutaRecoleccionId: Number(f.id) || null,
+                                            fincaId: Number(f.fincaId || f.FincaId || f.id),
+                                            fincaNombre: nomFinca,
+                                            choferId: Number(viajeParaRecibir.usuarioId || viajeParaRecibir.choferId || 0) || null,
+                                            camionId: Number(viajeParaRecibir.camionId || 0) || null,
+                                            litrosAsociados: lts,
+                                            fecha: viajeParaRecibir.fecha || hoyStr,
+                                            tipoLeche: f.tipoLeche || 'VACA',
+                                            fincasTicket: fincasViajeVerificar.map((fv: any, idxFv: number) => ({
+                                              fincaId: Number(fv.fincaId || fv.FincaId || fv.id || idxFv),
+                                              nombre: fv.fincaNombre || fv.nombre || `Finca #${fv.fincaId || fv.id || idxFv}`,
+                                              litros: Number(fv.litros || fv.litrosLeche || 0),
+                                              tipoLeche: fv.tipoLeche || 'VACA',
+                                              rutaRecoleccionId: Number(fv.id) || null,
+                                            })),
+                                          });
+                                          setModalExamenLecheOpen(true);
+                                        }}
+                                        style={{
+                                          marginLeft: '5px',
+                                          padding: '3px 7px',
+                                          fontSize: '11px',
+                                          fontWeight: 700,
+                                          borderRadius: '6px',
+                                          color: '#0891b2',
+                                          border: '1px solid #67e8f9',
+                                          background: '#ecfeff',
+                                          cursor: 'pointer',
+                                        }}
+                                        title="Registrar Examen de Leche (Lactoscan S50)"
+                                      >
+                                        <i className="fa-solid fa-flask-vial"></i>
+                                      </button>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
 
-              {hasCalidadLeche && (
+                  {/* 2. EXAMEN DE LECHE Y EVIDENCIAS (OPCIONALES) */}
+                  {hasCalidadLeche && (
                     <div
                       style={{
-                        marginTop: '2px',
-                        padding: '12px',
-                        borderRadius: '10px',
-                        background: '#ecfeff',
-                        border: '1.5px solid #a5f3fc',
+                        background: '#ffffff',
+                        border: '1px solid #a5f3fc',
+                        borderRadius: '14px',
+                        padding: '14px',
                         display: 'flex',
                         flexDirection: 'column',
                         gap: '10px',
@@ -5513,7 +5691,7 @@ export const ReceptoriaPage: React.FC = () => {
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
                         <span style={{ fontSize: '12px', fontWeight: 800, color: '#155e75', display: 'flex', alignItems: 'center', gap: '6px' }}>
                           <i className="fa-solid fa-flask-vial"></i>
-                          Examen de Leche y Recibo del Ticket (Opcionales)
+                          Calidad y Evidencias del Ticket (Opcional)
                         </span>
                         <button
                           type="button"
@@ -5525,7 +5703,7 @@ export const ReceptoriaPage: React.FC = () => {
                               camionId: Number(viajeParaRecibir.camionId || 0) || null,
                               litrosAsociados: Number(litrosRecibidosInput) || Number(viajeParaRecibir.totalLitrosFinca || 0),
                               fecha: viajeParaRecibir.fecha || hoyStr,
-                              tipoLeche: 'VACA',
+                              tipoLeche: tipoLecheRecepcion,
                               fincasTicket: fincasViajeVerificar.map((fv: any, idxFv: number) => ({
                                 fincaId: Number(fv.fincaId || fv.FincaId || fv.id || idxFv),
                                 nombre: fv.fincaNombre || fv.nombre || `Finca #${fv.fincaId || fv.id || idxFv}`,
@@ -5542,7 +5720,7 @@ export const ReceptoriaPage: React.FC = () => {
                             border: 'none',
                             background: '#0891b2',
                             color: '#ffffff',
-                            fontSize: '11.5px',
+                            fontSize: '11px',
                             fontWeight: 700,
                             cursor: 'pointer',
                             display: 'inline-flex',
@@ -5550,18 +5728,32 @@ export const ReceptoriaPage: React.FC = () => {
                             gap: '5px',
                           }}
                         >
-                          <i className="fa-solid fa-vials"></i> Cargar 12 Campos Lactoscan / IA
+                          <i className="fa-solid fa-vials"></i> Lactoscan / IA
                         </button>
                       </div>
                       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-                        <div style={{ background: '#ffffff', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cffafe' }}>
-                          <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: '#0e7490', marginBottom: '4px' }}>
-                            1. Foto Examen de Leche
-                          </label>
+                        <label
+                          style={{
+                            background: '#f8fafc',
+                            padding: '9px 11px',
+                            borderRadius: '10px',
+                            border: fotoExamenTicket ? '1.5px solid #06b6d4' : '1px dashed #cbd5e1',
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '8px',
+                          }}
+                        >
+                          <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#0e7490' }}>
+                            <i className="fa-solid fa-camera mr-1"></i>
+                            {fotoExamenTicket ? '✓ Foto Examen lista' : 'Foto Examen Leche'}
+                          </div>
                           <input
                             type="file"
                             accept="image/*"
                             capture="environment"
+                            style={{ display: 'none' }}
                             onChange={async (e) => {
                               const file = e.target.files?.[0];
                               if (!file) return;
@@ -5571,29 +5763,39 @@ export const ReceptoriaPage: React.FC = () => {
                                 toast.error('No se pudo procesar la foto del examen');
                               }
                             }}
-                            style={{ fontSize: '11px', width: '100%' }}
                           />
                           {fotoExamenTicket && (
-                            <div style={{ marginTop: '6px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                              <img src={fotoExamenTicket} alt="Examen" style={{ height: '42px', borderRadius: '6px', border: '1px solid #cbd5e1' }} />
-                              <button
-                                type="button"
-                                onClick={() => setFotoExamenTicket('')}
-                                style={{ fontSize: '11px', color: '#e11d48', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 700 }}
-                              >
-                                Quitar
-                              </button>
-                            </div>
+                            <button
+                              type="button"
+                              onClick={(ev) => { ev.preventDefault(); setFotoExamenTicket(''); }}
+                              style={{ fontSize: '11px', color: '#e11d48', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 800 }}
+                            >
+                              Quitar
+                            </button>
                           )}
-                        </div>
-                        <div style={{ background: '#ffffff', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cffafe' }}>
-                          <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: '#047857', marginBottom: '4px' }}>
-                            2. Foto Recibo de Leche
-                          </label>
+                        </label>
+                        <label
+                          style={{
+                            background: '#f8fafc',
+                            padding: '9px 11px',
+                            borderRadius: '10px',
+                            border: fotoReciboTicket ? '1.5px solid #10b981' : '1px dashed #cbd5e1',
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '8px',
+                          }}
+                        >
+                          <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#047857' }}>
+                            <i className="fa-solid fa-receipt mr-1"></i>
+                            {fotoReciboTicket ? '✓ Foto Recibo lista' : 'Foto Recibo Planta'}
+                          </div>
                           <input
                             type="file"
                             accept="image/*"
                             capture="environment"
+                            style={{ display: 'none' }}
                             onChange={async (e) => {
                               const file = e.target.files?.[0];
                               if (!file) return;
@@ -5603,108 +5805,336 @@ export const ReceptoriaPage: React.FC = () => {
                                 toast.error('No se pudo procesar la foto del recibo');
                               }
                             }}
-                            style={{ fontSize: '11px', width: '100%' }}
                           />
                           {fotoReciboTicket && (
-                            <div style={{ marginTop: '6px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                              <img src={fotoReciboTicket} alt="Recibo" style={{ height: '42px', borderRadius: '6px', border: '1px solid #cbd5e1' }} />
-                              <button
-                                type="button"
-                                onClick={() => setFotoReciboTicket('')}
-                                style={{ fontSize: '11px', color: '#e11d48', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 700 }}
-                              >
-                                Quitar
-                              </button>
-                            </div>
+                            <button
+                              type="button"
+                              onClick={(ev) => { ev.preventDefault(); setFotoReciboTicket(''); }}
+                              style={{ fontSize: '11px', color: '#e11d48', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 800 }}
+                            >
+                              Quitar
+                            </button>
                           )}
-                        </div>
+                        </label>
                       </div>
                     </div>
                   )}
+                </div>
 
-              {/* SELECTOR VISUAL DE ACCIÓN */}
-              <div>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 800, color: '#334155', textTransform: 'uppercase', marginBottom: '8px' }}>
-                  Seleccione el proceso a realizar:
-                </label>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-                  {/* OPCION 1: DEJAR EN RECEPTORIA */}
-                  <div
-                    onClick={() => setModoRecepcion('DEJAR_EN_RECEPTORIA')}
-                    style={{
-                      cursor: 'pointer',
-                      borderRadius: '12px',
-                      padding: '14px',
-                      border: modoRecepcion === 'DEJAR_EN_RECEPTORIA' ? '2.5px solid #0284c7' : '1.5px solid #e2e8f0',
-                      background: modoRecepcion === 'DEJAR_EN_RECEPTORIA' ? '#eff6ff' : '#ffffff',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '4px',
-                      transition: 'all 0.15s ease-in-out',
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <span style={{ fontSize: '13px', fontWeight: 800, color: modoRecepcion === 'DEJAR_EN_RECEPTORIA' ? '#0284c7' : '#334155' }}>
-                        <i className="fa-solid fa-arrow-down-to-bracket" style={{ marginRight: '6px' }}></i>
-                        Solo Descargar a Silos
+                {/* COLUMNA DERECHA (5 cols): CUADRE Y CONFIRMACIÓN POR TIPO DE LECHE + PROCESO */}
+                <div className="lg:col-span-5 flex flex-col gap-4">
+                  {/* 2. CUADRE Y VALIDACIÓN SEPARADA POR TIPO DE LECHE */}
+                  <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '14px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <span style={{ width: '22px', height: '22px', borderRadius: '6px', background: todosTiposConfirmados ? '#dcfce7' : '#e0f2fe', color: todosTiposConfirmados ? '#15803d' : '#0369a1', fontSize: '11px', fontWeight: 900, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                          2
+                        </span>
+                        <div>
+                          <span style={{ fontSize: '12px', fontWeight: 800, color: '#0f172a', textTransform: 'uppercase' }}>
+                            Confirmar Litros por Tipo de Leche *
+                          </span>
+                          {desgloseCampoTicket.esMixto && (
+                            <p style={{ margin: 0, fontSize: '10.5px', color: '#64748b' }}>
+                              Carga mixta: confirma cada tipo por separado
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      <span
+                        style={{
+                          fontSize: '10.5px',
+                          fontWeight: 800,
+                          padding: '2px 8px',
+                          borderRadius: '999px',
+                          background: todosTiposConfirmados ? '#dcfce7' : '#fef3c7',
+                          color: todosTiposConfirmados ? '#15803d' : '#b45309',
+                        }}
+                      >
+                        {todosTiposConfirmados ? '✓ Validado' : 'Pendiente'}
                       </span>
-                      <input
-                        type="radio"
-                        checked={modoRecepcion === 'DEJAR_EN_RECEPTORIA'}
-                        onChange={() => setModoRecepcion('DEJAR_EN_RECEPTORIA')}
-                        style={{ accentColor: '#0284c7', width: '16px', height: '16px' }}
-                      />
                     </div>
-                    <p style={{ margin: 0, fontSize: '11px', color: '#64748b', lineHeight: 1.3 }}>
-                      La leche se queda almacenada en los silos de la receptoría. Cierre del viaje.
-                    </p>
+
+                    {(() => {
+                      const bloques: Array<{
+                        key: string;
+                        label: string;
+                        emoji: string;
+                        campo: number;
+                        fincas: number;
+                        recibido: number;
+                        setRecibido: (v: number) => void;
+                        confirmado: boolean;
+                        setConfirmado: (v: boolean) => void;
+                        accent: string;
+                        bgCard: string;
+                        borderCard: string;
+                        badgeBg: string;
+                      }> = [];
+
+                      if (desgloseCampoTicket.tieneVaca) {
+                        bloques.push({
+                          key: 'VACA',
+                          label: 'Leche de Vaca',
+                          emoji: '🥛',
+                          campo: desgloseCampoTicket.campoVaca,
+                          fincas: desgloseCampoTicket.fincasVaca,
+                          recibido: litrosRecibidosVaca,
+                          setRecibido: (v) => setLitrosRecibidosVaca(v),
+                          confirmado: confirmadoVaca,
+                          setConfirmado: (v) => setConfirmadoVaca(v),
+                          accent: '#0369a1',
+                          bgCard: confirmadoVaca ? '#f0fdf4' : '#f0f9ff',
+                          borderCard: confirmadoVaca ? '#86efac' : '#7dd3fc',
+                          badgeBg: '#e0f2fe',
+                        });
+                      }
+                      if (desgloseCampoTicket.tieneBufala) {
+                        bloques.push({
+                          key: 'BUFALA',
+                          label: 'Leche de Búfala',
+                          emoji: '🐃',
+                          campo: desgloseCampoTicket.campoBufala,
+                          fincas: desgloseCampoTicket.fincasBufala,
+                          recibido: litrosRecibidosBufala,
+                          setRecibido: (v) => setLitrosRecibidosBufala(v),
+                          confirmado: confirmadoBufala,
+                          setConfirmado: (v) => setConfirmadoBufala(v),
+                          accent: '#7e22ce',
+                          bgCard: confirmadoBufala ? '#f0fdf4' : '#faf5ff',
+                          borderCard: confirmadoBufala ? '#86efac' : '#d8b4fe',
+                          badgeBg: '#f3e8ff',
+                        });
+                      }
+                      if (desgloseCampoTicket.tieneAcida) {
+                        bloques.push({
+                          key: 'ACIDA',
+                          label: 'Leche Ácida',
+                          emoji: '🍋',
+                          campo: desgloseCampoTicket.campoAcida,
+                          fincas: desgloseCampoTicket.fincasAcida,
+                          recibido: litrosRecibidosAcida,
+                          setRecibido: (v) => setLitrosRecibidosAcida(v),
+                          confirmado: confirmadoAcida,
+                          setConfirmado: (v) => setConfirmadoAcida(v),
+                          accent: '#dc2626',
+                          bgCard: confirmadoAcida ? '#f0fdf4' : '#fef2f2',
+                          borderCard: confirmadoAcida ? '#86efac' : '#fca5a5',
+                          badgeBg: '#fee2e2',
+                        });
+                      }
+                      for (const g of desgloseCampoTicket.gruposTransporte) {
+                        const confG = Boolean(confirmadoTransporte[g.key]);
+                        const recG = Number(litrosRecibidosTransporte[g.key] || 0);
+                        bloques.push({
+                          key: g.key,
+                          label: `Leche Transporte — ${g.companiaNombre}${g.tipoLeche === 'BUFALA' ? ' (Búfala)' : ''}`,
+                          emoji: '🚛',
+                          campo: g.campo,
+                          fincas: g.fincas,
+                          recibido: recG,
+                          setRecibido: (v) =>
+                            setLitrosRecibidosTransporte((prev) => ({ ...prev, [g.key]: v })),
+                          confirmado: confG,
+                          setConfirmado: (v) =>
+                            setConfirmadoTransporte((prev) => ({ ...prev, [g.key]: v })),
+                          accent: '#6d28d9',
+                          bgCard: confG ? '#f0fdf4' : '#f5f3ff',
+                          borderCard: confG ? '#86efac' : '#c4b5fd',
+                          badgeBg: '#ede9fe',
+                        });
+                      }
+
+                      return bloques.map((b) => {
+                        const dif = (Number(b.recibido) || 0) - b.campo;
+                        const pct = b.campo > 0 ? ((Math.abs(dif) * 100) / b.campo).toFixed(2) : '0.00';
+                        return (
+                          <div
+                            key={b.key}
+                            style={{
+                              background: b.bgCard,
+                              border: `1.5px solid ${b.borderCard}`,
+                              borderRadius: '12px',
+                              padding: '11px 12px',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: '8px',
+                            }}
+                          >
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                              <span style={{ fontSize: '12px', fontWeight: 900, color: b.accent }}>
+                                {b.emoji} {b.label}
+                                {b.fincas > 0 && (
+                                  <span style={{ fontWeight: 700, fontSize: '10.5px', color: '#64748b', marginLeft: '5px' }}>
+                                    ({b.fincas} {b.fincas === 1 ? 'finca' : 'fincas'})
+                                  </span>
+                                )}
+                              </span>
+                              <span
+                                style={{
+                                  fontSize: '10.5px',
+                                  fontWeight: 800,
+                                  padding: '2px 7px',
+                                  borderRadius: '999px',
+                                  background: dif === 0 ? '#dcfce7' : dif < 0 ? '#ffe4e6' : '#e0f2fe',
+                                  color: dif === 0 ? '#15803d' : dif < 0 ? '#be123c' : '#0369a1',
+                                }}
+                              >
+                                {dif === 0 ? '✓ Cuadrado (0 L)' : dif < 0 ? `Merma ${dif} L (-${pct}%)` : `+${dif} L (+${pct}%)`}
+                              </span>
+                            </div>
+
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.25fr', gap: '8px', alignItems: 'center' }}>
+                              <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '7px 10px' }}>
+                                <span style={{ fontSize: '9.5px', fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>
+                                  En Campo ({b.key})
+                                </span>
+                                <div style={{ fontSize: '16px', fontWeight: 900, color: '#0f172a', marginTop: '1px' }}>
+                                  {b.campo.toLocaleString()} <small style={{ fontSize: '10.5px', color: '#64748b' }}>L</small>
+                                </div>
+                              </div>
+                              <div style={{ background: '#ffffff', border: `1.5px solid ${b.borderCard}`, borderRadius: '8px', padding: '5px 8px' }}>
+                                <label style={{ display: 'block', fontSize: '9.5px', fontWeight: 800, color: b.accent, textTransform: 'uppercase', marginBottom: '2px' }}>
+                                  Recibidos {b.key} *
+                                </label>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  className="form-input"
+                                  required
+                                  style={{ fontSize: '16px', fontWeight: 900, color: b.accent, height: '30px', width: '100%', background: '#ffffff', border: 'none', padding: '0 4px' }}
+                                  value={b.recibido || ''}
+                                  onChange={(e) => {
+                                    const val = Math.max(0, Number(e.target.value));
+                                    b.setRecibido(val);
+                                  }}
+                                />
+                              </div>
+                            </div>
+
+                            <label
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '7px',
+                                fontSize: '11.5px',
+                                fontWeight: 700,
+                                color: b.confirmado ? '#15803d' : '#334155',
+                                cursor: 'pointer',
+                                marginTop: '2px',
+                              }}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={b.confirmado}
+                                onChange={(e) => b.setConfirmado(e.target.checked)}
+                                style={{ width: '16px', height: '16px', accentColor: '#16a34a', cursor: 'pointer' }}
+                              />
+                              Confirmo <strong>{Number(b.recibido || 0).toLocaleString()} L</strong> de <strong>{b.label}</strong>
+                            </label>
+                          </div>
+                        );
+                      });
+                    })()}
                   </div>
 
-                  {/* OPCION 2: RECARGAR Y DESPACHAR */}
-                  <div
-                    onClick={() => {
-                      setModoRecepcion('RECARGAR_Y_DESPACHAR');
-                      if (destinosRecarga.length === 1 && destinosRecarga[0].litrosDespachados === 0) {
-                        setDestinosRecarga([{ ...destinosRecarga[0], litrosDespachados: Number(litrosRecibidosInput) || 0 }]);
-                      }
-                    }}
-                    style={{
-                      cursor: 'pointer',
-                      borderRadius: '12px',
-                      padding: '14px',
-                      border: modoRecepcion === 'RECARGAR_Y_DESPACHAR' ? '2.5px solid #9333ea' : '1.5px solid #e2e8f0',
-                      background: modoRecepcion === 'RECARGAR_Y_DESPACHAR' ? '#faf5ff' : '#ffffff',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '4px',
-                      transition: 'all 0.15s ease-in-out',
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <span style={{ fontSize: '13px', fontWeight: 800, color: modoRecepcion === 'RECARGAR_Y_DESPACHAR' ? '#9333ea' : '#334155' }}>
-                        <i className="fa-solid fa-truck-fast" style={{ marginRight: '6px' }}></i>
-                        RECARGAR Y DESPACHAR
+                  {/* 3. PROCESO A REALIZAR */}
+                  <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '14px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <span style={{ width: '22px', height: '22px', borderRadius: '6px', background: '#f3e8ff', color: '#7e22ce', fontSize: '11px', fontWeight: 900, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                        3
                       </span>
-                      <input
-                        type="radio"
-                        checked={modoRecepcion === 'RECARGAR_Y_DESPACHAR'}
-                        onChange={() => {
+                      <span style={{ fontSize: '12px', fontWeight: 800, color: '#0f172a', textTransform: 'uppercase' }}>
+                        Proceso a Realizar
+                      </span>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                      <div
+                        onClick={() => setModoRecepcion('DEJAR_EN_RECEPTORIA')}
+                        style={{
+                          cursor: 'pointer',
+                          borderRadius: '10px',
+                          padding: '10px 12px',
+                          border: modoRecepcion === 'DEJAR_EN_RECEPTORIA' ? '2px solid #0284c7' : '1px solid #e2e8f0',
+                          background: modoRecepcion === 'DEJAR_EN_RECEPTORIA' ? '#eff6ff' : '#ffffff',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '3px' }}>
+                          <span style={{ fontSize: '12px', fontWeight: 800, color: modoRecepcion === 'DEJAR_EN_RECEPTORIA' ? '#0284c7' : '#334155' }}>
+                            Descargar a Silos
+                          </span>
+                          <input
+                            type="radio"
+                            checked={modoRecepcion === 'DEJAR_EN_RECEPTORIA'}
+                            onChange={() => setModoRecepcion('DEJAR_EN_RECEPTORIA')}
+                            style={{ accentColor: '#0284c7', width: '15px', height: '15px' }}
+                          />
+                        </div>
+                        <p style={{ margin: 0, fontSize: '10.5px', color: '#64748b', lineHeight: 1.3 }}>
+                          Almacena en silos por tipo y cierra el viaje.
+                        </p>
+                      </div>
+
+                      <div
+                        onClick={() => {
                           setModoRecepcion('RECARGAR_Y_DESPACHAR');
                           if (destinosRecarga.length === 1 && destinosRecarga[0].litrosDespachados === 0) {
-                            setDestinosRecarga([{ ...destinosRecarga[0], litrosDespachados: Number(litrosRecibidosInput) || 0 }]);
+                            const filasInit: DestinoSalidaRow[] = [];
+                            if (desgloseCampoTicket.tieneVaca && litrosRecibidosVaca > 0) {
+                              filasInit.push({ id: 'vaca_1', companiaId: 0, litrosDespachados: litrosRecibidosVaca, tipoLeche: 'VACA', numeroGuiaSADA: '', observacion: '' });
+                            }
+                            if (desgloseCampoTicket.tieneBufala && litrosRecibidosBufala > 0) {
+                              filasInit.push({ id: 'bufala_1', companiaId: 0, litrosDespachados: litrosRecibidosBufala, tipoLeche: 'BUFALA', numeroGuiaSADA: '', observacion: '' });
+                            }
+                            if (desgloseCampoTicket.tieneAcida && litrosRecibidosAcida > 0) {
+                              filasInit.push({ id: 'acida_1', companiaId: 0, litrosDespachados: litrosRecibidosAcida, tipoLeche: 'ACIDA', numeroGuiaSADA: '', observacion: '' });
+                            }
+                            for (const g of desgloseCampoTicket.gruposTransporte) {
+                              const recG = Number(litrosRecibidosTransporte[g.key] || 0);
+                              if (recG > 0) {
+                                filasInit.push({
+                                  id: g.key,
+                                  companiaId: g.companiaId > 0 ? g.companiaId : 0,
+                                  litrosDespachados: recG,
+                                  tipoLeche: g.tipoLeche,
+                                  numeroGuiaSADA: '',
+                                  observacion: `[TRANSPORTE ${g.companiaNombre}]`,
+                                });
+                              }
+                            }
+                            if (filasInit.length > 0) setDestinosRecarga(filasInit);
                           }
                         }}
-                        style={{ accentColor: '#9333ea', width: '16px', height: '16px' }}
-                      />
+                        style={{
+                          cursor: 'pointer',
+                          borderRadius: '10px',
+                          padding: '10px 12px',
+                          border: modoRecepcion === 'RECARGAR_Y_DESPACHAR' ? '2px solid #9333ea' : '1px solid #e2e8f0',
+                          background: modoRecepcion === 'RECARGAR_Y_DESPACHAR' ? '#faf5ff' : '#ffffff',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '3px' }}>
+                          <span style={{ fontSize: '12px', fontWeight: 800, color: modoRecepcion === 'RECARGAR_Y_DESPACHAR' ? '#9333ea' : '#334155' }}>
+                            Recargar y Despachar
+                          </span>
+                          <input
+                            type="radio"
+                            checked={modoRecepcion === 'RECARGAR_Y_DESPACHAR'}
+                            onChange={() => setModoRecepcion('RECARGAR_Y_DESPACHAR')}
+                            style={{ accentColor: '#9333ea', width: '15px', height: '15px' }}
+                          />
+                        </div>
+                        <p style={{ margin: 0, fontSize: '10.5px', color: '#64748b', lineHeight: 1.3 }}>
+                          Continúa a planta con multi-destinos.
+                        </p>
+                      </div>
                     </div>
-                    <p style={{ margin: 0, fontSize: '11px', color: '#64748b', lineHeight: 1.3 }}>
-                      El camión continúa a planta/compañía. Permite recargar silos y añadir multi-destinos.
-                    </p>
                   </div>
                 </div>
               </div>
 
-              {/* CONTENIDO EXCLUSIVO: RECARGAR Y DESPACHAR */}
+              {/* CONTENIDO EXCLUSIVO: RECARGAR Y DESPACHAR (ancho completo cuando se activa) */}
+              <div style={{ marginTop: '14px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
               {modoRecepcion === 'RECARGAR_Y_DESPACHAR' && (
                 <div
                   style={{
@@ -5954,28 +6384,60 @@ export const ReceptoriaPage: React.FC = () => {
                   placeholder="Detalles sobre temperatura, acidez, condiciones de la leche, etc."
                   value={obsRecepcionInput}
                   onChange={(e) => setObsRecepcionInput(e.target.value)}
-                  style={{ fontSize: '12.5px', resize: 'vertical' }}
+                  style={{ fontSize: '12.5px', resize: 'vertical', width: '100%' }}
                 />
+              </div>
               </div>
             </div>
 
             {/* BOTONES DEL MODAL */}
             <div
               style={{
+                flexShrink: 0,
                 padding: '14px 22px',
-                background: '#f8fafc',
+                background: '#ffffff',
                 borderTop: '1px solid #e2e8f0',
                 display: 'flex',
-                justifyContent: 'flex-end',
+                justifyContent: 'space-between',
                 gap: '10px',
                 alignItems: 'center',
+                flexWrap: 'wrap',
               }}
             >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '11.5px', fontWeight: 700, flexWrap: 'wrap' }}>
+                <span style={{ color: fincasVerificadasIds.size === fincasViajeVerificar.length ? '#16a34a' : '#d97706' }}>
+                  {fincasVerificadasIds.size === fincasViajeVerificar.length ? '✓' : '○'} Fincas ({fincasVerificadasIds.size}/{fincasViajeVerificar.length})
+                </span>
+                {desgloseCampoTicket.tieneVaca && (
+                  <span style={{ color: confirmadoVaca && Number(litrosRecibidosVaca) > 0 ? '#16a34a' : '#dc2626' }}>
+                    {confirmadoVaca && Number(litrosRecibidosVaca) > 0 ? '✓' : '○'} 🥛 Vaca: {Number(litrosRecibidosVaca || 0).toLocaleString()} L
+                  </span>
+                )}
+                {desgloseCampoTicket.tieneBufala && (
+                  <span style={{ color: confirmadoBufala && Number(litrosRecibidosBufala) > 0 ? '#16a34a' : '#dc2626' }}>
+                    {confirmadoBufala && Number(litrosRecibidosBufala) > 0 ? '✓' : '○'} 🐃 Búfala: {Number(litrosRecibidosBufala || 0).toLocaleString()} L
+                  </span>
+                )}
+                {desgloseCampoTicket.tieneAcida && (
+                  <span style={{ color: confirmadoAcida && Number(litrosRecibidosAcida) > 0 ? '#16a34a' : '#dc2626' }}>
+                    {confirmadoAcida && Number(litrosRecibidosAcida) > 0 ? '✓' : '○'} 🍋 Ácida: {Number(litrosRecibidosAcida || 0).toLocaleString()} L
+                  </span>
+                )}
+                {desgloseCampoTicket.gruposTransporte.map((g) => {
+                  const okG = Boolean(confirmadoTransporte[g.key]) && Number(litrosRecibidosTransporte[g.key] || 0) > 0;
+                  return (
+                    <span key={g.key} style={{ color: okG ? '#16a34a' : '#dc2626' }}>
+                      {okG ? '✓' : '○'} 🚛 {g.companiaNombre}: {Number(litrosRecibidosTransporte[g.key] || 0).toLocaleString()} L
+                    </span>
+                  );
+                })}
+              </div>
+              <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
               <button
                 type="button"
                 className="btn btn-secondary"
                 onClick={() => setModalVerificarViaje(false)}
-                style={{ height: '38px', padding: '0 16px', fontWeight: 600 }}
+                style={{ height: '38px', padding: '0 16px', fontWeight: 700, borderRadius: '10px' }}
               >
                 Cancelar
               </button>
@@ -5983,22 +6445,23 @@ export const ReceptoriaPage: React.FC = () => {
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={recibirViajeMutation.isPending || (Number(litrosRecibidosInput) <= 0)}
+                disabled={recibirViajeMutation.isPending || totalLitrosRecibidosPorTipo <= 0 || !todosTiposConfirmados}
                 onClick={() => recibirViajeMutation.mutate()}
                 style={{
                   height: '38px',
                   padding: '0 20px',
                   fontWeight: 800,
                   fontSize: '13px',
-                  background: modoRecepcion === 'RECARGAR_Y_DESPACHAR' ? 'linear-gradient(135deg, #9333ea, #7e22ce)' : '#0284c7',
+                  background: modoRecepcion === 'RECARGAR_Y_DESPACHAR' ? 'linear-gradient(135deg, #9333ea, #7e22ce)' : 'linear-gradient(135deg, #0284c7, #0369a1)',
                   border: 'none',
-                  borderRadius: '8px',
+                  borderRadius: '10px',
                   boxShadow: modoRecepcion === 'RECARGAR_Y_DESPACHAR' ? '0 4px 12px rgba(147, 51, 234, 0.3)' : '0 4px 12px rgba(2, 132, 199, 0.3)',
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '8px',
                   color: '#ffffff',
-                  cursor: 'pointer',
+                  cursor: recibirViajeMutation.isPending || Number(litrosRecibidosInput) <= 0 || !tipoLecheRecepcionValidado ? 'not-allowed' : 'pointer',
+                  opacity: recibirViajeMutation.isPending || Number(litrosRecibidosInput) <= 0 || !tipoLecheRecepcionValidado ? 0.55 : 1,
                 }}
               >
                 {recibirViajeMutation.isPending ? (
@@ -6007,7 +6470,7 @@ export const ReceptoriaPage: React.FC = () => {
                   </>
                 ) : modoRecepcion === 'RECARGAR_Y_DESPACHAR' ? (
                   <>
-                    <i className="fa-solid fa-paper-plane"></i> Confirmar Recarga y Despacho a Compañía
+                    <i className="fa-solid fa-paper-plane"></i> Confirmar Recarga y Despacho
                   </>
                 ) : (
                   <>
@@ -6015,6 +6478,7 @@ export const ReceptoriaPage: React.FC = () => {
                   </>
                 )}
               </button>
+              </div>
             </div>
           </div>
         </div>

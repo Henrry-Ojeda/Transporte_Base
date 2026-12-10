@@ -12,6 +12,9 @@ namespace TrazaLac.Core.DTOs
 
         // Métricas Globales
         public decimal StockInicialTanque { get; set; } = 0m;
+        public decimal AjusteFinalSiloLitros { get; set; } = 0m;
+        public string? MotivoAjusteFinalSilo { get; set; }
+        public DateTime? AjusteFinalSiloFecha { get; set; }
         public decimal TotalRecolectadoFincas { get; set; }
         public decimal TotalEntradasTanque { get; set; }
         public decimal TotalSalidasTanque { get; set; }
@@ -19,6 +22,10 @@ namespace TrazaLac.Core.DTOs
         public decimal TotalEntregasDirectas { get; set; }
         public decimal TotalComercializadoCompanias { get; set; }
         public decimal TotalMermaRuta { get; set; }
+        public decimal TotalMermaQueseras { get; set; }
+        public decimal TotalMermaSilo { get; set; }
+        public decimal TotalMermaConsolidada { get; set; }
+        public decimal PorcentajeMermaConsolidada { get; set; }
         public decimal DiferenciaDescuadre { get; set; } // 0.00 si está 100% cuadrado
 
         // Resumen de los 4 Procesos Operativos

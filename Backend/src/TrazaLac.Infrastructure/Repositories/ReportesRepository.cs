@@ -44,11 +44,13 @@ namespace TrazaLac.Infrastructure.Repositories
             using var connection = new SqlConnection(_connectionString);
 
             var sqlRutas = @"
-                SELECT CONVERT(varchar(10), Fecha, 120) AS Fecha, ISNULL(SUM(Litros), 0) AS Litros
-                FROM TB_RUTAS_RECOLECCION
-                WHERE Fecha >= @fechaInicio AND Fecha <= @fechaFin
-                GROUP BY Fecha
-                ORDER BY Fecha";
+                SELECT CONVERT(varchar(10), r.Fecha, 120) AS Fecha, ISNULL(SUM(r.Litros), 0) AS Litros
+                FROM TB_RUTAS_RECOLECCION r
+                LEFT JOIN TB_FINCAS f ON r.FincaId = f.Id
+                WHERE r.Fecha >= @fechaInicio AND r.Fecha <= @fechaFin
+                  AND ISNULL(f.TipoServicioId, 1) <> 2
+                GROUP BY r.Fecha
+                ORDER BY r.Fecha";
 
             var sqlReceptorias = @"
                 WITH EntregasUnificadas AS (
@@ -56,7 +58,16 @@ namespace TrazaLac.Infrastructure.Repositories
                     SELECT 
                         cc.Fecha, 
                         COALESCE(NULLIF(cc.LitrosRecibidosCompania, 0), cc.LitrosDespachados, 0) AS Litros,
-                        c.TipoServicioId
+                        CASE 
+                            WHEN cc.ControlRutaId IS NOT NULL AND (
+                                SELECT ISNULL(SUM(CASE WHEN ISNULL(ff.TipoServicioId, 1) = 2 THEN rr.Litros ELSE 0 END), 0)
+                                FROM TB_RUTAS_RECOLECCION rr
+                                INNER JOIN TB_FINCAS ff ON rr.FincaId = ff.Id
+                                WHERE rr.ControlRutaId = cc.ControlRutaId
+                            ) = COALESCE(NULLIF(cc.LitrosRecibidosCompania, 0), cc.LitrosDespachados, 0)
+                            THEN 2
+                            ELSE ISNULL(c.TipoServicioId, 1)
+                        END AS TipoServicioId
                     FROM TB_CONTROL_COMPANIAS cc
                     INNER JOIN TB_COMPANIAS c ON cc.CompaniaId = c.Id
                     WHERE cc.Fecha >= @fechaInicio AND cc.Fecha <= @fechaFin
@@ -87,6 +98,7 @@ namespace TrazaLac.Infrastructure.Repositories
                 )
                 SELECT CONVERT(varchar(10), Fecha, 120) AS Fecha, ISNULL(SUM(Litros), 0) AS Litros
                 FROM EntregasUnificadas
+                WHERE ISNULL(TipoServicioId, 1) <> 2
                 GROUP BY Fecha
                 ORDER BY Fecha";
 
@@ -343,7 +355,7 @@ namespace TrazaLac.Infrastructure.Repositories
                     resultado.Add(new ReporteEntidadResumenDto
                     {
                         Id = id,
-                        Nombre = $"{nombre} (BÃºfala)",
+                        Nombre = $"{nombre} (Búfala)",
                         Propietario = prop,
                         PrecioLitroUSD = pB,
                         PrecioBufalaLitroUSD = pB,
@@ -372,7 +384,7 @@ namespace TrazaLac.Infrastructure.Repositories
                     resultado.Add(new ReporteEntidadResumenDto
                     {
                         Id = id,
-                        Nombre = esSoloBufala ? $"{nombre} (BÃºfala)" : nombre,
+                        Nombre = esSoloBufala ? $"{nombre} (Búfala)" : nombre,
                         Propietario = prop,
                         PrecioLitroUSD = pAplicado,
                         PrecioBufalaLitroUSD = precioBufala,
@@ -403,9 +415,21 @@ namespace TrazaLac.Infrastructure.Repositories
             int cIdActivo = await connection.ExecuteScalarAsync<int?>(
                 "SELECT TOP 1 Id FROM TB_CICLOS_OPERATIVOS WHERE Estado = 'ABIERTO' ORDER BY FechaInicio DESC, Id DESC") ?? 0;
 
+            // Resolver el ciclo con mayor cantidad de días solapados con [@fechaInicio, @fechaFin]
+            // (evita que productores con corte distinto, ej. Lunes-Domingo, hereden la tasa pagada de la semana anterior)
             int? cicloIdFiltro = await connection.ExecuteScalarAsync<int?>(
-                "SELECT TOP 1 Id FROM TB_CICLOS_OPERATIVOS WHERE @fechaInicio >= CAST(FechaInicio AS DATE) AND @fechaInicio <= CAST(FechaFin AS DATE)",
-                new { fechaInicio = fechaInicio.Date });
+                @"SELECT TOP 1 Id
+                  FROM TB_CICLOS_OPERATIVOS
+                  WHERE CAST(FechaInicio AS DATE) <= @fechaFin
+                    AND CAST(FechaFin AS DATE) >= @fechaInicio
+                  ORDER BY
+                    DATEDIFF(DAY,
+                      CASE WHEN CAST(FechaInicio AS DATE) > @fechaInicio THEN CAST(FechaInicio AS DATE) ELSE @fechaInicio END,
+                      CASE WHEN CAST(FechaFin AS DATE) < @fechaFin THEN CAST(FechaFin AS DATE) ELSE @fechaFin END
+                    ) DESC,
+                    FechaFin DESC,
+                    Id DESC",
+                new { fechaInicio = fechaInicio.Date, fechaFin = fechaFin.Date });
             if (!cicloIdFiltro.HasValue || cicloIdFiltro.Value <= 0)
             {
                 cicloIdFiltro = cIdActivo;
@@ -421,7 +445,7 @@ namespace TrazaLac.Infrastructure.Repositories
                 FROM TB_FINCAS f
                 LEFT JOIN TB_TIPO_SERVICIO ts ON f.TipoServicioId = ts.Id
                 INNER JOIN TB_RUTAS_RECOLECCION r ON f.Id = r.FincaId
-                WHERE f.Id != 68
+                WHERE UPPER(ISNULL(f.Nombre, '')) NOT LIKE '%CHOFER%'
                   AND (@tieneFincas = 0 OR f.Id IN @fincaIds)
                   AND CAST(r.Fecha AS DATE) >= @fechaInicio
                   AND CAST(r.Fecha AS DATE) <= @fechaFin
@@ -463,7 +487,7 @@ namespace TrazaLac.Infrastructure.Repositories
                 FROM TB_RUTAS_RECOLECCION r
                 INNER JOIN TB_FINCAS f ON r.FincaId = f.Id
                 LEFT JOIN TB_USUARIOS u ON r.UsuarioId = u.Id
-                WHERE f.Id != 68
+                WHERE UPPER(ISNULL(f.Nombre, '')) NOT LIKE '%CHOFER%'
                   AND (@tieneFincas = 0 OR r.FincaId IN @fincaIds)
                   AND CAST(r.Fecha AS DATE) >= @fechaInicio
                   AND CAST(r.Fecha AS DATE) <= @fechaFin
@@ -648,7 +672,7 @@ namespace TrazaLac.Infrastructure.Repositories
                         resultado.Add(new ReporteEntidadResumenDto
                         {
                             Id = id,
-                            Nombre = $"{nombre} (BÃºfala)",
+                            Nombre = $"{nombre} (Búfala)",
                             Propietario = prop,
                             CedulaRIF = rif,
                             TipoServicioId = finca.TipoServicioId != null ? Convert.ToInt32(finca.TipoServicioId) : 1,

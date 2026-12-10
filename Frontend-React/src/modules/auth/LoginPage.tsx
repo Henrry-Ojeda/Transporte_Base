@@ -24,9 +24,11 @@ export const LoginPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [empresaNombre, setEmpresaNombre] = useState<string>(defaultNombre);
+  const [empresaLogo, setEmpresaLogo] = useState<string | null>(null);
   const [modoAcceso, setModoAcceso] = useState<'credenciales' | 'codigo'>('credenciales');
   const [codigoInput, setCodigoInput] = useState('');
   const [vinculando, setVinculando] = useState(false);
+  const isDark = theme === 'dark';
 
   // Resolución 100% dinámica de la empresa desde SaaS Master (cero datos duros)
   useEffect(() => {
@@ -48,6 +50,9 @@ export const LoginPage: React.FC = () => {
         if (info?.nombre) {
           setEmpresaNombre(info.nombre);
           updateAppIcon(info.logoUrl, info.nombre);
+        }
+        if (info?.logoUrl) {
+          setEmpresaLogo(info.logoUrl);
         }
         const mods = info?.modulosHabilitados ?? info?.ModulosHabilitados;
         if (Array.isArray(mods)) {
@@ -236,24 +241,54 @@ export const LoginPage: React.FC = () => {
         style={{ maxWidth: '440px', padding: '2.5rem', margin: 'auto', background: 'var(--t-surface)', border: '1px solid var(--t-border)', backdropFilter: 'blur(14px)' }}
       >
         {/* Cabecera / Logo */}
-        <div className="text-center mb-8" style={{ textAlign: 'center', marginBottom: '2rem' }}>
-          <div 
+        <div className="text-center mb-8" style={{ textAlign: 'center', marginBottom: '1.75rem' }}>
+          <div
             className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center mx-auto mb-4 text-3xl shadow-lg shadow-blue-500/30"
-            style={{ width: '4rem', height: '4rem', margin: '0 auto 1rem auto', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+            style={{
+              width: '4.25rem',
+              height: '4.25rem',
+              margin: '0 auto 1rem auto',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              overflow: 'hidden',
+              background: empresaLogo ? '#ffffff' : undefined,
+              border: empresaLogo ? '1px solid var(--t-border)' : undefined,
+              padding: empresaLogo ? '6px' : undefined,
+            }}
           >
-            🥛
+            {empresaLogo ? (
+              <img
+                src={empresaLogo}
+                alt={empresaNombre}
+                style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+              />
+            ) : (
+              '🥛'
+            )}
           </div>
-          <h1 className="text-2xl font-black text-slate-900 tracking-tight" style={{ fontSize: '1.5rem', fontWeight: 900 }}>
+          <h1 style={{ fontSize: '1.5rem', fontWeight: 900, color: 'var(--t-text)', margin: 0, letterSpacing: '-0.02em' }}>
             Iniciar Sesión
           </h1>
-          <div 
-            className="inline-flex items-center gap-1.5 px-3 py-1 mt-2 rounded-full bg-blue-50 border border-blue-200 text-blue-700 text-xs font-bold"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.375rem', padding: '0.25rem 0.75rem', marginTop: '0.5rem', borderRadius: '9999px' }}
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.375rem',
+              padding: '0.25rem 0.75rem',
+              marginTop: '0.5rem',
+              borderRadius: '9999px',
+              background: isDark ? 'rgba(59, 130, 246, 0.16)' : '#eff6ff',
+              border: isDark ? '1px solid rgba(96, 165, 250, 0.35)' : '1px solid #bfdbfe',
+              color: isDark ? '#93c5fd' : '#1d4ed8',
+              fontSize: '0.75rem',
+              fontWeight: 800,
+            }}
           >
             <Building2 className="w-3.5 h-3.5" style={{ width: '0.875rem', height: '0.875rem' }} />
             <span>{empresaNombre}</span>
           </div>
-          <p className="text-xs sm:text-sm text-slate-500 mt-2 font-medium" style={{ marginTop: '0.5rem', color: '#64748b', fontSize: '0.875rem' }}>
+          <p style={{ marginTop: '0.5rem', color: isDark ? '#94a3b8' : '#64748b', fontSize: '0.84rem', fontWeight: 500 }}>
             Sistema de Transporte y Liquidación de Leche
           </p>
 
@@ -280,7 +315,8 @@ export const LoginPage: React.FC = () => {
             display: 'grid',
             gridTemplateColumns: '1fr 1fr',
             gap: '6px',
-            background: '#f1f5f9',
+            background: isDark ? 'rgba(15, 23, 42, 0.7)' : '#f1f5f9',
+            border: isDark ? '1px solid rgba(148, 163, 184, 0.2)' : '1px solid transparent',
             padding: '4px',
             borderRadius: '14px',
             marginBottom: '1.25rem',
@@ -293,12 +329,12 @@ export const LoginPage: React.FC = () => {
               padding: '9px 6px',
               borderRadius: '10px',
               border: 'none',
-              background: modoAcceso === 'credenciales' ? '#ffffff' : 'transparent',
-              color: modoAcceso === 'credenciales' ? '#2563eb' : '#64748b',
+              background: modoAcceso === 'credenciales' ? (isDark ? '#1e293b' : '#ffffff') : 'transparent',
+              color: modoAcceso === 'credenciales' ? (isDark ? '#60a5fa' : '#2563eb') : (isDark ? '#94a3b8' : '#64748b'),
               fontWeight: 800,
               fontSize: '12.5px',
               cursor: 'pointer',
-              boxShadow: modoAcceso === 'credenciales' ? '0 2px 6px rgba(0,0,0,0.08)' : 'none',
+              boxShadow: modoAcceso === 'credenciales' ? '0 2px 6px rgba(0,0,0,0.12)' : 'none',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -317,12 +353,12 @@ export const LoginPage: React.FC = () => {
               padding: '9px 6px',
               borderRadius: '10px',
               border: 'none',
-              background: modoAcceso === 'codigo' ? '#ffffff' : 'transparent',
-              color: modoAcceso === 'codigo' ? '#059669' : '#64748b',
+              background: modoAcceso === 'codigo' ? (isDark ? '#1e293b' : '#ffffff') : 'transparent',
+              color: modoAcceso === 'codigo' ? (isDark ? '#34d399' : '#059669') : (isDark ? '#94a3b8' : '#64748b'),
               fontWeight: 800,
               fontSize: '12.5px',
               cursor: 'pointer',
-              boxShadow: modoAcceso === 'codigo' ? '0 2px 6px rgba(0,0,0,0.08)' : 'none',
+              boxShadow: modoAcceso === 'codigo' ? '0 2px 6px rgba(0,0,0,0.12)' : 'none',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -444,8 +480,7 @@ export const LoginPage: React.FC = () => {
             {/* Campo Usuario */}
             <div>
               <label 
-                className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2"
-                style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: '#334155', textTransform: 'uppercase', marginBottom: '0.5rem' }}
+                style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: isDark ? '#cbd5e1' : '#334155', textTransform: 'uppercase', marginBottom: '0.5rem' }}
               >
                 Usuario
               </label>
@@ -471,13 +506,13 @@ export const LoginPage: React.FC = () => {
                     paddingTop: '0.85rem',
                     paddingBottom: '0.85rem',
                     borderRadius: '0.75rem',
-                    border: '1px solid #cbd5e1',
-                    backgroundColor: '#f8fafc',
+                    border: isDark ? '1px solid rgba(148, 163, 184, 0.3)' : '1px solid #cbd5e1',
+                    backgroundColor: isDark ? '#0f172a' : '#f8fafc',
                     fontSize: '0.875rem',
-                    color: '#1e293b',
+                    color: isDark ? '#f8fafc' : '#1e293b',
                     outline: 'none'
                   }}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition disabled:opacity-60 font-medium"
+                  className="w-full rounded-xl text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition disabled:opacity-60 font-medium"
                 />
               </div>
             </div>
@@ -485,8 +520,7 @@ export const LoginPage: React.FC = () => {
             {/* Campo Contraseña */}
             <div>
               <label 
-                className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2"
-                style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: '#334155', textTransform: 'uppercase', marginBottom: '0.5rem' }}
+                style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: isDark ? '#cbd5e1' : '#334155', textTransform: 'uppercase', marginBottom: '0.5rem' }}
               >
                 Contraseña
               </label>
@@ -512,13 +546,13 @@ export const LoginPage: React.FC = () => {
                     paddingTop: '0.85rem',
                     paddingBottom: '0.85rem',
                     borderRadius: '0.75rem',
-                    border: '1px solid #cbd5e1',
-                    backgroundColor: '#f8fafc',
+                    border: isDark ? '1px solid rgba(148, 163, 184, 0.3)' : '1px solid #cbd5e1',
+                    backgroundColor: isDark ? '#0f172a' : '#f8fafc',
                     fontSize: '0.875rem',
-                    color: '#1e293b',
+                    color: isDark ? '#f8fafc' : '#1e293b',
                     outline: 'none'
                   }}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition disabled:opacity-60 font-medium"
+                  className="w-full rounded-xl text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition disabled:opacity-60 font-medium"
                 />
                 <button
                   type="button"

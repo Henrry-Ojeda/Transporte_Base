@@ -118,6 +118,7 @@ export interface DespachoCompaniaDto {
   controlRutaId?: number;
   codigoTicket?: string;
   esPrincipal?: boolean;
+  esSalidaDeSilo?: boolean;
   fotoReciboUrl?: string;
   createdAt?: string;
 }
@@ -162,8 +163,28 @@ export interface ControlTanquesDiarioDto {
   cierreConfirmadoAt?: string;
   estado?: string;
   filasRecepcionJson?: string;
+  lecturasTanquesJson?: string;
   observaciones?: string;
   puedeModificar?: boolean;
+}
+
+export interface TanqueReceptoriaDto {
+  id: number;
+  nombre: string;
+  capacidadLitros: number;
+  tipoLeche: string;
+  orden: number;
+  activo: boolean;
+  observaciones?: string;
+}
+
+export interface GuardarTanqueReceptoriaDto {
+  nombre: string;
+  capacidadLitros: number;
+  tipoLeche: string;
+  orden: number;
+  activo: boolean;
+  observaciones?: string;
 }
 
 export interface PlanificacionRutaChoferDto {
@@ -252,6 +273,9 @@ export interface BalanceVolumetricoDto {
   fechaInicio?: string;
   fechaFin?: string;
   stockInicialTanque: number;
+  ajusteFinalSiloLitros?: number;
+  motivoAjusteFinalSilo?: string;
+  ajusteFinalSiloFecha?: string;
   totalRecolectadoFincas: number;
   totalEntradasTanque: number;
   totalSalidasTanque: number;
@@ -259,6 +283,10 @@ export interface BalanceVolumetricoDto {
   totalEntregasDirectas: number;
   totalComercializadoCompanias: number;
   totalMermaRuta: number;
+  totalMermaQueseras?: number;
+  totalMermaSilo?: number;
+  totalMermaConsolidada?: number;
+  porcentajeMermaConsolidada?: number;
   diferenciaDescuadre: number;
   proceso1_FincaReceptoria: ResumenProcesoDto;
   proceso2_FincaReceptoriaCompania: ResumenProcesoDto;

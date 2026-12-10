@@ -201,7 +201,9 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
     try {
       const res = await bcvApi.sincronizarTasaBcvLive();
       await queryClient.invalidateQueries({ queryKey: ['bcv-hoy'] });
+      await queryClient.invalidateQueries({ queryKey: ['bcv-hoy-reportes'] });
       await queryClient.invalidateQueries({ queryKey: ['historial-bcv'] });
+      await queryClient.invalidateQueries({ queryKey: ['reporte-dinamico'] });
       await refetchBcv();
       Swal.fire({
         icon: 'success',
@@ -257,6 +259,14 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
   const numSemana = cicloData?.numeroSemana || cicloData?.semana || (match ? parseInt(match[1]) : 0) || computedWeek || cicloData?.id || 0;
   const fechaIniStr = cicloData?.fechaInicio ? new Date(cicloData.fechaInicio).toLocaleDateString('es-VE') : '';
   const fechaFinStr = cicloData?.fechaFin ? new Date(cicloData.fechaFin).toLocaleDateString('es-VE') : '';
+  const fmtDiaMes = (iso?: string) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    return d.toLocaleDateString('es-VE', { day: '2-digit', month: '2-digit' });
+  };
+  const fechaIniCorta = fmtDiaMes(cicloData?.fechaInicio);
+  const fechaFinCorta = fmtDiaMes(cicloData?.fechaFin);
   
   const rawCode = (cicloData?.codigo || '').trim();
   const esCodigoInvalido = !rawCode || rawCode.includes('# ()') || rawCode.endsWith('()') || !/\d+/.test(rawCode);
@@ -286,20 +296,36 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
         >
           <i className="fa-solid fa-bars"></i>
         </button>
-        <div className="brand-logo" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <div className="brand-logo" style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
           {empresaConfig?.logoUrl ? (
             <img
               src={empresaConfig.logoUrl}
               alt="Logo"
-              style={{ maxHeight: '28px', maxWidth: '40px', objectFit: 'contain', borderRadius: '4px' }}
+              style={{ maxHeight: '26px', maxWidth: '36px', objectFit: 'contain', borderRadius: '4px', flexShrink: 0 }}
             />
           ) : (
             <i className="fa-solid fa-cow brand-icon"></i>
           )}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-            <span className="brand-title" style={{ lineHeight: 1.05 }}>RUTAS DE LECHE</span>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1px', minWidth: 0 }}>
+            <span className="brand-title" style={{ lineHeight: 1.05, fontSize: '14px', letterSpacing: '-0.2px' }}>
+              RUTAS DE LECHE
+            </span>
             {(empresaConfig?.nombre || empresaConfig?.nombreEmpresa) && (
-              <span style={{ fontSize: '10px', fontWeight: 700, color: 'var(--t-muted)', textTransform: 'uppercase', letterSpacing: '0.45px', lineHeight: 1 }}>
+              <span
+                style={{
+                  fontSize: '9.5px',
+                  fontWeight: 700,
+                  color: 'var(--t-muted)',
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.35px',
+                  lineHeight: 1.1,
+                  maxWidth: '185px',
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                }}
+                title={empresaConfig?.nombre || empresaConfig?.nombreEmpresa}
+              >
                 {empresaConfig?.nombre || empresaConfig?.nombreEmpresa}
               </span>
             )}
@@ -308,60 +334,111 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
       </div>
 
       <div className="nav-center">
-        {/* WIDGET TASA BCV HOY (Exclusivo Administradores, Supervisores y Finanzas - Chofer y Receptor no gestionan montos ni tasas) */}
-        {puedeVerYGestionarBcv && (
-          <div
-            className="bcv-widget"
-            id="bcvWidget"
-            title="Consultar y registrar tasa oficial en vivo"
-            style={{ cursor: 'pointer' }}
-            onClick={handleSyncBcv}
-          >
-            <div className="bcv-icon">
-              <i className={`fa-solid ${sincronizandoBcv ? 'fa-spinner fa-spin' : 'fa-dollar-sign'}`}></i>
-            </div>
-            <div className="bcv-info">
-              <span className="bcv-label">TASA BCV HOY</span>
-              <span className="bcv-value" id="bcvHoyTexto">
-                {loadingBcv || sincronizandoBcv ? (
-                  'Sincronizando...'
-                ) : tasa > 0 ? (
-                  `Bs. ${tasa.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`
-                ) : (
-                  'Por definir'
-                )}
-              </span>
-            </div>
-            <button
-              className="btn-icon"
-              id="btnSyncBcvApi"
-              title="Sincronizar tasa en vivo desde BCV"
-              disabled={sincronizandoBcv}
-              style={{ color: '#34d399', marginLeft: '4px', background: 'none', border: 'none', cursor: 'pointer' }}
-              onClick={(e) => {
-                e.stopPropagation();
-                handleSyncBcv();
-              }}
-            >
-              <i className={`fa-solid fa-arrows-rotate ${loadingBcv || sincronizandoBcv ? 'fa-spin' : ''}`}></i>
-            </button>
-          </div>
-        )}
+        {/* BARRA UNIFICADA DE ESTADO: TASA BCV + SEMANA ACTIVA (LIMPIA Y COMPACTA) */}
+        <div
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '12px',
+            height: '36px',
+            padding: '0 12px',
+            borderRadius: '10px',
+            background: 'var(--t-surface-solid)',
+            border: '1px solid var(--t-border)',
+            boxShadow: '0 1px 4px rgba(15, 23, 42, 0.04)',
+            maxWidth: '100%',
+          }}
+        >
+          {puedeVerYGestionarBcv && (
+            <>
+              <div
+                id="bcvWidget"
+                title="Clic para consultar y sincronizar tasa oficial BCV en vivo"
+                onClick={handleSyncBcv}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                <span
+                  style={{
+                    width: '20px',
+                    height: '20px',
+                    borderRadius: '6px',
+                    background: 'rgba(234, 88, 12, 0.1)',
+                    color: '#ea580c',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontSize: '11px',
+                    fontWeight: 800,
+                  }}
+                >
+                  <i className={`fa-solid ${sincronizandoBcv ? 'fa-spinner fa-spin' : 'fa-dollar-sign'}`}></i>
+                </span>
+                <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--t-muted)' }}>BCV</span>
+                <span
+                  id="bcvHoyTexto"
+                  style={{ fontSize: '12.5px', fontWeight: 800, color: '#c2410c', letterSpacing: '-0.2px' }}
+                >
+                  {loadingBcv || sincronizandoBcv
+                    ? '...'
+                    : tasa > 0
+                      ? `Bs. ${tasa.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`
+                      : 'Por definir'}
+                </span>
+                <button
+                  type="button"
+                  id="btnSyncBcvApi"
+                  title="Sincronizar tasa en vivo desde BCV"
+                  disabled={sincronizandoBcv}
+                  style={{
+                    color: '#10b981',
+                    background: 'none',
+                    border: 'none',
+                    cursor: 'pointer',
+                    padding: '2px',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    fontSize: '12px',
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleSyncBcv();
+                  }}
+                >
+                  <i className={`fa-solid fa-arrows-rotate ${loadingBcv || sincronizandoBcv ? 'fa-spin' : ''}`}></i>
+                </button>
+              </div>
 
-        {/* WIDGET SEMANA OPERATIVA */}
-        <div className="ciclo-widget" id="cicloWidget">
-          <i className="fa-regular fa-calendar-check ciclo-icon"></i>
-          <div>
-            <span className="ciclo-label">SEMANA OPERATIVA ACTIVA</span>
-            <span className="ciclo-value" id="cicloActivoTexto">
+              <div style={{ width: '1px', height: '18px', background: 'var(--t-border)', flexShrink: 0 }} />
+            </>
+          )}
+
+          <div
+            id="cicloWidget"
+            title={textoCiclo}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              whiteSpace: 'nowrap',
+              minWidth: 0,
+            }}
+          >
+            <i className="fa-regular fa-calendar-check" style={{ color: '#0284c7', fontSize: '13px' }}></i>
+            <span id="cicloActivoTexto" style={{ fontSize: '12.5px', color: 'var(--t-text)', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
               {loadingCiclo ? (
                 'Cargando...'
               ) : (
                 <>
-                  <span className="ciclo-semana-title" style={{ fontWeight: 800 }}>{nombreSemana}</span>
-                  {fechaIniStr && (
-                    <span className="ciclo-fechas-rango text-slate-500 font-normal">
-                      {' '}({fechaIniStr} al {fechaFinStr})
+                  <strong className="ciclo-semana-title" style={{ fontWeight: 800 }}>{nombreSemana}</strong>
+                  {fechaIniCorta && (
+                    <span className="ciclo-fechas-rango hidden lg:inline" style={{ color: 'var(--t-muted)', fontSize: '11.5px', fontWeight: 600 }}>
+                      {fechaIniCorta} – {fechaFinCorta}
                     </span>
                   )}
                 </>
@@ -371,30 +448,29 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
         </div>
       </div>
 
-      <div className="nav-right" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-        {/* SELECTOR DE TEMA: MODO CLARO (E: GLASS SAAS) / MODO OSCURO (F: TORRE DE CONTROL) */}
+      <div className="nav-right" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+        {/* ACCIONES COMPACTAS (ICONOS UNIFORMES 34x34) */}
         <button
           type="button"
           onClick={toggleTheme}
-          title={theme === 'light' ? 'Cambiar a Modo Oscuro (Torre de Control)' : 'Cambiar a Modo Claro (Glass SaaS)'}
+          title={theme === 'light' ? 'Cambiar a Modo Oscuro' : 'Cambiar a Modo Claro'}
+          aria-label={theme === 'light' ? 'Cambiar a Modo Oscuro' : 'Cambiar a Modo Claro'}
           style={{
-            height: '38px',
+            width: '34px',
+            height: '34px',
             background: 'var(--t-surface-solid)',
             border: '1px solid var(--t-border)',
-            color: 'var(--t-text)',
-            borderRadius: '10px',
-            padding: '0 12px',
-            fontSize: '12px',
-            fontWeight: 700,
+            color: 'var(--t-muted)',
+            borderRadius: '9px',
             cursor: 'pointer',
             display: 'inline-flex',
             alignItems: 'center',
-            gap: '6px',
-            boxShadow: '0 2px 6px rgba(15, 23, 42, 0.05)',
+            justifyContent: 'center',
+            fontSize: '14px',
+            transition: 'all 0.15s ease',
           }}
         >
           <i className={`fa-solid ${theme === 'light' ? 'fa-moon' : 'fa-sun'}`} style={{ color: 'var(--t-accent)' }}></i>
-          <span className="hidden md:inline">{theme === 'light' ? 'Oscuro' : 'Claro'}</span>
         </button>
 
         {mostrarQrApp && (
@@ -403,27 +479,28 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
               type="button"
               onClick={() => setModalQrApp(true)}
               title="QR para descargar App Móvil"
+              aria-label="QR para descargar App Móvil"
               style={{
-                height: '38px',
+                width: '34px',
+                height: '34px',
                 background: 'var(--t-accent-soft)',
                 border: '1px solid var(--t-border)',
                 color: 'var(--t-accent-text)',
-                borderRadius: '10px',
-                padding: '0 12px',
-                fontSize: '12px',
-                fontWeight: 800,
+                borderRadius: '9px',
                 cursor: 'pointer',
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '6px',
+                justifyContent: 'center',
+                fontSize: '14px',
+                transition: 'all 0.15s ease',
               }}
             >
               <i className="fa-solid fa-qrcode"></i>
-              <span className="hidden sm:inline">App Móvil QR</span>
             </button>
             <QrDescargaAppModal open={modalQrApp} onClose={() => setModalQrApp(false)} />
           </>
         )}
+
         {/* CAMPANA DE NOTIFICACIONES */}
         <div style={{ position: 'relative' }} ref={notifRef}>
           <button
@@ -432,22 +509,21 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
             onClick={() => setOpenNotif(!openNotif)}
             style={{
               position: 'relative',
-              width: '38px',
-              height: '38px',
-              borderRadius: '50%',
+              width: '34px',
+              height: '34px',
+              borderRadius: '9px',
               background: openNotif ? 'var(--t-accent-soft)' : 'var(--t-surface-solid)',
-              border: `1.5px solid ${unreadCount > 0 ? 'var(--t-accent)' : 'var(--t-border)'}`,
+              border: `1px solid ${unreadCount > 0 ? 'var(--t-accent)' : 'var(--t-border)'}`,
               color: unreadCount > 0 ? 'var(--t-accent)' : 'var(--t-muted)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               cursor: 'pointer',
-              boxShadow: '0 2px 6px rgba(15, 23, 42, 0.05)',
               transition: 'all 0.2s ease',
             }}
             title="Notificaciones del Sistema"
           >
-            <i className={`fa-solid fa-bell ${unreadCount > 0 ? 'fa-shake' : ''}`} style={{ fontSize: '15px' }}></i>
+            <i className={`fa-solid fa-bell ${unreadCount > 0 ? 'fa-shake' : ''}`} style={{ fontSize: '14px' }}></i>
             {unreadCount > 0 && (
               <span
                 style={{
@@ -627,20 +703,17 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
           )}
         </div>
 
-        {/* WIDGET PERFIL USUARIO PROFESIONAL (ESTILO EXECUTIVE SAAS) */}
+        <div style={{ width: '1px', height: '22px', background: 'var(--t-border)', margin: '0 2px' }} />
+
+        {/* PERFIL USUARIO COMPACTO Y LIMPIO */}
         <div
           id="userProfileWidget"
           className="header-user-widget"
           style={{
-            background: 'var(--t-surface-solid)',
-            border: '1px solid var(--t-border)',
-            borderRadius: '999px',
-            padding: '4px 6px 4px 6px',
             display: 'flex',
             alignItems: 'center',
             gap: '8px',
-            boxShadow: '0 2px 8px rgba(15, 23, 42, 0.04)',
-            transition: 'all 0.2s ease',
+            padding: '2px 0',
           }}
         >
           {/* Zona clickeable hacia Mi Cuenta */}
@@ -651,31 +724,29 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
             style={{
               display: 'flex',
               alignItems: 'center',
-              gap: '10px',
+              gap: '8px',
               cursor: 'pointer',
-              padding: '2px 4px',
-              borderRadius: '999px',
+              padding: '3px 6px',
+              borderRadius: '10px',
               userSelect: 'none',
             }}
           >
-            {/* Avatar con anillo y badge en línea */}
+            {/* Avatar compacto */}
             <div className="header-user-avatar-wrap" style={{ position: 'relative' }}>
               <div
                 id="userAvatar"
                 style={{
-                  width: '36px',
-                  height: '36px',
+                  width: '32px',
+                  height: '32px',
                   borderRadius: '50%',
                   background: 'linear-gradient(135deg, #0284c7 0%, #1d4ed8 100%)',
                   color: '#ffffff',
                   fontWeight: 800,
-                  fontSize: '13px',
+                  fontSize: '12px',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                   overflow: 'hidden',
-                  boxShadow: '0 2px 6px rgba(2, 132, 199, 0.25)',
-                  border: '2px solid #ffffff',
                 }}
               >
                 {user?.fotoUrl ? (
@@ -688,75 +759,62 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
                   userInitials || 'AD'
                 )}
               </div>
-              {/* Punto de estado En Línea */}
               <span
                 style={{
                   position: 'absolute',
-                  bottom: '1px',
-                  right: '1px',
-                  width: '9px',
-                  height: '9px',
+                  bottom: '0px',
+                  right: '0px',
+                  width: '8px',
+                  height: '8px',
                   borderRadius: '50%',
                   background: '#10b981',
-                  border: '2px solid #ffffff',
+                  border: '1.5px solid var(--t-surface-solid)',
                 }}
                 title="Sesión Activa"
               />
             </div>
 
-            {/* Detalles de Usuario Tipografía Ejecutiva (se ocultan en móvil para no desbordar) */}
+            {/* Nombre + Rol minimalista */}
             <div className="header-user-info" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', minWidth: 0 }}>
               <span
                 id="userNameLabel"
                 className="header-user-name"
                 style={{
-                  fontSize: '13px',
-                  fontWeight: 800,
+                  fontSize: '12.5px',
+                  fontWeight: 700,
                   color: 'var(--t-text)',
-                  maxWidth: '160px',
+                  maxWidth: '130px',
                   whiteSpace: 'nowrap',
                   overflow: 'hidden',
                   textOverflow: 'ellipsis',
-                  lineHeight: 1.25,
+                  lineHeight: 1.2,
                 }}
                 title={user?.nombreCompleto || user?.username || 'Usuario'}
               >
                 {user?.nombreCompleto || user?.username || 'Administrador'}
               </span>
-              <div className="header-user-badge-wrap" style={{ display: 'flex', alignItems: 'center', gap: '5px', marginTop: '2px' }}>
-                <span
-                  id="userRoleBadge"
-                  style={{
-                    fontSize: '9.5px',
-                    fontWeight: 800,
-                    color: '#0284c7',
-                    background: '#f0f9ff',
-                    border: '1px solid #bae6fd',
-                    padding: '1px 6px',
-                    borderRadius: '6px',
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.4px',
-                    lineHeight: 1.2,
-                  }}
-                >
-                  <i className="fa-solid fa-shield-halved" style={{ fontSize: '8.5px', marginRight: '3px' }}></i>
-                  {rolVisible}
-                </span>
-              </div>
+              <span
+                id="userRoleBadge"
+                style={{
+                  fontSize: '10px',
+                  fontWeight: 700,
+                  color: 'var(--t-accent)',
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.3px',
+                  lineHeight: 1.15,
+                }}
+              >
+                {rolVisible}
+              </span>
             </div>
-
-            <i className="fa-solid fa-angle-right header-user-arrow" style={{ fontSize: '11px', color: '#94a3b8', margin: '0 2px' }}></i>
           </div>
 
-          {/* Separador vertical sutil */}
-          <div className="header-user-divider" style={{ width: '1px', height: '24px', background: '#e2e8f0' }} />
-
-          {/* Botón Salir / Logout Ejecutivo */}
+          {/* Botón Salir / Logout */}
           <button
             type="button"
             id="btnLogout"
             className="header-user-logout"
-            title="Cerrar Sesión Segura"
+            title="Cerrar Sesión"
             onClick={(e) => {
               e.stopPropagation();
               logout();
@@ -764,28 +822,26 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
             style={{
               width: '32px',
               height: '32px',
-              borderRadius: '50%',
-              background: '#fef2f2',
+              borderRadius: '9px',
+              background: 'transparent',
               color: '#ef4444',
-              border: '1px solid #fee2e2',
+              border: '1px solid var(--t-border)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               cursor: 'pointer',
-              transition: 'all 0.2s ease',
-              fontSize: '12.5px',
+              transition: 'all 0.15s ease',
+              fontSize: '13px',
             }}
             onMouseEnter={(e) => {
               e.currentTarget.style.background = '#ef4444';
               e.currentTarget.style.color = '#ffffff';
               e.currentTarget.style.borderColor = '#ef4444';
-              e.currentTarget.style.transform = 'scale(1.05)';
             }}
             onMouseLeave={(e) => {
-              e.currentTarget.style.background = '#fef2f2';
+              e.currentTarget.style.background = 'transparent';
               e.currentTarget.style.color = '#ef4444';
-              e.currentTarget.style.borderColor = '#fee2e2';
-              e.currentTarget.style.transform = 'scale(1)';
+              e.currentTarget.style.borderColor = 'var(--t-border)';
             }}
           >
             <i className="fa-solid fa-arrow-right-from-bracket"></i>

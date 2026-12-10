@@ -313,9 +313,24 @@ namespace TrazaLac.Core.DTOs
         public string? Observacion { get; set; }
     }
 
+    public class ChatHistoryItemDto
+    {
+        public string Role { get; set; } = "user"; // "user" | "model"
+        public string Text { get; set; } = string.Empty;
+    }
+
+    public class ChatActionDto
+    {
+        public string Label { get; set; } = string.Empty;
+        public string Ruta { get; set; } = string.Empty;
+        public string Icono { get; set; } = "fa-arrow-up-right-from-square";
+    }
+
     public class ChatRequestDto
     {
         public string Mensaje { get; set; } = string.Empty;
+        public string? RutaActual { get; set; }
+        public List<ChatHistoryItemDto>? Historial { get; set; }
     }
 
     public class ChatResponseDto
@@ -323,7 +338,29 @@ namespace TrazaLac.Core.DTOs
         public string Respuesta { get; set; } = string.Empty;
         public List<string>? ProblemasDetectados { get; set; }
         public List<string>? Sugerencias { get; set; }
+        public List<ChatActionDto>? Acciones { get; set; }
         public DateTime Timestamp { get; set; } = DateTime.Now;
+    }
+
+    public class ChatUserContextDto
+    {
+        public int UsuarioId { get; set; }
+        public string Rol { get; set; } = string.Empty;
+        public string NombreCompleto { get; set; } = string.Empty;
+        public bool EsAdmin { get; set; }
+        public bool PuedeFinanzas { get; set; }
+        public bool PuedeCobranzas { get; set; }
+        public bool PuedeLiquidaciones { get; set; }
+        public bool PuedeNomina { get; set; }
+        public bool PuedeAdelantos { get; set; }
+        public bool PuedeBcv { get; set; }
+        public bool PuedeFlota { get; set; }
+        public bool PuedeCalidad { get; set; }
+        public bool PuedeReceptoria { get; set; }
+        public bool PuedeRutas { get; set; }
+        public bool PuedeReportes { get; set; }
+        public bool PuedeCatalogos { get; set; }
+        public bool PuedeSistema { get; set; }
     }
 
     // =========================================================================

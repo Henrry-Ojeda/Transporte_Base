@@ -1,6 +1,7 @@
 export interface LoginDto {
   username: string;
   password: string;
+  esMovil?: boolean;
 }
 
 export type PermisoAccion = 'VER' | 'CREAR' | 'AGREGAR' | 'EDITAR' | 'ELIMINAR';
@@ -41,6 +42,7 @@ export interface PerfilUsuarioDto {
   rol: string;
   cedula?: string;
   telefono?: string;
+  fechaNacimiento?: string | null;
   fotoUrl?: string;
   permisoCrearViaje?: boolean;
   bancoNombre?: string;
@@ -56,6 +58,7 @@ export interface ActualizarPerfilDto {
   nombreCompleto: string;
   cedula?: string;
   telefono?: string;
+  fechaNacimiento?: string | null;
   fotoUrl?: string;
   bancoNombre?: string;
   bancoCuenta?: string;

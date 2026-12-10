@@ -57,8 +57,30 @@ namespace TrazaLac.Core.DTOs
         public DateTime? CierreConfirmadoAt { get; set; }
         public string Estado { get; set; } = "BORRADOR";
         public string? FilasRecepcionJson { get; set; }
+        public string? LecturasTanquesJson { get; set; }
         public string? Observaciones { get; set; }
         public bool PuedeModificar { get; set; } = true;
+    }
+
+    public class TanqueReceptoriaDto
+    {
+        public int Id { get; set; }
+        public string Nombre { get; set; } = string.Empty;
+        public int CapacidadLitros { get; set; }
+        public string TipoLeche { get; set; } = "VACA";
+        public int Orden { get; set; }
+        public bool Activo { get; set; } = true;
+        public string? Observaciones { get; set; }
+    }
+
+    public class GuardarTanqueReceptoriaDto
+    {
+        public string Nombre { get; set; } = string.Empty;
+        public int CapacidadLitros { get; set; }
+        public string TipoLeche { get; set; } = "VACA";
+        public int Orden { get; set; } = 1;
+        public bool Activo { get; set; } = true;
+        public string? Observaciones { get; set; }
     }
 
     public class AbonoSemanaItemDto
@@ -71,6 +93,7 @@ namespace TrazaLac.Core.DTOs
     {
         public int CompaniaId { get; set; }
         public int? CicloId { get; set; }
+        public int? DeudaViejaId { get; set; }
         public DateTime? Fecha { get; set; }
         public decimal MontoUSD { get; set; }
         public decimal? MontoBs { get; set; }
@@ -83,6 +106,18 @@ namespace TrazaLac.Core.DTOs
         public string? Observaciones { get; set; }
         public string? TipoPago { get; set; } = "TRANSFERENCIA";
         public List<AbonoSemanaItemDto>? DistribucionSemanas { get; set; }
+    }
+
+    public class GuardarDeudaViejaCompaniaDto
+    {
+        public int CompaniaId { get; set; }
+        public DateTime? Fecha { get; set; }
+        public string? Concepto { get; set; }
+        public decimal MontoUSD { get; set; }
+        public decimal? MontoBs { get; set; }
+        public decimal? TasaBcv { get; set; }
+        public decimal? Litros { get; set; }
+        public string? Observaciones { get; set; }
     }
 
     public class ActualizarPrecioDespachoItemDto
@@ -284,6 +319,77 @@ namespace TrazaLac.Core.DTOs
         public string? TallerOMecanico { get; set; }
         public decimal? CostoTotalUSD { get; set; }
         public string? SolucionAplicada { get; set; }
+    }
+
+    public class AlertaPreventivaCamionDto
+    {
+        public int CamionId { get; set; }
+        public string Placa { get; set; } = string.Empty;
+        public string MarcaModelo { get; set; } = string.Empty;
+        public decimal OdometroActualKm { get; set; }
+        public string? ChoferNombre { get; set; }
+        public int? UltimoMantenimientoId { get; set; }
+        public string? TipoEvento { get; set; }
+        public string? Titulo { get; set; }
+        public decimal? UltimoKmRealizado { get; set; }
+        public decimal? ProximoKmSugerido { get; set; }
+        public DateTime? ProximaFechaSugerida { get; set; }
+        public decimal? KmRestantes { get; set; }
+        public int? DiasRestantes { get; set; }
+    }
+
+    public class EvaluacionCamionFlotaDto
+    {
+        public int CamionId { get; set; }
+        public string Placa { get; set; } = string.Empty;
+        public string MarcaModelo { get; set; } = string.Empty;
+        public int? Anio { get; set; }
+        public decimal CapacidadLitros { get; set; }
+        public string Estado { get; set; } = "ACTIVO";
+        public bool Activo { get; set; } = true;
+        public string? ChoferNombre { get; set; }
+
+        // Operación & Viajes
+        public int TotalViajes { get; set; }
+        public int ViajesUltimos90Dias { get; set; }
+        public decimal TotalLitrosTransportados { get; set; }
+
+        // Kilometraje
+        public decimal OdometroActualKm { get; set; }
+        public decimal KmRecorridosRegistrados { get; set; }
+
+        // Combustible
+        public decimal TotalLitrosCombustible { get; set; }
+        public decimal LitrosCombustible90Dias { get; set; }
+        public int DespachosCombustible { get; set; }
+        public decimal CostoCombustibleUSD { get; set; }
+        public decimal LitrosPorViaje { get; set; }
+        public decimal KmPorLitro { get; set; }
+
+        // Aceite / Lubricantes (Salidas de Repuestos + Cambios de Aceite)
+        public decimal TotalAceiteUnidades { get; set; }
+        public decimal AceiteUltimos90Dias { get; set; }
+        public int RetirosAceiteCount { get; set; }
+        public int CambiosAceiteCount { get; set; }
+        public decimal CostoAceiteUSD { get; set; }
+
+        // Taller, Días Parado & Fallas Repetidas
+        public int TotalEventosMantenimiento { get; set; }
+        public int EventosCorrectivos { get; set; }
+        public int EventosPreventivos { get; set; }
+        public int EventosEnTallerActivos { get; set; }
+        public int DiasEnTaller { get; set; }
+        public int FallasRepetidasCount { get; set; }
+        public string? ProblemasRepetidos { get; set; }
+        public decimal CostoMantenimientoUSD { get; set; }
+        public decimal CostoMantenimientoPorViajeUSD { get; set; }
+        public DateTime? UltimoMantenimientoFecha { get; set; }
+        public string? UltimoMantenimientoTitulo { get; set; }
+
+        // Veredicto de Decisión (Conservar vs Monitorear vs Evaluar Venta)
+        public int PuntajeSalud { get; set; } // 0..100
+        public string Recomendacion { get; set; } = "CONSERVAR"; // CONSERVAR | MONITOREAR | EVALUAR_VENTA
+        public List<string> FactoresAlerta { get; set; } = new();
     }
 
     public class ReportarSiniestroChoferDto

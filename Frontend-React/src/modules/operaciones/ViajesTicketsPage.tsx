@@ -1,10 +1,12 @@
+import { getHoyLocalYMD, formatFechaLocalYMD } from '@/utils/fechaLocal';
 import React, { useState, useMemo, useEffect } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import Swal from 'sweetalert2';
 import {
   ClipboardCheck,
-  PlusCircle,
+  ExternalLink,
   FileSpreadsheet,
   Printer,
   RotateCw,
@@ -28,21 +30,22 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { operacionesApi } from '@/api/operaciones.api';
+import { finanzasApi } from '@/api/finanzas.api';
 import { getPermisosTipoLecheFinca } from '@/utils/procesoViaje';
 import { catalogosApi } from '@/api/catalogos.api';
 import { DataTable, type ColumnDef } from '@/components/common/DataTable';
 import { SearchableSelect } from '@/components/common/SearchableSelect';
-import { CamionSelect, ChoferSelect, CompaniaSelect } from '@/components/selectors';
+import { ChoferSelect, CompaniaSelect } from '@/components/selectors';
 import { useAuth } from '@/hooks/useAuth';
 import { useModulePermissions } from '@/hooks/useModulePermissions';
-import type { ControlRutaDto, CamionDto, RutaLogisticaDto, FincaDto, CompaniaDto } from '@/types';
+import type { ControlRutaDto, CamionDto, FincaDto, CompaniaDto } from '@/types';
 import { examenesLecheApi, type ExamenLecheDto } from '@/api/examenesLeche.api';
 import { ExamenLecheModal } from './components/ExamenLecheModal';
 import { ImagenLightboxModal } from './components/ImagenLightboxModal';
 
 export const ViajesTicketsPage: React.FC = () => {
   const { isAdmin, hasTenantModule } = useAuth();
-  const { canCreate, canEdit, canDelete } = useModulePermissions('VIAJES');
+  const { canEdit, canDelete } = useModulePermissions('VIAJES');
   const hasBufala = hasTenantModule('MOD_LECHE_BUFALA');
   const hasCalidadLeche = hasTenantModule('MOD_CALIDAD_LECHE');
   const queryClient = useQueryClient();
@@ -51,9 +54,9 @@ export const ViajesTicketsPage: React.FC = () => {
   const [fechaDesde, setFechaDesde] = useState(() => {
     const d = new Date();
     d.setDate(d.getDate() - 30);
-    return d.toISOString().split('T')[0];
+    return formatFechaLocalYMD(d);
   });
-  const [fechaHasta, setFechaHasta] = useState(() => new Date().toISOString().split('T')[0]);
+  const [fechaHasta, setFechaHasta] = useState(() => getHoyLocalYMD());
   const [filtroChoferId, setFiltroChoferId] = useState<string>('');
   const [filtroOrigen, setFiltroOrigen] = useState<string>('');
   const [filtroProceso, setFiltroProceso] = useState<string>('');
@@ -62,7 +65,6 @@ export const ViajesTicketsPage: React.FC = () => {
   const [expandedRowKeys, setExpandedRowKeys] = useState<Set<string>>(new Set());
 
   // Modales
-  const [modalIniciar, setModalIniciar] = useState(false);
   const [modalEditar, setModalEditar] = useState(false);
   const [ticketParaEditar, setTicketParaEditar] = useState<any | null>(null);
 
@@ -124,9 +126,9 @@ export const ViajesTicketsPage: React.FC = () => {
   const [filtroAuditDesde, setFiltroAuditDesde] = useState(() => {
     const d = new Date();
     d.setDate(d.getDate() - 30);
-    return d.toISOString().split('T')[0];
+    return formatFechaLocalYMD(d);
   });
-  const [filtroAuditHasta, setFiltroAuditHasta] = useState(() => new Date().toISOString().split('T')[0]);
+  const [filtroAuditHasta, setFiltroAuditHasta] = useState(() => getHoyLocalYMD());
 
   const { data: logsAuditoriaGlobal = [], isLoading: isLoadingAudit, refetch: refetchAudit } = useQuery({
     queryKey: ['logs-auditoria-global', filtroAuditDesde, filtroAuditHasta, filtroAuditEntidad, filtroAuditBusqueda],
@@ -138,6 +140,8 @@ export const ViajesTicketsPage: React.FC = () => {
       limite: 300,
     }),
     enabled: modalAuditoriaGlobal,
+    staleTime: 0,
+    refetchOnMount: 'always',
   });
 
   const columnasAuditoriaGlobal: ColumnDef<any>[] = useMemo(() => [
@@ -237,18 +241,12 @@ export const ViajesTicketsPage: React.FC = () => {
     },
   ], []);
 
-  // Formulario iniciar nuevo viaje
-  const [formIniciar, setFormIniciar] = useState({
-    fecha: new Date().toISOString().split('T')[0],
-    camionId: 0,
-    choferId: 0,
-    rutaLogisticaId: 0,
-    rutasLogisticasIds: [] as number[],
-    odometroInicialKm: 0,
-    observaciones: '',
-  });
-
   // Queries
+  const { data: cicloActivo } = useQuery({
+    queryKey: ['ciclo-activo'],
+    queryFn: () => finanzasApi.getCicloActivo(),
+    staleTime: 5 * 60 * 1000,
+  });
   const {
     data: viajesRutas = [],
     isLoading: isLoadingRutas,
@@ -277,11 +275,6 @@ export const ViajesTicketsPage: React.FC = () => {
   const { data: choferes = [] } = useQuery<any[]>({
     queryKey: ['conductores'],
     queryFn: () => catalogosApi.getChoferes(),
-  });
-
-  const { data: rutasLogistica = [] } = useQuery<RutaLogisticaDto[]>({
-    queryKey: ['rutas-logistica'],
-    queryFn: () => operacionesApi.getRutasLogistica(),
   });
 
   const { data: fincas = [] } = useQuery<FincaDto[]>({
@@ -456,7 +449,7 @@ export const ViajesTicketsPage: React.FC = () => {
         mermaTotalLitros: dif,
         porcentajeMerma: pct,
         nombreConductor: c.nombreUsuario || c.nombreConductor || 'Chofer',
-        nombreCompaniaDestino: c.nombreCompania || 'Planta / Quesera',
+        nombreCompaniaDestino: c.nombreCompania || 'Compañía',
         totalFincas: 0,
       };
     });
@@ -581,26 +574,41 @@ export const ViajesTicketsPage: React.FC = () => {
     };
   }, [dataConsolidada, filtroOrigen, fechaDesde, fechaHasta]);
 
-  // Rangos rápidos de fecha
-  const setRangoFechas = (tipo: 7 | 30 | 'mes' | '2026') => {
+  // Rangos rápidos de fecha (100% dinámicos, sin años hardcodeados)
+  const setRangoFechas = (tipo: 'semana' | 7 | 30 | 'mes' | 'anio') => {
     const hoy = new Date();
-    const hoyStr = hoy.toISOString().split('T')[0];
+    const hoyStr = formatFechaLocalYMD(hoy);
+
+    if (tipo === 'semana') {
+      if (cicloActivo?.fechaInicio && cicloActivo?.fechaFin) {
+        setFechaDesde(String(cicloActivo.fechaInicio).split('T')[0]);
+        setFechaHasta(String(cicloActivo.fechaFin).split('T')[0]);
+      } else {
+        const d = new Date();
+        d.setDate(d.getDate() - 6);
+        setFechaDesde(formatFechaLocalYMD(d));
+        setFechaHasta(hoyStr);
+      }
+      return;
+    }
+
     setFechaHasta(hoyStr);
 
     if (tipo === 7) {
       const d = new Date();
       d.setDate(d.getDate() - 7);
-      setFechaDesde(d.toISOString().split('T')[0]);
+      setFechaDesde(formatFechaLocalYMD(d));
     } else if (tipo === 30) {
       const d = new Date();
       d.setDate(d.getDate() - 30);
-      setFechaDesde(d.toISOString().split('T')[0]);
+      setFechaDesde(formatFechaLocalYMD(d));
     } else if (tipo === 'mes') {
       const d = new Date(hoy.getFullYear(), hoy.getMonth(), 1);
-      setFechaDesde(d.toISOString().split('T')[0]);
-    } else if (tipo === '2026') {
-      setFechaDesde('2026-01-01');
-      setFechaHasta('2026-12-31');
+      setFechaDesde(formatFechaLocalYMD(d));
+    } else if (tipo === 'anio') {
+      const anioActual = hoy.getFullYear();
+      setFechaDesde(`${anioActual}-01-01`);
+      setFechaHasta(`${anioActual}-12-31`);
     }
   };
 
@@ -619,33 +627,6 @@ export const ViajesTicketsPage: React.FC = () => {
       return next;
     });
   };
-
-  // Mutación Iniciar Viaje
-  const iniciarMutation = useMutation({
-    mutationFn: (dto: typeof formIniciar) => operacionesApi.iniciarViaje(dto),
-    onSuccess: (res) => {
-      Swal.fire({
-        icon: 'success',
-        title: '¡Viaje Iniciado!',
-        text: res.message || 'Viaje iniciado con éxito en el sistema.',
-        confirmButtonColor: '#4f46e5',
-      });
-      queryClient.invalidateQueries({ queryKey: ['control-rutas'] });
-      setModalIniciar(false);
-      setFormIniciar({
-        fecha: new Date().toISOString().split('T')[0],
-        camionId: 0,
-        choferId: 0,
-        rutaLogisticaId: 0,
-        rutasLogisticasIds: [],
-        odometroInicialKm: 0,
-        observaciones: '',
-      });
-    },
-    onError: (err: any) => {
-      toast.error(err?.response?.data?.message || 'Error al iniciar viaje');
-    },
-  });
 
   // Mutación Finalizar Viaje (Admin)
   const handleFinalizarAdmin = async (ticket: any) => {
@@ -740,7 +721,7 @@ export const ViajesTicketsPage: React.FC = () => {
   // Mutación Eliminar Ticket (Admin)
   const handleEliminarAdmin = async (ticket: any) => {
     const esRuta = ticket._origen === 'RUTA';
-    const desc = esRuta ? `Ticket de Ruta #${ticket.id}` : `Ticket de Salida a Quesera #${ticket.id}`;
+    const desc = esRuta ? `Ticket de Ruta #${ticket.id}` : `Ticket de Salida a Compañía #${ticket.id}`;
 
     const res = await Swal.fire({
       icon: 'warning',
@@ -1297,7 +1278,7 @@ export const ViajesTicketsPage: React.FC = () => {
         } else if (pId === 3) {
           return (
             <span className="badge bg-purple-50 text-purple-700 border border-purple-200 font-bold text-[11px] px-2 py-0.5 rounded-full">
-              3: En Quesera
+              3: En Compañía
             </span>
           );
         }
@@ -1423,7 +1404,7 @@ export const ViajesTicketsPage: React.FC = () => {
           <div className="space-y-2 pt-2 border-t border-dashed border-slate-300">
             <span className="text-xs font-bold text-purple-800 flex items-center gap-1.5">
               <ArrowRightLeft className="w-3.5 h-3.5 text-purple-600" />
-              Sub-Despachos a Queseras ({subDespachos.length}):
+              Sub-Despachos a Compañías ({subDespachos.length}):
             </span>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
               {subDespachos.map((st) => (
@@ -1495,26 +1476,31 @@ export const ViajesTicketsPage: React.FC = () => {
       {/* 1. VIEW HEADER 1:1 CON V2_3_11_26 */}
       <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4 p-4 bg-white rounded-2xl shadow-sm border border-gray-200">
         <div>
-          <div className="flex items-center gap-2 mb-1">
+          <div className="flex items-center gap-2 mb-0.5">
             <h1 className="text-lg font-bold text-slate-800 flex items-center gap-2">
               <ClipboardCheck className="w-5 h-5 text-indigo-600" />
-              Control Logístico de Viajes y Tickets
+              Control de Viajes y Auditoría
             </h1>
-            <span className="badge bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-bold px-2.5 py-0.5 rounded-full">
-              Sistema V2
-            </span>
           </div>
-          <p className="text-xs text-gray-500">
-            Monitoreo en tiempo real del ciclo de vida de recolección, recepción, destino y liquidación volumétrica
+          <p className="text-xs text-slate-500">
+            Trazabilidad, revisión de mermas, edición auditada y cierre contable de tickets
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Link
+            to="/rutas"
+            className="btn btn-outline text-xs font-bold h-9 px-3 flex items-center gap-1.5 border border-indigo-200 rounded-lg text-indigo-700 bg-indigo-50/70 hover:bg-indigo-100"
+            title="Ir a operación en vivo de camiones en ruta"
+          >
+            <Truck className="w-3.5 h-3.5" /> Rutas en Vivo <ExternalLink className="w-3 h-3 opacity-70" />
+          </Link>
+
           {(isAdmin || canEdit) && (
             <button
               type="button"
               onClick={() => setModalAuditoriaGlobal(true)}
-              className="btn btn-outline text-xs font-bold h-9 px-3.5 flex items-center gap-1.5 border border-purple-300 rounded-lg text-purple-700 bg-purple-50 hover:bg-purple-100 shadow-xs"
+              className="btn btn-outline text-xs font-bold h-9 px-3 flex items-center gap-1.5 border border-purple-300 rounded-lg text-purple-700 bg-purple-50 hover:bg-purple-100 shadow-xs"
               title="Ver bitácora global de auditoría de todas las modificaciones y creaciones del sistema"
             >
               <ShieldAlert className="w-4 h-4 text-purple-600" /> Auditoría Global
@@ -1529,183 +1515,138 @@ export const ViajesTicketsPage: React.FC = () => {
             <Printer className="w-4 h-4 text-indigo-600" /> Imprimir
           </button>
 
-          {(isAdmin || canCreate) && (
-            <button
-              type="button"
-              onClick={() => setModalIniciar(true)}
-              className="btn text-xs font-bold h-9 px-4 flex items-center gap-1.5 bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white rounded-lg shadow-sm"
-            >
-              <PlusCircle className="w-4 h-4" /> Iniciar Nuevo Viaje
-            </button>
-          )}
-
           <button
             type="button"
             onClick={() => {
               refetchRutas();
               refetchComp();
             }}
-            className="btn btn-outline text-xs font-bold h-9 px-3 flex items-center gap-1.5 border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50"
+            className="btn btn-outline text-xs font-bold h-9 px-2.5 flex items-center justify-center border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50"
+            title="Actualizar listado"
           >
-            <RotateCw className={`w-3.5 h-3.5 ${isLoadingRutas || isLoadingComp ? 'animate-spin' : ''}`} /> Actualizar
+            <RotateCw className={`w-4 h-4 ${isLoadingRutas || isLoadingComp ? 'animate-spin' : ''}`} />
           </button>
         </div>
       </div>
 
-      {/* 2. TARJETAS KPI REDISEÑADAS CON GLASSMORPHISM (6 TARJETAS EXACTAS DE V2_3_11_26) */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3.5">
-        {/* TOTAL VIAJES */}
-        <div className="bg-gradient-to-br from-blue-50/70 to-indigo-50/50 border border-blue-200 rounded-2xl p-4 shadow-xs">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-[11px] font-extrabold text-blue-900 uppercase">TOTAL VIAJES</span>
-            <div className="w-8 h-8 rounded-lg bg-blue-100 text-blue-600 flex items-center justify-center">
-              <TicketIcon className="w-4 h-4" />
+      {/* 2. FRANJA EJECUTIVA COMPACTA (4 KPIs ESENCIALES) */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        {/* VIAJES Y ESTADO */}
+        <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 shadow-xs flex items-center justify-between">
+          <div>
+            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wide block">Viajes ({kpis.diasPeriodo}d)</span>
+            <div className="flex items-baseline gap-2 mt-0.5">
+              <span className="text-xl font-black text-slate-900">{kpis.total}</span>
+              <span className="text-[11px] font-bold text-emerald-600">{kpis.efectividad}% cerrados</span>
             </div>
+            <span className="text-[11px] text-slate-500 mt-0.5 block">
+              <strong className="text-amber-600">{kpis.enProceso}</strong> en proceso · <strong className="text-emerald-700">{kpis.finalizados}</strong> finalizados
+            </span>
           </div>
-          <h3 className="text-2xl font-black text-slate-900">{kpis.total}</h3>
-          <span className="text-[11px] font-semibold text-blue-600 mt-1 block">
-            {kpis.diasPeriodo} días en período
-          </span>
+          <div className="w-9 h-9 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+            <TicketIcon className="w-4 h-4" />
+          </div>
         </div>
 
-        {/* VOLUMEN FINCAS */}
-        <div className="bg-gradient-to-br from-emerald-50/70 to-teal-50/50 border border-emerald-200 rounded-2xl p-4 shadow-xs">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-[11px] font-extrabold text-emerald-900 uppercase">VOLUMEN FINCAS</span>
-            <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-600 flex items-center justify-center">
-              <i className="fa-solid fa-cow text-sm"></i>
-            </div>
+        {/* VOLUMEN ORIGEN */}
+        <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 shadow-xs flex items-center justify-between">
+          <div>
+            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wide block">
+              {filtroOrigen === 'RECEPTORIA' ? 'Despachado Planta' : 'Volumen Fincas'}
+            </span>
+            <div className="text-xl font-black text-emerald-700 mt-0.5">{kpis.displayLtsOrigen.toLocaleString()} L</div>
+            <span className="text-[11px] text-slate-500 mt-0.5 block">{kpis.subTotViajes}</span>
           </div>
-          <h3 className="text-2xl font-black text-emerald-700">{kpis.displayLtsOrigen.toLocaleString()} L</h3>
-          <span className="text-[11px] font-semibold text-emerald-600 mt-1 block">
-            Recolectado en ruta
-          </span>
+          <div className="w-9 h-9 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+            <CheckCircle2 className="w-4 h-4" />
+          </div>
         </div>
 
         {/* VOLUMEN RECIBIDO */}
-        <div className="bg-gradient-to-br from-cyan-50/70 to-sky-50/50 border border-cyan-200 rounded-2xl p-4 shadow-xs">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-[11px] font-extrabold text-cyan-900 uppercase">VOLUMEN RECIBIDO</span>
-            <div className="w-8 h-8 rounded-lg bg-cyan-100 text-cyan-600 flex items-center justify-center">
-              <Warehouse className="w-4 h-4" />
-            </div>
+        <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 shadow-xs flex items-center justify-between">
+          <div>
+            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wide block">Volumen Recibido</span>
+            <div className="text-xl font-black text-cyan-700 mt-0.5">{kpis.displayLtsDestino.toLocaleString()} L</div>
+            <span className="text-[11px] text-slate-500 mt-0.5 block">En Receptoría / Compañía</span>
           </div>
-          <h3 className="text-2xl font-black text-cyan-700">{kpis.displayLtsDestino.toLocaleString()} L</h3>
-          <span className="text-[11px] font-semibold text-cyan-600 mt-1 block">
-            En Receptoría / Planta
-          </span>
+          <div className="w-9 h-9 rounded-lg bg-cyan-50 text-cyan-600 flex items-center justify-center shrink-0">
+            <Warehouse className="w-4 h-4" />
+          </div>
         </div>
 
-        {/* MERMA GLOBAL */}
-        <div className="bg-white border-2 border-amber-200 rounded-2xl p-4 shadow-xs">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-[11px] font-extrabold text-amber-900 uppercase">MERMA GLOBAL</span>
-            <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-600 flex items-center justify-center">
-              <TrendingDown className="w-4 h-4" />
+        {/* MERMA / BALANCE GLOBAL */}
+        <div className={`bg-white border rounded-xl px-4 py-3 shadow-xs flex items-center justify-between ${kpis.displayDif < 0 ? 'border-amber-300' : 'border-emerald-200'}`}>
+          <div>
+            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wide block">Merma / Balance</span>
+            <div className={`text-xl font-black mt-0.5 ${kpis.displayDif < 0 ? 'text-amber-600' : 'text-emerald-600'}`}>
+              {kpis.displayDif < 0 ? `-${kpis.absDif.toLocaleString()} L` : `+${kpis.absDif.toLocaleString()} L`}
             </div>
+            <span className={`text-[11px] font-bold mt-0.5 block ${kpis.displayDif < 0 ? 'text-amber-600' : 'text-emerald-600'}`}>
+              {kpis.pct}% del volumen
+            </span>
           </div>
-          <h3 className="text-2xl font-black text-amber-600">
-            {kpis.displayDif < 0 ? `-${kpis.absDif.toLocaleString()} L` : `+${kpis.absDif.toLocaleString()} L`}
-          </h3>
-          <span className="text-[11px] font-bold text-amber-600 mt-1 block">
-            {kpis.pct}% del volumen
-          </span>
-        </div>
-
-        {/* EN PROCESO */}
-        <div className="bg-gradient-to-br from-amber-50/70 to-yellow-50/50 border border-amber-200 rounded-2xl p-4 shadow-xs">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-[11px] font-extrabold text-amber-900 uppercase">EN PROCESO</span>
-            <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-600 flex items-center justify-center">
-              <Truck className="w-4 h-4" />
-            </div>
+          <div className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${kpis.displayDif < 0 ? 'bg-amber-50 text-amber-600' : 'bg-emerald-50 text-emerald-600'}`}>
+            <TrendingDown className="w-4 h-4" />
           </div>
-          <h3 className="text-2xl font-black text-amber-600">{kpis.enProceso}</h3>
-          <span className="text-[10px] font-semibold text-amber-700 mt-1 block">
-            {kpis.abiertos} Ruta | {kpis.receptoria} Rec. | {kpis.entregados} Dest.
-          </span>
-        </div>
-
-        {/* FINALIZADOS */}
-        <div className="bg-gradient-to-br from-emerald-50/70 to-green-50/50 border border-emerald-200 rounded-2xl p-4 shadow-xs">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-[11px] font-extrabold text-emerald-900 uppercase">FINALIZADOS</span>
-            <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-600 flex items-center justify-center">
-              <CheckCircle2 className="w-4 h-4" />
-            </div>
-          </div>
-          <h3 className="text-2xl font-black text-emerald-600">{kpis.finalizados}</h3>
-          <span className="text-[11px] font-semibold text-emerald-600 mt-1 block">
-            {kpis.efectividad}% completados
-          </span>
         </div>
       </div>
 
       {/* 3. CONTENEDOR DATATABLE PROFESIONAL */}
       <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
-        {/* HEADER BANNER */}
-        <div className="bg-gradient-to-r from-slate-900 to-indigo-950 p-4 text-white flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center text-indigo-300 text-lg">
-              <ClipboardCheck className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="text-sm font-extrabold tracking-wide uppercase">
-                Bitácora General de Viajes y Trazabilidad
-              </h3>
-              <p className="text-xs text-slate-300">
-                Historial consolidado con búsqueda, ordenamiento y paginación en tiempo real
-              </p>
-            </div>
-          </div>
-
-          <span className="bg-slate-800/80 border border-white/20 px-3 py-1 rounded-lg text-xs font-semibold">
-            Total Registros: <strong className="text-cyan-400 font-mono">{ticketsTablaPrincipal.length}</strong>
-          </span>
-        </div>
-
         {/* BARRA DE FILTROS RÁPIDOS Y RANGO DE FECHAS */}
-        <div className="bg-slate-50 border-b border-slate-200 p-4 space-y-3">
+        <div className="bg-slate-50/80 border-b border-slate-200 p-3.5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 flex-wrap text-xs">
-              <span className="font-bold text-slate-500 uppercase mr-1">Período rápido:</span>
+              <span className="font-bold text-slate-500 uppercase mr-1">Período:</span>
+              <button
+                type="button"
+                onClick={() => setRangoFechas('semana')}
+                className="px-2.5 py-1 bg-indigo-50 border border-indigo-200 rounded-md font-bold text-indigo-700 hover:bg-indigo-100"
+              >
+                Semana Activa
+              </button>
               <button
                 type="button"
                 onClick={() => setRangoFechas(7)}
-                className="px-2.5 py-1 bg-white border border-slate-300 rounded font-semibold text-slate-700 hover:bg-slate-50"
+                className="px-2.5 py-1 bg-white border border-slate-300 rounded-md font-semibold text-slate-700 hover:bg-slate-50"
               >
-                Últimos 7 días
+                7 días
               </button>
               <button
                 type="button"
                 onClick={() => setRangoFechas(30)}
-                className="px-2.5 py-1 bg-white border border-slate-300 rounded font-semibold text-slate-700 hover:bg-slate-50"
+                className="px-2.5 py-1 bg-white border border-slate-300 rounded-md font-semibold text-slate-700 hover:bg-slate-50"
               >
-                Últimos 30 días
+                30 días
               </button>
               <button
                 type="button"
                 onClick={() => setRangoFechas('mes')}
-                className="px-2.5 py-1 bg-white border border-slate-300 rounded font-semibold text-slate-700 hover:bg-slate-50"
+                className="px-2.5 py-1 bg-white border border-slate-300 rounded-md font-semibold text-slate-700 hover:bg-slate-50"
               >
                 Este Mes
               </button>
               <button
                 type="button"
-                onClick={() => setRangoFechas('2026')}
-                className="px-2.5 py-1 bg-white border border-slate-300 rounded font-semibold text-slate-700 hover:bg-slate-50"
+                onClick={() => setRangoFechas('anio')}
+                className="px-2.5 py-1 bg-white border border-slate-300 rounded-md font-semibold text-slate-700 hover:bg-slate-50"
               >
-                Todo 2026
+                Este Año
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={limpiarFiltros}
-              className="text-xs font-bold text-red-600 hover:text-red-700 flex items-center gap-1 bg-white border border-slate-300 px-2.5 py-1 rounded"
-            >
-              <FilterX className="w-3.5 h-3.5" /> Limpiar Filtros
-            </button>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold text-slate-600 bg-white border border-slate-200 px-2.5 py-1 rounded-md">
+                Registros: <strong className="text-indigo-700 font-mono">{ticketsTablaPrincipal.length}</strong>
+              </span>
+              <button
+                type="button"
+                onClick={limpiarFiltros}
+                className="text-xs font-bold text-red-600 hover:text-red-700 flex items-center gap-1 bg-white border border-slate-300 px-2.5 py-1 rounded-md"
+              >
+                <FilterX className="w-3.5 h-3.5" /> Limpiar
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
@@ -1768,7 +1709,7 @@ export const ViajesTicketsPage: React.FC = () => {
                   { value: '', label: '-- Todos los Estados --' },
                   { value: '1', label: '1: Abierto (Chofer en ruta)' },
                   { value: '2', label: '2: Recibido (En Receptoría)' },
-                  { value: '3', label: '3: Entregado (En Quesera / Camino)' },
+                  { value: '3', label: '3: Entregado (En Compañía / Camino)' },
                   { value: '4', label: '4: Finalizado (Auditado)' },
                 ]}
                 placeholder="-- Todos los Estados --"
@@ -1790,161 +1731,6 @@ export const ViajesTicketsPage: React.FC = () => {
           footerContent={renderFooter}
         />
       </div>
-
-      {/* 4. MODAL INICIAR NUEVO VIAJE DIRECTO */}
-      {modalIniciar && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-xl max-h-[90vh] overflow-y-auto p-6 space-y-4">
-            <div className="flex justify-between items-center border-b border-gray-100 pb-3">
-              <h3 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
-                <Truck className="w-5 h-5 text-indigo-600" />
-                Iniciar Nuevo Viaje / Ticket
-              </h3>
-              <button
-                type="button"
-                onClick={() => setModalIniciar(false)}
-                className="text-gray-400 hover:text-gray-600"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!formIniciar.camionId || !formIniciar.choferId) {
-                  toast.error('Debe seleccionar camión y conductor');
-                  return;
-                }
-                iniciarMutation.mutate({
-                  ...formIniciar,
-                  rutaLogisticaId: formIniciar.rutasLogisticasIds[0] || formIniciar.rutaLogisticaId || 0,
-                });
-              }}
-              className="space-y-4 text-xs"
-            >
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Fecha de Operación *</label>
-                <input
-                  type="date"
-                  value={formIniciar.fecha}
-                  onChange={(e) => setFormIniciar({ ...formIniciar, fecha: e.target.value })}
-                  className="form-input w-full h-9 rounded-lg border border-slate-300 px-2 font-bold text-slate-800"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Unidad Cisterna *</label>
-                <CamionSelect
-                  value={formIniciar.camionId || undefined}
-                  onChange={(val, camion) => {
-                    const num = Number(val || 0);
-                    setFormIniciar((prev) => ({
-                      ...prev,
-                      camionId: num,
-                      choferId: camion?.usuarioId || prev.choferId,
-                    }));
-                  }}
-                  placeholder="-- Seleccionar Unidad Cisterna --"
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Conductor Asignado *</label>
-                <ChoferSelect
-                  value={formIniciar.choferId || undefined}
-                  onChange={(val) => setFormIniciar((prev) => ({ ...prev, choferId: Number(val || 0) }))}
-                  placeholder="-- Seleccionar Chofer --"
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">
-                  Rutas Logísticas (Múltiple Selección)
-                </label>
-                <div className="max-h-36 overflow-y-auto border border-slate-200 rounded-lg p-2 bg-slate-50 space-y-1.5">
-                  {rutasLogistica.map((r) => {
-                    const isChecked = formIniciar.rutasLogisticasIds.includes(r.id);
-                    return (
-                      <label
-                        key={r.id}
-                        className={`flex items-center justify-between p-2 rounded-lg border cursor-pointer text-xs ${
-                          isChecked ? 'bg-indigo-50 border-indigo-300' : 'bg-white border-slate-200'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="checkbox"
-                            checked={isChecked}
-                            onChange={(e) => {
-                              if (e.target.checked) {
-                                setFormIniciar((p) => ({
-                                  ...p,
-                                  rutasLogisticasIds: [...p.rutasLogisticasIds, r.id],
-                                }));
-                              } else {
-                                setFormIniciar((p) => ({
-                                  ...p,
-                                  rutasLogisticasIds: p.rutasLogisticasIds.filter((id) => id !== r.id),
-                                }));
-                              }
-                            }}
-                            className="rounded text-indigo-600"
-                          />
-                          <span className="font-bold text-slate-800">{r.nombre}</span>
-                        </div>
-                        <span className="text-gray-500 text-[11px]">
-                          {r.totalFincas || 0} fincas &bull; ~{((r.totalFincas || 0) * 300).toLocaleString()} L
-                        </span>
-                      </label>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Odómetro Inicial (Km)</label>
-                <input
-                  type="number"
-                  value={formIniciar.odometroInicialKm || ''}
-                  onChange={(e) => setFormIniciar({ ...formIniciar, odometroInicialKm: Number(e.target.value) })}
-                  placeholder="Ej: 145000"
-                  className="form-input w-full h-9 rounded-lg border border-slate-300 px-2"
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Observaciones</label>
-                <input
-                  type="text"
-                  value={formIniciar.observaciones}
-                  onChange={(e) => setFormIniciar({ ...formIniciar, observaciones: e.target.value })}
-                  placeholder="Instrucciones del viaje..."
-                  className="form-input w-full h-9 rounded-lg border border-slate-300 px-2"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-3 border-t border-gray-100">
-                <button
-                  type="button"
-                  onClick={() => setModalIniciar(false)}
-                  className="btn btn-outline h-9 px-4 rounded-lg text-slate-600"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={iniciarMutation.isPending}
-                  className="btn h-9 px-5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg"
-                >
-                  {iniciarMutation.isPending ? 'Iniciando...' : 'Iniciar Viaje'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
 
       {/* 5. MODAL EDITAR TICKET POR ADMIN (DISEÑO MODERNO + COMPAÑÍA EDITABLE) */}
       {modalEditar && ticketParaEditar && (
@@ -2073,7 +1859,7 @@ export const ViajesTicketsPage: React.FC = () => {
                     options={[
                       { value: 'ABIERTO', label: '1: EN RUTA (ABIERTO)' },
                       { value: 'RECEPCIONADO', label: '2: RECEPCIONADO' },
-                      { value: 'CAMINO A COMPAÑIA', label: '3: EN QUESERA / ENTREGADO' },
+                      { value: 'CAMINO A COMPAÑIA', label: '3: EN COMPAÑÍA / ENTREGADO' },
                       { value: 'FINALIZADO', label: '4: FINALIZADO' },
                     ]}
                   />
@@ -2566,9 +2352,16 @@ export const ViajesTicketsPage: React.FC = () => {
               </div>
 
               {/* CONTENIDO TAB 1: FINCAS RECOLECTADAS (TABLA 1:1) */}
-              {tabTrazabilidad === 'fincas' && (
+              {tabTrazabilidad === 'fincas' && (() => {
+                const fincasDiferidas = fincasTrazabilidad.filter((f: any) => Boolean(f.esDiferido || f.EsDiferido));
+                const litrosDiferidos = fincasDiferidas.reduce((acc: number, f: any) => acc + Number(f.litros || f.Litros || f.litrosLeche || 0), 0);
+                const totalLitrosTabla = fincasTrazabilidad.reduce((acc: number, f: any) => acc + Number(f.litros || f.Litros || f.litrosLeche || 0), 0);
+                const litrosNormales = totalLitrosTabla - litrosDiferidos;
+                const fechaTicketStr = String(ticketTrazabilidad?.fecha || '').split('T')[0];
+
+                return (
                 <div className="space-y-3">
-                  <div className="flex justify-between items-center">
+                  <div className="flex flex-wrap justify-between items-center gap-2">
                     <span className="text-xs font-bold text-slate-700 flex items-center gap-2">
                       <i className="fa-solid fa-list-check text-sky-600"></i>
                       Recolecciones de leche asociadas a este viaje:
@@ -2586,14 +2379,33 @@ export const ViajesTicketsPage: React.FC = () => {
                     )}
                   </div>
 
+                  {fincasDiferidas.length > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-purple-50 border border-purple-200 text-xs">
+                      <div className="flex items-center gap-2 text-purple-900 font-bold">
+                        <i className="fa-solid fa-clock-rotate-left text-purple-600"></i>
+                        <span>
+                          Este viaje incluye <strong>{fincasDiferidas.length}</strong> {fincasDiferidas.length === 1 ? 'finca diferida' : 'fincas diferidas'} ({litrosDiferidos.toLocaleString('es-VE')} Lts)
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 text-[11px] font-bold">
+                        <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 text-slate-700">
+                          Normal: {litrosNormales.toLocaleString('es-VE')} Lts
+                        </span>
+                        <span className="px-2 py-0.5 rounded-md bg-purple-100 border border-purple-300 text-purple-800">
+                          Diferido: {litrosDiferidos.toLocaleString('es-VE')} Lts
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="bg-white border-[1.5px] border-slate-200 rounded-xl overflow-hidden shadow-2xs max-h-[340px] overflow-y-auto">
                     <table className="w-full text-xs border-collapse">
                       <thead>
                         <tr className="bg-slate-100 text-slate-700 border-b-[1.5px] border-slate-200 text-[11px] font-extrabold uppercase tracking-wider">
-                          <th className="py-2.5 px-3.5 text-left w-[32%]">FINCA Y TIPO</th>
-                          <th className="py-2.5 px-3.5 text-left w-[22%]">PROPIETARIO</th>
-                          <th className="py-2.5 px-3.5 text-right w-[18%]">LITROS</th>
-                          <th className="py-2.5 px-3.5 text-center w-[16%]">CALIDAD</th>
+                          <th className="py-2.5 px-3.5 text-left w-[36%]">FINCA Y TIPO</th>
+                          <th className="py-2.5 px-3.5 text-left w-[20%]">PROPIETARIO</th>
+                          <th className="py-2.5 px-3.5 text-right w-[16%]">LITROS</th>
+                          <th className="py-2.5 px-3.5 text-center w-[16%]">CALIDAD / ESTADO</th>
                           <th className="py-2.5 px-3.5 text-center w-[12%]">ACCIONES</th>
                         </tr>
                       </thead>
@@ -2608,9 +2420,23 @@ export const ViajesTicketsPage: React.FC = () => {
                           fincasTrazabilidad.map((f: any, idx: number) => {
                             const esDualF = Boolean(f.tieneDosTiposLeche || f.TieneDosTiposLeche);
                             const esBufala = f.tipoLeche === 'BUFALA' || f.TipoLeche === 'BUFALA';
+                            const esDiferido = Boolean(f.esDiferido || f.EsDiferido);
+                            const cicloLiqCodigo = f.cicloLiquidacionCodigo || f.CicloLiquidacionCodigo;
+                            const cicloLiqId = f.cicloLiquidacionId || f.CicloLiquidacionId;
+                            const fechaFincaRaw = String(f.fecha || f.Fecha || '').split('T')[0];
+                            const fechaFincaFmt = fechaFincaRaw
+                              ? fechaFincaRaw.split('-').reverse().join('/')
+                              : '';
+                            const mostrarFechaFinca = Boolean(fechaFincaRaw && (esDiferido || (fechaTicketStr && fechaFincaRaw !== fechaTicketStr)));
+                            const obsFinca = String(f.observacion || f.Observacion || '').trim();
 
                             return (
-                              <tr key={idx} className="hover:bg-slate-50 transition-colors">
+                              <tr
+                                key={idx}
+                                className={`transition-colors ${
+                                  esDiferido ? 'bg-purple-50/50 hover:bg-purple-50' : 'hover:bg-slate-50'
+                                }`}
+                              >
                                 <td className="py-2.5 px-3.5">
                                   <div className="flex items-center gap-1.5 flex-wrap">
                                     <strong className="text-slate-900 text-[13px] font-extrabold">
@@ -2627,27 +2453,59 @@ export const ViajesTicketsPage: React.FC = () => {
                                         {esBufala ? '🐃 BÚFALA' : '🐄 VACA'}
                                       </span>
                                     )}
+                                    {esDiferido && (
+                                      <span
+                                        title={obsFinca || 'Litros diferidos para liquidación en el siguiente ciclo'}
+                                        className="inline-flex items-center gap-1 text-[9.5px] font-extrabold px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 border border-purple-300"
+                                      >
+                                        <i className="fa-solid fa-clock-rotate-left text-[9px]"></i>
+                                        DIFERIDO
+                                        {cicloLiqCodigo
+                                          ? ` → ${cicloLiqCodigo}`
+                                          : cicloLiqId
+                                            ? ` → Sem. #${cicloLiqId}`
+                                            : ''}
+                                      </span>
+                                    )}
+                                    {mostrarFechaFinca && (
+                                      <span className="inline-flex items-center gap-1 text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">
+                                        <i className="fa-regular fa-calendar text-[9px]"></i>
+                                        {fechaFincaFmt}
+                                      </span>
+                                    )}
                                   </div>
+                                  {esDiferido && obsFinca && (
+                                    <div className="text-[10.5px] text-purple-700 mt-0.5 leading-snug">
+                                      {obsFinca}
+                                    </div>
+                                  )}
                                 </td>
                                 <td className="py-2.5 px-3.5 text-slate-600 font-medium">
                                   {f.propietario || f.propietarioNombre || '-'}
                                 </td>
                                 <td className="py-2.5 px-3.5 text-right whitespace-nowrap">
-                                  <span className="font-black text-sky-700 text-sm">
+                                  <span className={`font-black text-sm ${esDiferido ? 'text-purple-700' : 'text-sky-700'}`}>
                                     {Number(f.litros || f.Litros || f.litrosLeche || 0).toLocaleString('es-VE')}
                                   </span>
                                   <span className="text-[11px] font-bold text-slate-500 ml-1">Lts</span>
                                 </td>
                                 <td className="py-2.5 px-3.5 text-center">
-                                  {f.esAcida ? (
-                                    <span className="bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-extrabold px-2 py-0.5 rounded-md">
-                                      ÁCIDA
-                                    </span>
-                                  ) : (
-                                    <span className="bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-extrabold px-2 py-0.5 rounded-md">
-                                      DULCE
-                                    </span>
-                                  )}
+                                  <div className="flex flex-col items-center gap-1">
+                                    {f.esAcida ? (
+                                      <span className="bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-extrabold px-2 py-0.5 rounded-md">
+                                        ÁCIDA
+                                      </span>
+                                    ) : (
+                                      <span className="bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-extrabold px-2 py-0.5 rounded-md">
+                                        DULCE
+                                      </span>
+                                    )}
+                                    {esDiferido && (
+                                      <span className="bg-purple-100 text-purple-800 border border-purple-200 text-[9.5px] font-extrabold px-1.5 py-0.5 rounded">
+                                        DIFERIDO
+                                      </span>
+                                    )}
+                                  </div>
                                 </td>
                                 <td className="py-2.5 px-3.5 text-center">
                                   <div className="flex items-center justify-center gap-1.5">
@@ -2679,10 +2537,29 @@ export const ViajesTicketsPage: React.FC = () => {
                           })
                         )}
                       </tbody>
+                      {fincasTrazabilidad.length > 0 && (
+                        <tfoot>
+                          <tr className="bg-slate-50 border-t-[1.5px] border-slate-200 text-[11px] font-extrabold text-slate-700">
+                            <td colSpan={2} className="py-2 px-3.5">
+                              Total ({fincasTrazabilidad.length} {fincasTrazabilidad.length === 1 ? 'finca' : 'fincas'})
+                              {fincasDiferidas.length > 0 && (
+                                <span className="ml-2 text-purple-700 font-bold">
+                                  &bull; {fincasDiferidas.length} diferida{fincasDiferidas.length === 1 ? '' : 's'} ({litrosDiferidos.toLocaleString('es-VE')} Lts)
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2 px-3.5 text-right whitespace-nowrap text-slate-900">
+                              {totalLitrosTabla.toLocaleString('es-VE')} <span className="text-[10px] text-slate-500">Lts</span>
+                            </td>
+                            <td colSpan={2} />
+                          </tr>
+                        </tfoot>
+                      )}
                     </table>
                   </div>
                 </div>
-              )}
+                );
+              })()}
 
               {/* CONTENIDO TAB 2: ENTREGAS / DESCARGAS (TABLA 1:1) */}
               {tabTrazabilidad === 'entregas' && (
@@ -3887,11 +3764,10 @@ export const ViajesTicketsPage: React.FC = () => {
                     onChange={(val) => setFiltroAuditEntidad(String(val ?? ''))}
                     options={[
                       { value: '', label: 'TODAS LAS ENTIDADES' },
-                      { value: 'RECEPTORIA', label: 'RECEPTORÍA' },
+                      { value: 'RECEPTORIA', label: 'RECEPTORÍA / ENTREGAS' },
                       { value: 'FINCA', label: 'FINCA / PARADA' },
-                      { value: 'ENTREGA_PLANTA', label: 'ENTREGA A PLANTA' },
-                      { value: 'CONTROL_COMPANIA', label: 'CONTROL COMPAÑÍA' },
-                      { value: 'CONTROL_RUTA', label: 'TICKET / VIAJE' },
+                      { value: 'CONTROL_COMPANIA', label: 'DESPACHOS / COMPAÑÍAS' },
+                      { value: 'TICKET', label: 'TICKET / VIAJE' },
                     ]}
                     placeholder="TODAS LAS ENTIDADES"
                   />

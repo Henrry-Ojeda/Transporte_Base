@@ -7,7 +7,7 @@ import { catalogosApi } from '@/api/catalogos.api';
 import { SearchableSelect } from '@/components/common/SearchableSelect';
 import type { PerfilUsuarioDto, ActualizarPerfilDto } from '@/types';
 
-export const DatosBancariosPage: React.FC = () => {
+export const DatosBancariosPage: React.FC<{ esIntegrado?: boolean }> = ({ esIntegrado = false }) => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
@@ -116,6 +116,7 @@ export const DatosBancariosPage: React.FC = () => {
       nombreCompleto: perfil?.nombreCompleto || '',
       cedula: perfil?.cedula,
       telefono: perfil?.telefono,
+      fechaNacimiento: perfil?.fechaNacimiento || undefined,
       fotoUrl: perfil?.fotoUrl,
       bancoNombre: bancoNombre.trim(),
       numeroCuenta: bancoCuenta.trim(),
@@ -154,6 +155,8 @@ export const DatosBancariosPage: React.FC = () => {
 
   return (
     <section id="tab-datos-bancarios" className="tab-content active" style={{ display: 'block' }}>
+      {!esIntegrado && (
+        <>
       {/* CABECERA & INDICADOR DE MÓDULO */}
       <div className="view-header" style={{ marginBottom: '18px' }}>
         <div>
@@ -226,6 +229,8 @@ export const DatosBancariosPage: React.FC = () => {
           Datos Bancarios &amp; Pago Móvil
         </button>
       </div>
+        </>
+      )}
 
       {/* TARJETAS VISUALES DIGITALES FINTECH (FINANCIAL SHOWCASE) */}
       <div

@@ -1,4 +1,6 @@
+import { getHoyLocalYMD } from '@/utils/fechaLocal';
 import React, { useState, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import Swal from 'sweetalert2';
 import { toast } from 'sonner';
@@ -51,10 +53,10 @@ export const AbonosAmortizacionesPage: React.FC = () => {
     queryFn: () => finanzasApi.getAbonos(filtroTipoEntidad || undefined, filtroCiclo ? parseInt(filtroCiclo, 10) : undefined),
   });
 
-  // 3. Adelantos activos para el modal
-  const { data: adelantosFincas = [] } = useQuery<AdelantoDto[]>({
-    queryKey: ['adelantos-fincas-activos'],
-    queryFn: () => finanzasApi.getAdelantos('FINCA'),
+  // 3. Todos los adelantos activos (Fincas, Receptoría y Personal) para el modal
+  const { data: adelantosActivosTodos = [] } = useQuery<AdelantoDto[]>({
+    queryKey: ['adelantos-todos-activos'],
+    queryFn: () => finanzasApi.getAdelantos(),
   });
 
   // Normalización
@@ -114,13 +116,13 @@ export const AbonosAmortizacionesPage: React.FC = () => {
     };
   }, [abonos]);
 
-  // Fincas activas con saldo pendiente para el modal
+  // Adelantos activos con saldo pendiente (todas las entidades: Finca, Receptoría, Personal)
   const adelantosDisponiblesModal = useMemo(() => {
-    return adelantosFincas.filter((a: any) => {
+    return adelantosActivosTodos.filter((a: any) => {
       const saldo = Number(a.montoPendienteUSD ?? a.saldoPendienteUSD ?? 0);
       return saldo > 0.001;
     });
-  }, [adelantosFincas]);
+  }, [adelantosActivosTodos]);
 
   const adelantoSeleccionadoModal = useMemo(() => {
     if (!adelantoIdAbono) return null;
@@ -150,7 +152,7 @@ export const AbonosAmortizacionesPage: React.FC = () => {
     const ws = XLSX.utils.json_to_sheet(dataExcel);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Abonos_Amortizaciones');
-    XLSX.writeFile(wb, `Abonos_Amortizaciones_${new Date().toISOString().split('T')[0]}.xlsx`);
+    XLSX.writeFile(wb, `Abonos_Amortizaciones_${getHoyLocalYMD()}.xlsx`);
   };
 
   // Guardar abono directo
@@ -184,8 +186,10 @@ export const AbonosAmortizacionesPage: React.FC = () => {
         confirmButtonColor: '#f59e0b',
       });
       queryClient.invalidateQueries({ queryKey: ['abonos-amortizaciones'] });
-      queryClient.invalidateQueries({ queryKey: ['adelantos-fincas-activos'] });
+      queryClient.invalidateQueries({ queryKey: ['adelantos-todos-activos'] });
       queryClient.invalidateQueries({ queryKey: ['adelantos-fincas'] });
+      queryClient.invalidateQueries({ queryKey: ['adelantos-receptoria'] });
+      queryClient.invalidateQueries({ queryKey: ['adelantos-personal'] });
       setModalAbonoDirectoOpen(false);
       setAdelantoIdAbono('');
       setCuotaIdAbono('');
@@ -374,7 +378,7 @@ export const AbonosAmortizacionesPage: React.FC = () => {
               boxShadow: '0 4px 12px rgba(245, 158, 11, 0.35)',
             }}
           >
-            <i className="fa-solid fa-plus" style={{ marginRight: '6px' }}></i> + Registrar Abono Directo
+            <i className="fa-solid fa-plus" style={{ marginRight: '6px' }}></i> Registrar Abono Directo
           </button>
         </div>
       </div>
@@ -531,65 +535,68 @@ export const AbonosAmortizacionesPage: React.FC = () => {
       </div>
 
       {/* MODAL REGISTRAR ABONO DIRECTO */}
-      {modalAbonoDirectoOpen && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 10000,
-            background: 'rgba(15, 23, 42, 0.75)',
-            backdropFilter: 'blur(4px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '16px',
-          }}
-        >
+      {modalAbonoDirectoOpen &&
+        createPortal(
           <div
             style={{
-              background: '#ffffff',
-              borderRadius: '16px',
-              width: '100%',
-              maxWidth: '540px',
-              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
-              overflow: 'hidden',
+              position: 'fixed',
+              inset: 0,
+              zIndex: 9999,
+              background: 'rgba(15, 23, 42, 0.72)',
+              backdropFilter: 'blur(3px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '16px',
             }}
+            onClick={() => setModalAbonoDirectoOpen(false)}
           >
             <div
               style={{
-                background: 'linear-gradient(135deg, #f59e0b, #d97706)',
-                padding: '16px 20px',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                color: '#fff',
+                background: '#ffffff',
+                borderRadius: '16px',
+                width: '100%',
+                maxWidth: '540px',
+                boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.28)',
               }}
+              onClick={(e) => e.stopPropagation()}
             >
-              <div>
-                <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800 }}>
-                  <i className="fa-solid fa-coins" style={{ marginRight: '6px' }}></i>
-                  Registrar Abono Directo
-                </h3>
-                <span style={{ fontSize: '11px', color: '#fef3c7' }}>
-                  Pago extraordinario para amortizar saldo de adelanto
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setModalAbonoDirectoOpen(false)}
+              <div
                 style={{
-                  background: 'rgba(255,255,255,0.2)',
-                  border: 'none',
+                  background: '#0f172a',
+                  padding: '16px 20px',
+                  borderRadius: '16px 16px 0 0',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
                   color: '#ffffff',
-                  width: '28px',
-                  height: '28px',
-                  borderRadius: '6px',
-                  cursor: 'pointer',
                 }}
               >
-                <i className="fa-solid fa-xmark"></i>
-              </button>
-            </div>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#ffffff' }}>
+                    <i className="fa-solid fa-coins" style={{ marginRight: '8px', color: '#fbbf24' }}></i>
+                    Registrar Abono Directo
+                  </h3>
+                  <span style={{ fontSize: '11.5px', color: '#cbd5e1' }}>
+                    Pago extraordinario para amortizar saldo de cualquier adelanto activo
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setModalAbonoDirectoOpen(false)}
+                  style={{
+                    background: 'rgba(255,255,255,0.16)',
+                    border: 'none',
+                    color: '#ffffff',
+                    width: '30px',
+                    height: '30px',
+                    borderRadius: '8px',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <i className="fa-solid fa-xmark"></i>
+                </button>
+              </div>
 
             <form onSubmit={handleGuardarAbonoDirecto} style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
               <div>
@@ -716,8 +723,9 @@ export const AbonosAmortizacionesPage: React.FC = () => {
               </div>
             </form>
           </div>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
     </div>
   );
 };

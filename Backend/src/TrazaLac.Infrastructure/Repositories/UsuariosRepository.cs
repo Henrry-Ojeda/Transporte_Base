@@ -432,6 +432,9 @@ namespace TrazaLac.Infrastructure.Repositories
         public async Task<PerfilUsuarioDto?> ObtenerPerfilAsync(int userId)
         {
             using var connection = new SqlConnection(_connectionString);
+            await connection.ExecuteAsync(@"
+                IF COL_LENGTH('dbo.TB_USUARIOS', 'FechaNacimiento') IS NULL
+                    ALTER TABLE dbo.TB_USUARIOS ADD FechaNacimiento DATE NULL;");
             var sql = @"
                 SELECT 
                     u.Id, 
@@ -440,6 +443,7 @@ namespace TrazaLac.Infrastructure.Repositories
                     u.Rol, 
                     u.Cedula, 
                     u.Telefono, 
+                    u.FechaNacimiento,
                     u.FotoUrl,
                     ISNULL(u.PermisoCrearViaje, 0) AS PermisoCrearViaje,
                     u.BancoNombre, 
@@ -497,16 +501,21 @@ namespace TrazaLac.Infrastructure.Repositories
                 nuevoHash = BCrypt.Net.BCrypt.HashPassword(dto.NuevoPassword.Trim(), 11);
             }
 
+            await connection.ExecuteAsync(@"
+                IF COL_LENGTH('dbo.TB_USUARIOS', 'FechaNacimiento') IS NULL
+                    ALTER TABLE dbo.TB_USUARIOS ADD FechaNacimiento DATE NULL;");
+
             var sql = @"
                 UPDATE TB_USUARIOS
                 SET NombreCompleto = COALESCE(@NombreCompleto, NombreCompleto),
-                    Cedula = @Cedula,
-                    Telefono = @Telefono,
+                    Cedula = COALESCE(@Cedula, Cedula),
+                    Telefono = COALESCE(@Telefono, Telefono),
+                    FechaNacimiento = COALESCE(@FechaNacimiento, FechaNacimiento),
                     FotoUrl = COALESCE(@FotoUrl, FotoUrl),
-                    BancoNombre = @BancoNombre,
-                    NumeroCuenta = @NumeroCuenta,
-                    CedulaPagoMovil = @CedulaPagoMovil,
-                    TelefonoPagoMovil = @TelefonoPagoMovil" +
+                    BancoNombre = COALESCE(@BancoNombre, BancoNombre),
+                    NumeroCuenta = COALESCE(@NumeroCuenta, NumeroCuenta),
+                    CedulaPagoMovil = COALESCE(@CedulaPagoMovil, CedulaPagoMovil),
+                    TelefonoPagoMovil = COALESCE(@TelefonoPagoMovil, TelefonoPagoMovil)" +
                     (nuevoHash != null ? ", PasswordHash = @nuevoHash" : "") + @"
                 WHERE Id = @userId AND IsDeleted = 0";
 
@@ -516,6 +525,7 @@ namespace TrazaLac.Infrastructure.Repositories
                 NombreCompleto = string.IsNullOrWhiteSpace(dto.NombreCompleto) ? null : dto.NombreCompleto.Trim(),
                 dto.Cedula,
                 dto.Telefono,
+                FechaNacimiento = dto.FechaNacimiento?.Date,
                 dto.FotoUrl,
                 dto.BancoNombre,
                 dto.NumeroCuenta,

@@ -22,11 +22,11 @@ export interface VersionInfo {
 export const VERSION_DATA: VersionInfo = {
   major: 3,
   minor: 94,
-  patch: 2,
-  tag: 'v3.94.2',
-  ultimaActualizacion: '2026-11-23',
+  patch: 4,
+  tag: 'v3.94.4',
+  ultimaActualizacion: '2026-12-07',
   tipoUltimoCambio: 'DISEÑO_LOGICA',
-  descripcion: 'Web Vergel & Carrillo v3.94.2: Página pública blanca /descargar-app para descargar APK v1.0.2 sin bloqueo de Custom Tab y exclusión de /downloads/ en Service Worker.',
+  descripcion: 'v3.94.4: Zona horaria local VET (UTC-4) en todo Web/PWA/VPS (eliminado desfase +4h) y separación de litros por Receptoría vs Compañías externas en PWA (1:1 Web).',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

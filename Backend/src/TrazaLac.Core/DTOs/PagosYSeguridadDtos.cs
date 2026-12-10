@@ -246,14 +246,132 @@ namespace TrazaLac.Core.DTOs
         public string? Telefono { get; set; } = "";
         public string? Email { get; set; } = "";
         public string? LogoUrl { get; set; } = "";
+        public string? ReciboConfigJson { get; set; }
         public DateTime? FechaActualizacion { get; set; }
         public DateTime? FechaVencimientoLicencia { get; set; }
         public string? ModulosHabilitados { get; set; }
     }
 
+    public class DetalleDiarioLiquidacionDto
+    {
+        public DateTime Fecha { get; set; }
+        public decimal LitrosVaca { get; set; }
+        public decimal LitrosBufala { get; set; }
+        public decimal LitrosAcida { get; set; }
+        public decimal PrecioVacaUSD { get; set; }
+        public decimal PrecioBufalaUSD { get; set; }
+        public decimal PrecioAcidaUSD { get; set; }
+        public decimal SubtotalVacaUSD { get; set; }
+        public decimal SubtotalBufalaUSD { get; set; }
+        public decimal SubtotalAcidaUSD { get; set; }
+        public decimal TotalDiaUSD { get; set; }
+    }
+
     public class ActualizarLicenciaDto
     {
         public DateTime FechaVencimiento { get; set; }
+    }
+
+    public class TabuladorUsuarioNominaDto
+    {
+        public int UsuarioId { get; set; }
+        public string NombreCompleto { get; set; } = string.Empty;
+        public string? Cedula { get; set; }
+        public string? Telefono { get; set; }
+        public string Rol { get; set; } = string.Empty;
+        public string EsquemaPago { get; set; } = "SUELDO_FIJO"; // SUELDO_FIJO | POR_VIAJES | MIXTO
+        public string FrecuenciaPago { get; set; } = "Semanal";  // Semanal | Quincenal | Mensual
+        public decimal SueldoBase { get; set; }
+        public decimal ValorDiaUSD { get; set; }
+        public decimal TarifaViajeRutaUSD { get; set; }
+        public decimal TarifaViajeCompaniaUSD { get; set; }
+        public decimal TarifaPorLitro { get; set; }
+
+        // Métricas reales del período (cuando se consulta calculo-periodo)
+        public int ViajesRutaCount { get; set; }
+        public int ViajesCompaniaCount { get; set; }
+        public string? DetalleViajesCompania { get; set; }
+        public decimal LitrosRecolectados { get; set; }
+        public decimal MontoSueldoUSD { get; set; }
+        public decimal MontoViajesRutaUSD { get; set; }
+        public decimal MontoViajesCompaniaUSD { get; set; }
+        public decimal MontoPorLitrosUSD { get; set; }
+        public decimal TotalSugeridoUSD { get; set; }
+        public decimal TotalPagadoPeriodoUSD { get; set; }
+
+        // Adelantos pendientes del trabajador
+        public decimal AdelantoPendienteTotalUSD { get; set; }
+        public decimal CuotaAdelantoSugeridaUSD { get; set; }
+        public decimal TotalNetoSugeridoUSD { get; set; }
+        public List<CuotaAdelantoPendienteDto> CuotasPendientes { get; set; } = new();
+    }
+
+    public class GuardarTabuladorUsuarioDto
+    {
+        public string EsquemaPago { get; set; } = "SUELDO_FIJO";
+        public string FrecuenciaPago { get; set; } = "Semanal";
+        public decimal SueldoBase { get; set; }
+        public decimal ValorDiaUSD { get; set; }
+        public decimal TarifaViajeRutaUSD { get; set; }
+        public decimal TarifaViajeCompaniaUSD { get; set; }
+        public decimal TarifaPorLitro { get; set; }
+    }
+
+    public class TarifaRutaItemDto
+    {
+        public int RutaLogisticaId { get; set; }
+        public string Nombre { get; set; } = string.Empty;
+        public decimal TarifaUSD { get; set; }
+    }
+
+    public class TarifaCompaniaItemDto
+    {
+        public int CompaniaId { get; set; }
+        public string Nombre { get; set; } = string.Empty;
+        public decimal TarifaUSD { get; set; }
+    }
+
+    public class TarifasViajesNominaConfigDto
+    {
+        public decimal TarifaRutaDefectoUSD { get; set; }
+        public decimal TarifaCompaniaDefectoUSD { get; set; }
+        public List<TarifaRutaItemDto> TarifasPorRuta { get; set; } = new();
+        public List<TarifaCompaniaItemDto> TarifasPorCompania { get; set; } = new();
+    }
+
+    public class GuardarTarifasViajesNominaDto
+    {
+        public decimal TarifaRutaDefectoUSD { get; set; }
+        public decimal TarifaCompaniaDefectoUSD { get; set; }
+        public Dictionary<int, decimal> TarifasPorRuta { get; set; } = new();
+        public Dictionary<int, decimal> TarifasPorCompania { get; set; } = new();
+    }
+
+    public class ViajePagoChoferItemDto
+    {
+        public string Tipo { get; set; } = "RUTA"; // RUTA | COMPANIA
+        public int ReferenciaId { get; set; }
+        public DateTime Fecha { get; set; }
+        public string Descripcion { get; set; } = string.Empty;
+        public int? RutaLogisticaId { get; set; }
+        public int? CompaniaId { get; set; }
+        public decimal Litros { get; set; }
+        public string Estado { get; set; } = string.Empty;
+        public decimal TarifaSugeridaUSD { get; set; }
+        public string OrigenTarifa { get; set; } = string.Empty;
+    }
+
+    public class DetalleViajesSemanaChoferDto
+    {
+        public int UsuarioId { get; set; }
+        public int? CicloId { get; set; }
+        public string CicloCodigo { get; set; } = string.Empty;
+        public DateTime? FechaInicio { get; set; }
+        public DateTime? FechaFin { get; set; }
+        public int TotalViajesRuta { get; set; }
+        public int TotalViajesCompania { get; set; }
+        public decimal TotalCalculadoUSD { get; set; }
+        public List<ViajePagoChoferItemDto> Viajes { get; set; } = new();
     }
 
     // =========================================================================

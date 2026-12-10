@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { catalogosApi } from '@/api/catalogos.api';
@@ -14,6 +14,7 @@ export const CamionesPage: React.FC = () => {
 
   const [modalAbierto, setModalAbierto] = useState(false);
   const [modoEdicionId, setModoEdicionId] = useState<number | null>(null);
+  const [filtroEstado, setFiltroEstado] = useState<'OPERATIVOS' | 'ACTIVO' | 'MANTENIMIENTO' | 'TODOS'>('OPERATIVOS');
 
   const initialForm: GuardarCamionDto = {
     placa: '',
@@ -38,6 +39,31 @@ export const CamionesPage: React.FC = () => {
     queryKey: ['choferes'],
     queryFn: () => catalogosApi.getChoferes(),
   });
+
+  const { activosCount, tallerCount, capacidadActivaTotal, camionesFiltrados } = useMemo(() => {
+    const getEst = (c: CamionDto) => (c.estado || (c.activo ? 'ACTIVO' : 'INACTIVO')).toUpperCase();
+    const activos = camiones.filter((c) => getEst(c) === 'ACTIVO');
+    const taller = camiones.filter((c) => getEst(c) === 'MANTENIMIENTO');
+    const capActiva = activos.reduce((acc, c) => acc + Number(c.capacidadLitros || 0), 0);
+    const filtrados = camiones.filter((c) => {
+      const est = getEst(c);
+      if (filtroEstado === 'OPERATIVOS') return est === 'ACTIVO' || est === 'MANTENIMIENTO';
+      if (filtroEstado === 'ACTIVO') return est === 'ACTIVO';
+      if (filtroEstado === 'MANTENIMIENTO') return est === 'MANTENIMIENTO';
+      return true;
+    });
+    return {
+      activosCount: activos.length,
+      tallerCount: taller.length,
+      capacidadActivaTotal: capActiva,
+      camionesFiltrados: filtrados,
+    };
+  }, [camiones, filtroEstado]);
+
+  const formatMarcaModelo = (row: CamionDto) => {
+    const raw = (row as any).marcaModelo || [row.marca, row.modelo].filter(Boolean).join(' ').trim();
+    return raw ? raw.replace(/^(\S+)\s+\1\b/i, '$1').trim() : '';
+  };
 
   // Mutaciones
   const guardarMutation = useMutation({
@@ -72,10 +98,20 @@ export const CamionesPage: React.FC = () => {
 
   const abrirModalEditar = (item: CamionDto) => {
     setModoEdicionId(item.id);
+    const mm = formatMarcaModelo(item);
+    let marcaVal = item.marca || '';
+    let modeloVal = item.modelo || '';
+    if (!marcaVal && mm) {
+      const parts = mm.split(' ');
+      marcaVal = parts[0] || '';
+      modeloVal = parts.slice(1).join(' ');
+    } else if (marcaVal && modeloVal.toLowerCase().startsWith(`${marcaVal.toLowerCase()} `)) {
+      modeloVal = modeloVal.slice(marcaVal.length).trim();
+    }
     setForm({
       placa: item.placa,
-      marca: item.marca,
-      modelo: item.modelo,
+      marca: marcaVal,
+      modelo: modeloVal,
       año: item.año || new Date().getFullYear(),
       capacidadLitros: item.capacidadLitros,
       odometroActualKm: item.odometroActualKm,
@@ -119,7 +155,7 @@ export const CamionesPage: React.FC = () => {
               {row.placa}
             </div>
             <div style={{ fontSize: '11px', color: '#64748b' }}>
-              {row.marca} {row.modelo} {row.año ? `(${row.año})` : ''}
+              {formatMarcaModelo(row) || 'Cisterna'} {row.año ? `(${row.año})` : ''}
             </div>
           </div>
         </div>
@@ -267,36 +303,25 @@ export const CamionesPage: React.FC = () => {
   ];
 
   return (
-    <div>
-      {/* VISTA HEADER 1:1 */}
-      <div className="view-header">
+    <div className="space-y-4">
+      {/* HEADER COMPACTO */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="view-title">
-            <i className="fa-solid fa-truck-front" style={{ color: '#2563eb', marginRight: '8px' }}></i>
+          <h1 className="text-lg font-extrabold text-slate-900 flex items-center gap-2 m-0">
+            <i className="fa-solid fa-truck-front text-blue-600"></i>
             Gestión de Camiones (Flota)
           </h1>
-          <p className="view-subtitle">
-            Catálogo de vehículos cisterna, compartimientos, capacidad en litros y chofer asignado
+          <p className="text-xs text-slate-500 mt-0.5 mb-0">
+            Parque de vehículos cisterna, capacidad en litros, odómetro y chofer habitual.
           </p>
         </div>
 
-        <div className="view-actions">
+        <div>
           {canCreate && (
             <button
               type="button"
               onClick={abrirModalCrear}
-              className="btn btn-primary"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '8px',
-                fontWeight: 700,
-                padding: '9px 18px',
-                borderRadius: '8px',
-                background: 'linear-gradient(135deg, #0284c7, #2563eb)',
-                border: 'none',
-                boxShadow: '0 4px 12px rgba(37,99,235,0.25)',
-              }}
+              className="h-9 px-4 rounded-lg text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-xs inline-flex items-center gap-1.5 cursor-pointer"
             >
               <i className="fa-solid fa-plus"></i> Nuevo Camión
             </button>
@@ -304,78 +329,118 @@ export const CamionesPage: React.FC = () => {
         </div>
       </div>
 
+      {/* 3 KPIs COMPACTOS Y CLICABLES + FILTRO DE ESTADO */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <button
+          type="button"
+          onClick={() => setFiltroEstado((prev) => (prev === 'ACTIVO' ? 'OPERATIVOS' : 'ACTIVO'))}
+          className={`text-left px-4 py-3 rounded-xl border bg-white shadow-xs flex items-center justify-between cursor-pointer transition ${
+            filtroEstado === 'ACTIVO' ? 'border-emerald-400 ring-2 ring-emerald-100' : 'border-slate-200 hover:border-emerald-300'
+          }`}
+        >
+          <div>
+            <div className="text-[11px] font-bold text-slate-500 uppercase">Unidades Operativas</div>
+            <div className="text-xl font-black text-emerald-700 mt-0.5">{activosCount}</div>
+          </div>
+          <div className="w-9 h-9 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
+            <i className="fa-solid fa-circle-check"></i>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setFiltroEstado((prev) => (prev === 'MANTENIMIENTO' ? 'OPERATIVOS' : 'MANTENIMIENTO'))}
+          className={`text-left px-4 py-3 rounded-xl border bg-white shadow-xs flex items-center justify-between cursor-pointer transition ${
+            filtroEstado === 'MANTENIMIENTO' ? 'border-amber-400 ring-2 ring-amber-100' : 'border-slate-200 hover:border-amber-300'
+          }`}
+        >
+          <div>
+            <div className="text-[11px] font-bold text-slate-500 uppercase">En Mantenimiento</div>
+            <div className={`text-xl font-black mt-0.5 ${tallerCount > 0 ? 'text-amber-600' : 'text-slate-500'}`}>
+              {tallerCount}
+            </div>
+          </div>
+          <div className={`w-9 h-9 rounded-lg flex items-center justify-center ${tallerCount > 0 ? 'bg-amber-50 text-amber-600' : 'bg-slate-100 text-slate-400'}`}>
+            <i className="fa-solid fa-wrench"></i>
+          </div>
+        </button>
+
+        <div className="px-4 py-3 rounded-xl border border-slate-200 bg-white shadow-xs flex items-center justify-between">
+          <div>
+            <div className="text-[11px] font-bold text-slate-500 uppercase">Capacidad Flota Activa</div>
+            <div className="text-xl font-black text-sky-700 font-mono mt-0.5">
+              {capacidadActivaTotal.toLocaleString('es-VE')} <span className="text-xs font-bold text-slate-500">L</span>
+            </div>
+          </div>
+          <div className="w-9 h-9 rounded-lg bg-sky-50 text-sky-600 flex items-center justify-center">
+            <i className="fa-solid fa-truck-droplet"></i>
+          </div>
+        </div>
+      </div>
+
+      {/* PILLS DE FILTRO RÁPIDO */}
+      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+        {([
+          { id: 'OPERATIVOS', label: `Activos + Taller (${activosCount + tallerCount})` },
+          { id: 'ACTIVO', label: `Solo Activos (${activosCount})` },
+          { id: 'MANTENIMIENTO', label: `En Taller (${tallerCount})` },
+          { id: 'TODOS', label: `Todos (${camiones.length})` },
+        ] as const).map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => setFiltroEstado(item.id)}
+            className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
+              filtroEstado === item.id
+                ? 'bg-slate-900 text-white'
+                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
       {/* Tabla Principal */}
       <DataTable
-        data={camiones}
+        data={camionesFiltrados}
         columns={columns}
         isLoading={isLoading}
-        searchPlaceholder="Buscar por placa, marca o chofer..."
+        searchPlaceholder="Buscar por placa, vehículo o chofer..."
         exportFileName="camiones_flota"
         searchFilter={(row, term) =>
           Boolean(
             (row.placa || '').toLowerCase().includes(term) ||
-            (row.marca || '').toLowerCase().includes(term) ||
-            (row.modelo || '').toLowerCase().includes(term) ||
+            formatMarcaModelo(row).toLowerCase().includes(term) ||
             (row.choferNombre && row.choferNombre.toLowerCase().includes(term))
           )
         }
       />
 
-      {/* Modal Camión */}
+      {/* Modal Camión (Diseño Unificado Premium) */}
       {modalAbierto && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 1000,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '16px',
-            backgroundColor: 'rgba(15, 23, 42, 0.6)',
-            backdropFilter: 'blur(4px)',
-          }}
-        >
-          <div
-            className="content-card"
-            style={{
-              width: '100%',
-              maxWidth: '640px',
-              padding: '0',
-              overflow: 'visible',
-              borderRadius: '16px',
-              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
-              backgroundColor: '#ffffff',
-            }}
-          >
-            <div
-              style={{
-                padding: '18px 24px',
-                background: 'linear-gradient(135deg, #0284c7, #0369a1)',
-                color: '#ffffff',
-                borderTopLeftRadius: '16px',
-                borderTopRightRadius: '16px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-              }}
-            >
-              <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#ffffff', display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <i className="fa-solid fa-truck-droplet" style={{ fontSize: '18px' }}></i>
-                {modoEdicionId ? 'Editar Camión Cisterna' : 'Registrar Nuevo Camión Cisterna'}
-              </h3>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/65 backdrop-blur-xs">
+          <div className="bg-white w-full max-w-xl rounded-2xl shadow-2xl border border-slate-200 flex flex-col max-h-[92vh]">
+            {/* Cabecera oscura de alto contraste */}
+            <div className="px-6 py-4 bg-gradient-to-r from-slate-900 to-slate-800 text-white rounded-t-2xl flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-sky-500/20 border border-sky-400/30 text-sky-300 flex items-center justify-center text-base shrink-0">
+                  <i className="fa-solid fa-truck-droplet"></i>
+                </div>
+                <div>
+                  <h3 className="m-0 text-base font-extrabold text-white leading-tight">
+                    {modoEdicionId ? 'Editar Camión Cisterna' : 'Registrar Nuevo Camión Cisterna'}
+                  </h3>
+                  <p className="m-0 text-xs text-slate-300 mt-0.5">
+                    Identificación del vehículo, capacidad en litros, chofer habitual y estado operativo
+                  </p>
+                </div>
+              </div>
               <button
                 type="button"
                 onClick={cerrarModal}
-                style={{
-                  background: 'transparent',
-                  border: 'none',
-                  color: '#ffffff',
-                  cursor: 'pointer',
-                  fontSize: '20px',
-                  lineHeight: 1,
-                  padding: '4px',
-                }}
+                className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white flex items-center justify-center text-lg cursor-pointer transition"
+                title="Cerrar"
               >
                 &times;
               </button>
@@ -390,211 +455,171 @@ export const CamionesPage: React.FC = () => {
                 }
                 guardarMutation.mutate(form);
               }}
-              style={{ padding: '24px', overflow: 'visible' }}
+              className="flex flex-col flex-1 overflow-hidden"
             >
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', marginBottom: '16px' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
-                    Placa del Vehículo *
-                  </label>
-                  <input
-                    type="text"
-                    value={form.placa}
-                    onChange={(e) => setForm({ ...form, placa: e.target.value.toUpperCase() })}
-                    placeholder="Ej: A84DE3A"
-                    className="form-input"
-                    style={{ width: '100%', height: '40px', borderRadius: '8px', fontFamily: 'monospace', fontWeight: 700, fontSize: '14px' }}
-                    required
-                  />
+              <div className="p-6 space-y-4 overflow-y-auto bg-white">
+                {/* Bloque 1: Identificación y Capacidad */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                      Placa del Vehículo <span className="text-rose-600">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={form.placa}
+                      onChange={(e) => setForm({ ...form, placa: e.target.value.toUpperCase() })}
+                      placeholder="Ej: A84DE3A"
+                      className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white font-mono font-extrabold text-sm text-slate-900 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 outline-none"
+                      required
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                      Capacidad Cisterna (Litros) <span className="text-rose-600">*</span>
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="number"
+                        min={1}
+                        value={form.capacidadLitros}
+                        onChange={(e) => setForm({ ...form, capacidadLitros: Number(e.target.value) })}
+                        placeholder="10000"
+                        className="w-full h-10 pl-3 pr-10 rounded-lg border border-slate-300 bg-white font-mono font-extrabold text-sm text-slate-900 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 outline-none"
+                        required
+                      />
+                      <span className="absolute right-3 top-2.5 text-xs font-bold text-slate-400">Lts</span>
+                    </div>
+                  </div>
                 </div>
 
+                {/* Bloque 2: Marca, Modelo, Año */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">Marca</label>
+                    <input
+                      type="text"
+                      value={form.marca}
+                      onChange={(e) => setForm({ ...form, marca: e.target.value })}
+                      placeholder="Mack, Ford..."
+                      className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm font-medium text-slate-900 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">Modelo</label>
+                    <input
+                      type="text"
+                      value={form.modelo}
+                      onChange={(e) => setForm({ ...form, modelo: e.target.value })}
+                      placeholder="R-600, Cargo..."
+                      className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm font-medium text-slate-900 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">Año</label>
+                    <input
+                      type="number"
+                      value={form.año || ''}
+                      onChange={(e) => setForm({ ...form, año: Number(e.target.value) })}
+                      placeholder={String(new Date().getFullYear())}
+                      className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white font-mono text-sm font-semibold text-slate-900 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Bloque 3: Odómetro y Chofer Habitual */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">Odómetro Actual (Km)</label>
+                    <div className="relative">
+                      <input
+                        type="number"
+                        min={0}
+                        value={form.odometroActualKm || 0}
+                        onChange={(e) => setForm({ ...form, odometroActualKm: Number(e.target.value) })}
+                        placeholder="0"
+                        className="w-full h-10 pl-3 pr-10 rounded-lg border border-slate-300 bg-white font-mono text-sm font-semibold text-slate-900 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 outline-none"
+                      />
+                      <span className="absolute right-3 top-2.5 text-xs font-bold text-slate-400">Km</span>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                      Chofer Habitual
+                    </label>
+                    <ChoferSelect
+                      value={form.usuarioId}
+                      onChange={(val) => setForm({ ...form, usuarioId: val })}
+                      placeholder="-- Seleccionar o buscar chofer --"
+                      allowClear
+                    />
+                  </div>
+                </div>
+
+                {/* Bloque 4: Estado Operativo */}
                 <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
-                    Capacidad (Litros) *
+                  <label className="block text-xs font-bold text-slate-700 mb-2">
+                    Estado Operativo del Camión <span className="text-rose-600">*</span>
                   </label>
-                  <input
-                    type="number"
-                    value={form.capacidadLitros}
-                    onChange={(e) => setForm({ ...form, capacidadLitros: Number(e.target.value) })}
-                    placeholder="10000"
-                    className="form-input"
-                    style={{ width: '100%', height: '40px', borderRadius: '8px', fontWeight: 700, fontSize: '14px' }}
-                    required
-                  />
+                  <div className="grid grid-cols-3 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setForm({ ...form, estado: 'ACTIVO', activo: true })}
+                      className={`h-10 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 border-2 cursor-pointer transition ${
+                        form.estado === 'ACTIVO'
+                          ? 'bg-emerald-50 border-emerald-500 text-emerald-800'
+                          : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      <i className={`fa-solid fa-check-circle ${form.estado === 'ACTIVO' ? 'text-emerald-600' : 'text-slate-400'}`}></i>
+                      ACTIVO
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setForm({ ...form, estado: 'MANTENIMIENTO', activo: false })}
+                      className={`h-10 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 border-2 cursor-pointer transition ${
+                        form.estado === 'MANTENIMIENTO'
+                          ? 'bg-amber-50 border-amber-500 text-amber-900'
+                          : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      <i className={`fa-solid fa-wrench ${form.estado === 'MANTENIMIENTO' ? 'text-amber-600' : 'text-slate-400'}`}></i>
+                      EN TALLER
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setForm({ ...form, estado: 'INACTIVO', activo: false })}
+                      className={`h-10 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 border-2 cursor-pointer transition ${
+                        form.estado === 'INACTIVO'
+                          ? 'bg-rose-50 border-rose-500 text-rose-800'
+                          : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      <i className={`fa-solid fa-circle-xmark ${form.estado === 'INACTIVO' ? 'text-rose-600' : 'text-slate-400'}`}></i>
+                      INACTIVO
+                    </button>
+                  </div>
                 </div>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '14px', marginBottom: '16px' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
-                    Marca
-                  </label>
-                  <input
-                    type="text"
-                    value={form.marca}
-                    onChange={(e) => setForm({ ...form, marca: e.target.value })}
-                    placeholder="Mack, Ford..."
-                    className="form-input"
-                    style={{ width: '100%', height: '40px', borderRadius: '8px' }}
-                  />
-                </div>
-
-                <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
-                    Modelo
-                  </label>
-                  <input
-                    type="text"
-                    value={form.modelo}
-                    onChange={(e) => setForm({ ...form, modelo: e.target.value })}
-                    placeholder="CH613, Cargo..."
-                    className="form-input"
-                    style={{ width: '100%', height: '40px', borderRadius: '8px' }}
-                  />
-                </div>
-
-                <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
-                    Año
-                  </label>
-                  <input
-                    type="number"
-                    value={form.año || ''}
-                    onChange={(e) => setForm({ ...form, año: Number(e.target.value) })}
-                    placeholder="2026"
-                    className="form-input"
-                    style={{ width: '100%', height: '40px', borderRadius: '8px' }}
-                  />
-                </div>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', marginBottom: '24px' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
-                    Odómetro Actual (Km)
-                  </label>
-                  <input
-                    type="number"
-                    value={form.odometroActualKm || 0}
-                    onChange={(e) => setForm({ ...form, odometroActualKm: Number(e.target.value) })}
-                    placeholder="0"
-                    className="form-input"
-                    style={{ width: '100%', height: '40px', borderRadius: '8px' }}
-                  />
-                </div>
-
-                <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
-                    Chofer Habitual <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 500 }}>(Busca escribiendo)</span>
-                  </label>
-                  <ChoferSelect
-                    value={form.usuarioId}
-                    onChange={(val) => setForm({ ...form, usuarioId: val })}
-                    placeholder="-- Seleccionar o buscar chofer --"
-                    allowClear
-                  />
-                </div>
-              </div>
-
-              <div style={{ marginBottom: '24px' }}>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '8px' }}>
-                  Estado Operativo del Camión *
-                </label>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px' }}>
-                  <button
-                    type="button"
-                    onClick={() => setForm({ ...form, estado: 'ACTIVO', activo: true })}
-                    style={{
-                      padding: '10px',
-                      borderRadius: '10px',
-                      border: form.estado === 'ACTIVO' ? '2px solid #10b981' : '1.5px solid #e2e8f0',
-                      background: form.estado === 'ACTIVO' ? '#ecfdf5' : '#ffffff',
-                      color: form.estado === 'ACTIVO' ? '#065f46' : '#64748b',
-                      fontWeight: 700,
-                      fontSize: '12px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: '6px',
-                      cursor: 'pointer',
-                      transition: 'all 0.15s ease',
-                    }}
-                  >
-                    <i className="fa-solid fa-check-circle" style={{ color: form.estado === 'ACTIVO' ? '#10b981' : '#94a3b8' }}></i>
-                    ACTIVO (Apto)
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setForm({ ...form, estado: 'MANTENIMIENTO', activo: false })}
-                    style={{
-                      padding: '10px',
-                      borderRadius: '10px',
-                      border: form.estado === 'MANTENIMIENTO' ? '2px solid #f59e0b' : '1.5px solid #e2e8f0',
-                      background: form.estado === 'MANTENIMIENTO' ? '#fffbeb' : '#ffffff',
-                      color: form.estado === 'MANTENIMIENTO' ? '#92400e' : '#64748b',
-                      fontWeight: 700,
-                      fontSize: '12px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: '6px',
-                      cursor: 'pointer',
-                      transition: 'all 0.15s ease',
-                    }}
-                  >
-                    <i className="fa-solid fa-wrench" style={{ color: form.estado === 'MANTENIMIENTO' ? '#f59e0b' : '#94a3b8' }}></i>
-                    EN TALLER
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setForm({ ...form, estado: 'INACTIVO', activo: false })}
-                    style={{
-                      padding: '10px',
-                      borderRadius: '10px',
-                      border: form.estado === 'INACTIVO' ? '2px solid #ef4444' : '1.5px solid #e2e8f0',
-                      background: form.estado === 'INACTIVO' ? '#fef2f2' : '#ffffff',
-                      color: form.estado === 'INACTIVO' ? '#991b1b' : '#64748b',
-                      fontWeight: 700,
-                      fontSize: '12px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: '6px',
-                      cursor: 'pointer',
-                      transition: 'all 0.15s ease',
-                    }}
-                  >
-                    <i className="fa-solid fa-circle-xmark" style={{ color: form.estado === 'INACTIVO' ? '#ef4444' : '#94a3b8' }}></i>
-                    INACTIVO
-                  </button>
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', paddingTop: '16px', borderTop: '1px solid #f1f5f9' }}>
+              {/* Footer separado y limpio */}
+              <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 rounded-b-2xl flex items-center justify-end gap-2.5 shrink-0">
                 <button
                   type="button"
                   onClick={cerrarModal}
-                  className="btn btn-outline"
-                  style={{ height: '40px', padding: '0 20px', borderRadius: '8px', fontWeight: 600 }}
+                  className="h-9 px-4 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={guardarMutation.isPending}
-                  className="btn btn-primary"
-                  style={{
-                    height: '40px',
-                    padding: '0 24px',
-                    borderRadius: '8px',
-                    background: 'linear-gradient(135deg, #0284c7, #0369a1)',
-                    border: 'none',
-                    fontWeight: 700,
-                    color: '#ffffff',
-                    boxShadow: '0 4px 12px rgba(2, 132, 199, 0.3)',
-                  }}
+                  className="h-9 px-5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold shadow-xs cursor-pointer disabled:opacity-60"
                 >
                   {guardarMutation.isPending ? 'Guardando...' : (modoEdicionId ? 'Guardar Cambios' : 'Registrar Camión')}
                 </button>

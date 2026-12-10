@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import { getHoyLocalYMD } from '@/utils/fechaLocal';
+import React, { useState, useEffect, useRef } from 'react';
 import { Navigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import * as XLSX from 'xlsx';
@@ -18,7 +19,7 @@ export const BufalaPage: React.FC = () => {
   const [fechaDesde, setFechaDesde] = useState<string>(
     new Date(Date.now() - 14 * 86400000).toISOString().split('T')[0]
   );
-  const [fechaHasta, setFechaHasta] = useState<string>(new Date().toISOString().split('T')[0]);
+  const [fechaHasta, setFechaHasta] = useState<string>(getHoyLocalYMD());
   const [fincaFiltro, setFincaFiltro] = useState<string>('');
   const [companiaFiltro, setCompaniaFiltro] = useState<string>('');
   const [choferFiltro, setChoferFiltro] = useState<string>('');
@@ -29,6 +30,31 @@ export const BufalaPage: React.FC = () => {
     queryFn: () => finanzasApi.getCiclos(),
     enabled: hasBufala,
   });
+
+  const cicloInicializadoRef = useRef(false);
+  // Preseleccionar la semana activa solo al cargar inicialmente
+  useEffect(() => {
+    if (!cicloInicializadoRef.current && ciclos.length > 0) {
+      cicloInicializadoRef.current = true;
+      const activo =
+        ciclos.find(
+          (c) =>
+            c.estado?.toUpperCase() === 'ABIERTO' ||
+            c.estado?.toUpperCase() === 'ACTIVO' ||
+            (c as any).Estado === 'ABIERTO' ||
+            (c as any).Estado === 'ACTIVO'
+        ) || ciclos[0];
+      if (activo?.id) setCicloId(activo.id);
+    }
+  }, [ciclos]);
+
+  const hayFiltrosExtra = Boolean(fincaFiltro || companiaFiltro || choferFiltro || tipoServicio !== 'TODOS');
+  const limpiarFiltros = () => {
+    setFincaFiltro('');
+    setCompaniaFiltro('');
+    setChoferFiltro('');
+    setTipoServicio('TODOS');
+  };
 
   const { data: fincas = [] } = useQuery<FincaDto[]>({
     queryKey: ['fincas-bufala'],
@@ -105,7 +131,7 @@ export const BufalaPage: React.FC = () => {
     const ws = XLSX.utils.json_to_sheet(rowsExport);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'TrazabilidadBufala');
-    XLSX.writeFile(wb, `Trazabilidad_Bufala_${new Date().toISOString().split('T')[0]}.xlsx`);
+    XLSX.writeFile(wb, `Trazabilidad_Bufala_${getHoyLocalYMD()}.xlsx`);
   };
 
   const columns: ColumnDef<any>[] = [
@@ -268,89 +294,49 @@ export const BufalaPage: React.FC = () => {
   }
 
   return (
-    <div>
-      {/* VISTA HEADER 1:1 */}
-      <div className="view-header">
+    <div className="space-y-4">
+      {/* HEADER COMPACTO */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <span
-              className="badge"
-              style={{
-                background: '#f0fdfa',
-                color: '#0d9488',
-                border: '1.5px solid #99f6e4',
-                fontSize: '13px',
-                fontWeight: 800,
-                padding: '4px 10px',
-                borderRadius: '8px',
-              }}
-            >
-              🐃 CONTROL ESPECIALIZADO
-            </span>
-            <h1 className="view-title" style={{ margin: 0 }}>
-              Trazabilidad y Control de Leche Búfala
-            </h1>
-          </div>
-          <p className="view-subtitle" style={{ marginTop: '4px' }}>
-            Rastreo completo de leche de búfala: fincas y productores de origen ➔ choferes y rutas ➔ compañías y receptorías de destino por días y semanas
+          <h1 className="text-lg font-extrabold text-slate-900 flex items-center gap-2 m-0">
+            <span>🐃</span> Trazabilidad y Control de Leche Búfala
+          </h1>
+          <p className="text-xs text-slate-500 mt-0.5 mb-0">
+            Rastreo de leche de búfala: fincas de origen ➔ choferes y rutas ➔ compañías y receptorías por semana o fecha.
           </p>
         </div>
 
-        <div className="view-actions" style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+        <div className="flex items-center gap-2 flex-wrap">
+          {hayFiltrosExtra && (
+            <button
+              type="button"
+              onClick={limpiarFiltros}
+              className="h-9 px-3 rounded-lg text-xs font-bold border border-slate-300 bg-white hover:bg-rose-50 text-rose-700 cursor-pointer"
+            >
+              <i className="fa-solid fa-filter-circle-xmark mr-1"></i>Limpiar
+            </button>
+          )}
           <button
             type="button"
-            className="btn btn-primary"
             onClick={exportarExcel}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '8px',
-              fontWeight: 700,
-              padding: '9px 16px',
-              background: '#0d9488',
-              border: 'none',
-              boxShadow: '0 4px 12px rgba(13, 148, 136, 0.35)',
-              color: '#fff',
-              borderRadius: '8px',
-            }}
+            className="h-9 px-3.5 rounded-lg text-xs font-bold bg-teal-600 hover:bg-teal-700 text-white shadow-xs inline-flex items-center gap-1.5 cursor-pointer"
           >
             <i className="fa-solid fa-file-excel"></i> Exportar Excel
           </button>
           <button
             type="button"
-            className="btn btn-outline"
             onClick={() => window.print()}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '8px',
-              fontWeight: 700,
-              padding: '9px 16px',
-              border: '1.5px solid #cbd5e1',
-              borderRadius: '8px',
-              color: '#475569',
-              background: '#fff',
-            }}
+            className="h-9 px-3 rounded-lg text-xs font-bold border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 inline-flex items-center gap-1.5 cursor-pointer"
           >
             <i className="fa-solid fa-print"></i> Imprimir
           </button>
           <button
             type="button"
-            className="btn btn-primary"
             onClick={() => refetch()}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '8px',
-              fontWeight: 700,
-              padding: '9px 16px',
-              background: '#0284c7',
-              border: 'none',
-              color: '#fff',
-              borderRadius: '8px',
-            }}
+            className="h-9 px-2.5 rounded-lg text-xs font-bold border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 inline-flex items-center justify-center cursor-pointer"
+            title="Actualizar"
           >
-            <i className="fa-solid fa-rotate"></i> Actualizar
+            <i className={`fa-solid fa-rotate ${isLoading ? 'fa-spin' : ''}`}></i>
           </button>
         </div>
       </div>

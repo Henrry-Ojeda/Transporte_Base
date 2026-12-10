@@ -3,6 +3,7 @@ import type {
   MantenimientoCamionDto,
   CrearMantenimientoCamionDto,
   AlertaPreventivaDto,
+  EvaluacionCamionFlotaDto,
   CamionSimpleDto,
 } from '@/types';
 
@@ -22,6 +23,11 @@ export const mantenimientoApi = {
 
   getAlertas: async (): Promise<AlertaPreventivaDto[]> => {
     const res = await apiClient.get<AlertaPreventivaDto[]>('/mantenimiento-camiones/alertas');
+    return Array.isArray(res.data) ? res.data : [];
+  },
+
+  getEvaluacionFlota: async (): Promise<EvaluacionCamionFlotaDto[]> => {
+    const res = await apiClient.get<EvaluacionCamionFlotaDto[]>('/mantenimiento-camiones/evaluacion-flota');
     return Array.isArray(res.data) ? res.data : [];
   },
 

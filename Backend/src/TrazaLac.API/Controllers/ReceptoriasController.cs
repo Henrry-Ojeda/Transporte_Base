@@ -122,6 +122,60 @@ namespace TrazaLac.API.Controllers
         }
 
         // =========================================================================
+        // CATÁLOGO DINÁMICO DE TANQUES / SILOS DE RECEPTORÍA (CRUD)
+        // =========================================================================
+        [HttpGet("tanques")]
+        public async Task<IActionResult> ListarTanquesReceptoria([FromQuery] bool soloActivos = false)
+        {
+            var list = await _entregasRepository.ListarTanquesReceptoriaAsync(soloActivos);
+            return Ok(list);
+        }
+
+        [HttpPost("tanques")]
+        public async Task<IActionResult> CrearTanqueReceptoria([FromBody] GuardarTanqueReceptoriaDto dto)
+        {
+            try
+            {
+                var id = await _entregasRepository.CrearTanqueReceptoriaAsync(dto);
+                return Ok(new { id, message = "Tanque creado correctamente." });
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(new { message = ex.Message });
+            }
+        }
+
+        [HttpPut("tanques/{id:int}")]
+        public async Task<IActionResult> ActualizarTanqueReceptoria(int id, [FromBody] GuardarTanqueReceptoriaDto dto)
+        {
+            try
+            {
+                var ok = await _entregasRepository.ActualizarTanqueReceptoriaAsync(id, dto);
+                if (!ok) return NotFound(new { message = "Tanque no encontrado." });
+                return Ok(new { success = true, message = "Tanque actualizado correctamente." });
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(new { message = ex.Message });
+            }
+        }
+
+        [HttpDelete("tanques/{id:int}")]
+        public async Task<IActionResult> EliminarTanqueReceptoria(int id)
+        {
+            try
+            {
+                var ok = await _entregasRepository.EliminarTanqueReceptoriaAsync(id);
+                if (!ok) return NotFound(new { message = "Tanque no encontrado." });
+                return Ok(new { success = true, message = "Tanque eliminado correctamente." });
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(new { message = ex.Message });
+            }
+        }
+
+        // =========================================================================
         // CONTROL DIARIO DE TANQUES Y AFORO (VALIDACIÓN Y CONFIRMACIÓN POR SUPERVISOR / ADMIN)
         // =========================================================================
         [HttpGet("control-tanques-diario")]

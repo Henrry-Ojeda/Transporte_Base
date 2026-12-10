@@ -48,7 +48,7 @@ export const MiCuentaPage: React.FC<MiCuentaPageProps> = ({ defaultTab = 'perfil
         />
       </div>
 
-      {tab === 'perfil' && <PerfilPage />}
+      {tab === 'perfil' && <PerfilPage esIntegrado />}
 
       {tab === 'banco' && (
         <div>
@@ -82,7 +82,7 @@ export const MiCuentaPage: React.FC<MiCuentaPageProps> = ({ defaultTab = 'perfil
                   <EyeOff className="w-4 h-4" /> Ocultar Datos Bancarios
                 </button>
               </div>
-              <DatosBancariosPage />
+              <DatosBancariosPage esIntegrado />
             </div>
           )}
         </div>

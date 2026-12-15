@@ -123,6 +123,8 @@ public class Compania
     public string? Encargado { get; set; }
     public string? Telefono { get; set; }
     public string? Direccion { get; set; }
+    public decimal? Latitud { get; set; }
+    public decimal? Longitud { get; set; }
     public int? TipoServicioId { get; set; }
     public string? TipoServicioNombre { get; set; }
     public decimal PrecioCompraLitroUSD { get; set; }

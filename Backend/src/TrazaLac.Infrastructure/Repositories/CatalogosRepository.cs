@@ -505,6 +505,20 @@ namespace TrazaLac.Infrastructure.Repositories
                     BEGIN
                         ALTER TABLE TB_COMPANIAS ADD EsPrincipal BIT NOT NULL DEFAULT 0;
                     END;
+                    IF NOT EXISTS (
+                        SELECT 1 FROM sys.columns 
+                        WHERE object_id = OBJECT_ID('TB_COMPANIAS') AND name = 'Latitud'
+                    )
+                    BEGIN
+                        ALTER TABLE TB_COMPANIAS ADD Latitud DECIMAL(10, 6) NULL;
+                    END;
+                    IF NOT EXISTS (
+                        SELECT 1 FROM sys.columns 
+                        WHERE object_id = OBJECT_ID('TB_COMPANIAS') AND name = 'Longitud'
+                    )
+                    BEGIN
+                        ALTER TABLE TB_COMPANIAS ADD Longitud DECIMAL(10, 6) NULL;
+                    END;
 
                     -- Si ninguna compaÃ±Ã­a estÃ¡ marcada como Principal, auto-marcar la ReceptorÃ­a / Planta Matriz del tenant
                     EXEC sp_executesql N'
@@ -567,9 +581,9 @@ namespace TrazaLac.Infrastructure.Repositories
             }
             var sql = @"
                 INSERT INTO TB_COMPANIAS 
-                (Nombre, Encargado, Telefono, Direccion, TipoServicioId, PrecioCompraLitroUSD, PrecioBufalaLitroUSD, PrecioAcidaLitroUSD, DiaAperturaSemana, DiaCierreSemana, Activo, EsPrincipal, IsDeleted, CreatedAt)
+                (Nombre, Encargado, Telefono, Direccion, Latitud, Longitud, TipoServicioId, PrecioCompraLitroUSD, PrecioBufalaLitroUSD, PrecioAcidaLitroUSD, DiaAperturaSemana, DiaCierreSemana, Activo, EsPrincipal, IsDeleted, CreatedAt)
                 VALUES 
-                (@Nombre, @Encargado, @Telefono, @Direccion, @TipoServicioId, @PrecioCompraLitroUSD, @PrecioBufalaLitroUSD, @PrecioAcidaLitroUSD, @DiaAperturaSemana, @DiaCierreSemana, @Activo, @EsPrincipal, 0, GETDATE());
+                (@Nombre, @Encargado, @Telefono, @Direccion, @Latitud, @Longitud, @TipoServicioId, @PrecioCompraLitroUSD, @PrecioBufalaLitroUSD, @PrecioAcidaLitroUSD, @DiaAperturaSemana, @DiaCierreSemana, @Activo, @EsPrincipal, 0, GETDATE());
                 SELECT CAST(SCOPE_IDENTITY() as int);";
             return await connection.ExecuteScalarAsync<int>(sql, dto);
         }
@@ -604,6 +618,8 @@ namespace TrazaLac.Infrastructure.Repositories
                     Encargado = COALESCE(@Encargado, Encargado),
                     Telefono = COALESCE(@Telefono, Telefono),
                     Direccion = COALESCE(@Direccion, Direccion),
+                    Latitud = CASE WHEN @LimpiarCoordenadas = 1 THEN NULL ELSE COALESCE(@Latitud, Latitud) END,
+                    Longitud = CASE WHEN @LimpiarCoordenadas = 1 THEN NULL ELSE COALESCE(@Longitud, Longitud) END,
                     TipoServicioId = COALESCE(@TipoServicioId, TipoServicioId),
                     PrecioCompraLitroUSD = COALESCE(@PrecioCompraLitroUSD, PrecioCompraLitroUSD),
                     PrecioBufalaLitroUSD = COALESCE(@PrecioBufalaLitroUSD, PrecioBufalaLitroUSD),
@@ -619,6 +635,9 @@ namespace TrazaLac.Infrastructure.Repositories
                 dto.Encargado,
                 dto.Telefono,
                 dto.Direccion,
+                dto.Latitud,
+                dto.Longitud,
+                dto.LimpiarCoordenadas,
                 dto.TipoServicioId,
                 dto.PrecioCompraLitroUSD,
                 dto.PrecioBufalaLitroUSD,
@@ -2744,7 +2763,7 @@ namespace TrazaLac.Infrastructure.Repositories
             using var connection = new SqlConnection(_connectionString);
             var sql = @"
                 SELECT TOP 1 
-                    Id, Nombre, Rif, Direccion, Telefono, Email, LogoUrl, ReciboConfigJson,
+                    Id, Nombre, NombreCorto, Rif, Direccion, Telefono, Email, LogoUrl, ReciboConfigJson,
                     FechaActualizacion, FechaVencimientoLicencia, ModulosHabilitados
                 FROM TB_EMPRESA_CONFIG
                 ORDER BY Id ASC";
@@ -2821,6 +2840,7 @@ namespace TrazaLac.Infrastructure.Repositories
                 BEGIN
                     UPDATE TB_EMPRESA_CONFIG
                     SET Nombre = @Nombre,
+                        NombreCorto = @NombreCorto,
                         Rif = @Rif,
                         Direccion = @Direccion,
                         Telefono = @Telefono,
@@ -2832,8 +2852,8 @@ namespace TrazaLac.Infrastructure.Repositories
                 END
                 ELSE
                 BEGIN
-                    INSERT INTO TB_EMPRESA_CONFIG (Nombre, Rif, Direccion, Telefono, Email, LogoUrl, ReciboConfigJson, FechaActualizacion)
-                    VALUES (@Nombre, @Rif, @Direccion, @Telefono, @Email, @LogoUrl, @ReciboConfigJson, GETDATE());
+                    INSERT INTO TB_EMPRESA_CONFIG (Nombre, NombreCorto, Rif, Direccion, Telefono, Email, LogoUrl, ReciboConfigJson, FechaActualizacion)
+                    VALUES (@Nombre, @NombreCorto, @Rif, @Direccion, @Telefono, @Email, @LogoUrl, @ReciboConfigJson, GETDATE());
                 END";
             var rows = await connection.ExecuteAsync(sql, dto);
 

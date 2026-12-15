@@ -88,7 +88,7 @@ namespace TrazaLac.API.Controllers
         }
 
         [HttpPut("{id}/estado")]
-        [RequirePermission("CAMIONES_EDITAR", "HISTORIAL_CAMIONES_EDITAR")]
+        [RequirePermission("CAMIONES_EDITAR", "HISTORIAL_CAMIONES_EDITAR", "TALLER_MANTENIMIENTO_EDITAR")]
         public async Task<IActionResult> ActualizarEstadoCamion([FromRoute] int id, [FromBody] ActualizarEstadoCamionDto dto)
         {
             if (string.IsNullOrWhiteSpace(dto.Estado))

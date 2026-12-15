@@ -21,6 +21,7 @@ namespace TrazaLac.Infrastructure.Repositories
         Task<IEnumerable<EvaluacionCamionFlotaDto>> ObtenerEvaluacionFlotaAsync();
         Task<int> ReportarIncidenteChoferAsync(ReportarIncidenteChoferDto dto, int choferId);
         Task<bool> ActualizarEstadoIncidenteAsync(int id, ActualizarEstadoIncidenteDto dto, int userId);
+        Task<ExpedienteCamionDto?> ObtenerExpedienteCamionAsync(int camionId);
     }
 
     public class MantenimientoCamionesRepository : IMantenimientoCamionesRepository
@@ -47,6 +48,7 @@ namespace TrazaLac.Infrastructure.Repositories
                     c.Placa AS CamionPlaca,
                     c.MarcaModelo,
                     m.TipoEvento,
+                    m.Categoria,
                     m.Titulo,
                     m.Descripcion,
                     m.FechaEvento,
@@ -59,6 +61,9 @@ namespace TrazaLac.Infrastructure.Repositories
                     u.NombreCompleto AS ChoferNombre,
                     m.Urgencia,
                     m.FotoUrl,
+                    m.FotoSolucionUrl,
+                    m.FechaResolucion,
+                    m.ResueltoPor,
                     m.CostoTotalUSD,
                     m.CreatedAt
                 FROM TB_MANTENIMIENTO_CAMIONES m
@@ -87,6 +92,7 @@ namespace TrazaLac.Infrastructure.Repositories
                     c.Placa AS CamionPlaca,
                     c.MarcaModelo,
                     m.TipoEvento,
+                    m.Categoria,
                     m.Titulo,
                     m.Descripcion,
                     m.FechaEvento,
@@ -99,6 +105,9 @@ namespace TrazaLac.Infrastructure.Repositories
                     u.NombreCompleto AS ChoferNombre,
                     m.Urgencia,
                     m.FotoUrl,
+                    m.FotoSolucionUrl,
+                    m.FechaResolucion,
+                    m.ResueltoPor,
                     m.CostoTotalUSD,
                     m.CreatedAt
                 FROM TB_MANTENIMIENTO_CAMIONES m
@@ -119,14 +128,14 @@ namespace TrazaLac.Infrastructure.Repositories
             {
                 var sql = @"
                     INSERT INTO TB_MANTENIMIENTO_CAMIONES (
-                        CamionId, TipoEvento, Titulo, Descripcion, FechaEvento,
+                        CamionId, TipoEvento, Categoria, Titulo, Descripcion, FechaEvento,
                         OdometroKm, ProximoKmSugerido, ProximaFechaSugerida,
-                        TallerOMecanico, Estado, CostoTotalUSD, CreatedAt, CreatedBy
+                        TallerOMecanico, Estado, Urgencia, FotoUrl, FotoSolucionUrl, CostoTotalUSD, CreatedAt, CreatedBy
                     )
                     VALUES (
-                        @CamionId, @TipoEvento, @Titulo, @Descripcion, @FechaEvento,
+                        @CamionId, @TipoEvento, @Categoria, @Titulo, @Descripcion, @FechaEvento,
                         @OdometroKm, @ProximoKmSugerido, @ProximaFechaSugerida,
-                        @TallerOMecanico, @Estado, @CostoTotalUSD, GETDATE(), @CreatedBy
+                        @TallerOMecanico, @Estado, @Urgencia, @FotoUrl, @FotoSolucionUrl, @CostoTotalUSD, GETDATE(), @CreatedBy
                     );
                     SELECT CAST(SCOPE_IDENTITY() as int);";
 
@@ -134,6 +143,7 @@ namespace TrazaLac.Infrastructure.Repositories
                 {
                     dto.CamionId,
                     dto.TipoEvento,
+                    dto.Categoria,
                     dto.Titulo,
                     Descripcion = dto.Descripcion ?? string.Empty,
                     dto.FechaEvento,
@@ -142,6 +152,9 @@ namespace TrazaLac.Infrastructure.Repositories
                     dto.ProximaFechaSugerida,
                     dto.TallerOMecanico,
                     dto.Estado,
+                    Urgencia = string.IsNullOrWhiteSpace(dto.Urgencia) ? "MEDIA" : dto.Urgencia.ToUpper(),
+                    FotoUrl = string.IsNullOrWhiteSpace(dto.FotoUrl) ? null : dto.FotoUrl.Trim(),
+                    FotoSolucionUrl = string.IsNullOrWhiteSpace(dto.FotoSolucionUrl) ? null : dto.FotoSolucionUrl.Trim(),
                     dto.CostoTotalUSD,
                     CreatedBy = userId
                 }, transaction: tx);
@@ -187,6 +200,7 @@ namespace TrazaLac.Infrastructure.Repositories
                 UPDATE TB_MANTENIMIENTO_CAMIONES SET
                     CamionId = @CamionId,
                     TipoEvento = @TipoEvento,
+                    Categoria = COALESCE(@Categoria, Categoria),
                     Titulo = @Titulo,
                     Descripcion = @Descripcion,
                     FechaEvento = @FechaEvento,
@@ -195,6 +209,9 @@ namespace TrazaLac.Infrastructure.Repositories
                     ProximaFechaSugerida = @ProximaFechaSugerida,
                     TallerOMecanico = @TallerOMecanico,
                     Estado = @Estado,
+                    Urgencia = COALESCE(@Urgencia, Urgencia),
+                    FotoUrl = COALESCE(@FotoUrl, FotoUrl),
+                    FotoSolucionUrl = COALESCE(@FotoSolucionUrl, FotoSolucionUrl),
                     CostoTotalUSD = @CostoTotalUSD
                 WHERE Id = @Id";
 
@@ -203,6 +220,7 @@ namespace TrazaLac.Infrastructure.Repositories
                 Id = id,
                 dto.CamionId,
                 dto.TipoEvento,
+                dto.Categoria,
                 dto.Titulo,
                 Descripcion = dto.Descripcion ?? string.Empty,
                 dto.FechaEvento,
@@ -211,6 +229,9 @@ namespace TrazaLac.Infrastructure.Repositories
                 dto.ProximaFechaSugerida,
                 dto.TallerOMecanico,
                 dto.Estado,
+                Urgencia = string.IsNullOrWhiteSpace(dto.Urgencia) ? null : dto.Urgencia.ToUpper(),
+                FotoUrl = string.IsNullOrWhiteSpace(dto.FotoUrl) ? null : dto.FotoUrl.Trim(),
+                FotoSolucionUrl = string.IsNullOrWhiteSpace(dto.FotoSolucionUrl) ? null : dto.FotoSolucionUrl.Trim(),
                 dto.CostoTotalUSD
             });
 
@@ -324,7 +345,7 @@ namespace TrazaLac.Infrastructure.Repositories
                     c.Id AS CamionId,
                     ISNULL(c.Placa, '') AS Placa,
                     ISNULL(c.MarcaModelo, '') AS MarcaModelo,
-                    c.Anio,
+                    CAST(NULL AS INT) AS Anio,
                     ISNULL(c.CapacidadLitros, 0) AS CapacidadLitros,
                     ISNULL(c.Estado, CASE WHEN c.Activo = 1 THEN 'ACTIVO' ELSE 'INACTIVO' END) AS Estado,
                     CAST(ISNULL(c.Activo, 0) AS BIT) AS Activo,
@@ -594,23 +615,24 @@ namespace TrazaLac.Infrastructure.Repositories
             using var connection = CreateConnection();
             var sql = @"
                 INSERT INTO TB_MANTENIMIENTO_CAMIONES (
-                    CamionId, TipoEvento, Titulo, Descripcion, FechaEvento,
+                    CamionId, TipoEvento, Categoria, Titulo, Descripcion, FechaEvento,
                     OdometroKm, Estado, Urgencia, FotoUrl, ReportadoPorChoferId, CostoTotalUSD, CreatedAt, CreatedBy
                 )
                 VALUES (
-                    @CamionId, 'INCIDENTE', @Titulo, @Descripcion, CAST(GETDATE() AS DATE),
-                    @OdometroKm, 'PENDIENTE', @Urgencia, @FotoUrl, @choferId, 0, GETDATE(), @choferId
+                    @CamionId, 'INCIDENTE', @Categoria, @Titulo, @Descripcion, CAST(DATEADD(hour, -4, GETUTCDATE()) AS DATE),
+                    @OdometroKm, 'PENDIENTE', @Urgencia, @FotoUrl, @choferId, 0, DATEADD(hour, -4, GETUTCDATE()), @choferId
                 );
                 SELECT CAST(SCOPE_IDENTITY() as int);";
 
             var id = await connection.ExecuteScalarAsync<int>(sql, new
             {
                 dto.CamionId,
+                Categoria = string.IsNullOrWhiteSpace(dto.Categoria) ? "OTRO" : dto.Categoria.Trim().ToUpper(),
                 dto.Titulo,
                 dto.Descripcion,
                 dto.OdometroKm,
                 Urgencia = string.IsNullOrWhiteSpace(dto.Urgencia) ? "MEDIA" : dto.Urgencia.ToUpper(),
-                dto.FotoUrl,
+                FotoUrl = string.IsNullOrWhiteSpace(dto.FotoUrl) ? null : dto.FotoUrl.Trim(),
                 choferId
             });
 
@@ -631,11 +653,15 @@ namespace TrazaLac.Infrastructure.Repositories
             if (mant == null) return false;
 
             string nuevoEstado = dto.Estado.Trim().ToUpper();
+            bool esCierre = nuevoEstado == "RESUELTO" || nuevoEstado == "COMPLETADO";
             var sql = @"
                 UPDATE TB_MANTENIMIENTO_CAMIONES
                 SET Estado = @nuevoEstado,
-                    TallerOMecanico = COALESCE(@TallerOMecanico, TallerOMecanico),
+                    TallerOMecanico = COALESCE(NULLIF(@TallerOMecanico, ''), TallerOMecanico),
                     CostoTotalUSD = COALESCE(@CostoTotalUSD, CostoTotalUSD),
+                    FotoSolucionUrl = COALESCE(NULLIF(@FotoSolucionUrl, ''), FotoSolucionUrl),
+                    FechaResolucion = CASE WHEN @esCierre = 1 THEN DATEADD(hour, -4, GETUTCDATE()) ELSE FechaResolucion END,
+                    ResueltoPor = CASE WHEN @esCierre = 1 THEN @userId ELSE ResueltoPor END,
                     Descripcion = CASE WHEN @SolucionAplicada IS NOT NULL AND @SolucionAplicada <> '' 
                                        THEN Descripcion + ' | Solución: ' + @SolucionAplicada 
                                        ELSE Descripcion END
@@ -645,8 +671,11 @@ namespace TrazaLac.Infrastructure.Repositories
             {
                 id,
                 nuevoEstado,
+                esCierre = esCierre ? 1 : 0,
+                userId,
                 dto.TallerOMecanico,
                 dto.CostoTotalUSD,
+                FotoSolucionUrl = string.IsNullOrWhiteSpace(dto.FotoSolucionUrl) ? null : dto.FotoSolucionUrl.Trim(),
                 dto.SolucionAplicada
             });
 
@@ -670,6 +699,116 @@ namespace TrazaLac.Infrastructure.Repositories
             }
 
             return rows > 0;
+        }
+
+        public async Task<ExpedienteCamionDto?> ObtenerExpedienteCamionAsync(int camionId)
+        {
+            using var connection = CreateConnection();
+            var camion = await connection.QueryFirstOrDefaultAsync<ExpedienteCamionDto>(@"
+                SELECT
+                    c.Id AS CamionId,
+                    ISNULL(c.Placa, '') AS Placa,
+                    ISNULL(c.MarcaModelo, '') AS MarcaModelo,
+                    CAST(NULL AS INT) AS Anio,
+                    ISNULL(c.CapacidadLitros, 0) AS CapacidadLitros,
+                    ISNULL(c.Estado, CASE WHEN c.Activo = 1 THEN 'ACTIVO' ELSE 'INACTIVO' END) AS Estado,
+                    u.NombreCompleto AS ChoferNombre,
+                    ISNULL(c.OdometroActualKm, 0) AS OdometroActualKm
+                FROM TB_CAMIONES c
+                LEFT JOIN TB_USUARIOS u ON c.UsuarioId = u.Id
+                WHERE c.Id = @camionId", new { camionId });
+
+            if (camion == null) return null;
+
+            camion.Mantenimientos = (await ObtenerMantenimientosAsync(camionId)).ToList();
+
+            try
+            {
+                camion.Combustible = (await connection.QueryAsync<CombustibleHistorialDto>(@"
+                    SELECT TOP 150
+                        h.Id,
+                        h.TipoMovimiento,
+                        h.TipoCombustible,
+                        ISNULL(h.OrigenCombustible, 'TANQUE_INTERNO') AS OrigenCombustible,
+                        h.Litros,
+                        h.StockAnteriorLitros,
+                        h.StockNuevoLitros,
+                        h.CamionId,
+                        c.Placa AS CamionPlaca,
+                        c.MarcaModelo,
+                        u.NombreCompleto AS ChoferNombre,
+                        h.ControlRutaId,
+                        rl.Nombre AS RutaNombre,
+                        h.OdometroKm,
+                        h.CostoPorLitroUSD,
+                        h.CostoTotalUSD,
+                        h.Proveedor,
+                        h.Estacion,
+                        h.FotoUrl,
+                        h.Observaciones,
+                        h.Fecha,
+                        h.CreatedAt
+                    FROM TB_COMBUSTIBLE_HISTORIAL h
+                    LEFT JOIN TB_CAMIONES c ON h.CamionId = c.Id
+                    LEFT JOIN TB_USUARIOS u ON c.UsuarioId = u.Id
+                    LEFT JOIN TB_CONTROL_RUTAS cr ON h.ControlRutaId = cr.Id
+                    LEFT JOIN TB_RUTAS_LOGISTICA rl ON cr.RutaLogisticaId = rl.Id
+                    WHERE h.CamionId = @camionId
+                    ORDER BY h.Fecha DESC, h.Id DESC", new { camionId })).ToList();
+            }
+            catch { camion.Combustible = new List<CombustibleHistorialDto>(); }
+
+            try
+            {
+                camion.Repuestos = (await connection.QueryAsync<MovimientoRepuestoDto>(@"
+                    SELECT TOP 150
+                        mr.Id,
+                        mr.RepuestoId,
+                        r.Codigo AS RepuestoCodigo,
+                        r.Nombre AS RepuestoNombre,
+                        mr.TipoMovimiento,
+                        mr.Cantidad,
+                        mr.CostoUnitarioUSD,
+                        mr.MantenimientoId,
+                        mr.CamionId,
+                        c.Placa AS CamionPlaca,
+                        mr.Fecha,
+                        mr.Observaciones,
+                        mr.CreatedAt
+                    FROM TB_MOVIMIENTOS_REPUESTOS mr
+                    INNER JOIN TB_INVENTARIO_REPUESTOS r ON mr.RepuestoId = r.Id
+                    LEFT JOIN TB_CAMIONES c ON mr.CamionId = c.Id
+                    WHERE mr.CamionId = @camionId
+                    ORDER BY mr.Fecha DESC, mr.Id DESC", new { camionId })).ToList();
+            }
+            catch { camion.Repuestos = new List<MovimientoRepuestoDto>(); }
+
+            camion.TotalCargasCombustible = camion.Combustible.Count;
+            camion.TotalCombustibleLitros = camion.Combustible.Sum(x => x.Litros);
+            camion.TotalCombustibleUSD = camion.Combustible.Sum(x =>
+                x.CostoTotalUSD.HasValue && x.CostoTotalUSD.Value > 0
+                    ? x.CostoTotalUSD.Value
+                    : (x.CostoPorLitroUSD > 0 ? Math.Round(x.Litros * x.CostoPorLitroUSD, 2) : 0m));
+
+            camion.TotalMantenimientos = camion.Mantenimientos.Count;
+            camion.AveriasAbiertas = camion.Mantenimientos.Count(m =>
+                !string.Equals(m.Estado, "RESUELTO", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(m.Estado, "COMPLETADO", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(m.Estado, "CANCELADO", StringComparison.OrdinalIgnoreCase));
+            camion.AveriasResueltas = camion.Mantenimientos.Count(m =>
+                string.Equals(m.Estado, "RESUELTO", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(m.Estado, "COMPLETADO", StringComparison.OrdinalIgnoreCase));
+            camion.TotalMantenimientoUSD = camion.Mantenimientos.Sum(m => m.CostoTotalUSD);
+
+            camion.TotalMovimientosRepuestos = camion.Repuestos.Count;
+            camion.TotalRepuestosUSD = camion.Repuestos.Sum(r => r.Cantidad * r.CostoUnitarioUSD);
+
+            camion.TotalFotosEvidencia =
+                camion.Mantenimientos.Count(m => !string.IsNullOrWhiteSpace(m.FotoUrl)) +
+                camion.Mantenimientos.Count(m => !string.IsNullOrWhiteSpace(m.FotoSolucionUrl)) +
+                camion.Combustible.Count(f => !string.IsNullOrWhiteSpace(f.FotoUrl));
+
+            return camion;
         }
     }
 }

@@ -6,15 +6,21 @@ import { apiClient } from '@/api/client';
 
 const APK_URL = '/downloads/trazalac-app-movil.apk';
 const APK_FILENAME = 'trazalac-app-movil.apk';
-const APK_VERSION = 'v1.6.1';
+const VERSION_MANIFEST_URL = '/downloads/app-version.json';
 const PWA_PATH = '/movil';
 
-const registrarEventoTrafico = (tipoEvento: string, appOrigen: string, rutaDestino: string, detalle?: string) => {
+const registrarEventoTrafico = (
+  tipoEvento: string,
+  appOrigen: string,
+  rutaDestino: string,
+  versionLabel: string,
+  detalle?: string
+) => {
   apiClient
     .post('/telemetria/evento', {
       tipoEvento,
       appOrigen,
-      versionApp: appOrigen === 'EXPO_APK' ? APK_VERSION : 'PWA',
+      versionApp: appOrigen === 'EXPO_APK' ? versionLabel : 'PWA',
       rutaDestino,
       dominio: typeof window !== 'undefined' ? window.location.host : undefined,
       detalle,
@@ -29,6 +35,12 @@ export const DescargarAppPage: React.FC = () => {
   const [copiadoTipo, setCopiadoTipo] = useState<'PWA' | 'EXPO' | null>(null);
   const [empresaNombre, setEmpresaNombre] = useState('TrazaLac');
   const [empresaLogo, setEmpresaLogo] = useState<string | null>(null);
+  const [apkVersion, setApkVersion] = useState<string>('');
+  const [apkNotas, setApkNotas] = useState<string>('');
+  const esIOS =
+    typeof navigator !== 'undefined' &&
+    (/iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
 
   useEffect(() => {
     authApi
@@ -38,7 +50,20 @@ export const DescargarAppPage: React.FC = () => {
         if (info?.logoUrl) setEmpresaLogo(info.logoUrl);
       })
       .catch(() => {});
+
+    fetch(`${VERSION_MANIFEST_URL}?t=${Date.now()}`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.version) {
+          const clean = String(data.version).trim();
+          setApkVersion(clean.startsWith('v') ? clean : `v${clean}`);
+        }
+        if (data?.notas) setApkNotas(String(data.notas));
+      })
+      .catch(() => {});
   }, []);
+
+  const versionBadge = apkVersion || 'Última versión';
 
   const handleCopiar = async (tipo: 'PWA' | 'EXPO') => {
     const url = tipo === 'PWA' ? `${getOrigin()}${PWA_PATH}` : `${getOrigin()}${APK_URL}`;
@@ -63,7 +88,7 @@ export const DescargarAppPage: React.FC = () => {
       }}
     >
       <div style={{ width: '100%', maxWidth: '460px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-        {/* Encabezado */}
+        {/* Encabezado Carbono Fleet Pro + Ícono oficial TrazaLac 3C */}
         <div
           style={{
             background: 'linear-gradient(135deg, #090d16 0%, #1e293b 100%)',
@@ -74,31 +99,48 @@ export const DescargarAppPage: React.FC = () => {
             borderTop: '3px solid #38bdf8',
           }}
         >
-          {empresaLogo && (
-            <div
+          <div style={{ position: 'relative', width: '64px', height: '64px', margin: '0 auto 10px auto' }}>
+            <img
+              src="/icon-192.png"
+              alt="TrazaLac"
               style={{
-                width: '56px',
-                height: '56px',
-                borderRadius: '14px',
-                background: '#ffffff',
-                padding: '6px',
-                margin: '0 auto 10px auto',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                boxShadow: '0 6px 16px rgba(0,0,0,0.25)',
+                width: '64px',
+                height: '64px',
+                borderRadius: '16px',
+                display: 'block',
+                objectFit: 'cover',
+                border: '1.5px solid rgba(56, 189, 248, 0.45)',
+                boxShadow: '0 8px 20px rgba(0,0,0,0.35)',
               }}
-            >
-              <img src={empresaLogo} alt={empresaNombre} style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
-            </div>
-          )}
+            />
+            {empresaLogo && (
+              <div
+                style={{
+                  position: 'absolute',
+                  bottom: '-5px',
+                  right: '-5px',
+                  width: '26px',
+                  height: '26px',
+                  borderRadius: '8px',
+                  background: '#ffffff',
+                  padding: '3px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  boxShadow: '0 3px 8px rgba(0,0,0,0.3)',
+                }}
+              >
+                <img src={empresaLogo} alt={empresaNombre} style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+              </div>
+            )}
+          </div>
           <h1 style={{ margin: 0, fontSize: '20px', fontWeight: 900 }}>{empresaNombre}</h1>
           <p style={{ margin: '4px 0 0 0', fontSize: '12.5px', color: '#cbd5e1' }}>
-            Centro Oficial de Aplicaciones Móviles
+            Centro Oficial de Aplicaciones Móviles • TrazaLac
           </p>
         </div>
 
-        {/* OPCIÓN 1: APP WEB PWA (EN USO ACTUAL) */}
+        {/* OPCIÓN 1: APP WEB PWA (IDEAL PARA IPHONE / SAFARI Y ACCESO INMEDIATO) */}
         <div
           style={{
             background: '#ffffff',
@@ -108,10 +150,12 @@ export const DescargarAppPage: React.FC = () => {
             padding: '20px',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px', gap: '8px', flexWrap: 'wrap' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <Globe size={20} color="#059669" />
-              <span style={{ fontSize: '15.5px', fontWeight: 900, color: '#0f172a' }}>App Web PWA</span>
+              <span style={{ fontSize: '15.5px', fontWeight: 900, color: '#0f172a' }}>
+                {esIOS ? 'App TrazaLac para iPhone (PWA)' : 'App Web PWA (iPhone / Web)'}
+              </span>
             </div>
             <span
               style={{
@@ -123,16 +167,38 @@ export const DescargarAppPage: React.FC = () => {
                 borderRadius: '999px',
               }}
             >
-              ✅ EN USO ACTUAL
+              {esIOS ? '🍎 RECOMENDADO IPHONE' : '✅ IPHONE & WEB'}
             </span>
           </div>
-          <p style={{ margin: '0 0 14px 0', fontSize: '12.5px', color: '#475569', lineHeight: 1.45 }}>
-            Versión móvil oficial en operación diaria para todo el personal de campo y gestión operativa. Se abre directo en Chrome sin instalar APK.
+          <p style={{ margin: '0 0 12px 0', fontSize: '12.5px', color: '#475569', lineHeight: 1.45 }}>
+            {esIOS
+              ? 'En iPhone (iOS) no se instalan archivos .apk. Instala TrazaLac con el mismo diseño, ícono y guía rápida directo desde Safari:'
+              : 'Mismo diseño Carbono Fleet Pro, ícono TrazaLac y Guía Rápida que la app Android. Ideal para iPhone (Safari) o acceso sin APK.'}
           </p>
+
+          {esIOS && (
+            <div
+              style={{
+                background: '#f0fdf4',
+                border: '1px solid #bbf7d0',
+                borderRadius: '12px',
+                padding: '10px 12px',
+                marginBottom: '12px',
+                fontSize: '12px',
+                color: '#166534',
+                lineHeight: 1.5,
+              }}
+            >
+              <div style={{ fontWeight: 900, marginBottom: '4px' }}>📲 Cómo instalar en iPhone en 3 pasos:</div>
+              <div>1. Toca el botón verde <strong>"Abrir App TrazaLac (/movil)"</strong> abajo en <strong>Safari</strong>.</div>
+              <div>2. Toca el ícono <strong>Compartir</strong> (cuadrado con flecha hacia arriba).</div>
+              <div>3. Elige <strong>"Agregar a pantalla de inicio"</strong> y toca <strong>Agregar</strong>.</div>
+            </div>
+          )}
 
           <a
             href={PWA_PATH}
-            onClick={() => registrarEventoTrafico('APERTURA_PWA', 'PWA', PWA_PATH, 'Apertura desde Centro de Apps')}
+            onClick={() => registrarEventoTrafico('APERTURA_PWA', 'PWA', PWA_PATH, 'PWA', 'Apertura desde Centro de Apps')}
             style={{
               width: '100%',
               height: '46px',
@@ -177,7 +243,7 @@ export const DescargarAppPage: React.FC = () => {
           </button>
         </div>
 
-        {/* OPCIÓN 2: APP NATIVA EXPO ANDROID (PRÓXIMA IMPLEMENTACIÓN) */}
+        {/* OPCIÓN 2: APP NATIVA EXPO ANDROID (VERSIÓN DINÁMICA DESDE app-version.json) */}
         <div
           style={{
             background: '#ffffff',
@@ -187,10 +253,10 @@ export const DescargarAppPage: React.FC = () => {
             padding: '20px',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px', gap: '8px', flexWrap: 'wrap' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <Smartphone size={20} color="#2563eb" />
-              <span style={{ fontSize: '15.5px', fontWeight: 900, color: '#0f172a' }}>App Nativa Expo (APK)</span>
+              <span style={{ fontSize: '15.5px', fontWeight: 900, color: '#0f172a' }}>App Nativa Android (APK)</span>
             </div>
             <span
               style={{
@@ -203,9 +269,26 @@ export const DescargarAppPage: React.FC = () => {
                 border: '1px solid #bfdbfe',
               }}
             >
-              🚀 PRÓXIMAMENTE • {APK_VERSION}
+              ✅ OFICIAL • {versionBadge}
             </span>
           </div>
+
+          {esIOS && (
+            <div
+              style={{
+                background: '#fffbeb',
+                border: '1px solid #fde68a',
+                borderRadius: '10px',
+                padding: '8px 10px',
+                marginBottom: '10px',
+                fontSize: '11.5px',
+                color: '#92400e',
+                fontWeight: 700,
+              }}
+            >
+              ⚠️ Estás en iPhone (iOS): este archivo <strong>.apk</strong> es exclusivo para Android. Usa la opción verde de arriba para instalar en iPhone.
+            </div>
+          )}
 
           <div
             style={{
@@ -223,13 +306,24 @@ export const DescargarAppPage: React.FC = () => {
             }}
           >
             <ShieldCheck size={18} style={{ flexShrink: 0 }} />
-            <span>Nueva App Nativa Android con SQLite Offline-First, GPS y sincronización automática (próxima implementación).</span>
+            <span>
+              {apkNotas ||
+                'App Nativa Android TrazaLac con SQLite Offline-First, GPS en ruta, fotos y sincronización automática.'}
+            </span>
           </div>
 
           <a
             href={APK_URL}
             download={APK_FILENAME}
-            onClick={() => registrarEventoTrafico('DESCARGA_APK', 'EXPO_APK', APK_URL, `Descarga APK ${APK_VERSION} desde /descargar-app`)}
+            onClick={() =>
+              registrarEventoTrafico(
+                'DESCARGA_APK',
+                'EXPO_APK',
+                APK_URL,
+                versionBadge,
+                `Descarga APK ${versionBadge} desde /descargar-app`
+              )
+            }
             style={{
               width: '100%',
               height: '46px',
@@ -246,7 +340,7 @@ export const DescargarAppPage: React.FC = () => {
             }}
           >
             <Download size={16} />
-            <span>Descargar APK {empresaNombre} ({APK_VERSION})</span>
+            <span>Descargar APK TrazaLac ({versionBadge})</span>
           </a>
 
           <button

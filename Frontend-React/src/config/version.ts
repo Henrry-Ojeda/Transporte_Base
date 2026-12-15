@@ -21,12 +21,12 @@ export interface VersionInfo {
 
 export const VERSION_DATA: VersionInfo = {
   major: 3,
-  minor: 94,
-  patch: 4,
-  tag: 'v3.94.4',
-  ultimaActualizacion: '2026-12-07',
+  minor: 100,
+  patch: 1,
+  tag: 'v3.100.1',
+  ultimaActualizacion: '2026-12-15',
   tipoUltimoCambio: 'DISEÑO_LOGICA',
-  descripcion: 'v3.94.4: Zona horaria local VET (UTC-4) en todo Web/PWA/VPS (eliminado desfase +4h) y separación de litros por Receptoría vs Compañías externas en PWA (1:1 Web).',
+  descripcion: 'v3.96.9: Regla estricta de máximo 1 ticket normal abierto por chofer/día con excepción de tickets devueltos por Receptoría (DevueltoReceptoria + motivo visible en PWA y Expo) y bloqueo sp_getapplock.',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

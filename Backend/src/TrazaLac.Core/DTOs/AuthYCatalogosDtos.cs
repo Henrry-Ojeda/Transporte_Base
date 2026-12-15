@@ -708,6 +708,8 @@ namespace TrazaLac.Core.DTOs
         public string? Encargado { get; set; }
         public string? Telefono { get; set; }
         public string? Direccion { get; set; }
+        public decimal? Latitud { get; set; }
+        public decimal? Longitud { get; set; }
         public int? TipoServicioId { get; set; }
         public decimal PrecioCompraLitroUSD { get; set; }
         public decimal? PrecioBufalaLitroUSD { get; set; }
@@ -724,6 +726,8 @@ namespace TrazaLac.Core.DTOs
         public string? Encargado { get; set; }
         public string? Telefono { get; set; }
         public string? Direccion { get; set; }
+        public decimal? Latitud { get; set; }
+        public decimal? Longitud { get; set; }
         public int? TipoServicioId { get; set; }
         public decimal? PrecioCompraLitroUSD { get; set; }
         public decimal? PrecioBufalaLitroUSD { get; set; }
@@ -733,6 +737,7 @@ namespace TrazaLac.Core.DTOs
         public bool? Activo { get; set; }
         public string? Observacion { get; set; }
         public bool? EsPrincipal { get; set; }
+        public bool LimpiarCoordenadas { get; set; } = false;
     }
 
     public class ActualizarPrecioCompaniaDto

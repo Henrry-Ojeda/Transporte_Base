@@ -364,6 +364,10 @@ class SyncEngine {
         // -1. Eliminar en la central los tickets que el usuario borró en modo offline
         const ticketsEliminados = await this.sincronizarEliminacionesTickets();
 
+        // 0.0. Pre-paso: subir primero despachos pendientes de tickets previos ya creados en servidor
+        //      para que Ticket #1 pase a EN_RECEPTORIA antes de crear Ticket #2 con la misma ruta el mismo día
+        const despachosPrevios = await this.sincronizarDespachosPendientes(empresaCodigo, choferId);
+
         // 0. Crear en la central los tickets/turnos iniciados sin conexión (antes que sus cargas)
         ticketsSubidos = await this.sincronizarTicketsLocales();
 
@@ -371,7 +375,7 @@ class SyncEngine {
         recoleccionesSubidas = await this.sincronizarRecolecciones(empresaCodigo, choferId);
 
         // 1.5 Sincronizar Despachos Offline a Receptoría / Compañías
-        despachosSubidos = await this.sincronizarDespachosPendientes(empresaCodigo, choferId);
+        despachosSubidos = despachosPrevios + (await this.sincronizarDespachosPendientes(empresaCodigo, choferId));
 
         // 2. Sincronizar Combustible
         combustibleSubido = await this.sincronizarCombustible(empresaCodigo);

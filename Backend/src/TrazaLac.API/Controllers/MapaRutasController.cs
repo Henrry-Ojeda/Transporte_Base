@@ -63,5 +63,15 @@ namespace TrazaLac.API.Controllers
             var data = await _repo.ObtenerAnalisisMapaRutasAsync(desde, hasta, rutaId, camionId, choferId);
             return Ok(data);
         }
+
+        [HttpGet("en-vivo")]
+        public async Task<IActionResult> ObtenerFlotaEnVivo(
+            [FromQuery] int? rutaId = null,
+            [FromQuery] int? camionId = null,
+            [FromQuery] int? choferId = null)
+        {
+            var data = await _repo.ObtenerFlotaEnVivoAsync(rutaId, camionId, choferId);
+            return Ok(data);
+        }
     }
 }

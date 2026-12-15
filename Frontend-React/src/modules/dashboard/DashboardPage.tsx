@@ -8,6 +8,7 @@ import { esReceptoriaPrincipal } from '@/utils/procesoViaje';
 import { finanzasApi } from '@/api/finanzas.api';
 import { sistemaApi } from '@/api/sistema.api';
 import { useModulePermissions } from '@/hooks/useModulePermissions';
+import { useEmpresaNombreCorto } from '@/hooks/useEmpresaNombreCorto';
 import { SearchableSelect } from '@/components/common/SearchableSelect';
 import {
   Chart as ChartJS,
@@ -85,6 +86,7 @@ const formatearFechaCorta = (f?: string) => {
 
 export const DashboardPage: React.FC = () => {
   const { canCreate: canCreateRutas } = useModulePermissions('RUTAS');
+  const { nombreCortoUpper, labelEntradasPropia, labelEntradasTerceros, labelServicioPropio, labelServicioTerceros } = useEmpresaNombreCorto();
   const hoyStr = getHoyLocalYMD();
 
   const [modoDashboard, setModoDashboard] = useState<'dia' | 'semana'>('dia');
@@ -784,7 +786,7 @@ export const DashboardPage: React.FC = () => {
               style={{ padding: '6px 11px', fontSize: '12.5px' }}
               title="Servicio RUTA"
             >
-              <i className="fa-solid fa-road" style={{ color: filtroServicio === 'ruta' ? 'currentColor' : '#0284c7' }}></i> Ruta
+              <i className="fa-solid fa-road" style={{ color: filtroServicio === 'ruta' ? 'currentColor' : '#0284c7' }}></i> {labelServicioPropio}
             </button>
             <button
               type="button"
@@ -793,7 +795,7 @@ export const DashboardPage: React.FC = () => {
               style={{ padding: '6px 11px', fontSize: '12.5px' }}
               title="Servicio TRANSPORTE"
             >
-              <i className="fa-solid fa-truck-fast" style={{ color: filtroServicio === 'transporte' ? 'currentColor' : '#7c3aed' }}></i> Transporte
+              <i className="fa-solid fa-truck-fast" style={{ color: filtroServicio === 'transporte' ? 'currentColor' : '#7c3aed' }}></i> {labelServicioTerceros}
             </button>
           </div>
         </div>
@@ -929,7 +931,7 @@ export const DashboardPage: React.FC = () => {
                 gap: '8px',
               }}
             >
-              <i className="fa-solid fa-road"></i> MÉTRICAS DE SERVICIO DE RUTA
+              <i className="fa-solid fa-road"></i> MÉTRICAS — ENTRADAS {nombreCortoUpper}
             </h3>
             <span
               className="badge"
@@ -952,7 +954,7 @@ export const DashboardPage: React.FC = () => {
                 <i className="fa-solid fa-cow"></i>
               </div>
               <div className="kpi-content">
-                <span className="kpi-title">Recolección RUTA</span>
+                <span className="kpi-title">{labelEntradasPropia}</span>
                 <div className="kpi-value" id="kpiRutaLitrosFincas">
                   {metricas.ltsRutaFincas.toLocaleString()} <small>Lts</small>
                 </div>
@@ -1101,7 +1103,7 @@ export const DashboardPage: React.FC = () => {
                 gap: '8px',
               }}
             >
-              <i className="fa-solid fa-truck-fast"></i> MÉTRICAS DE SERVICIO DE TRANSPORTE
+              <i className="fa-solid fa-truck-fast"></i> MÉTRICAS — ENTRADAS TRANSPORTE DE TERCEROS
             </h3>
             <span
               className="badge"
@@ -1113,7 +1115,7 @@ export const DashboardPage: React.FC = () => {
                 fontSize: '11px',
               }}
             >
-              FINCAS SERVICIO TRANSPORTE
+              TRANSPORTE DE TERCEROS
             </span>
           </div>
 
@@ -1124,7 +1126,7 @@ export const DashboardPage: React.FC = () => {
                 <i className="fa-solid fa-warehouse"></i>
               </div>
               <div className="kpi-content">
-                <span className="kpi-title">Recolección TRANSPORTE</span>
+                <span className="kpi-title">{labelEntradasTerceros}</span>
                 <div className="kpi-value" id="kpiTranspLitrosFincas">
                   {metricas.ltsTranspFincas.toLocaleString()} <small>Lts</small>
                 </div>
@@ -1265,7 +1267,7 @@ export const DashboardPage: React.FC = () => {
                 gap: '8px',
               }}
             >
-              <i className="fa-solid fa-chart-pie"></i> CONSOLIDADO GENERAL (RUTA + TRANSPORTE)
+              <i className="fa-solid fa-chart-pie"></i> CONSOLIDADO GENERAL ({nombreCortoUpper} + TRANSPORTE DE TERCEROS)
             </h3>
             <span className="badge badge-success" style={{ fontSize: '11px' }}>
               FINCAS ➔ RECEPTORÍA ➔ SILOS / COMPAÑÍAS
@@ -1289,7 +1291,7 @@ export const DashboardPage: React.FC = () => {
                   {metricas.ltsTotalLitrosGlobal.toLocaleString()} <small>Lts</small>
                 </div>
                 <span className="kpi-foot">
-                  {metricas.totalFincasGlobal} Fincas · Ruta: {metricas.ltsRutaFincas.toLocaleString()} L · Transp: {metricas.ltsTranspFincas.toLocaleString()} L
+                  {metricas.totalFincasGlobal} Fincas · {labelServicioPropio}: {metricas.ltsRutaFincas.toLocaleString()} L · Transp. Terceros: {metricas.ltsTranspFincas.toLocaleString()} L
                 </span>
               </div>
             </div>

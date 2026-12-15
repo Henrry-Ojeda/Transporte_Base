@@ -131,6 +131,40 @@ namespace TrazaLac.Infrastructure.Services
             }
         }
 
+        private static readonly object _dedupLock = new();
+        private static readonly Dictionary<string, DateTimeOffset> _recentPushes = new();
+        private static readonly TimeSpan _dedupWindow = TimeSpan.FromMinutes(15);
+
+        private static string ComputeShortHash(string input)
+        {
+            var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(input));
+            return Convert.ToHexString(bytes)[..24].ToLowerInvariant();
+        }
+
+        private static bool TryAcquirePushSlot(string dedupKey)
+        {
+            var now = DateTimeOffset.UtcNow;
+            lock (_dedupLock)
+            {
+                if (_recentPushes.Count > 5000)
+                {
+                    var expirados = _recentPushes
+                        .Where(kv => now - kv.Value > _dedupWindow)
+                        .Select(kv => kv.Key)
+                        .ToList();
+                    foreach (var k in expirados) _recentPushes.Remove(k);
+                }
+
+                if (_recentPushes.TryGetValue(dedupKey, out var lastSent) && (now - lastSent) < _dedupWindow)
+                {
+                    return false;
+                }
+
+                _recentPushes[dedupKey] = now;
+                return true;
+            }
+        }
+
         public async Task<(bool Ok, bool TokenInvalido, string? Error)> EnviarPushAsync(
             string deviceToken,
             string titulo,
@@ -144,6 +178,20 @@ namespace TrazaLac.Infrastructure.Services
             if (string.IsNullOrWhiteSpace(deviceToken))
                 return (false, true, "Token vacío.");
 
+            var tokenLimpio = deviceToken.Trim();
+            var tipo = data != null && data.TryGetValue("tipo", out var tVal) ? tVal : "";
+            var refId = data != null && (data.TryGetValue("ticketId", out var rVal) || data.TryGetValue("referenciaId", out rVal)) ? rVal : "";
+
+            // Escudo global anti-spam en memoria: jamás enviar el mismo push al mismo dispositivo más de 1 vez cada 15 min
+            var dedupKey = ComputeShortHash($"{tokenLimpio}|{titulo?.Trim()}|{cuerpo?.Trim()}");
+            if (!TryAcquirePushSlot(dedupKey))
+            {
+                return (true, false, null);
+            }
+
+            // Tag determinista para Android OS: si llega un duplicado, Android lo reemplaza en lugar de apilarlo
+            var androidTag = $"tzl_{ComputeShortHash($"{channelId}|{tipo}|{refId}|{titulo?.Trim()}|{cuerpo?.Trim()}")}";
+
             var accessToken = await ObtenerAccessTokenAsync();
             if (string.IsNullOrWhiteSpace(accessToken))
                 return (false, false, "No se pudo autenticar contra Google OAuth2 para FCM.");
@@ -153,7 +201,7 @@ namespace TrazaLac.Infrastructure.Services
             {
                 message = new
                 {
-                    token = deviceToken.Trim(),
+                    token = tokenLimpio,
                     notification = new
                     {
                         title = titulo,
@@ -163,10 +211,12 @@ namespace TrazaLac.Infrastructure.Services
                     android = new
                     {
                         priority = "HIGH",
+                        collapse_key = androidTag,
                         notification = new
                         {
                             channel_id = channelId,
-                            sound = "default"
+                            sound = "default",
+                            tag = androidTag
                         }
                     }
                 }

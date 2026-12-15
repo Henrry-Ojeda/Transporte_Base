@@ -84,7 +84,10 @@ builder.Services.AddScoped<IDbConnectionFactory, SqlConnectionFactory>();
 builder.Services.AddSingleton<IPasswordService, BcryptPasswordService>();
 builder.Services.AddSingleton<IJwtTokenService, JwtTokenService>();
 builder.Services.AddSingleton<IFirebaseFcmService, FirebaseFcmService>();
+builder.Services.AddHostedService<TrazaLac.API.Services.ActualizacionAppPushWorker>();
 builder.Services.AddScoped<IGeminiOcrService, GeminiOcrService>();
+builder.Services.AddScoped<IGeminiGastosOcrService, GeminiGastosOcrService>();
+builder.Services.AddScoped<IEvolutionWhatsAppService, EvolutionWhatsAppService>();
 
 builder.Services.AddScoped<IAuthRepository, AuthRepository>();
 builder.Services.AddScoped<IBcvRepository, BcvRepository>();
@@ -114,6 +117,8 @@ builder.Services.AddScoped<IRepuestosRepository, RepuestosRepository>();
 builder.Services.AddScoped<INotificacionesRepository, NotificacionesRepository>();
 builder.Services.AddScoped<IExamenesLecheRepository, ExamenesLecheRepository>();
 builder.Services.AddScoped<IAdministracionRepository, AdministracionRepository>();
+builder.Services.AddScoped<IGastosOperativosRepository, GastosOperativosRepository>();
+builder.Services.AddScoped<TrazaLac.Core.Interfaces.ISeguimientoFincasRepository, SeguimientoFincasRepository>();
 
 // 2. Controladores
 builder.Services.AddControllers();

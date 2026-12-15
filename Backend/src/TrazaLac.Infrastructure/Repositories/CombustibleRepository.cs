@@ -65,17 +65,22 @@ namespace TrazaLac.Infrastructure.Repositories
                     h.Id,
                     h.TipoMovimiento,
                     h.TipoCombustible,
+                    ISNULL(h.OrigenCombustible, 'TANQUE_INTERNO') AS OrigenCombustible,
                     h.Litros,
                     h.StockAnteriorLitros,
                     h.StockNuevoLitros,
                     h.CamionId,
                     c.Placa AS CamionPlaca,
+                    c.MarcaModelo,
                     u.NombreCompleto AS ChoferNombre,
                     h.ControlRutaId,
                     rl.Nombre AS RutaNombre,
                     h.OdometroKm,
                     h.CostoPorLitroUSD,
+                    h.CostoTotalUSD,
                     h.Proveedor,
+                    h.Estacion,
+                    h.FotoUrl,
                     h.Observaciones,
                     h.Fecha,
                     h.CreatedAt
@@ -168,30 +173,39 @@ namespace TrazaLac.Infrastructure.Repositories
 
             try
             {
+                var origenRaw = (dto.OrigenCombustible ?? "TANQUE_INTERNO").Trim().ToUpperInvariant();
+                bool esBombaExterna = origenRaw.Contains("BOMBA") || origenRaw.Contains("EXTERN") || origenRaw.Contains("ESTACION");
+                string origenNorm = esBombaExterna ? "BOMBA_EXTERNA" : "TANQUE_INTERNO";
+
                 var inv = await connection.QueryFirstOrDefaultAsync<CombustibleInventarioDto>(
                     "SELECT * FROM TB_COMBUSTIBLE_INVENTARIO WHERE TipoCombustible = @Tipo",
                     new { Tipo = dto.TipoCombustible },
                     transaction: tx);
 
-                if (inv == null)
+                decimal stockAnterior = inv?.StockActualLitros ?? 0m;
+                decimal stockNuevo = stockAnterior;
+
+                if (!esBombaExterna)
                 {
-                    throw new InvalidOperationException($"No existe inventario configurado para {dto.TipoCombustible}.");
+                    if (inv == null)
+                    {
+                        throw new InvalidOperationException($"No existe inventario configurado para {dto.TipoCombustible}.");
+                    }
+
+                    if (inv.StockActualLitros < dto.Litros)
+                    {
+                        throw new InvalidOperationException($"Stock insuficiente en tanque interno. Disponible: {inv.StockActualLitros:N2} L, Solicitado: {dto.Litros:N2} L.");
+                    }
+
+                    stockNuevo = stockAnterior - dto.Litros;
+
+                    await connection.ExecuteAsync(
+                        @"UPDATE TB_COMBUSTIBLE_INVENTARIO 
+                          SET StockActualLitros = @Stock, UpdatedAt = GETDATE() 
+                          WHERE TipoCombustible = @Tipo",
+                        new { Stock = stockNuevo, Tipo = dto.TipoCombustible },
+                        transaction: tx);
                 }
-
-                if (inv.StockActualLitros < dto.Litros)
-                {
-                    throw new InvalidOperationException($"Stock insuficiente en tanque. Disponible: {inv.StockActualLitros:N2} L, Solicitado: {dto.Litros:N2} L.");
-                }
-
-                decimal stockAnterior = inv.StockActualLitros;
-                decimal stockNuevo = stockAnterior - dto.Litros;
-
-                await connection.ExecuteAsync(
-                    @"UPDATE TB_COMBUSTIBLE_INVENTARIO 
-                      SET StockActualLitros = @Stock, UpdatedAt = GETDATE() 
-                      WHERE TipoCombustible = @Tipo",
-                    new { Stock = stockNuevo, Tipo = dto.TipoCombustible },
-                    transaction: tx);
 
                 // Actualizar odómetro del camión si se proporcionó y es mayor
                 if (dto.OdometroKm.HasValue && dto.OdometroKm.Value > 0)
@@ -207,21 +221,30 @@ namespace TrazaLac.Infrastructure.Repositories
                         transaction: tx);
                 }
 
+                decimal costoPorLitro = (dto.CostoTotalUSD.HasValue && dto.CostoTotalUSD.Value > 0 && dto.Litros > 0)
+                    ? Math.Round(dto.CostoTotalUSD.Value / dto.Litros, 4)
+                    : 0m;
+
                 await connection.ExecuteAsync(
                     @"INSERT INTO TB_COMBUSTIBLE_HISTORIAL 
-                      (TipoMovimiento, TipoCombustible, Litros, StockAnteriorLitros, StockNuevoLitros, CamionId, ControlRutaId, OdometroKm, Observaciones, Fecha, CreatedBy, CreatedAt)
-                      VALUES ('DESPACHO_CAMION', @Tipo, @Litros, @StockAnt, @StockNue, @CamionId, @ControlRutaId, @OdometroKm, @Obs, @Fecha, @UserId, GETDATE())",
+                      (TipoMovimiento, TipoCombustible, OrigenCombustible, Litros, StockAnteriorLitros, StockNuevoLitros, CamionId, ControlRutaId, OdometroKm, CostoPorLitroUSD, CostoTotalUSD, Estacion, FotoUrl, Observaciones, Fecha, CreatedBy, CreatedAt)
+                      VALUES ('DESPACHO_CAMION', @Tipo, @Origen, @Litros, @StockAnt, @StockNue, @CamionId, @ControlRutaId, @OdometroKm, @CostoLitro, @CostoTotal, @Estacion, @FotoUrl, @Obs, @Fecha, @UserId, GETDATE())",
                     new 
                     {
                         Tipo = dto.TipoCombustible,
+                        Origen = origenNorm,
                         Litros = dto.Litros,
                         StockAnt = stockAnterior,
                         StockNue = stockNuevo,
                         CamionId = dto.CamionId,
                         ControlRutaId = dto.ControlRutaId,
                         OdometroKm = dto.OdometroKm,
+                        CostoLitro = costoPorLitro,
+                        CostoTotal = dto.CostoTotalUSD,
+                        Estacion = string.IsNullOrWhiteSpace(dto.Estacion) ? null : dto.Estacion.Trim(),
+                        FotoUrl = string.IsNullOrWhiteSpace(dto.FotoUrl) ? null : dto.FotoUrl.Trim(),
                         Obs = dto.Observaciones,
-                        Fecha = dto.Fecha,
+                        Fecha = dto.Fecha == default ? DateTime.UtcNow.AddHours(-4).Date : dto.Fecha,
                         UserId = userId
                     },
                     transaction: tx);
@@ -309,7 +332,7 @@ namespace TrazaLac.Infrastructure.Repositories
             try
             {
                 var mov = await connection.QueryFirstOrDefaultAsync<CombustibleHistorialDto>(
-                    "SELECT Id, TipoMovimiento, TipoCombustible, Litros, StockAnteriorLitros, StockNuevoLitros FROM TB_COMBUSTIBLE_HISTORIAL WHERE Id = @Id",
+                    "SELECT Id, TipoMovimiento, TipoCombustible, ISNULL(OrigenCombustible, 'TANQUE_INTERNO') AS OrigenCombustible, Litros, StockAnteriorLitros, StockNuevoLitros FROM TB_COMBUSTIBLE_HISTORIAL WHERE Id = @Id",
                     new { Id = id },
                     transaction: tx);
 
@@ -323,6 +346,7 @@ namespace TrazaLac.Infrastructure.Repositories
                 if (inv != null)
                 {
                     decimal nuevoStock = inv.StockActualLitros;
+                    bool ajustarInventario = true;
                     if (mov.TipoMovimiento == "COMPRA_INGRESO")
                     {
                         if (inv.StockActualLitros < mov.Litros)
@@ -333,7 +357,14 @@ namespace TrazaLac.Infrastructure.Repositories
                     }
                     else if (mov.TipoMovimiento == "DESPACHO_CAMION")
                     {
-                        nuevoStock = inv.StockActualLitros + mov.Litros;
+                        if (string.Equals(mov.OrigenCombustible, "BOMBA_EXTERNA", StringComparison.OrdinalIgnoreCase))
+                        {
+                            ajustarInventario = false;
+                        }
+                        else
+                        {
+                            nuevoStock = inv.StockActualLitros + mov.Litros;
+                        }
                     }
                     else if (mov.TipoMovimiento == "AJUSTE")
                     {
@@ -341,10 +372,13 @@ namespace TrazaLac.Infrastructure.Repositories
                         nuevoStock = Math.Max(0, inv.StockActualLitros - delta);
                     }
 
-                    await connection.ExecuteAsync(
-                        "UPDATE TB_COMBUSTIBLE_INVENTARIO SET StockActualLitros = @Stock, UpdatedAt = GETDATE() WHERE TipoCombustible = @Tipo",
-                        new { Stock = nuevoStock, Tipo = mov.TipoCombustible },
-                        transaction: tx);
+                    if (ajustarInventario)
+                    {
+                        await connection.ExecuteAsync(
+                            "UPDATE TB_COMBUSTIBLE_INVENTARIO SET StockActualLitros = @Stock, UpdatedAt = GETDATE() WHERE TipoCombustible = @Tipo",
+                            new { Stock = nuevoStock, Tipo = mov.TipoCombustible },
+                            transaction: tx);
+                    }
                 }
 
                 await connection.ExecuteAsync(

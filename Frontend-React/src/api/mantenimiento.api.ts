@@ -4,6 +4,7 @@ import type {
   CrearMantenimientoCamionDto,
   AlertaPreventivaDto,
   EvaluacionCamionFlotaDto,
+  ExpedienteCamionDto,
   CamionSimpleDto,
 } from '@/types';
 
@@ -29,6 +30,11 @@ export const mantenimientoApi = {
   getEvaluacionFlota: async (): Promise<EvaluacionCamionFlotaDto[]> => {
     const res = await apiClient.get<EvaluacionCamionFlotaDto[]>('/mantenimiento-camiones/evaluacion-flota');
     return Array.isArray(res.data) ? res.data : [];
+  },
+
+  getExpedienteCamion: async (camionId: number): Promise<ExpedienteCamionDto> => {
+    const res = await apiClient.get<ExpedienteCamionDto>(`/mantenimiento-camiones/expediente/${camionId}`);
+    return res.data;
   },
 
   getPorId: async (id: number): Promise<MantenimientoCamionDto> => {
@@ -88,6 +94,7 @@ export const mantenimientoApi = {
       tallerOMecanico?: string;
       costoTotalUSD?: number;
       solucionAplicada?: string;
+      fotoSolucionUrl?: string;
     }
   ): Promise<{ message: string }> => {
     const res = await apiClient.put(`/mantenimiento-camiones/incidentes/${id}/estado`, dto);

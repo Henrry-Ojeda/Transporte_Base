@@ -7,6 +7,8 @@ import { DataTable, type ColumnDef } from '@/components/common/DataTable';
 import { SearchableSelect } from '@/components/common/SearchableSelect';
 import { confirmDeleteOrDeactivate } from '@/lib/sweetalert';
 import { CamionSelect } from '@/components/selectors';
+import { ExpedienteCamionModal } from '@/components/common/ExpedienteCamionModal';
+import { ImagenLightboxModal } from '@/modules/operaciones/components/ImagenLightboxModal';
 import { useModulePermissions } from '@/hooks/useModulePermissions';
 import type {
   CombustibleHistorialDto,
@@ -27,13 +29,19 @@ export const CombustiblePage: React.FC = () => {
   const [modalDespacho, setModalDespacho] = useState(false);
   const [modalCompra, setModalCompra] = useState(false);
   const [modalAjuste, setModalAjuste] = useState(false);
+  const [expedienteCamionId, setExpedienteCamionId] = useState<number | null>(null);
+  const [lightbox, setLightbox] = useState<{ src: string; title: string } | null>(null);
 
   // Formularios
   const [formDespacho, setFormDespacho] = useState<RegistrarDespachoCombustibleDto>({
     camionId: 0,
     tipoCombustible: 'GASOIL',
+    origenCombustible: 'TANQUE_INTERNO',
     litros: 0,
     odometroKm: undefined,
+    costoTotalUSD: undefined,
+    estacion: '',
+    fotoUrl: '',
     fecha: getHoyLocalYMD(),
     observaciones: '',
   });
@@ -82,8 +90,12 @@ export const CombustiblePage: React.FC = () => {
       setFormDespacho({
         camionId: 0,
         tipoCombustible: 'GASOIL',
+        origenCombustible: 'TANQUE_INTERNO',
         litros: 0,
         odometroKm: undefined,
+        costoTotalUSD: undefined,
+        estacion: '',
+        fotoUrl: '',
         fecha: getHoyLocalYMD(),
         observaciones: '',
       });
@@ -275,28 +287,63 @@ export const CombustiblePage: React.FC = () => {
     },
     {
       header: 'DESTINO / VEHÍCULO / PROV',
-      cell: (row) => (
-        <div>
-          {row.camionPlaca ? (
-            <div style={{ fontWeight: 700, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <i className="fa-solid fa-truck" style={{ color: '#0284c7' }}></i>
-              {row.camionPlaca}
-            </div>
-          ) : row.proveedor ? (
-            <div style={{ fontWeight: 700, color: '#059669', display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <i className="fa-solid fa-building"></i>
-              {row.proveedor}
-            </div>
-          ) : (
-            <span style={{ color: '#94a3b8', fontSize: '12px' }}>Ajuste de inventario</span>
-          )}
-          {row.choferNombre && (
-            <span style={{ fontSize: '11.5px', color: '#64748b', display: 'block', marginTop: '2px' }}>
-              Chofer: {row.choferNombre}
-            </span>
-          )}
-        </div>
-      ),
+      cell: (row) => {
+        const esExterna = String(row.origenCombustible || '').toUpperCase() === 'BOMBA_EXTERNA';
+        return (
+          <div>
+            {row.camionPlaca ? (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => row.camionId && setExpedienteCamionId(row.camionId)}
+                  style={{ fontWeight: 800, color: '#0284c7', display: 'inline-flex', alignItems: 'center', gap: '6px', background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}
+                  title="Ver expediente integral del camión"
+                >
+                  <i className="fa-solid fa-truck"></i>
+                  {row.camionPlaca}
+                </button>
+                {row.tipoMovimiento === 'DESPACHO_CAMION' && (
+                  <span style={{ fontSize: '10px', fontWeight: 800, padding: '1px 6px', borderRadius: '999px', background: esExterna ? '#fff1f2' : '#f0f9ff', color: esExterna ? '#be123c' : '#0369a1', border: `1px solid ${esExterna ? '#fecdd3' : '#bae6fd'}` }}>
+                    {esExterna ? '⛽ Bomba Ext.' : '🏭 Tanque Int.'}
+                  </span>
+                )}
+              </div>
+            ) : row.proveedor ? (
+              <div style={{ fontWeight: 700, color: '#059669', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <i className="fa-solid fa-building"></i>
+                {row.proveedor}
+              </div>
+            ) : (
+              <span style={{ color: '#94a3b8', fontSize: '12px' }}>Ajuste de inventario</span>
+            )}
+            {(row.choferNombre || row.estacion || (row.costoTotalUSD && row.costoTotalUSD > 0)) && (
+              <span style={{ fontSize: '11.5px', color: '#64748b', display: 'block', marginTop: '2px' }}>
+                {row.choferNombre ? `Chofer: ${row.choferNombre}` : ''}
+                {row.estacion ? `${row.choferNombre ? ' • ' : ''}${row.estacion}` : ''}
+                {row.costoTotalUSD && row.costoTotalUSD > 0 ? ` • $${Number(row.costoTotalUSD).toFixed(2)}` : ''}
+              </span>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      header: 'RECIBO',
+      className: 'text-center',
+      width: '78px',
+      cell: (row) =>
+        row.fotoUrl ? (
+          <button
+            type="button"
+            onClick={() => setLightbox({ src: row.fotoUrl!, title: `Recibo Combustible — ${row.camionPlaca || ''} (${row.litros} L)` })}
+            className="px-2 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 text-xs font-bold cursor-pointer"
+            title="Ver foto del comprobante"
+          >
+            <i className="fa-solid fa-image"></i>
+          </button>
+        ) : (
+          <span style={{ color: '#cbd5e1', fontSize: '11px' }}>—</span>
+        ),
     },
     {
       header: 'ODÓMETRO',
@@ -869,10 +916,13 @@ export const CombustiblePage: React.FC = () => {
                   toast.error('Selecciona un vehículo cisterna y una cantidad de litros válida');
                   return;
                 }
-                const tanqueSel = formDespacho.tipoCombustible === 'GASOIL' ? gasoil : gasolina;
-                if (formDespacho.litros > (tanqueSel.stockActualLitros || 0)) {
-                  toast.error(`Stock insuficiente en tanque ${formDespacho.tipoCombustible} (${(tanqueSel.stockActualLitros || 0).toLocaleString()} L disponibles)`);
-                  return;
+                const esBombaExterna = formDespacho.origenCombustible === 'BOMBA_EXTERNA';
+                if (!esBombaExterna) {
+                  const tanqueSel = formDespacho.tipoCombustible === 'GASOIL' ? gasoil : gasolina;
+                  if (formDespacho.litros > (tanqueSel.stockActualLitros || 0)) {
+                    toast.error(`Stock insuficiente en tanque ${formDespacho.tipoCombustible} (${(tanqueSel.stockActualLitros || 0).toLocaleString()} L disponibles). Si cargó en bomba comercial, seleccione "Bomba Externa".`);
+                    return;
+                  }
                 }
                 mutationDespacho.mutate(formDespacho);
               }}
@@ -930,12 +980,106 @@ export const CombustiblePage: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Info de stock disponible */}
-                <div style={{ background: '#f8fafc', padding: '10px 14px', borderRadius: '10px', border: '1px solid #e2e8f0', fontSize: '12px', color: '#475569', display: 'flex', justifyContent: 'space-between' }}>
-                  <span>Stock disponible en tanque {formDespacho.tipoCombustible}:</span>
-                  <strong style={{ color: '#0284c7' }}>
-                    {((formDespacho.tipoCombustible === 'GASOIL' ? gasoil.stockActualLitros : gasolina.stockActualLitros) || 0).toLocaleString()} L
-                  </strong>
+                {/* Origen: Tanque Interno vs Bomba Externa */}
+                <div>
+                  <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
+                    Origen del Combustible *
+                  </label>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                    <button
+                      type="button"
+                      onClick={() => setFormDespacho({ ...formDespacho, origenCombustible: 'TANQUE_INTERNO' })}
+                      className={`py-2 px-3 rounded-xl border text-xs font-extrabold cursor-pointer ${
+                        formDespacho.origenCombustible !== 'BOMBA_EXTERNA'
+                          ? 'bg-sky-600 text-white border-sky-600'
+                          : 'bg-slate-50 text-slate-600 border-slate-200'
+                      }`}
+                    >
+                      🏭 Tanque Interno (Descuenta stock)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFormDespacho({ ...formDespacho, origenCombustible: 'BOMBA_EXTERNA' })}
+                      className={`py-2 px-3 rounded-xl border text-xs font-extrabold cursor-pointer ${
+                        formDespacho.origenCombustible === 'BOMBA_EXTERNA'
+                          ? 'bg-rose-600 text-white border-rose-600'
+                          : 'bg-slate-50 text-slate-600 border-slate-200'
+                      }`}
+                    >
+                      ⛽ Bomba Comercial / Externa
+                    </button>
+                  </div>
+                </div>
+
+                {/* Info de stock disponible (solo Tanque Interno) */}
+                {formDespacho.origenCombustible !== 'BOMBA_EXTERNA' ? (
+                  <div style={{ background: '#f8fafc', padding: '10px 14px', borderRadius: '10px', border: '1px solid #e2e8f0', fontSize: '12px', color: '#475569', display: 'flex', justifyContent: 'space-between' }}>
+                    <span>Stock disponible en tanque {formDespacho.tipoCombustible}:</span>
+                    <strong style={{ color: '#0284c7' }}>
+                      {((formDespacho.tipoCombustible === 'GASOIL' ? gasoil.stockActualLitros : gasolina.stockActualLitros) || 0).toLocaleString()} L
+                    </strong>
+                  </div>
+                ) : (
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
+                        Estación / Bomba
+                      </label>
+                      <input
+                        type="text"
+                        value={formDespacho.estacion || ''}
+                        onChange={(e) => setFormDespacho({ ...formDespacho, estacion: e.target.value })}
+                        className="form-input"
+                        placeholder="Ej: E/S PDVSA La Encrucijada"
+                        style={{ width: '100%', height: '42px' }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
+                        Costo Total (USD)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={formDespacho.costoTotalUSD ?? ''}
+                        onChange={(e) => setFormDespacho({ ...formDespacho, costoTotalUSD: e.target.value ? Number(e.target.value) : undefined })}
+                        className="form-input"
+                        placeholder="Ej: 45.00"
+                        style={{ width: '100%', height: '42px', fontFamily: 'monospace' }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
+                    Foto del Comprobante / Surtidor (Opcional)
+                  </label>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (!f) return;
+                      const reader = new FileReader();
+                      reader.onload = () => setFormDespacho((prev) => ({ ...prev, fotoUrl: String(reader.result || '') }));
+                      reader.readAsDataURL(f);
+                    }}
+                    className="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100"
+                  />
+                  {formDespacho.fotoUrl && (
+                    <div className="mt-2 flex items-center gap-3">
+                      <img src={formDespacho.fotoUrl} alt="Preview" className="h-16 w-24 object-cover rounded-lg border border-slate-200" />
+                      <button
+                        type="button"
+                        onClick={() => setFormDespacho((prev) => ({ ...prev, fotoUrl: '' }))}
+                        className="text-xs font-bold text-rose-600 bg-rose-50 border border-rose-200 px-2.5 py-1 rounded-lg cursor-pointer"
+                      >
+                        Quitar foto
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
@@ -1367,6 +1511,18 @@ export const CombustiblePage: React.FC = () => {
             </form>
           </div>
         </div>
+      )}
+
+      <ExpedienteCamionModal
+        camionId={expedienteCamionId}
+        onClose={() => setExpedienteCamionId(null)}
+      />
+      {lightbox && (
+        <ImagenLightboxModal
+          src={lightbox.src}
+          title={lightbox.title}
+          onClose={() => setLightbox(null)}
+        />
       )}
     </section>
   );

@@ -274,20 +274,31 @@ namespace TrazaLac.Infrastructure.Repositories
                 dto.UsuarioId = creadoPor;
             }
 
-            // Buscar ciclo operativo vigente
-            var cicloId = await connection.ExecuteScalarAsync<int?>(
-                "SELECT TOP 1 Id FROM TB_CICLOS_OPERATIVOS WHERE Estado = 'ABIERTO' AND @fecha BETWEEN FechaInicio AND FechaFin ORDER BY Id DESC",
-                new { fecha });
+            // Buscar ciclo operativo: respetar CicloId explícito (ej. corte/semana siguiente) o resolver automáticamente por fecha
+            int? cicloId = null;
+            if (dto.CicloId.HasValue && dto.CicloId.Value > 0)
+            {
+                cicloId = await connection.ExecuteScalarAsync<int?>(
+                    "SELECT TOP 1 Id FROM TB_CICLOS_OPERATIVOS WHERE Id = @id",
+                    new { id = dto.CicloId.Value });
+            }
+            if (!cicloId.HasValue || cicloId.Value <= 0)
+            {
+                cicloId = await connection.ExecuteScalarAsync<int?>(
+                    "SELECT TOP 1 Id FROM TB_CICLOS_OPERATIVOS WHERE @fecha BETWEEN FechaInicio AND FechaFin ORDER BY CASE WHEN UPPER(ISNULL(Estado, '')) = 'ABIERTO' THEN 0 ELSE 1 END, Id DESC",
+                    new { fecha });
+            }
 
-            // ValidaciÃ³n anti-duplicados para despachos a compañías (misma fecha, misma compañía y mismos litros despachados)
+            // Validación anti-duplicados para despachos a compañías (misma fecha, misma compañía, mismo ciclo y mismos litros)
             var existeDuplicadoCC = await connection.ExecuteScalarAsync<long?>(
                 @"SELECT TOP 1 Id 
                   FROM TB_CONTROL_COMPANIAS 
                   WHERE CAST(Fecha AS DATE) = CAST(@fecha AS DATE)
                     AND CompaniaId = @companiaId 
                     AND LitrosDespachados = @litrosDespachados
+                    AND ISNULL(CicloId, 0) = ISNULL(@cicloId, 0)
                     AND Estado <> 'CANCELADO'",
-                new { fecha, companiaId = dto.CompaniaId, litrosDespachados = dto.LitrosDespachados });
+                new { fecha, companiaId = dto.CompaniaId, litrosDespachados = dto.LitrosDespachados, cicloId });
 
             if (existeDuplicadoCC.HasValue)
             {
@@ -680,6 +691,9 @@ namespace TrazaLac.Infrastructure.Repositories
             DateTime fecha = dto.Fecha ?? (DateTime)control.Fecha;
             int choferId = dto.UsuarioId ?? (int)control.UsuarioId;
             int companiaId = dto.CompaniaId ?? (int)control.CompaniaId;
+            int? cicloIdEfectivo = (dto.CicloId.HasValue && dto.CicloId.Value > 0)
+                ? dto.CicloId.Value
+                : (control.CicloId != null ? (int?)Convert.ToInt32(control.CicloId) : null);
             int despachados = dto.LitrosDespachados ?? (int)control.LitrosDespachados;
             int? recibidos = dto.LitrosRecibidosCompania ?? (int?)control.LitrosRecibidosCompania;
             string estado = dto.Estado ?? (string)control.Estado;
@@ -701,6 +715,7 @@ namespace TrazaLac.Infrastructure.Repositories
                 SET Fecha = @fecha,
                     UsuarioId = @choferId,
                     CompaniaId = @companiaId,
+                    CicloId = @cicloIdEfectivo,
                     LitrosDespachados = @despachados,
                     LitrosRecibidosCompania = @recibidos,
                     DiferenciaLitros = @diferencia,
@@ -712,29 +727,30 @@ namespace TrazaLac.Infrastructure.Repositories
                     ModifiedAt = GETDATE(),
                     ModifiedBy = @modificadoPor
                 WHERE Id = @id",
-                new { fecha, choferId, companiaId, despachados, recibidos, diferencia, porcentaje, estado, tipoLeche, observacion, fotoReciboUrl = dto.FotoReciboUrl, modificadoPor, id });
+                new { fecha, choferId, companiaId, cicloIdEfectivo, despachados, recibidos, diferencia, porcentaje, estado, tipoLeche, observacion, fotoReciboUrl = dto.FotoReciboUrl, modificadoPor, id });
 
-            // Sincronizar SIEMPRE la fecha y datos en TB_ENTREGAS_COMPANIA si existe entrega vinculada
+            // Sincronizar SIEMPRE la fecha, CicloId y datos en TB_ENTREGAS_COMPANIA si existe entrega vinculada
             if (rows > 0)
             {
                 await connection.ExecuteAsync(@"
                     UPDATE TB_ENTREGAS_COMPANIA
                     SET Fecha = @fecha,
                         CompaniaId = @companiaId,
+                        CicloId = COALESCE(@cicloIdEfectivo, CicloId),
                         UsuarioId = @choferId,
                         ModifiedAt = GETDATE(),
                         ModifiedBy = @modificadoPor
                     WHERE ControlCompaniaId = @id",
-                    new { fecha, companiaId, choferId, modificadoPor, id });
+                    new { fecha, companiaId, cicloIdEfectivo, choferId, modificadoPor, id });
             }
 
             // Solo sincronizar CompaniaDestinoId en TB_CONTROL_RUTAS si no hay otros despachos mixtos activos
 
-            if (rows > 0 && recibidos.HasValue && estado == "FINALIZADO" && control.CicloId != null)
+            if (rows > 0 && recibidos.HasValue && estado == "FINALIZADO" && cicloIdEfectivo.HasValue && cicloIdEfectivo.Value > 0)
             {
                 try
                 {
-                    int cicloId = (int)control.CicloId;
+                    int cicloId = cicloIdEfectivo.Value;
                     var tipoUnico = !string.IsNullOrWhiteSpace(tipoLeche) ? $"[{tipoLeche}] " : "";
                     var obsEntrega = $"Entrega validada desde Control compañías #{id}. Falla: {diferencia:+0;-0;0} L. {tipoUnico}{observacion}".Trim();
 
@@ -759,6 +775,7 @@ namespace TrazaLac.Infrastructure.Repositories
                             UPDATE TB_ENTREGAS_COMPANIA
                             SET Litros = @litrosEntrega,
                                 CompaniaId = @companiaId,
+                                CicloId = @cicloId,
                                 ControlCompaniaId = @id,
                                 TipoLeche = @tipoLeche,
                                 Observacion = @obsEntrega,
@@ -767,7 +784,7 @@ namespace TrazaLac.Infrastructure.Repositories
                                 ModifiedAt = GETDATE(),
                                 ModifiedBy = @modificadoPor
                             WHERE Id = @entregaId;",
-                            new { litrosEntrega, companiaId, id, tipoLeche, obsEntrega, choferId, fecha, modificadoPor, entregaId = entregaExistenteId.Value });
+                            new { litrosEntrega, companiaId, cicloId, id, tipoLeche, obsEntrega, choferId, fecha, modificadoPor, entregaId = entregaExistenteId.Value });
                     }
                     else
                     {

@@ -30,12 +30,14 @@ namespace TrazaLac.Infrastructure.Repositories
     {
         private readonly string _connectionString;
         private readonly IBalanceVolumetricoRepository _balanceRepo;
+        private readonly TrazaLac.Core.Interfaces.ITenantService? _tenantService;
 
         public AdministracionRepository(
             IConfiguration configuration,
             IBalanceVolumetricoRepository balanceRepo,
             TrazaLac.Core.Interfaces.ITenantService? tenantService = null)
         {
+            _tenantService = tenantService;
             _connectionString = tenantService?.GetConnectionString()
                 ?? configuration.GetConnectionString("DefaultConnection")
                 ?? configuration.GetConnectionString("BD_TRANSPORTE")
@@ -835,6 +837,45 @@ namespace TrazaLac.Infrastructure.Repositories
             }
             catch { }
 
+            // 7.4.5 Gastos Operativos WhatsApp (solo grupos marcados IncluirEnPyL = 1 y módulo SaaS activo; opcional en UI)
+            decimal gastoWhatsApp = 0m;
+            if (_tenantService == null || _tenantService.TieneModulo("MOD_CONTROL_GASTOS"))
+            {
+                try
+                {
+                    var waRows = await conn.QueryAsync<dynamic>(@"
+                        SELECT o.Id, o.Fecha, g.Nombre AS GrupoNombre, ISNULL(c.Nombre, 'General') AS CatNombre,
+                               o.Descripcion, ISNULL(o.ReportadoPorNombre, 'WhatsApp') AS Reportante,
+                               ISNULL(o.MontoUSD, 0) AS MontoUSD, ISNULL(o.MontoBs, 0) AS MontoBs, o.Estado
+                        FROM TB_GASTOS_OPERATIVOS o
+                        INNER JOIN TB_GRUPOS_GASTOS g ON g.Id = o.GrupoGastoId
+                        LEFT JOIN TB_CATEGORIAS_GASTOS c ON c.Id = o.CategoriaId
+                        WHERE g.IncluirEnPyL = 1
+                          AND o.Estado IN ('APROBADO', 'EXCEDE_LIMITE')
+                          AND CAST(o.Fecha AS DATE) BETWEEN @fInicio AND @fFin",
+                        new { fInicio, fFin });
+                    foreach (var w in waRows)
+                    {
+                        decimal mUsd = Convert.ToDecimal(w.MontoUSD);
+                        decimal mBs = Convert.ToDecimal(w.MontoBs);
+                        if (mUsd <= 0m) continue;
+                        gastoWhatsApp += mUsd;
+                        gastosLista.Add(new GastoOperativoAdminItemDto
+                        {
+                            Categoria = "WHATSAPP",
+                            Fecha = Convert.ToDateTime(w.Fecha),
+                            Referencia = $"WA #{w.Id}",
+                            Concepto = $"[{w.GrupoNombre} · {w.CatNombre}] {w.Descripcion}",
+                            Entidad = Convert.ToString(w.Reportante) ?? "WhatsApp",
+                            MontoUSD = mUsd,
+                            MontoBs = mBs > 0m ? mBs : Math.Round(mUsd * tasaBcv, 2),
+                            Estado = Convert.ToString(w.Estado) ?? "APROBADO"
+                        });
+                    }
+                }
+                catch { }
+            }
+
             // 7.5 Adelantos otorgados en el período (solo para Flujo de Caja)
             try
             {
@@ -906,6 +947,7 @@ namespace TrazaLac.Infrastructure.Repositories
                     GastoCombustibleUSD = Math.Round(gastoComb, 2),
                     GastoMantenimientoUSD = Math.Round(gastoMant, 2),
                     GastoRepuestosUSD = Math.Round(gastoRep, 2),
+                    GastoWhatsAppUSD = Math.Round(gastoWhatsApp, 2),
                     CostoMermaValorizadaUSD = costoMermaUSD,
                     TotalGastosOperativosUSD = Math.Round(totalGastosOp, 2),
                     TotalGastosOperativosBs = Math.Round(totalGastosOp * tasaBcv, 2),

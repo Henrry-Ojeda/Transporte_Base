@@ -144,7 +144,30 @@ namespace TrazaLac.Infrastructure.Repositories
                 LEFT JOIN TB_CAMIONES c ON r.CamionPredeterminadoId = c.Id
                 LEFT JOIN TB_USUARIOS u ON r.ChoferPredeterminadoId = u.Id
                 ORDER BY r.Nombre ASC";
-            return await connection.QueryAsync<RutaLogisticaDto>(sql);
+            var rutas = (await connection.QueryAsync<RutaLogisticaDto>(sql)).ToList();
+            if (rutas.Count > 0)
+            {
+                var rels = await connection.QueryAsync<(int RutaLogisticaId, int FincaId)>(@"
+                    SELECT rlf.RutaLogisticaId, rlf.FincaId
+                    FROM TB_RUTAS_LOGISTICA_FINCAS rlf
+                    INNER JOIN TB_FINCAS f ON rlf.FincaId = f.Id
+                    WHERE f.Activo = 1 AND ISNULL(f.IsDeleted, 0) = 0
+                    UNION
+                    SELECT f.RutaId AS RutaLogisticaId, f.Id AS FincaId
+                    FROM TB_FINCAS f
+                    WHERE f.RutaId IS NOT NULL AND f.RutaId > 0 AND f.Activo = 1 AND ISNULL(f.IsDeleted, 0) = 0");
+                var lookup = rels
+                    .GroupBy(x => x.RutaLogisticaId)
+                    .ToDictionary(g => g.Key, g => g.Select(x => x.FincaId).Distinct().ToList());
+                foreach (var r in rutas)
+                {
+                    if (lookup.TryGetValue(r.Id, out var ids))
+                    {
+                        r.FincasIds = ids;
+                    }
+                }
+            }
+            return rutas;
         }
 
         public async Task<RutaLogisticaDto?> ObtenerRutaPorIdAsync(int id)
@@ -183,13 +206,79 @@ namespace TrazaLac.Infrastructure.Repositories
                 LEFT JOIN TB_CAMIONES c ON r.CamionPredeterminadoId = c.Id
                 LEFT JOIN TB_USUARIOS u ON r.ChoferPredeterminadoId = u.Id
                 WHERE r.Id = @id";
-            return await connection.QueryFirstOrDefaultAsync<RutaLogisticaDto>(sql, new { id });
+            var ruta = await connection.QueryFirstOrDefaultAsync<RutaLogisticaDto>(sql, new { id });
+            if (ruta != null)
+            {
+                var fIds = await connection.QueryAsync<int>(@"
+                    SELECT rlf.FincaId
+                    FROM TB_RUTAS_LOGISTICA_FINCAS rlf
+                    INNER JOIN TB_FINCAS f ON rlf.FincaId = f.Id
+                    WHERE rlf.RutaLogisticaId = @id AND f.Activo = 1 AND ISNULL(f.IsDeleted, 0) = 0
+                    UNION
+                    SELECT f.Id
+                    FROM TB_FINCAS f
+                    WHERE f.RutaId = @id AND f.Activo = 1 AND ISNULL(f.IsDeleted, 0) = 0", new { id });
+                ruta.FincasIds = fIds.Distinct().ToList();
+            }
+            return ruta;
+        }
+
+        private static string NormalizarCodigoBaseRuta(string? codigo, string nombre)
+        {
+            var raw = string.IsNullOrWhiteSpace(codigo) ? nombre : codigo;
+            var cleaned = System.Text.RegularExpressions.Regex.Replace(
+                (raw ?? "RUTA").Trim().ToUpperInvariant(),
+                @"[^A-Z0-9_\-]+",
+                "_"
+            ).Trim('_');
+            if (string.IsNullOrWhiteSpace(cleaned)) cleaned = "RUTA";
+            return cleaned.Length > 40 ? cleaned.Substring(0, 40) : cleaned;
+        }
+
+        private static async Task<string> ResolverCodigoUnicoRutaAsync(IDbConnection connection, string? codigoSolicitado, string nombre, int? excluirId = null)
+        {
+            // Si al editar no enviaron código, conservar el código válido que ya tenía la ruta
+            if (excluirId.HasValue && string.IsNullOrWhiteSpace(codigoSolicitado))
+            {
+                var actual = await connection.ExecuteScalarAsync<string?>(
+                    "SELECT Codigo FROM TB_RUTAS_LOGISTICA WHERE Id = @id",
+                    new { id = excluirId.Value });
+                if (!string.IsNullOrWhiteSpace(actual))
+                    return actual.Trim();
+            }
+
+            var baseCode = NormalizarCodigoBaseRuta(codigoSolicitado, nombre);
+            var candidato = baseCode;
+            int sufijo = 2;
+
+            while (true)
+            {
+                var existe = await connection.ExecuteScalarAsync<int>(
+                    excluirId.HasValue
+                        ? "SELECT COUNT(1) FROM TB_RUTAS_LOGISTICA WHERE UPPER(ISNULL(Codigo, '')) = @codigo AND Id <> @excluirId"
+                        : "SELECT COUNT(1) FROM TB_RUTAS_LOGISTICA WHERE UPPER(ISNULL(Codigo, '')) = @codigo",
+                    new { codigo = candidato.ToUpperInvariant(), excluirId });
+
+                if (existe == 0) return candidato;
+
+                // Si el usuario escribió manualmente un código duplicado, advertirlo claramente
+                if (!string.IsNullOrWhiteSpace(codigoSolicitado))
+                {
+                    throw new InvalidOperationException($"Ya existe otra ruta logística con el código '{candidato}'.");
+                }
+
+                var suffixStr = $"_{sufijo}";
+                var maxBase = Math.Max(1, 45 - suffixStr.Length);
+                candidato = (baseCode.Length > maxBase ? baseCode.Substring(0, maxBase) : baseCode) + suffixStr;
+                sufijo++;
+            }
         }
 
         public async Task<int> CrearRutaAsync(GuardarRutaLogisticaDto dto)
         {
             using var connection = CreateConnection();
             await EnsureTablesAsync(connection);
+            dto.Codigo = await ResolverCodigoUnicoRutaAsync(connection, dto.Codigo, dto.Nombre);
             var sql = @"
                 INSERT INTO TB_RUTAS_LOGISTICA (Codigo, Nombre, Descripcion, Color, CamionPredeterminadoId, ChoferPredeterminadoId, Activo, CreatedAt)
                 VALUES (@Codigo, @Nombre, @Descripcion, @Color, @CamionPredeterminadoId, @ChoferPredeterminadoId, @Activo, GETDATE());
@@ -201,6 +290,7 @@ namespace TrazaLac.Infrastructure.Repositories
         {
             using var connection = CreateConnection();
             await EnsureTablesAsync(connection);
+            var codigoEfectivo = await ResolverCodigoUnicoRutaAsync(connection, dto.Codigo, dto.Nombre, id);
             var sql = @"
                 UPDATE TB_RUTAS_LOGISTICA
                 SET Codigo = @Codigo,
@@ -214,7 +304,7 @@ namespace TrazaLac.Infrastructure.Repositories
             var rows = await connection.ExecuteAsync(sql, new
             {
                 id,
-                dto.Codigo,
+                Codigo = codigoEfectivo,
                 dto.Nombre,
                 dto.Descripcion,
                 dto.Color,
@@ -452,17 +542,24 @@ namespace TrazaLac.Infrastructure.Repositories
                         .ToList();
                 }
 
-                // Sincronizar estado real del Ticket operativo
-                var ticketSql = @"
-                    SELECT TOP 1 cr.Id, cr.Estado, cr.TotalLitrosFinca, cr.ProcesoActualId
-                    FROM TB_CONTROL_RUTAS cr
-                    WHERE (cr.Id = @ControlRutaId OR (CAST(cr.Fecha AS DATE) = CAST(@Fecha AS DATE) AND cr.UsuarioId = @ConductorId))
-                    ORDER BY cr.Id DESC";
+                // Sincronizar estado real del Ticket operativo (estrictamente por ControlRutaId cuando existe para no pisar el Ticket #1 con el Ticket #2 del mismo día)
+                var ticketSql = item.ControlRutaId.HasValue && item.ControlRutaId.Value > 0
+                    ? @"SELECT TOP 1 cr.Id, cr.Estado, cr.TotalLitrosFinca, cr.ProcesoActualId
+                        FROM TB_CONTROL_RUTAS cr
+                        WHERE cr.Id = @ControlRutaId"
+                    : @"SELECT TOP 1 cr.Id, cr.Estado, cr.TotalLitrosFinca, cr.ProcesoActualId
+                        FROM TB_CONTROL_RUTAS cr
+                        WHERE CAST(cr.Fecha AS DATE) = CAST(@Fecha AS DATE)
+                          AND cr.UsuarioId = @ConductorId
+                          AND ISNULL(cr.RutaLogisticaId, 0) = ISNULL(@RutaLogisticaId, 0)
+                          AND ISNULL(cr.ProcesoActualId, 1) = 1
+                        ORDER BY cr.Id DESC";
                 var ticketInfo = await connection.QueryFirstOrDefaultAsync<dynamic>(ticketSql, new
                 {
                     ControlRutaId = item.ControlRutaId ?? 0,
                     Fecha = item.Fecha.Date,
-                    ConductorId = item.ConductorId
+                    ConductorId = item.ConductorId,
+                    RutaLogisticaId = item.RutaLogisticaId
                 });
 
                 if (ticketInfo != null)
@@ -471,8 +568,13 @@ namespace TrazaLac.Infrastructure.Repositories
                     string rawEst = (string?)ticketInfo.Estado ?? "ABIERTO";
                     int procId = ticketInfo.ProcesoActualId != null ? Convert.ToInt32(ticketInfo.ProcesoActualId) : 1;
                     bool esFin = procId >= 4 || rawEst.Contains("Finaliz", StringComparison.OrdinalIgnoreCase) || rawEst.Contains("Cerrad", StringComparison.OrdinalIgnoreCase) || rawEst.StartsWith("4");
-                    item.EstadoTicket = esFin ? "FINALIZADO" : rawEst;
+                    bool esReceptoria = !esFin && (procId == 2 || procId == 3 || rawEst.Contains("RECEPTORIA", StringComparison.OrdinalIgnoreCase) || rawEst.Contains("VIA", StringComparison.OrdinalIgnoreCase));
+                    item.EstadoTicket = esFin ? "FINALIZADO" : (esReceptoria ? "EN_RECEPTORIA" : rawEst);
                     item.LitrosRecolectadosReal = Convert.ToInt32(ticketInfo.TotalLitrosFinca ?? 0);
+                    if (item.LitrosRecolectadosReal > 0 && item.CapacidadCamionLitros > 0)
+                    {
+                        item.PorcentajeOcupacion = (int)Math.Round((double)item.LitrosRecolectadosReal / item.CapacidadCamionLitros * 100);
+                    }
 
                     var fincasRecSql = @"
                         SELECT DISTINCT FincaId 
@@ -503,6 +605,7 @@ namespace TrazaLac.Infrastructure.Repositories
                         cr.UsuarioId AS ConductorId,
                         ISNULL(u.NombreCompleto, 'Conductor') AS ConductorNombre,
                         cr.Estado AS EstadoTicket,
+                        cr.ProcesoActualId,
                         cr.RutaLogisticaId,
                         r.Nombre AS RutaLogisticaNombre,
                         CAST(ISNULL(cr.TotalLitrosFinca, 0) AS INT) AS LitrosRecolectadosReal,
@@ -525,11 +628,7 @@ namespace TrazaLac.Infrastructure.Repositories
                     int conductorId = Convert.ToInt32(tk.ConductorId ?? 0);
                     int camionId = Convert.ToInt32(tk.CamionId ?? 0);
 
-                    // Si ya existe una planificación para este camión en la fecha, no duplicar
-                    if (list.Any(p => (camionId > 0 && p.CamionId == camionId)))
-                    {
-                        continue;
-                    }
+                    // Permitir múltiples tickets independientes del mismo camión/chofer en la misma fecha (deduplicados estrictamente por ControlRutaId arriba)
 
                     // Fincas recolectadas de este ticket (con leche ya pesada)
                     var fincasConLecheSql = @"
@@ -579,8 +678,15 @@ namespace TrazaLac.Infrastructure.Repositories
                         litrosEstimados = litrosReal;
                     }
 
-                    int pct = capacidadCamion > 0 ? (int)Math.Round((double)(litrosEstimados > 0 ? litrosEstimados : litrosReal) / capacidadCamion * 100) : 0;
+                    // Usar LitrosRecolectadosReal cuando el ticket ya tiene leche pesada; si aún está en 0 L usar proyección 15D
+                    int baseLitrosOcupacion = litrosReal > 0 ? litrosReal : litrosEstimados;
+                    int pct = capacidadCamion > 0 ? (int)Math.Round((double)baseLitrosOcupacion / capacidadCamion * 100) : 0;
                     DateTime tkFecha = tk.Fecha is DateTime dt ? dt : Convert.ToDateTime(tk.Fecha);
+                    int procIdTk = tk.ProcesoActualId != null ? Convert.ToInt32(tk.ProcesoActualId) : 1;
+                    string rawEstTk = (string?)tk.EstadoTicket ?? "ABIERTO";
+                    string estadoNormalizadoTk = (procIdTk == 2 || procIdTk == 3 || rawEstTk.Contains("RECEPTORIA", StringComparison.OrdinalIgnoreCase))
+                        ? "EN_RECEPTORIA"
+                        : rawEstTk;
 
                     var planVirtual = new PlanificacionRutaChoferDto
                     {
@@ -594,7 +700,7 @@ namespace TrazaLac.Infrastructure.Repositories
                         RutaLogisticaId = rLogId,
                         RutaLogisticaNombre = (string?)tk.RutaLogisticaNombre,
                         ControlRutaId = tId,
-                        EstadoTicket = (string?)tk.EstadoTicket ?? "ABIERTO",
+                        EstadoTicket = estadoNormalizadoTk,
                         LitrosRecolectadosReal = litrosReal,
                         ListaFincasIds = todasFincasIds,
                         FincasRecolectadasIds = recolectadasIds,
@@ -918,8 +1024,14 @@ namespace TrazaLac.Infrastructure.Repositories
         {
             using var connection = CreateConnection();
             var ticket = await connection.QueryFirstOrDefaultAsync<dynamic>(
-                "SELECT Id, Fecha, UsuarioId, CicloId FROM TB_CONTROL_RUTAS WHERE Id = @controlRutaId", new { controlRutaId });
+                "SELECT Id, Fecha, UsuarioId, CicloId, ProcesoActualId, Estado FROM TB_CONTROL_RUTAS WHERE Id = @controlRutaId", new { controlRutaId });
             if (ticket == null) return false;
+            int procActual = ticket.ProcesoActualId != null ? Convert.ToInt32(ticket.ProcesoActualId) : 1;
+            string estActual = ((string?)ticket.Estado ?? "").ToUpperInvariant();
+            if (procActual >= 2 || estActual.Contains("RECEPTORIA") || estActual.Contains("FINALIZ") || estActual.Contains("CERRAD"))
+            {
+                throw new InvalidOperationException($"El ticket #{controlRutaId} ya fue enviado a Receptoría o finalizado y no puede modificarse desde Planificación.");
+            }
 
             var paradasExistentes = (await connection.QueryAsync<(long Id, int FincaId, int? Litros)>(@"
                 SELECT Id, FincaId, Litros 

@@ -17,17 +17,22 @@ export interface CombustibleHistorialDto {
   id: number;
   tipoMovimiento: string;
   tipoCombustible: string;
+  origenCombustible?: string;
   litros: number;
   stockAnteriorLitros: number;
   stockNuevoLitros: number;
   camionId?: number;
   camionPlaca?: string;
+  marcaModelo?: string;
   choferNombre?: string;
   controlRutaId?: number;
   rutaNombre?: string;
   odometroKm?: number;
   costoPorLitroUSD?: number;
+  costoTotalUSD?: number;
   proveedor?: string;
+  estacion?: string;
+  fotoUrl?: string | null;
   observaciones?: string;
   fecha: string;
   createdAt?: string;
@@ -36,9 +41,13 @@ export interface CombustibleHistorialDto {
 export interface RegistrarDespachoCombustibleDto {
   camionId: number;
   tipoCombustible: string;
+  origenCombustible?: 'TANQUE_INTERNO' | 'BOMBA_EXTERNA' | string;
   litros: number;
   controlRutaId?: number;
   odometroKm?: number;
+  costoTotalUSD?: number;
+  estacion?: string;
+  fotoUrl?: string;
   fecha: string;
   observaciones?: string;
 }

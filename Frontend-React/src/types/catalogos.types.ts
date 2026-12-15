@@ -109,6 +109,8 @@ export interface CompaniaDto {
   nombre: string;
   rif?: string;
   direccion?: string;
+  latitud?: number | null;
+  longitud?: number | null;
   telefono?: string;
   contacto?: string;
   encargado?: string;
@@ -120,12 +122,15 @@ export interface CompaniaDto {
   diaCierreSemana?: string;
   activo: boolean;
   esPrincipal?: boolean;
+  limpiarCoordenadas?: boolean;
 }
 
 export interface GuardarCompaniaDto {
   nombre: string;
   rif?: string;
   direccion?: string;
+  latitud?: number | null;
+  longitud?: number | null;
   telefono?: string;
   contacto?: string;
   encargado?: string;
@@ -136,6 +141,7 @@ export interface GuardarCompaniaDto {
   diaCierreSemana?: string;
   activo: boolean;
   esPrincipal?: boolean;
+  limpiarCoordenadas?: boolean;
 }
 
 export interface BancoDto {
@@ -225,6 +231,7 @@ export interface EmpresaConfigDto {
   id?: number;
   nombre?: string;
   nombreEmpresa: string;
+  nombreCorto?: string;
   rif: string;
   direccion?: string;
   telefono?: string;

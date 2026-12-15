@@ -31,12 +31,13 @@ namespace TrazaLac.API.Controllers
             [FromQuery] DateTime? fecha = null,
             [FromQuery] DateTime? fechaInicio = null,
             [FromQuery] DateTime? fechaFin = null,
-            [FromQuery] int? cicloId = null)
+            [FromQuery] int? cicloId = null,
+            [FromQuery] bool incluirAbiertosAnteriores = false)
         {
             var userId = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
             var rol = User.FindFirstValue(ClaimTypes.Role) ?? "CHOFER";
 
-            var controles = await _controlRutasRepository.ObtenerControlesAsync(userId, rol, fecha, fechaInicio, fechaFin, cicloId);
+            var controles = await _controlRutasRepository.ObtenerControlesAsync(userId, rol, fecha, fechaInicio, fechaFin, cicloId, incluirAbiertosAnteriores);
             return Ok(controles);
         }
 
@@ -337,10 +338,12 @@ namespace TrazaLac.API.Controllers
             try
             {
                 var foto = dto?.FotoComprobante;
-                if (string.IsNullOrWhiteSpace(foto))
-                    return BadRequest(new { message = "Debe enviar una imagen válida." });
+                var evidenciasJson = dto?.FotosEvidenciaJson;
+                if (string.IsNullOrWhiteSpace(foto) && string.IsNullOrWhiteSpace(evidenciasJson))
+                    return BadRequest(new { message = "Debe enviar una imagen o evidencia válida." });
 
-                var ok = await _controlRutasRepository.AdjuntarFotoFincaAsync(id, rutaId, dto?.FincaId, foto, userId, rol);
+                var ok = await _controlRutasRepository.AdjuntarFotoFincaAsync(
+                    id, rutaId, dto?.FincaId, foto, userId, rol, evidenciasJson, dto?.TituloEvidencia);
                 if (!ok) return NotFound(new { message = "No se encontró el registro de finca para adjuntar la foto." });
                 return Ok(new { success = true, message = "Foto adjuntada exitosamente." });
             }
@@ -624,6 +627,35 @@ namespace TrazaLac.API.Controllers
                 var ok = await _controlRutasRepository.EditarFincaDeViajeAuditadoAsync(id, rutaId, dto, userId, rol);
                 if (!ok) return NotFound(new { message = "Registro no encontrado." });
                 return Ok(new { message = "Finca del viaje modificada exitosamente con registro en bitácora." });
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                return StatusCode(403, new { message = ex.Message });
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(new { message = ex.Message });
+            }
+        }
+
+        /// <summary>
+        /// Permite al chofer dueño de un ticket abierto (o a un Admin/Editor) corregir litros,
+        /// editar o agregar comentarios en observaciones y adjuntar evidencias fotográficas desde la App Móvil.
+        /// </summary>
+        [HttpPut("{id:long}/fincas/{rutaId:long}/editar-movil")]
+        public async Task<IActionResult> EditarFincaDesdeMovil(
+            [FromRoute] long id,
+            [FromRoute] long rutaId,
+            [FromBody] EditarFincaMovilDto dto)
+        {
+            var userId = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+            var rol = User.FindFirstValue(ClaimTypes.Role) ?? "CHOFER";
+
+            try
+            {
+                var ok = await _controlRutasRepository.EditarFincaDesdeMovilAsync(id, rutaId, dto, userId, rol);
+                if (!ok) return NotFound(new { message = "Registro no encontrado." });
+                return Ok(new { message = "Parada actualizada correctamente." });
             }
             catch (UnauthorizedAccessException ex)
             {

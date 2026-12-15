@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
 @import "./original-app.css" layer(components);
 
 :root {
@@ -1055,6 +1056,186 @@ table.dataTable tbody tr:hover td,
   transform: scale(1.12);
   transition: transform 0.16s ease, color 0.16s ease;
 }
+
+/* =====================================================================
+   TRAZALAC — CARBONO EMERALD FLOW LOADER (GPU Compositor + Accessible)
+   ===================================================================== */
+@property --tz-arc-start {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+@property --tz-arc-end {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 165deg;
+}
+@property --tz-dash-anim {
+  syntax: "*";
+  inherits: false;
+  initial-value: , tz-orbit-dash 2.6s ease-in-out infinite;
+}
+
+.tz-brand-lac {
+  background: linear-gradient(135deg, #10b981 0%, #34d399 65%, #f59e0b 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+progress.tz-orbit-spinner:indeterminate::-webkit-progress-bar,
+progress.tz-orbit-spinner:indeterminate::-webkit-progress-value,
+progress.tz-orbit-spinner:indeterminate::-moz-progress-bar {
+  display: none;
+  background: none;
+}
+
+progress.tz-orbit-spinner:indeterminate {
+  --_from: calc(90deg + var(--tz-arc-start, 0deg));
+  --_to: calc(90deg + var(--tz-arc-end, 165deg));
+  --tz-size: 88px;
+  --tz-thickness: 3.5px;
+  --tz-duration: 1.3s;
+  --_used-duration: var(--tz-duration);
+
+  width: var(--tz-size);
+  height: var(--tz-size);
+  border-radius: 50%;
+  appearance: none;
+  border: 0;
+  background:
+    conic-gradient(
+      from var(--_from),
+      rgba(16, 185, 129, 0.08) 0deg,
+      #10b981 calc((var(--_to) - var(--_from)) * 0.50),
+      #34d399 calc((var(--_to) - var(--_from)) * 0.78),
+      #f59e0b calc(var(--_to) - var(--_from)),
+      transparent 0
+    ),
+    rgba(148, 163, 184, 0.16);
+
+  animation: tz-orbit-spin var(--_used-duration) linear infinite var(--tz-dash-anim, );
+}
+
+@supports (background-clip: border-area) {
+  progress.tz-orbit-spinner:indeterminate {
+    background-clip: border-area;
+    border: var(--tz-thickness) solid transparent;
+    background-origin: border-box;
+  }
+}
+
+@supports not (background-clip: border-area) {
+  progress.tz-orbit-spinner:indeterminate {
+    --_inner: calc(100% - var(--tz-thickness));
+    -webkit-mask-image: radial-gradient(farthest-side, transparent var(--_inner), #000 calc(var(--_inner) + 0.6px));
+    mask-image: radial-gradient(farthest-side, transparent var(--_inner), #000 calc(var(--_inner) + 0.6px));
+  }
+}
+
+@media (forced-colors: active) {
+  progress.tz-orbit-spinner:indeterminate {
+    forced-color-adjust: none;
+    background: conic-gradient(from var(--_from), CanvasText calc(var(--_to) - var(--_from)), transparent 0) Canvas;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  progress.tz-orbit-spinner:indeterminate {
+    --_used-duration: 6s;
+    --tz-dash-anim: ;
+    --tz-arc-end: 165deg;
+  }
+  .tz-loader-aura,
+  .tz-loader-icon-pulse,
+  .tz-shimmer-bar {
+    animation-duration: 6s !important;
+  }
+}
+
+@keyframes tz-orbit-spin {
+  to {
+    rotate: 1turn;
+  }
+}
+
+@keyframes tz-orbit-dash {
+  0% {
+    --tz-arc-start: 0deg;
+    --tz-arc-end: 55deg;
+  }
+  50% {
+    --tz-arc-start: 95deg;
+    --tz-arc-end: 335deg;
+  }
+  100% {
+    --tz-arc-start: 360deg;
+    --tz-arc-end: 415deg;
+  }
+}
+
+@keyframes tz-aura-breath {
+  0%, 100% {
+    transform: scale(0.94);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+}
+
+@keyframes tz-icon-float {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.035);
+  }
+}
+
+@keyframes tz-bar-sweep {
+  0% {
+    transform: translateX(-115%);
+  }
+  100% {
+    transform: translateX(270%);
+  }
+}
+
+.tz-loader-aura {
+  animation: tz-aura-breath 2.4s ease-in-out infinite;
+}
+
+.tz-loader-icon-pulse {
+  animation: tz-icon-float 2.4s ease-in-out infinite;
+}
+
+.tz-shimmer-bar {
+  animation: tz-bar-sweep 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* Native <dialog> modal (Modern Web Guidance: top-layer, zero clipping, scroll containment) */
+dialog.tzl-modal-dialog:modal {
+  margin: auto;
+  padding: 0;
+  border: none;
+  border-radius: 20px;
+  background: transparent;
+  color: var(--t-text, #0f172a);
+  width: min(490px, calc(100vw - 28px));
+  max-height: calc(100dvh - 28px);
+  overflow: visible;
+  overscroll-behavior: contain;
+  box-shadow: 0 28px 70px rgba(2, 6, 23, 0.52);
+}
+
+dialog.tzl-modal-dialog::backdrop {
+  background: rgba(9, 13, 22, 0.68);
+  backdrop-filter: blur(5px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
 
 
 

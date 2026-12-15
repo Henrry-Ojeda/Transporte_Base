@@ -150,7 +150,7 @@ export const ControlTanquesPage: React.FC<ControlTanquesPageProps> = ({ onVerBal
       return;
     }
     const [y, m, d] = fechaDocumento.split('-').map(Number);
-    const dt = new Date(Date.UTC(y, (m || 1) - 1, (d || 1) + delta));
+    const dt = new Date(y || new Date().getFullYear(), ((m || (new Date().getMonth() + 1)) - 1), (d || new Date().getDate()) + delta, 12, 0, 0);
     setFechaDocumento(formatFechaLocalYMD(dt));
   };
 
@@ -247,9 +247,18 @@ export const ControlTanquesPage: React.FC<ControlTanquesPageProps> = ({ onVerBal
           const chofer = item.chofer || item.choferRuta || (mov === 'SALIDA' ? 'Despacho Planta' : 'Chofer Conductor');
           const litros = Number(item.litros ?? item.litrosRecepcion ?? item.litrosRuta ?? 0);
           const tipoLeche = item.tipoLeche || 'VACA';
-          const diferencias = Number(item.diferencias ?? item.diferencia ?? 0);
+          // En BD DiferenciaLitros = Esperado - Recibido (merma positiva); en Kárdex mostramos Recibido - Esperado (- merma / + sobrante)
+          const difRaw = Number(item.diferencias ?? item.diferencia ?? 0);
+          const diferencias = difRaw === 0 ? 0 : -difRaw;
           const porTipoLeche = item.porTipoLeche || 'GENERAL';
-          const detalle = item.detalle || item.recepcionObs || (mov === 'ENTRADA' ? 'Descarga en Silo' : 'Salida Cisterna');
+          const detalleRaw = String(item.detalle || item.recepcionObs || (mov === 'ENTRADA' ? 'Descarga en Silo' : 'Salida Cisterna'));
+          const detalle = detalleRaw
+            .replace(/\[LOCAL:[^\]]+\]/gi, '')
+            .replace(/\[RUTAS:[^\]]+\]/gi, '')
+            .replace(/MÃ³vil/g, 'Móvil')
+            .replace(/MaÃ±ana/g, 'Mañana')
+            .replace(/\s{2,}/g, ' ')
+            .trim() || (mov === 'ENTRADA' ? 'Descarga en Silo' : 'Salida Cisterna');
 
           return {
             id: item.id || idx + 1,
@@ -535,13 +544,15 @@ export const ControlTanquesPage: React.FC<ControlTanquesPageProps> = ({ onVerBal
         header: 'CHOFER / DETALLE',
         accessorKey: 'chofer',
         sortable: true,
+        width: '32%',
+        style: { maxWidth: '280px', paddingLeft: '14px', paddingRight: '10px' },
         cell: (row: MovimientoTanqueFila) => (
-          <div className="flex flex-col">
-            <span className="font-extrabold text-slate-800 text-xs sm:text-sm">
+          <div className="flex flex-col min-w-0 max-w-[260px]">
+            <span className="font-extrabold text-slate-800 text-xs sm:text-sm truncate" title={row.chofer}>
               {row.chofer}
             </span>
             {row.detalle && (
-              <span className="text-[11px] text-slate-500 font-medium">
+              <span className="text-[11px] text-slate-500 font-medium truncate" title={row.detalle}>
                 {row.detalle}
               </span>
             )}
@@ -553,6 +564,8 @@ export const ControlTanquesPage: React.FC<ControlTanquesPageProps> = ({ onVerBal
         accessorKey: 'tipoLeche',
         sortable: true,
         className: 'text-center',
+        width: '12%',
+        style: { paddingLeft: '8px', paddingRight: '8px', whiteSpace: 'nowrap' },
         cell: (row: MovimientoTanqueFila) => {
           const t = (row.tipoLeche || 'VACA').toUpperCase();
           let badgeClass = 'bg-blue-50 text-blue-800 border-blue-200';
@@ -570,6 +583,8 @@ export const ControlTanquesPage: React.FC<ControlTanquesPageProps> = ({ onVerBal
         accessorKey: 'litros',
         sortable: true,
         className: 'text-right',
+        width: '14%',
+        style: { paddingLeft: '8px', paddingRight: '10px', whiteSpace: 'nowrap' },
         cell: (row: MovimientoTanqueFila) =>
           row.tipoMovimiento === 'ENTRADA' ? (
             <span className="font-black text-emerald-700 text-sm font-mono bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
@@ -584,6 +599,8 @@ export const ControlTanquesPage: React.FC<ControlTanquesPageProps> = ({ onVerBal
         accessorKey: 'tipoMovimiento',
         sortable: true,
         className: 'text-right',
+        width: '14%',
+        style: { paddingLeft: '8px', paddingRight: '10px', whiteSpace: 'nowrap' },
         cell: (row: MovimientoTanqueFila) =>
           row.tipoMovimiento === 'SALIDA' ? (
             <span className="font-black text-rose-700 text-sm font-mono bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
@@ -598,6 +615,8 @@ export const ControlTanquesPage: React.FC<ControlTanquesPageProps> = ({ onVerBal
         accessorKey: 'diferencias',
         sortable: true,
         className: 'text-right',
+        width: '13%',
+        style: { paddingLeft: '8px', paddingRight: '10px', whiteSpace: 'nowrap' },
         cell: (row: MovimientoTanqueFila) => {
           const d = row.diferencias;
           if (d > 0) {
@@ -622,6 +641,8 @@ export const ControlTanquesPage: React.FC<ControlTanquesPageProps> = ({ onVerBal
         accessorKey: 'saldoTanque',
         sortable: true,
         className: 'text-right',
+        width: '15%',
+        style: { paddingLeft: '8px', paddingRight: '14px', whiteSpace: 'nowrap' },
         cell: (row: MovimientoTanqueFila) => (
           <span className="inline-flex items-center px-2.5 py-0.5 rounded bg-slate-900 text-sky-300 text-xs font-black font-mono">
             {Number(row.saldoTanque ?? 0).toLocaleString('es-VE')} L
@@ -1034,6 +1055,7 @@ export const ControlTanquesPage: React.FC<ControlTanquesPageProps> = ({ onVerBal
             data={filasFiltradas}
             columns={columns}
             isLoading={isLoading}
+            fixedLayout
             searchPlaceholder="Buscar por chofer, planta o tipo..."
             exportFileName={`movimientos-tanques-ruta-${fechaDocumento}`}
             pageSizeDefault={10}

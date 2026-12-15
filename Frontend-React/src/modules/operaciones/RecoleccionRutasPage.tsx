@@ -24,6 +24,7 @@ import {
   EvidenciasFincaSection,
   EvidenciasGaleriaModal,
   parseFotosEvidencia,
+  toggleEtiquetaEnObservacion,
   type FotoEvidenciaItem,
 } from '@/components/common/EvidenciasFincaSection';
 
@@ -2230,6 +2231,7 @@ export const RecoleccionRutasPage: React.FC = () => {
 
       return {
         id: d.id,
+        controlRutaId: d.controlRutaId,
         codigoTicket: String(d.id),
         fecha: d.fecha,
         camionPlaca: d.camionPlaca,
@@ -2256,7 +2258,15 @@ export const RecoleccionRutasPage: React.FC = () => {
     if (filtroOrigenTicket === 'RUTA') combinados = normRutas;
     else if (filtroOrigenTicket === 'RECEPTORIA') combinados = normDespachos.filter((d) => !d.esSalida);
     else if (filtroOrigenTicket === 'SALIDAS') combinados = normDespachos.filter((d) => d.esSalida);
-    else combinados = [...normRutas, ...normDespachos];
+    else {
+      // Evitar duplicación visual: si un despacho a Receptoría ya está representado por su Ticket de Ruta (mismo controlRutaId)
+      // en normRutas, no renderizar una segunda tarjeta duplicada en la vista "Todos".
+      const rutaIdsEnVista = new Set(normRutas.map((r) => Number(r.id)).filter((id) => id > 0));
+      const despachosSinEspejo = normDespachos.filter(
+        (d) => d.esSalida || !d.controlRutaId || !rutaIdsEnVista.has(Number(d.controlRutaId))
+      );
+      combinados = [...normRutas, ...despachosSinEspejo];
+    }
 
     if (busquedaTexto.trim()) {
       const q = busquedaTexto.toLowerCase();
@@ -2669,19 +2679,34 @@ export const RecoleccionRutasPage: React.FC = () => {
     await cargarFincasTicket(viaje.id);
   };
 
-  const handleAbrirReceptoria = (item: any) => {
+  const handleAbrirReceptoria = async (item: any) => {
+    let fincasT = fincasTicketsMap[item.id] || [];
+    if (!fincasT || fincasT.length === 0) {
+      fincasT = await cargarFincasTicket(item.id, true);
+    }
+    const fincasConLitros = (fincasT || []).filter((f: any) => Number(f.litros || f.Litros || 0) > 0);
+    const totalLts = fincasConLitros.reduce((a: number, f: any) => a + Number(f.litros || f.Litros || 0), 0);
+    if (fincasConLitros.length === 0 || totalLts <= 0) {
+      toast.error('No se puede enviar a Receptoría un ticket sin fincas ni litros asociados. Registra al menos una finca con litros primero.');
+      return;
+    }
     setViajeActivo(item);
     setFormReceptoria({ observacion: '' });
     setModalEnviarReceptoria(true);
   };
 
   const handleAbrirCompania = async (item: any) => {
-    setViajeActivo(item);
     let fincasT = fincasTicketsMap[item.id] || [];
     if (!fincasT || fincasT.length === 0) {
       fincasT = await cargarFincasTicket(item.id, true);
     }
-    const totalCamion = item._litrosRecogidos > 0 ? item._litrosRecogidos : fincasT.reduce((a: number, f: any) => a + Number(f.litros || f.Litros || 0), 0);
+    const fincasConLitros = (fincasT || []).filter((f: any) => Number(f.litros || f.Litros || 0) > 0);
+    const totalCamion = fincasConLitros.reduce((a: number, f: any) => a + Number(f.litros || f.Litros || 0), 0);
+    if (fincasConLitros.length === 0 || totalCamion <= 0) {
+      toast.error('No se puede despachar un ticket sin fincas ni litros asociados. Registra al menos una finca con litros primero.');
+      return;
+    }
+    setViajeActivo(item);
     const yaAsignado = item._litrosEntregados || 0;
     const faltante = Math.max(0, totalCamion - yaAsignado);
 
@@ -5578,11 +5603,6 @@ export const RecoleccionRutasPage: React.FC = () => {
                               <span style={{ fontSize: '12px', color: '#64748b', display: 'block', marginTop: '2px' }}>
                                 Productor: {p.propietarioNombre || p.propietario || 'No especificado'}
                               </span>
-                              {p.observacion && (
-                                <span style={{ fontSize: '11px', color: '#475569', display: 'block', marginTop: '3px', fontStyle: 'italic' }}>
-                                  Nota: {p.observacion}
-                                </span>
-                              )}
                             </div>
 
                             <div style={{ textAlign: 'right' }}>
@@ -5594,6 +5614,130 @@ export const RecoleccionRutasPage: React.FC = () => {
                               </span>
                             </div>
                           </div>
+
+                          {/* Panel Enriquecido de Notas, Comentarios y Galería Visual de Evidencias */}
+                          {(() => {
+                            const evFotos = parseFotosEvidencia((p as any).fotosEvidenciaJson || (p as any).FotosEvidenciaJson);
+                            const notaLimpia = String(p.observacion || '').trim();
+                            const tieneRecibo = Boolean(p.fotoComprobante);
+                            const totalEvidencias = (tieneRecibo ? 1 : 0) + evFotos.length;
+                            if (!notaLimpia && totalEvidencias === 0) return null;
+
+                            const lineasNota = notaLimpia
+                              ? notaLimpia.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+                              : [];
+
+                            return (
+                              <div
+                                style={{
+                                  marginTop: '10px',
+                                  padding: '10px 12px',
+                                  borderRadius: '10px',
+                                  background: notaLimpia ? '#fffbeb' : '#f8fafc',
+                                  border: `1px solid ${notaLimpia ? '#fde68a' : '#e2e8f0'}`,
+                                  borderLeft: `3.5px solid ${notaLimpia ? '#f59e0b' : '#2563eb'}`,
+                                }}
+                              >
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: lineasNota.length > 0 || totalEvidencias > 0 ? '6px' : 0 }}>
+                                  <span style={{ fontSize: '10.5px', fontWeight: 800, color: notaLimpia ? '#b45309' : '#1d4ed8', textTransform: 'uppercase', letterSpacing: '0.05em', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                                    <i className={`fa-solid ${notaLimpia ? 'fa-comment-dots' : 'fa-camera'}`}></i>
+                                    {notaLimpia ? 'Observaciones y Evidencias' : 'Evidencias Fotográficas'}
+                                  </span>
+                                  {totalEvidencias > 0 && (
+                                    <span style={{ fontSize: '10.5px', fontWeight: 800, color: '#1d4ed8', background: '#eff6ff', border: '1px solid #bfdbfe', padding: '1px 7px', borderRadius: '999px' }}>
+                                      📎 {totalEvidencias} {totalEvidencias === 1 ? 'foto' : 'fotos'}
+                                    </span>
+                                  )}
+                                </div>
+
+                                {lineasNota.length > 0 && (
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginBottom: totalEvidencias > 0 ? '9px' : 0 }}>
+                                    {lineasNota.map((linea, lIdx) => (
+                                      <div
+                                        key={lIdx}
+                                        style={{
+                                          fontSize: '12.5px',
+                                          color: '#1e293b',
+                                          fontWeight: 500,
+                                          lineHeight: 1.45,
+                                          display: 'flex',
+                                          alignItems: 'flex-start',
+                                          gap: '6px',
+                                        }}
+                                      >
+                                        {lineasNota.length > 1 && (
+                                          <span style={{ color: '#d97706', fontWeight: 900 }}>•</span>
+                                        )}
+                                        <span>{linea.replace(/^[•\-]\s*/, '')}</span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+
+                                {totalEvidencias > 0 && (
+                                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                                    {tieneRecibo && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setFotoReciboModal(p.fotoComprobante)}
+                                        title="Ver foto del Recibo de Finca"
+                                        style={{
+                                          display: 'flex',
+                                          flexDirection: 'column',
+                                          alignItems: 'center',
+                                          width: '86px',
+                                          padding: '4px',
+                                          borderRadius: '8px',
+                                          border: '1px solid #bfdbfe',
+                                          background: '#ffffff',
+                                          cursor: 'pointer',
+                                          overflow: 'hidden',
+                                        }}
+                                      >
+                                        <img
+                                          src={p.fotoComprobante}
+                                          alt="Recibo Finca"
+                                          style={{ width: '100%', height: '54px', objectFit: 'cover', borderRadius: '5px', display: 'block' }}
+                                        />
+                                        <span style={{ fontSize: '10px', fontWeight: 800, color: '#1d4ed8', marginTop: '4px', width: '100%', textAlign: 'center', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                          🧾 Recibo
+                                        </span>
+                                      </button>
+                                    )}
+                                    {evFotos.map((ev, evIdx) => (
+                                      <button
+                                        key={evIdx}
+                                        type="button"
+                                        onClick={() => setFotoReciboModal(ev.imagen)}
+                                        title={`Ver evidencia: ${ev.titulo || `Evidencia #${evIdx + 1}`}`}
+                                        style={{
+                                          display: 'flex',
+                                          flexDirection: 'column',
+                                          alignItems: 'center',
+                                          width: '86px',
+                                          padding: '4px',
+                                          borderRadius: '8px',
+                                          border: '1px solid #fde68a',
+                                          background: '#ffffff',
+                                          cursor: 'pointer',
+                                          overflow: 'hidden',
+                                        }}
+                                      >
+                                        <img
+                                          src={ev.imagen}
+                                          alt={ev.titulo || `Evidencia ${evIdx + 1}`}
+                                          style={{ width: '100%', height: '54px', objectFit: 'cover', borderRadius: '5px', display: 'block' }}
+                                        />
+                                        <span style={{ fontSize: '10px', fontWeight: 700, color: '#92400e', marginTop: '4px', width: '100%', textAlign: 'center', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                          📷 {ev.titulo || `Evidencia ${evIdx + 1}`}
+                                        </span>
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
 
                           <div style={{ marginTop: '8px', paddingTop: '8px', borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11.5px' }}>
                             <span style={{ color: '#64748b' }}>
@@ -6801,6 +6945,13 @@ export const RecoleccionRutasPage: React.FC = () => {
                   fotos={formFinca.fotosEvidencia}
                   onChange={(next) => setFormFinca((prev) => ({ ...prev, fotosEvidencia: next }))}
                   onPreview={(img) => setFotoReciboModal(img)}
+                  observacionActual={formFinca.observacion}
+                  onToggleEtiquetaObservacion={(tag) =>
+                    setFormFinca((prev) => ({
+                      ...prev,
+                      observacion: toggleEtiquetaEnObservacion(prev.observacion, tag),
+                    }))
+                  }
                 />
               </div>
 
@@ -8898,6 +9049,13 @@ export const RecoleccionRutasPage: React.FC = () => {
                   fotos={formEditar.fotosEvidencia}
                   onChange={(next) => setFormEditar((prev) => ({ ...prev, fotosEvidencia: next }))}
                   onPreview={(img) => setFotoReciboModal(img)}
+                  observacionActual={formEditar.observacion}
+                  onToggleEtiquetaObservacion={(tag) =>
+                    setFormEditar((prev) => ({
+                      ...prev,
+                      observacion: toggleEtiquetaEnObservacion(prev.observacion, tag),
+                    }))
+                  }
                 />
               </div>
 
@@ -9079,6 +9237,10 @@ export const RecoleccionRutasPage: React.FC = () => {
                 style={{ display: 'flex', flexDirection: 'column' }}
                 onSubmit={(e) => {
                   e.preventDefault();
+                  if (cantFincas <= 0 || totalLts <= 0) {
+                    toast.error('No se puede enviar a Receptoría un ticket sin fincas ni litros asociados.');
+                    return;
+                  }
                   enviarReceptoriaMutation.mutate(viajeActivo.id);
                 }}
               >

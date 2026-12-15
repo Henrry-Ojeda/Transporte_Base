@@ -14,6 +14,7 @@ namespace TrazaLac.Infrastructure.Repositories
         Task<SemanaDetalleDto?> ObtenerCicloActivoAsync();
         Task<int> CrearSemanaAsync(CrearCicloDto dto);
         Task<bool> EditarSemanaAsync(int id, EditarCicloDto dto);
+        Task<bool> EliminarSemanaAsync(int id);
         Task<int> Generar52SemanasAsync(Generar52SemanasDto dto);
         Task<int> Completar52SemanasAsync(int? anio = null);
         Task<bool> ActivarSemanaAsync(int id, decimal? stockInicialPersonalizado = null);
@@ -51,7 +52,7 @@ namespace TrazaLac.Infrastructure.Repositories
                 SELECT TOP 1 
                     c.Id,
                     CASE 
-                        WHEN c.Codigo IS NULL OR c.Codigo = '' OR c.Codigo LIKE '%(%)%' OR c.Codigo LIKE '%# ()%' OR c.Codigo LIKE '%()%'
+                        WHEN c.Codigo IS NULL OR LTRIM(RTRIM(c.Codigo)) = '' OR c.Codigo LIKE '%# ()%' OR c.Codigo LIKE '%()%'
                         THEN 'Semana ' + CAST(DATEPART(isowk, c.FechaInicio) AS varchar) + ' (' + CAST(YEAR(c.FechaInicio) AS varchar) + ')'
                         ELSE c.Codigo 
                     END AS Codigo,
@@ -95,7 +96,7 @@ namespace TrazaLac.Infrastructure.Repositories
                 SELECT 
                     c.Id,
                     CASE 
-                        WHEN c.Codigo IS NULL OR c.Codigo = '' OR c.Codigo LIKE '%(%)%' OR c.Codigo LIKE '%# ()%' OR c.Codigo LIKE '%()%'
+                        WHEN c.Codigo IS NULL OR LTRIM(RTRIM(c.Codigo)) = '' OR c.Codigo LIKE '%# ()%' OR c.Codigo LIKE '%()%'
                         THEN 'Semana ' + CAST(DATEPART(isowk, c.FechaInicio) AS varchar) + ' (' + CAST(YEAR(c.FechaInicio) AS varchar) + ')'
                         ELSE c.Codigo 
                     END AS Codigo,
@@ -144,6 +145,60 @@ namespace TrazaLac.Infrastructure.Repositories
             });
 
             return rows > 0;
+        }
+
+        public async Task<bool> EliminarSemanaAsync(int id)
+        {
+            using var connection = new SqlConnection(_connectionString);
+            var semana = await connection.QueryFirstOrDefaultAsync<CicloOperativo>(
+                "SELECT * FROM TB_CICLOS_OPERATIVOS WHERE Id = @id", new { id });
+
+            if (semana == null)
+                throw new InvalidOperationException("La semana operativa indicada no existe.");
+
+            if (string.Equals(semana.Estado, "CERRADO", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("No se puede eliminar una semana cerrada porque forma parte del historial contable.");
+
+            async Task<int> ContarVinculadosAsync(string tabla, string columna)
+            {
+                var sqlCheck = $@"
+                    IF OBJECT_ID('{tabla}', 'U') IS NOT NULL AND COL_LENGTH('{tabla}', '{columna}') IS NOT NULL
+                        SELECT COUNT(1) FROM {tabla} WHERE {columna} = @id
+                    ELSE
+                        SELECT 0";
+                return await connection.ExecuteScalarAsync<int>(sqlCheck, new { id });
+            }
+
+            var recolecciones = await ContarVinculadosAsync("TB_RUTAS_RECOLECCION", "CicloId");
+            if (recolecciones > 0)
+                throw new InvalidOperationException($"No se puede eliminar: tiene {recolecciones} recolección(es) de fincas registradas.");
+
+            var despachos = await ContarVinculadosAsync("TB_CONTROL_COMPANIAS", "CicloId");
+            if (despachos > 0)
+                throw new InvalidOperationException($"No se puede eliminar: tiene {despachos} despacho(s) a compañías vinculados.");
+
+            var entregas = await ContarVinculadosAsync("TB_ENTREGAS_COMPANIA", "CicloId");
+            if (entregas > 0)
+                throw new InvalidOperationException($"No se puede eliminar: tiene {entregas} entrega(s) en receptoría/compañía vinculadas.");
+
+            var pagosLiq = await ContarVinculadosAsync("TB_PAGOS_LIQUIDACION", "CicloId");
+            if (pagosLiq > 0)
+                throw new InvalidOperationException($"No se puede eliminar: tiene {pagosLiq} liquidación(es) de fincas registradas.");
+
+            var pagosNom = await ContarVinculadosAsync("TB_PAGOS_USUARIOS", "CicloId");
+            if (pagosNom > 0)
+                throw new InvalidOperationException($"No se puede eliminar: tiene {pagosNom} pago(s) de nómina vinculados.");
+
+            var cuotasAdelanto = await ContarVinculadosAsync("TB_ADELANTOS_CUOTAS", "CicloId");
+            if (cuotasAdelanto > 0)
+                throw new InvalidOperationException($"No se puede eliminar: tiene {cuotasAdelanto} cuota(s) de adelantos vinculadas.");
+
+            await connection.ExecuteAsync(@"
+                IF OBJECT_ID('TB_LOGS_CICLOS_OPERATIVOS', 'U') IS NOT NULL
+                    DELETE FROM TB_LOGS_CICLOS_OPERATIVOS WHERE CicloId = @id;
+                DELETE FROM TB_CICLOS_OPERATIVOS WHERE Id = @id;", new { id });
+
+            return true;
         }
 
         public async Task<int> CrearSemanaAsync(CrearCicloDto dto)
@@ -214,7 +269,7 @@ namespace TrazaLac.Infrastructure.Repositories
                         fIni,
                         fFin,
                         estado,
-                        obs = $"Semana generada automÃ¡ticamente para el aÃ±o {dto.Anio}"
+                        obs = $"Semana generada automáticamente para el año {dto.Anio}"
                     });
                     creadas++;
                 }
@@ -248,7 +303,7 @@ namespace TrazaLac.Infrastructure.Repositories
                   WHERE YEAR(FechaInicio) = @anioObjetivo OR Codigo LIKE @patron",
                 new { anioObjetivo, patron = $"%({anioObjetivo})%" });
 
-            // Extraer nÃºmero de semana de la Ãºltima semana si existe (ej. "Semana 45" -> 45)
+            // Extraer número de semana de la última semana si existe (ej. "Semana 45" -> 45)
             int ultimaNum = existentes;
             string ultCodigo = Convert.ToString(ultima.Codigo ?? "") ?? "";
             var match = System.Text.RegularExpressions.Regex.Match(ultCodigo, @"\b(\d{1,2})\b");
@@ -287,7 +342,7 @@ namespace TrazaLac.Infrastructure.Repositories
                             fIni,
                             fFin,
                             estado,
-                            obs = $"Semana completada automÃ¡ticamente hasta la semana 52 ({anioObjetivo})"
+                            obs = $"Semana completada automáticamente hasta la semana 52 ({anioObjetivo})"
                         });
                     creadas++;
                 }
@@ -298,17 +353,43 @@ namespace TrazaLac.Infrastructure.Repositories
             return creadas;
         }
 
+        private static async Task<int> ObtenerMaxSemanasAbiertasAsync(SqlConnection connection)
+        {
+            const int defaultMax = 3;
+            try
+            {
+                var valor = await connection.ExecuteScalarAsync<string?>(@"
+                    IF OBJECT_ID('TB_PARAMETROS_SISTEMA', 'U') IS NOT NULL
+                        SELECT TOP 1 Valor FROM TB_PARAMETROS_SISTEMA WHERE Clave = 'MAX_SEMANAS_ABIERTAS'
+                    ELSE
+                        SELECT NULL");
+                if (!string.IsNullOrWhiteSpace(valor) && int.TryParse(valor.Trim(), out var parsed) && parsed >= 0)
+                    return parsed; // 0 = Sin límite (ilimitado)
+            }
+            catch
+            {
+                // Fallback seguro si no existe el parámetro
+            }
+            return defaultMax;
+        }
+
         public async Task<bool> ActivarSemanaAsync(int id, decimal? stockInicialPersonalizado = null)
         {
             using var connection = new SqlConnection(_connectionString);
             
-            // Verificar cuÃ¡ntas semanas estÃ¡n actualmente ABIERTAS (distintas a la actual)
-            int abiertas = await connection.ExecuteScalarAsync<int>(
-                "SELECT COUNT(1) FROM TB_CICLOS_OPERATIVOS WHERE Estado = 'ABIERTO' AND Id != @id", new { id });
-            
-            if (abiertas >= 3)
+            // Verificar cuántas semanas están actualmente ABIERTAS (distintas a la actual) contra límite configurable
+            int maxAbiertas = await ObtenerMaxSemanasAbiertasAsync(connection);
+            if (maxAbiertas > 0)
             {
-                throw new InvalidOperationException("No se pueden tener mÃ¡s de 3 semanas operativas abiertas simultÃ¡neamente. Por favor cierre alguna semana antes de abrir otra.");
+                int abiertas = await connection.ExecuteScalarAsync<int>(
+                    "SELECT COUNT(1) FROM TB_CICLOS_OPERATIVOS WHERE Estado = 'ABIERTO' AND Id != @id", new { id });
+                
+                if (abiertas >= maxAbiertas)
+                {
+                    string unidad = maxAbiertas == 1 ? "semana operativa abierta" : "semanas operativas abiertas";
+                    throw new InvalidOperationException(
+                        $"No se pueden tener más de {maxAbiertas} {unidad} simultáneamente. Cierra alguna semana antes de abrir otra o ajusta el límite en Configuración.");
+                }
             }
 
             var sql = @"
@@ -348,7 +429,7 @@ namespace TrazaLac.Infrastructure.Repositories
 
             decimal stockInicial = ciclo.StockInicialTanques ?? 0m;
 
-            // RecolecciÃ³n en Fincas
+            // Recolección en Fincas
             // Delegar cálculo volumétrico al módulo profundo único (BalanceVolumetricoRepository + BalanceVolumetricoCalculator)
             var balanceVol = await _balanceVolumetricoRepository.ObtenerBalanceVolumetricoAsync(cicloId);
             decimal recolectadoFincas = balanceVol.TotalRecolectadoFincas;
@@ -358,7 +439,7 @@ namespace TrazaLac.Infrastructure.Repositories
             decimal balance = balanceVol.StockActualTanque;
             if (balance < 0) balance = 0m;
 
-            // Identificar el siguiente ciclo cronolÃ³gico
+            // Identificar el siguiente ciclo cronológico
             var nextCiclo = await connection.QueryFirstOrDefaultAsync<CicloOperativo>(
                 "SELECT TOP 1 * FROM TB_CICLOS_OPERATIVOS WHERE FechaInicio > @FechaFin ORDER BY FechaInicio ASC",
                 new { ciclo.FechaFin });
@@ -401,7 +482,7 @@ namespace TrazaLac.Infrastructure.Repositories
                 throw new InvalidOperationException("El ciclo operativo a activar no existe.");
             }
 
-            // Buscar el Ãºltimo ciclo CERRADO
+            // Buscar el último ciclo CERRADO
             var ultimoCerrado = await connection.QueryFirstOrDefaultAsync<CicloOperativo>(
                 "SELECT TOP 1 * FROM TB_CICLOS_OPERATIVOS WHERE Estado = 'CERRADO' ORDER BY FechaFin DESC, Id DESC");
 
@@ -416,7 +497,7 @@ namespace TrazaLac.Infrastructure.Repositories
                 };
             }
 
-            // Buscar el ciclo siguiente esperado cronolÃ³gicamente despuÃ©s del Ãºltimo cerrado
+            // Buscar el ciclo siguiente esperado cronológicamente después del último cerrado
             var cicloEsperado = await connection.QueryFirstOrDefaultAsync<CicloOperativo>(
                 "SELECT TOP 1 * FROM TB_CICLOS_OPERATIVOS WHERE FechaInicio > @FechaFin ORDER BY FechaInicio ASC",
                 new { ultimoCerrado.FechaFin });
@@ -434,7 +515,7 @@ namespace TrazaLac.Infrastructure.Repositories
             string? mensaje = null;
             if (!esSecuenciaCorrecta && cicloEsperado != null)
             {
-                mensaje = $"El Ãºltimo ciclo cerrado fue '{ultimoCerrado.Codigo}' (con {stockRemanente:N0} Lts que quedaron en tanque). El siguiente ciclo correlativo deberÃ­a ser '{cicloEsperado.Codigo}', pero estÃ¡s intentando activar '{cicloAActivar.Codigo}'.";
+                mensaje = $"El último ciclo cerrado fue '{ultimoCerrado.Codigo}' (con {stockRemanente:N0} Lts que quedaron en tanque). El siguiente ciclo correlativo debería ser '{cicloEsperado.Codigo}', pero estás intentando activar '{cicloAActivar.Codigo}'.";
             }
 
             return new ValidacionActivacionCicloDto
@@ -473,7 +554,7 @@ namespace TrazaLac.Infrastructure.Repositories
                     StockFinalTanques = @stockFinalTanques 
                 WHERE Id = @id;
 
-                -- Heredar automÃ¡ticamente el Stock Final como Stock Inicial del siguiente ciclo operativo cronolÃ³gicamente
+                -- Heredar automáticamente el Stock Final como Stock Inicial del siguiente ciclo operativo cronológicamente
                 DECLARE @fFinActual DATE = (SELECT FechaFin FROM TB_CICLOS_OPERATIVOS WHERE Id = @id);
                 DECLARE @nextId INT = (SELECT TOP 1 Id FROM TB_CICLOS_OPERATIVOS WHERE FechaInicio > @fFinActual ORDER BY FechaInicio ASC);
                 IF @nextId IS NULL
@@ -496,13 +577,19 @@ namespace TrazaLac.Infrastructure.Repositories
         {
             using var connection = new SqlConnection(_connectionString);
 
-            // Validar que no haya mÃ¡s de 3 semanas abiertas simultÃ¡neamente
-            int abiertas = await connection.ExecuteScalarAsync<int>(
-                "SELECT COUNT(1) FROM TB_CICLOS_OPERATIVOS WHERE Estado = 'ABIERTO' AND Id != @id", new { id });
-
-            if (abiertas >= 3)
+            // Validar que no se exceda el límite configurable de semanas abiertas simultáneamente
+            int maxAbiertas = await ObtenerMaxSemanasAbiertasAsync(connection);
+            if (maxAbiertas > 0)
             {
-                throw new InvalidOperationException("No se pueden tener mÃ¡s de 3 semanas operativas abiertas simultÃ¡neamente. Cierre al menos una semana antes de reabrir esta.");
+                int abiertas = await connection.ExecuteScalarAsync<int>(
+                    "SELECT COUNT(1) FROM TB_CICLOS_OPERATIVOS WHERE Estado = 'ABIERTO' AND Id != @id", new { id });
+
+                if (abiertas >= maxAbiertas)
+                {
+                    string unidad = maxAbiertas == 1 ? "semana operativa abierta" : "semanas operativas abiertas";
+                    throw new InvalidOperationException(
+                        $"No se pueden tener más de {maxAbiertas} {unidad} simultáneamente. Cierra al menos una semana antes de reabrir esta o ajusta el límite en Configuración.");
+                }
             }
 
             var motivoLimpio = string.IsNullOrWhiteSpace(motivo) ? "Reapertura de ciclo operativo para ajustes y tickets rezagados" : motivo.Trim();

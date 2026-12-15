@@ -39,6 +39,10 @@ export const finanzasApi = {
     const res = await apiClient.put(`/ciclos/${id}`, dto);
     return res.data;
   },
+  eliminarCiclo: async (id: number): Promise<{ message: string; semanas?: CicloSemanalDto[] }> => {
+    const res = await apiClient.delete(`/ciclos/${id}`);
+    return res.data;
+  },
   generar52Semanas: async (dto: { anio: number; diaInicio: number; diaFin: number; fechaPrimerInicio?: string }): Promise<{ message: string; creadas?: number; totalCreadas?: number }> => {
     const res = await apiClient.post('/ciclos/generar-anual', {
       anio: dto.anio,

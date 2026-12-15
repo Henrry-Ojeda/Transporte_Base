@@ -247,6 +247,35 @@ export const ViajesTicketsPage: React.FC = () => {
     queryFn: () => finanzasApi.getCicloActivo(),
     staleTime: 5 * 60 * 1000,
   });
+
+  const { data: ciclosLista = [] } = useQuery({
+    queryKey: ['ciclos-lista-viajes'],
+    queryFn: () => finanzasApi.getCiclos(),
+    staleTime: 5 * 60 * 1000,
+  });
+
+  const ciclosMap = useMemo(() => {
+    const map = new Map<number, any>();
+    (ciclosLista || []).forEach((c: any) => {
+      const id = Number(c.id || c.Id);
+      if (id > 0) map.set(id, c);
+    });
+    return map;
+  }, [ciclosLista]);
+
+  const opcionesCiclos = useMemo(() => {
+    const fmt = (d?: string) => (d ? String(d).split('T')[0].split('-').reverse().join('/') : '');
+    return [...(ciclosLista || [])]
+      .sort((a: any, b: any) => Number(b.id || 0) - Number(a.id || 0))
+      .map((c: any) => {
+        const estadoTag = c.estado ? ` [${String(c.estado).toUpperCase()}]` : '';
+        const rango = c.fechaInicio && c.fechaFin ? ` (${fmt(c.fechaInicio)} al ${fmt(c.fechaFin)})` : '';
+        return {
+          value: String(c.id),
+          label: `${c.codigo || `Semana #${c.id}`}${rango}${estadoTag}`,
+        };
+      });
+  }, [ciclosLista]);
   const {
     data: viajesRutas = [],
     isLoading: isLoadingRutas,
@@ -831,7 +860,9 @@ export const ViajesTicketsPage: React.FC = () => {
       fechaEdit: (ticket.fecha || '').split('T')[0],
       choferEditId: ticket.usuarioId || ticket.conductorId || 0,
       companiaEditId: Number(ticket.companiaId || ticket.companiaDestinoId || 0),
-      estadoEdit: ticket.estado || 'ABIERTO',
+      cicloEditId: Number(ticket.cicloId || 0),
+      estadoEdit: ticket.estado || (ticket._origen !== 'RUTA' ? 'EN VIA' : 'ABIERTO'),
+      litrosDespachadosEdit: Number(ticket.litrosDespachados ?? ticket.totalLitrosFinca ?? 0),
       litrosRecibidosEdit: ticket.litrosRecibidosReceptoria != null
         ? ticket.litrosRecibidosReceptoria
         : (Number(ticket.procesoActualId || 1) >= 2 ? (ticket.totalLitrosReceptoria || ticket.litrosRecibidosCompania || 0) : 0),
@@ -845,27 +876,32 @@ export const ViajesTicketsPage: React.FC = () => {
     if (!ticketParaEditar) return;
 
     try {
-      const esAbierto = ticketParaEditar.estadoEdit === 'ABIERTO';
+      const esRuta = ticketParaEditar._origen === 'RUTA';
+      const esAbierto = ticketParaEditar.estadoEdit === 'ABIERTO' || ticketParaEditar.estadoEdit === 'EN VIA';
       const procesoTarget =
         esAbierto
           ? 1
           : ticketParaEditar.estadoEdit === 'FINALIZADO'
           ? 4
-          : ticketParaEditar.estadoEdit === 'CAMINO_COMPANIA'
+          : ticketParaEditar.estadoEdit === 'CAMINO_COMPANIA' || ticketParaEditar.estadoEdit === 'CAMINO A COMPAÑIA'
           ? 3
           : ticketParaEditar.estadoEdit === 'RECEPCIONADO'
           ? 2
           : (ticketParaEditar.procesoActualId || 1);
 
       const compIdNum = Number(ticketParaEditar.companiaEditId || 0);
+      const cicloIdNum = Number(ticketParaEditar.cicloEditId || 0);
+      const ltsDespNum = Number(ticketParaEditar.litrosDespachadosEdit || ticketParaEditar.totalLitrosFinca || 0);
       const payload: any = {
         fecha: ticketParaEditar.fechaEdit,
         usuarioId: Number(ticketParaEditar.choferEditId),
         estado: ticketParaEditar.estadoEdit,
         procesoActualId: procesoTarget,
         observacion: ticketParaEditar.observacionEdit,
+        ...(!esRuta && ltsDespNum > 0 ? { litrosDespachados: ltsDespNum } : {}),
+        ...(!esRuta && cicloIdNum > 0 ? { cicloId: cicloIdNum } : {}),
         ...(compIdNum > 0
-          ? ticketParaEditar._origen === 'RUTA'
+          ? esRuta
             ? { companiaDestinoId: compIdNum }
             : { companiaId: compIdNum }
           : {}),
@@ -878,7 +914,7 @@ export const ViajesTicketsPage: React.FC = () => {
             }),
       };
 
-      if (ticketParaEditar._origen === 'RUTA') {
+      if (esRuta) {
         await operacionesApi.editarControl(ticketParaEditar.id, payload);
       } else {
         await operacionesApi.actualizarDespachoCompania(ticketParaEditar.id, payload);
@@ -1128,11 +1164,28 @@ export const ViajesTicketsPage: React.FC = () => {
       accessorKey: 'cicloId',
       sortable: true,
       className: 'text-center',
-      cell: (row) => (
-        <span className="inline-block bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-bold px-2 py-0.5 rounded">
-          S{row.cicloId || '-'}
-        </span>
-      ),
+      cell: (row) => {
+        const cId = Number(row.cicloId || 0);
+        const ciclo = cId > 0 ? ciclosMap.get(cId) : null;
+        if (!cId) {
+          return (
+            <span
+              className="inline-block bg-amber-50 text-amber-700 border border-amber-300 text-[10.5px] font-bold px-2 py-0.5 rounded whitespace-nowrap"
+              title="Sin semana operativa asignada — edita el ticket para asignarla"
+            >
+              Sin semana
+            </span>
+          );
+        }
+        return (
+          <span
+            className="inline-block bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-bold px-2 py-0.5 rounded whitespace-nowrap"
+            title={ciclo ? `${ciclo.codigo} (${String(ciclo.fechaInicio || '').split('T')[0]} al ${String(ciclo.fechaFin || '').split('T')[0]})` : `Ciclo #${cId}`}
+          >
+            {ciclo?.codigo || `S${cId}`}
+          </span>
+        );
+      },
     },
     {
       header: 'CONDUCTOR',
@@ -1407,22 +1460,42 @@ export const ViajesTicketsPage: React.FC = () => {
               Sub-Despachos a Compañías ({subDespachos.length}):
             </span>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-              {subDespachos.map((st) => (
-                <div
-                  key={st.id}
-                  className="p-2.5 bg-purple-50 border border-purple-200 rounded-lg flex justify-between items-center"
-                >
-                  <div>
-                    <span className="font-bold text-purple-900 block">Sub #{st.id} — {st.nombreCompaniaDestino}</span>
-                    <span className="text-gray-500 text-[11px]">
-                      Despacho: {Number(st.totalLitrosFinca).toLocaleString()} L &rarr; Recibido: {Number(st.totalLitrosReceptoria).toLocaleString()} L
-                    </span>
+              {subDespachos.map((st) => {
+                const subCiclo = st.cicloId ? ciclosMap.get(Number(st.cicloId)) : null;
+                return (
+                  <div
+                    key={st.id}
+                    className="p-2.5 bg-purple-50 border border-purple-200 rounded-lg flex justify-between items-center gap-2"
+                  >
+                    <div>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-bold text-purple-900">Sub #{st.id} — {st.nombreCompaniaDestino}</span>
+                        <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${st.cicloId ? 'bg-indigo-50 text-indigo-700 border-indigo-200' : 'bg-amber-50 text-amber-700 border-amber-300'}`}>
+                          {subCiclo?.codigo || (st.cicloId ? `S${st.cicloId}` : 'Sin semana')}
+                        </span>
+                      </div>
+                      <span className="text-gray-500 text-[11px]">
+                        Despacho: {Number(st.totalLitrosFinca).toLocaleString()} L &rarr; Recibido: {Number(st.totalLitrosReceptoria).toLocaleString()} L
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="font-mono font-bold text-purple-700">
+                        {st.diferenciaLitros} L
+                      </span>
+                      {(isAdmin || canEdit) && (
+                        <button
+                          type="button"
+                          onClick={() => handleAbrirEditar(st)}
+                          className="p-1 text-amber-600 hover:bg-amber-100 rounded border border-amber-200 bg-white transition-colors"
+                          title={`Editar Sub-Ticket #${st.id} / Semana Operativa`}
+                        >
+                          <Pencil className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <span className="font-mono font-bold text-purple-700">
-                    {st.diferenciaLitros} L
-                  </span>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
@@ -1766,7 +1839,7 @@ export const ViajesTicketsPage: React.FC = () => {
             {/* Header Gradiente Limpio */}
             <div
               style={{
-                background: ticketParaEditar._origen === 'SALIDAS' || ticketParaEditar._origen === 'SUB_DESPACHO'
+                background: ticketParaEditar._origen !== 'RUTA'
                   ? 'linear-gradient(135deg, #581c87 0%, #7e22ce 100%)'
                   : 'linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%)',
                 color: '#ffffff',
@@ -1790,11 +1863,11 @@ export const ViajesTicketsPage: React.FC = () => {
                     color: '#ffffff',
                   }}
                 >
-                  <i className={`fa-solid ${ticketParaEditar._origen === 'SALIDAS' ? 'fa-truck-fast' : 'fa-pen-to-square'}`}></i>
+                  <i className={`fa-solid ${ticketParaEditar._origen !== 'RUTA' ? 'fa-truck-fast' : 'fa-pen-to-square'}`}></i>
                 </div>
                 <div>
                   <h3 style={{ margin: 0, fontSize: '16.5px', fontWeight: 900, color: '#ffffff' }}>
-                    Editar Ticket #{ticketParaEditar.id} • {ticketParaEditar._origen === 'SALIDAS' || ticketParaEditar._origen === 'SUB_DESPACHO' ? 'Salida / Compañía' : 'Ruta'}
+                    Editar Ticket #{ticketParaEditar.id} • {ticketParaEditar._origen !== 'RUTA' ? 'Salida / Compañía' : 'Ruta'}
                   </h3>
                   <p style={{ margin: '2px 0 0', fontSize: '11.5px', color: '#cbd5e1', fontWeight: 600 }}>
                     Litros Recolectados / Origen: <strong style={{ color: '#ffffff' }}>{Number(ticketParaEditar.totalLitrosFinca || 0).toLocaleString()} Lts</strong>
@@ -1855,16 +1928,51 @@ export const ViajesTicketsPage: React.FC = () => {
                   </label>
                   <SearchableSelect
                     value={ticketParaEditar.estadoEdit}
-                    onChange={(val) => setTicketParaEditar({ ...ticketParaEditar, estadoEdit: String(val || 'ABIERTO') })}
-                    options={[
-                      { value: 'ABIERTO', label: '1: EN RUTA (ABIERTO)' },
-                      { value: 'RECEPCIONADO', label: '2: RECEPCIONADO' },
-                      { value: 'CAMINO A COMPAÑIA', label: '3: EN COMPAÑÍA / ENTREGADO' },
-                      { value: 'FINALIZADO', label: '4: FINALIZADO' },
-                    ]}
+                    onChange={(val) => setTicketParaEditar({ ...ticketParaEditar, estadoEdit: String(val || (ticketParaEditar._origen !== 'RUTA' ? 'EN VIA' : 'ABIERTO')) })}
+                    options={
+                      ticketParaEditar._origen !== 'RUTA'
+                        ? [
+                            { value: 'EN VIA', label: '1: EN VÍA (PENDIENTE)' },
+                            { value: 'CAMINO A COMPAÑIA', label: '3: CAMINO A COMPAÑÍA' },
+                            { value: 'FINALIZADO', label: '4: FINALIZADO' },
+                          ]
+                        : [
+                            { value: 'ABIERTO', label: '1: EN RUTA (ABIERTO)' },
+                            { value: 'RECEPCIONADO', label: '2: RECEPCIONADO' },
+                            { value: 'CAMINO A COMPAÑIA', label: '3: EN COMPAÑÍA / ENTREGADO' },
+                            { value: 'FINALIZADO', label: '4: FINALIZADO' },
+                          ]
+                    }
                   />
                 </div>
               </div>
+
+              {ticketParaEditar._origen !== 'RUTA' && (
+                <div
+                  style={{
+                    padding: '12px 14px',
+                    borderRadius: '12px',
+                    border: '1.5px solid #c4b5fd',
+                    background: '#f5f3ff',
+                  }}
+                >
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 800, color: '#5b21b6', marginBottom: '6px' }}>
+                    <i className="fa-solid fa-calendar-week text-purple-600 mr-1.5"></i> SEMANA OPERATIVA (CICLO CONTABLE DE SILOS Y FACTURACIÓN)
+                  </label>
+                  <SearchableSelect
+                    value={ticketParaEditar.cicloEditId ? String(ticketParaEditar.cicloEditId) : ''}
+                    onChange={(val) => setTicketParaEditar({ ...ticketParaEditar, cicloEditId: Number(val || 0) })}
+                    options={[
+                      { value: '', label: '-- Sin asignar (automático por fecha) --' },
+                      ...opcionesCiclos,
+                    ]}
+                    placeholder="Buscar semana operativa..."
+                  />
+                  <div style={{ fontSize: '11px', color: '#6d28d9', marginTop: '6px', lineHeight: 1.35, fontWeight: 600 }}>
+                    Imputa esta salida al cierre de silos y relación de compañías de la semana seleccionada (sin alterar la fecha física del ticket).
+                  </div>
+                </div>
+              )}
 
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '12px' }}>
                 <div>
@@ -1893,24 +2001,45 @@ export const ViajesTicketsPage: React.FC = () => {
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '12px' }}>
                 <div>
                   <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 800, color: '#334155', marginBottom: '5px' }}>
-                    <i className="fa-solid fa-cow text-sky-600 mr-1.5"></i> LITROS EN FINCAS / ORIGEN
+                    <i className={`fa-solid ${ticketParaEditar._origen !== 'RUTA' ? 'fa-truck-loading text-purple-600' : 'fa-cow text-sky-600'} mr-1.5`}></i>{' '}
+                    {ticketParaEditar._origen !== 'RUTA' ? 'LITROS DESPACHADOS (ORIGEN)' : 'LITROS EN FINCAS / ORIGEN'}
                   </label>
-                  <input
-                    type="text"
-                    readOnly
-                    value={`${Number(ticketParaEditar.totalLitrosFinca || 0).toLocaleString()} Lts`}
-                    style={{
-                      width: '100%',
-                      height: '40px',
-                      borderRadius: '10px',
-                      border: '1px solid #e2e8f0',
-                      background: '#f1f5f9',
-                      padding: '0 12px',
-                      fontSize: '13.5px',
-                      fontWeight: 800,
-                      color: '#64748b',
-                    }}
-                  />
+                  {ticketParaEditar._origen !== 'RUTA' ? (
+                    <input
+                      type="number"
+                      value={ticketParaEditar.litrosDespachadosEdit || ''}
+                      onChange={(e) => setTicketParaEditar({ ...ticketParaEditar, litrosDespachadosEdit: Number(e.target.value) })}
+                      style={{
+                        width: '100%',
+                        height: '40px',
+                        borderRadius: '10px',
+                        border: '1px solid #cbd5e1',
+                        background: '#ffffff',
+                        padding: '0 12px',
+                        fontSize: '14px',
+                        fontWeight: 900,
+                        color: '#0f172a',
+                      }}
+                      required
+                    />
+                  ) : (
+                    <input
+                      type="text"
+                      readOnly
+                      value={`${Number(ticketParaEditar.totalLitrosFinca || 0).toLocaleString()} Lts`}
+                      style={{
+                        width: '100%',
+                        height: '40px',
+                        borderRadius: '10px',
+                        border: '1px solid #e2e8f0',
+                        background: '#f1f5f9',
+                        padding: '0 12px',
+                        fontSize: '13.5px',
+                        fontWeight: 800,
+                        color: '#64748b',
+                      }}
+                    />
+                  )}
                 </div>
 
                 <div>
@@ -1939,7 +2068,9 @@ export const ViajesTicketsPage: React.FC = () => {
 
               {/* Box de Variación / Merma en tiempo real */}
               {(() => {
-                const ltsFincas = Number(ticketParaEditar.totalLitrosFinca || 0);
+                const ltsFincas = ticketParaEditar._origen !== 'RUTA'
+                  ? Number(ticketParaEditar.litrosDespachadosEdit || 0)
+                  : Number(ticketParaEditar.totalLitrosFinca || 0);
                 const ltsRecep = Number(ticketParaEditar.litrosRecibidosEdit || 0);
                 const dif = ltsRecep > 0 ? (ltsRecep - ltsFincas) : 0;
                 const difPct = ltsFincas > 0 && ltsRecep > 0 ? ((dif / ltsFincas) * 100) : 0;
@@ -2350,6 +2481,84 @@ export const ViajesTicketsPage: React.FC = () => {
                   Bitácora ({logsTrazabilidad.length})
                 </button>
               </div>
+
+              {/* CONTENIDO TAB DESPACHO A COMPAÑÍA (PARA TICKETS DE RECEPTORÍA / SALIDA) */}
+              {tabTrazabilidad === 'despacho' && (() => {
+                const cId = Number(ticketTrazabilidad?.cicloId || 0);
+                const cicloObj = cId > 0 ? ciclosMap.get(cId) : null;
+                const ltsDesp = Number(ticketTrazabilidad?.litrosDespachados ?? ticketTrazabilidad?.totalLitrosFinca ?? 0);
+                const ltsRec = Number(ticketTrazabilidad?.litrosRecibidosCompania ?? ticketTrazabilidad?.totalLitrosReceptoria ?? 0);
+                const dif = ltsRec - ltsDesp;
+                return (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap justify-between items-center gap-2">
+                      <span className="text-xs font-bold text-slate-700 flex items-center gap-2">
+                        <i className="fa-solid fa-file-invoice text-purple-600"></i>
+                        Información del Despacho a Compañía #{ticketTrazabilidad.id}
+                      </span>
+                      {(isAdmin || canEdit) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setModalTrazabilidad(false);
+                            handleAbrirEditar(ticketTrazabilidad);
+                          }}
+                          className="px-3.5 py-1.5 rounded-lg text-xs font-bold text-white shadow-xs flex items-center gap-1.5 cursor-pointer"
+                          style={{ background: 'linear-gradient(135deg, #7e22ce 0%, #6d28d9 100%)' }}
+                        >
+                          <i className="fa-solid fa-pen-to-square"></i>
+                          Editar Despacho / Semana Operativa
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="bg-white border-[1.5px] border-slate-200 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 text-xs shadow-2xs">
+                      <div>
+                        <div className="text-[10.5px] font-extrabold text-slate-400 uppercase">Compañía Destino</div>
+                        <div className="font-extrabold text-purple-800 text-sm mt-0.5">{ticketTrazabilidad.nombreCompaniaDestino || 'Compañía'}</div>
+                      </div>
+                      <div>
+                        <div className="text-[10.5px] font-extrabold text-slate-400 uppercase">Fecha Física del Despacho</div>
+                        <div className="font-bold text-slate-800 text-sm mt-0.5">{(ticketTrazabilidad.fecha || '').split('T')[0]}</div>
+                      </div>
+                      <div>
+                        <div className="text-[10.5px] font-extrabold text-slate-400 uppercase">Semana Operativa (Ciclo Contable)</div>
+                        <div className="mt-0.5">
+                          {cId > 0 ? (
+                            <span className="inline-block bg-indigo-50 text-indigo-700 border border-indigo-200 font-extrabold px-2 py-0.5 rounded">
+                              {cicloObj?.codigo || `Semana #${cId}`}
+                            </span>
+                          ) : (
+                            <span className="inline-block bg-amber-50 text-amber-800 border border-amber-300 font-extrabold px-2 py-0.5 rounded">
+                              Sin semana asignada — requiere edición
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10.5px] font-extrabold text-slate-400 uppercase">Litros Despachados</div>
+                        <div className="font-black text-blue-700 text-sm mt-0.5">{ltsDesp.toLocaleString('es-VE')} Lts</div>
+                      </div>
+                      <div>
+                        <div className="text-[10.5px] font-extrabold text-slate-400 uppercase">Litros Recibidos en Planta</div>
+                        <div className="font-black text-emerald-700 text-sm mt-0.5">{ltsRec.toLocaleString('es-VE')} Lts</div>
+                      </div>
+                      <div>
+                        <div className="text-[10.5px] font-extrabold text-slate-400 uppercase">Diferencia / Merma</div>
+                        <div className={`font-black text-sm mt-0.5 ${dif < 0 ? 'text-rose-600' : dif > 0 ? 'text-sky-600' : 'text-emerald-600'}`}>
+                          {dif > 0 ? `+${dif.toLocaleString('es-VE')}` : dif.toLocaleString('es-VE')} Lts
+                        </div>
+                      </div>
+                      {ticketTrazabilidad.observacion && (
+                        <div className="sm:col-span-2 lg:col-span-3 pt-2 border-t border-slate-100">
+                          <div className="text-[10.5px] font-extrabold text-slate-400 uppercase">Observación</div>
+                          <div className="text-slate-700 font-medium mt-0.5">{ticketTrazabilidad.observacion}</div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* CONTENIDO TAB 1: FINCAS RECOLECTADAS (TABLA 1:1) */}
               {tabTrazabilidad === 'fincas' && (() => {

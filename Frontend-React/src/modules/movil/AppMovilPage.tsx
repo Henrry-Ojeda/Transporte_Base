@@ -1,5 +1,5 @@
 import { getHoyLocalYMD, formatFechaLocalYMD } from '@/utils/fechaLocal';
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import html2canvas from 'html2canvas';
 import { toast } from 'sonner';
 import Swal from 'sweetalert2';
@@ -11,7 +11,8 @@ import { sistemaApi } from '@/api/sistema.api';
 import { mantenimientoApi } from '@/api/mantenimiento.api';
 import { combustibleApi } from '@/api/combustible.api';
 import { mapaRutasApi } from '@/api/mapaRutas.api';
-import { capturarGpsSilencioso, esTicketAbiertoGps } from '@/utils/gpsPrivacidad';
+import { capturarGpsSilencioso, construirGuiaPermisoGpsHtml, esTicketAbiertoGps, verificarGpsObligatorio } from '@/utils/gpsPrivacidad';
+import { FlotaEnVivoMapPanel } from '@/components/maps/FlotaEnVivoMapPanel';
 import { movilAuditLog, type MovilAuditLogEntry } from '@/lib/movilAuditLog';
 import { notificacionesApi, type NotificacionMovil } from '@/api/notificaciones.api';
 import { finanzasApi } from '@/api/finanzas.api';
@@ -20,9 +21,12 @@ import { updateAppIcon } from '@/utils/pwaIcons';
 import { getPermisosTipoLecheFinca } from '@/utils/procesoViaje';
 import { SearchableSelect } from '@/components/common/SearchableSelect';
 import { SemaforoToleranciaBadge } from '@/components/common/SemaforoToleranciaBadge';
+import { ExpedienteCamionModal } from '@/components/common/ExpedienteCamionModal';
+import { GuiaRapidaChoferPwaModal } from '@/modules/movil/GuiaRapidaChoferPwaModal';
 import {
   EvidenciasFincaSection,
   parseFotosEvidencia,
+  toggleEtiquetaEnObservacion,
   type FotoEvidenciaItem,
 } from '@/components/common/EvidenciasFincaSection';
 import type {
@@ -1936,27 +1940,43 @@ export const AppMovilPage: React.FC = () => {
   // Modo Híbrido: Los choferes pueden iniciar libremente sus turnos y rutas sin permiso temporal previo
   const tienePermisoCrearRuta = true;
 
-  // Regla: Chofer solo puede crear 1 ticket a la vez.
-  // Si ya tiene un ticket asignado/activo en ruta, el botón de crear se bloquea.
-  // Si el chofer envía el ticket a receptoría y está esperando confirmación, ALLÍ SÍ PUEDE CREAR OTRO TICKET.
-  // Solo el ADMIN puede crearle otro ticket ese mismo día teniendo ya uno activo.
-  const choferTieneTicketEnRutaActivo = useMemo(() => {
-    if (esAdminReal) return false;
-    const esAbierto = (v: any) => {
+  // Regla exacta (acordada):
+  // - Solo bloquea al Chofer (Admin/Supervisor sí puede crear múltiples tickets el mismo día).
+  // - Restricción estricta POR MISMO DÍA (Chofer + Fecha): un ticket abierto de un día anterior NO bloquea abrir el viaje de hoy.
+  // - Excepción válida: tickets devueltos desde Receptoría para corrección (devueltoReceptoria = true) NO bloquean abrir 1 viaje normal hoy (máx. 1 normal + devuelto(s)).
+  const esTicketNormalAbiertoParaFecha = useCallback(
+    (v: any, fechaYmd: string): boolean => {
       if (!v) return false;
+      const fTicket = v.fecha ? String(v.fecha).split('T')[0] : '';
+      if (fTicket && fechaYmd && fTicket !== fechaYmd) return false;
+      if (Boolean(v.devueltoReceptoria)) return false;
       const enRecep = viajeEstaEnviadoAReceptoria(v) || (v.procesoActualId != null && Number(v.procesoActualId) >= 2);
       const est = String(v.estado || '').toUpperCase().trim();
       const finalizado = est === 'FINALIZADO' || est === 'CERRADO' || Number(v.procesoActualId) === 4;
       return !enRecep && !finalizado;
-    };
-    if (esAbierto(viajeActivo)) return true;
-    if (viajesChofer.some(esAbierto)) return true;
-    // Bloquear también si ya existe un ticket local pendiente de sincronizar (esté o no sincronizado)
-    return ticketsLocales.listarPendientes().some((t) => {
-      const uid = Number(t.ticket?.usuarioId || 0);
-      return uid === 0 || uid === Number(choferEfectivoId);
-    });
-  }, [esAdminReal, viajeActivo, viajesChofer, choferEfectivoId]);
+    },
+    []
+  );
+
+  const choferTieneTicketAbiertoEnFecha = useCallback(
+    (fechaYmd: string): boolean => {
+      if (esAdminReal) return false;
+      const targetFecha = (fechaYmd || hoyStr).split('T')[0];
+      if (esTicketNormalAbiertoParaFecha(viajeActivo, targetFecha)) return true;
+      if (viajesChofer.some((v) => esTicketNormalAbiertoParaFecha(v, targetFecha))) return true;
+      return ticketsLocales.listarPendientes().some((t) => {
+        const uid = Number(t.ticket?.usuarioId || 0);
+        const fLoc = t.ticket?.fecha ? String(t.ticket.fecha).split('T')[0] : hoyStr;
+        return (uid === 0 || uid === Number(choferEfectivoId)) && fLoc === targetFecha;
+      });
+    },
+    [esAdminReal, hoyStr, viajeActivo, viajesChofer, choferEfectivoId, esTicketNormalAbiertoParaFecha]
+  );
+
+  const choferTieneTicketEnRutaActivo = useMemo(
+    () => choferTieneTicketAbiertoEnFecha(hoyStr),
+    [choferTieneTicketAbiertoEnFecha, hoyStr]
+  );
 
   // REGLA MAESTRA CHOFER / INICIO:
   // En menú Inicio solo se muestran turnos que están ABIERTOS O EN RUTA (proceso 1).
@@ -1989,17 +2009,17 @@ export const AppMovilPage: React.FC = () => {
   const [turnoSeleccionado, setTurnoSeleccionado] = useState<'MANANA' | 'TARDE' | 'OTRO'>('MANANA');
 
   const abrirModalCrearTicket = (fechaInicial?: string, turnoInicial?: 'MANANA' | 'TARDE') => {
-    if (choferTieneTicketEnRutaActivo && !esAdminReal) {
+    const fObjetivo = (fechaInicial || hoyStr).split('T')[0];
+    if (choferTieneTicketAbiertoEnFecha(fObjetivo) && !esAdminReal) {
       Swal.fire({
         icon: 'warning',
-        title: 'Ticket en Recolección Activo',
-        text: 'Ya tienes un ticket en curso. La regla de operación permite un solo ticket a la vez. Cuando finalices tu ruta y envíes este ticket a Receptoría podrás iniciar tu siguiente turno, o solicita a un Administrador que te asigne uno adicional.',
+        title: 'Ticket Abierto en Esta Fecha',
+        text: `Ya tienes un ticket normal abierto para el ${fObjetivo}. Envíalo a Receptoría/Planta antes de iniciar otro en el mismo día (los tickets devueltos por Receptoría para corrección no bloquean tu viaje nuevo).`,
         confirmButtonColor: '#0284c7',
       });
       return;
     }
-    const f = fechaInicial || (viajeActivo?.fecha ? viajeActivo.fecha.split('T')[0] : hoyStr);
-    setFechaNuevoViaje(f);
+    setFechaNuevoViaje(fObjetivo);
     setCamionNuevoViajeId(dispositivo?.camionId || viajeActivo?.camionId || (camionesLista.length > 0 ? camionesLista[0].id : null));
     setRutaNuevoViajeId(null);
     setObsNuevoViaje('');
@@ -2124,7 +2144,9 @@ export const AppMovilPage: React.FC = () => {
     descripcion: '',
     urgencia: 'MEDIA',
     odometroKm: '',
+    fotoUrl: '',
   });
+  const [expedienteCamionId, setExpedienteCamionId] = useState<number | null>(null);
 
   // Estados para Módulo Taller
   const [camionesTaller, setCamionesTaller] = useState<CamionDto[]>([]);
@@ -2284,7 +2306,7 @@ export const AppMovilPage: React.FC = () => {
   const [busquedaFlota, setBusquedaFlota] = useState('');
   const [filtroIncidenteTaller, setFiltroIncidenteTaller] = useState<string>('TODOS');
   const [modalReparacion, setModalReparacion] = useState<{ open: boolean; incidenteId: number; titulo: string } | null>(null);
-  const [formReparacion, setFormReparacion] = useState({ solucion: '', costo: '' });
+  const [formReparacion, setFormReparacion] = useState({ solucion: '', costo: '', fotoSolucionUrl: '' });
 
   // ===================================================================
   // Estados para Módulo Chofer -> Combustible
@@ -2721,6 +2743,139 @@ export const AppMovilPage: React.FC = () => {
     confirmarPassword: '',
   });
   const [guardandoPerfil, setGuardandoPerfil] = useState(false);
+  const [gpsErrorBannerPwa, setGpsErrorBannerPwa] = useState<string | null>(null);
+  const [rutasIniciadasPwa, setRutasIniciadasPwa] = useState<Record<number, boolean>>(() => {
+    try {
+      const raw = localStorage.getItem('trazalac_pwa_rutas_iniciadas');
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+  const handleIniciarRutaAsignadaPwa = async () => {
+    if (!viajeActivo || Number(viajeActivo.id) <= 0) return;
+    const ok = await exigirGpsActivoChofer();
+    if (!ok) return;
+    const coords = await capturarGpsSilencioso(6000);
+    if (coords) {
+      mapaRutasApi
+        .registrarPuntoGps({
+          controlRutaId: Number(viajeActivo.id),
+          latitud: coords.latitud,
+          longitud: coords.longitud,
+          precisionMetros: coords.precisionMetros,
+          evento: 'INICIO_RUTA',
+          fechaHoraDispositivo: new Date().toISOString(),
+        })
+        .catch(() => {});
+    }
+    setRutasIniciadasPwa((prev) => {
+      const next = { ...prev, [Number(viajeActivo.id)]: true };
+      try {
+        localStorage.setItem('trazalac_pwa_rutas_iniciadas', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+    toast.success('🛰️ Ruta iniciada y GPS activado en vivo');
+  };
+  const [mostrarMapaEnVivoAdmin, setMostrarMapaEnVivoAdmin] = useState(true);
+  const ultimoEnvioGpsMsRef = useRef<number>(0);
+
+  // Seguimiento GPS continuo mientras el Chofer tenga un ticket abierto (PWA)
+  useEffect(() => {
+    if (!esChoferReal || !viajeActivo || !esTicketAbiertoGps(viajeActivo) || Number(viajeActivo.id) <= 0) {
+      setGpsErrorBannerPwa(null);
+      return;
+    }
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGpsErrorBannerPwa('Tu navegador no soporta GPS. Usa Chrome o Safari con ubicación activa.');
+      return;
+    }
+    const ticketIdActual = Number(viajeActivo.id);
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        setGpsErrorBannerPwa(null);
+        const now = Date.now();
+        if (now - ultimoEnvioGpsMsRef.current < 25000) return;
+        ultimoEnvioGpsMsRef.current = now;
+        mapaRutasApi
+          .registrarPuntoGps({
+            controlRutaId: ticketIdActual,
+            latitud: Number(pos.coords.latitude.toFixed(6)),
+            longitud: Number(pos.coords.longitude.toFixed(6)),
+            precisionMetros: pos.coords.accuracy ? Number(pos.coords.accuracy.toFixed(1)) : undefined,
+            evento: 'SEGUIMIENTO_GPS',
+            fechaHoraDispositivo: new Date().toISOString(),
+          })
+          .catch(() => {});
+      },
+      (err) => {
+        setGpsErrorBannerPwa(
+          err.code === 1
+            ? 'Ubicación GPS bloqueada. Activa el permiso de ubicación para poder registrar fincas.'
+            : 'GPS apagado o sin señal. Enciende la Ubicación de tu teléfono para continuar.'
+        );
+      },
+      { enableHighAccuracy: true, maximumAge: 15000, timeout: 15000 }
+    );
+    return () => {
+      try {
+        navigator.geolocation.clearWatch(watchId);
+      } catch {}
+    };
+  }, [esChoferReal, viajeActivo?.id, viajeActivo?.procesoActualId, viajeActivo?.estado]);
+
+  const exigirGpsActivoChofer = async (): Promise<boolean> => {
+    if (!esChoferReal) return true;
+    const res = await verificarGpsObligatorio(8000);
+    if (!res.ok) {
+      setGpsErrorBannerPwa(res.mensaje || 'Enciende el GPS del teléfono para continuar.');
+      const swalRes = await Swal.fire({
+        icon: 'warning',
+        title: '📍 Ubicación GPS Obligatoria',
+        html: construirGuiaPermisoGpsHtml(res.motivo, res.mensaje),
+        showCancelButton: true,
+        confirmButtonText: 'Ya lo activé, Reintentar',
+        cancelButtonText: 'Cerrar',
+        confirmButtonColor: '#059669',
+        cancelButtonColor: '#64748b',
+      });
+      if (swalRes.isConfirmed) {
+        const retry = await verificarGpsObligatorio(8000);
+        if (retry.ok) {
+          setGpsErrorBannerPwa(null);
+          return true;
+        }
+        setGpsErrorBannerPwa(retry.mensaje || 'Sigue bloqueado el GPS. Cierra y vuelve a abrir la app tras activar el permiso.');
+        toast.error('Aún no se detecta el permiso GPS. Si acabas de activarlo en Chrome, cierra y vuelve a abrir la app.');
+      }
+      return false;
+    }
+    setGpsErrorBannerPwa(null);
+    return true;
+  };
+
+  // Guía Rápida Animada de 5 pasos para Choferes (1:1 con App Expo — auto-apertura 1ra vez)
+  const [guiaRapidaVisible, setGuiaRapidaVisible] = useState(false);
+  useEffect(() => {
+    if (!dispositivo?.id || !esChoferReal) return;
+    try {
+      const key = `trazalac_pwa_guia_rapida_v1_${dispositivo.id}`;
+      if (!localStorage.getItem(key)) {
+        const timer = window.setTimeout(() => setGuiaRapidaVisible(true), 600);
+        return () => window.clearTimeout(timer);
+      }
+    } catch {}
+  }, [dispositivo?.id, esChoferReal]);
+
+  const cerrarGuiaRapida = () => {
+    setGuiaRapidaVisible(false);
+    if (dispositivo?.id) {
+      try {
+        localStorage.setItem(`trazalac_pwa_guia_rapida_v1_${dispositivo.id}`, '1');
+      } catch {}
+    }
+  };
 
   // Detectar cambios de conectividad
   useEffect(() => {
@@ -3152,11 +3307,14 @@ export const AppMovilPage: React.FC = () => {
   const handleIniciarNuevoViajeChofer = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (iniciandoViajeChofer) return;
-    if (choferTieneTicketEnRutaActivo && !esAdminReal) {
-      toast.warning('Ya tienes un ticket abierto en ruta. Envíalo a Receptoría/Planta antes de iniciar uno nuevo.');
+    const fValidar = (fechaNuevoViaje || hoyStr).split('T')[0];
+    if (choferTieneTicketAbiertoEnFecha(fValidar) && !esAdminReal) {
+      toast.warning(`Ya tienes un ticket normal abierto para el ${fValidar}. Envíalo a Receptoría/Planta antes de iniciar uno nuevo ese mismo día.`);
       setModalNuevoViajeChofer(false);
       return;
     }
+    const gpsOk = await exigirGpsActivoChofer();
+    if (!gpsOk) return;
     if (!choferEfectivoId) {
       toast.error('No se ha detectado el conductor asignado');
       return;
@@ -3184,9 +3342,13 @@ export const AppMovilPage: React.FC = () => {
 
     // Crea el ticket SOLO en el teléfono (sin internet). Se subirá solo a la central al recuperar señal.
     const crearTicketLocal = async () => {
-      // Si ya existe un ticket local pendiente para este chofer, reutilizarlo y NO duplicar
+      // Si ya existe un ticket local pendiente para este chofer en esta MISMA fecha, reutilizarlo y NO duplicar
       const pendienteExistente = !esAdminReal
-        ? ticketsLocales.listarPendientes().find((t) => Number(t.ticket?.usuarioId) === Number(choferEfectivoId))
+        ? ticketsLocales.listarPendientes().find((t) => {
+            const uid = Number(t.ticket?.usuarioId || 0);
+            const fLoc = t.ticket?.fecha ? String(t.ticket.fecha).split('T')[0] : hoyStr;
+            return (uid === 0 || uid === Number(choferEfectivoId)) && fLoc === fFinal;
+          })
         : undefined;
       if (pendienteExistente) {
         const ticketExistente = pendienteExistente.ticket as ControlRutaDto;
@@ -3951,6 +4113,7 @@ export const AppMovilPage: React.FC = () => {
         descripcion: formIncidente.descripcion.trim(),
         urgencia: formIncidente.urgencia,
         odometroKm: formIncidente.odometroKm ? Number(formIncidente.odometroKm) : undefined,
+        fotoUrl: formIncidente.fotoUrl || undefined,
       });
 
       // Persistir en IndexedDB local
@@ -3967,7 +4130,7 @@ export const AppMovilPage: React.FC = () => {
       }).catch(() => {});
 
       toast.success(res.message || 'Avería enviada al Taller correctamente.');
-      setFormIncidente({ titulo: '', descripcion: '', urgencia: 'MEDIA', odometroKm: '' });
+      setFormIncidente({ titulo: '', descripcion: '', urgencia: 'MEDIA', odometroKm: '', fotoUrl: '' });
       cargarMisIncidentesChofer();
     } catch (err: any) {
       // Guardar en IndexedDB offline para sincronización posterior
@@ -3984,7 +4147,7 @@ export const AppMovilPage: React.FC = () => {
       }).catch(() => {});
 
       toast.warning('Avería guardada en la base de datos local. Se enviará al taller al tener señal.');
-      setFormIncidente({ titulo: '', descripcion: '', urgencia: 'MEDIA', odometroKm: '' });
+      setFormIncidente({ titulo: '', descripcion: '', urgencia: 'MEDIA', odometroKm: '', fotoUrl: '' });
     }
   };
 
@@ -4017,12 +4180,13 @@ export const AppMovilPage: React.FC = () => {
     }
   };
 
-  const handleAtenderIncidenteTaller = async (incidenteId: number, nuevoEstado: string, solucion?: string, costo?: number) => {
+  const handleAtenderIncidenteTaller = async (incidenteId: number, nuevoEstado: string, solucion?: string, costo?: number, fotoSolucionUrl?: string) => {
     try {
       const res = await mantenimientoApi.actualizarEstadoIncidente(incidenteId, {
         estado: nuevoEstado,
         solucionAplicada: solucion,
         costoTotalUSD: costo,
+        fotoSolucionUrl: fotoSolucionUrl || undefined,
       });
       toast.success(res.message || 'Estado de incidente actualizado');
       cargarDatosTaller();
@@ -4310,7 +4474,7 @@ export const AppMovilPage: React.FC = () => {
     setCargandoCombustible(true);
     try {
       const camionIdParam = dispositivo?.camionId || undefined;
-      const hist = await combustibleApi.getHistorial('GASOIL', camionIdParam, 20);
+      const hist = await combustibleApi.getHistorial(undefined, camionIdParam, 30);
       setHistorialCombustible(Array.isArray(hist) ? hist : []);
     } catch {
       console.warn('No se pudo cargar historial de combustible.');
@@ -4341,9 +4505,13 @@ export const AppMovilPage: React.FC = () => {
         formCombustible.observaciones ? '- ' + formCombustible.observaciones.trim() : ''
       }${formCombustible.fotoComprobante ? ' [COMPROBANTE ADJUNTO]' : ''}`;
 
+      const origenApi = formCombustible.origen === 'PATIO_INTERNO' ? 'TANQUE_INTERNO' : 'BOMBA_EXTERNA';
       const res = await combustibleApi.registrarDespacho({
         camionId: camionIdFinal,
         tipoCombustible: tipoComb,
+        origenCombustible: origenApi,
+        estacion: origenApi === 'BOMBA_EXTERNA' ? origenTexto : undefined,
+        fotoUrl: formCombustible.fotoComprobante || undefined,
         litros: lts,
         odometroKm: formCombustible.odometroKm ? Number(formCombustible.odometroKm) : undefined,
         fecha: hoyStr,
@@ -5600,26 +5768,12 @@ export const AppMovilPage: React.FC = () => {
       if (recA && !recB) return -1;
       if (!recA && recB) return 1;
 
-      // 2. Entre las recolectadas: Ordenar por FECHA Y HORA DE REGISTRO DE LECHE (más reciente arriba)
+      // 2. Entre las recolectadas: Orden cronológico exacto en que se recogieron (1ra, 2da, 3ra...)
       if (recA && recB) {
-        const timeA = new Date(
-          (a.parada as any)?.modifiedAt ||
-          (a.parada as any)?.createdAt ||
-          (a.parada as any)?.CreatedAt ||
-          (a.parada as any)?.fecha ||
-          a.horaRecogida ||
-          0
-        ).getTime();
-        const timeB = new Date(
-          (b.parada as any)?.modifiedAt ||
-          (b.parada as any)?.createdAt ||
-          (b.parada as any)?.CreatedAt ||
-          (b.parada as any)?.fecha ||
-          b.horaRecogida ||
-          0
-        ).getTime();
-        if (timeA !== timeB) return timeB - timeA;
-        return (Number(b.parada?.id) || 0) - (Number(a.parada?.id) || 0);
+        const timeA = a.parada ? getTimestampParada(a.parada) : new Date(a.horaRecogida || 0).getTime();
+        const timeB = b.parada ? getTimestampParada(b.parada) : new Date(b.horaRecogida || 0).getTime();
+        if (timeA !== timeB) return timeA - timeB;
+        return (Number(a.parada?.id) || 0) - (Number(b.parada?.id) || 0);
       }
 
       // 3. Las pendientes por orden alfabético
@@ -5680,16 +5834,50 @@ export const AppMovilPage: React.FC = () => {
   }, [notificaciones]);
 
   const fincasFiltradas = useMemo(() => {
+    // Excluir fincas ya recolectadas EN ESTE TICKET ACTIVO (en otros tickets sí siguen disponibles)
+    const tiposPorFincaEnTicket = new Map<number, Set<string>>();
+    const ticketIdActivo = Number(viajeActivo?.id || 0);
+    if (ticketIdActivo !== 0) {
+      (paradasViajeActivo || []).forEach((p: any) => {
+        const fId = Number(p.fincaId ?? p.FincaId ?? 0);
+        const lts = Number(p.litros ?? p.Litros ?? 0);
+        if (fId > 0 && lts > 0) {
+          const tipo = String(p.tipoLeche || p.TipoLeche || 'VACA').toUpperCase().includes('BUFAL') ? 'BUFALA' : 'VACA';
+          if (!tiposPorFincaEnTicket.has(fId)) tiposPorFincaEnTicket.set(fId, new Set());
+          tiposPorFincaEnTicket.get(fId)!.add(tipo);
+        }
+      });
+      (cargas || []).forEach((c) => {
+        const cTicket = ticketsLocales.resolverId(Number(c.serverTicketId || 0)) || Number(c.serverTicketId || 0);
+        const fId = Number(c.fincaId || 0);
+        if (fId > 0 && Number(c.litros || 0) > 0 && cTicket === ticketIdActivo) {
+          const tipo = String(c.tipoLeche || 'VACA').toUpperCase().includes('BUFAL') ? 'BUFALA' : 'VACA';
+          if (!tiposPorFincaEnTicket.has(fId)) tiposPorFincaEnTicket.set(fId, new Set());
+          tiposPorFincaEnTicket.get(fId)!.add(tipo);
+        }
+      });
+    }
+
+    const fincaYaCompletaEnTicket = (f: FincaDto): boolean => {
+      const tipos = tiposPorFincaEnTicket.get(Number(f.id));
+      if (!tipos || tipos.size === 0) return false;
+      const esDual = tieneModuloBufala && (Boolean((f as any).tieneDosTiposLeche) || String(f.tipoLeche || '').toUpperCase() === 'AMBOS');
+      if (esDual) return tipos.has('VACA') && tipos.has('BUFALA');
+      return true;
+    };
+
     // Modo Híbrido: Si hay fincas asignadas en la ruta, se presentan ordenadas al inicio con prioridad,
     // pero el chofer mantiene acceso completo a todo el catálogo de fincas para poder agregar paradas extra.
     const idsRuta = new Set(fincasDeMiRuta.map((f) => f.id));
-    let base = [...fincas].sort((a, b) => {
-      const aEnRuta = idsRuta.has(a.id);
-      const bEnRuta = idsRuta.has(b.id);
-      if (aEnRuta && !bEnRuta) return -1;
-      if (!aEnRuta && bEnRuta) return 1;
-      return a.nombre.localeCompare(b.nombre);
-    });
+    let base = fincas
+      .filter((f) => !fincaYaCompletaEnTicket(f))
+      .sort((a, b) => {
+        const aEnRuta = idsRuta.has(a.id);
+        const bEnRuta = idsRuta.has(b.id);
+        if (aEnRuta && !bEnRuta) return -1;
+        if (!aEnRuta && bEnRuta) return 1;
+        return a.nombre.localeCompare(b.nombre);
+      });
 
     if (busquedaFinca.trim()) {
       const term = busquedaFinca.toLowerCase();
@@ -5701,7 +5889,7 @@ export const AppMovilPage: React.FC = () => {
     }
 
     return base;
-  }, [fincas, fincasDeMiRuta, busquedaFinca]);
+  }, [fincas, fincasDeMiRuta, busquedaFinca, viajeActivo?.id, paradasViajeActivo, cargas, tieneModuloBufala]);
 
   // Filtro de circuito en pestaña Recolección
   const [filtroCircuito, setFiltroCircuito] = useState<'todas' | 'pendientes' | 'recolectadas'>('todas');
@@ -5934,6 +6122,8 @@ export const AppMovilPage: React.FC = () => {
   const handleGuardarCarga = async (e: React.FormEvent) => {
     e.preventDefault();
     if (guardandoCarga) return;
+    const gpsOk = await exigirGpsActivoChofer();
+    if (!gpsOk) return;
     if (!formCarga.fincaId) {
       toast.error('Selecciona una finca de la lista');
       return;
@@ -6368,9 +6558,30 @@ export const AppMovilPage: React.FC = () => {
         }
       }
 
-      const totalCamion = ((viajeActivo as any)._litrosRecogidos || viajeActivo.totalLitrosFinca || viajeActivo.totalLitrosRecogidos || 0) > 0
-        ? ((viajeActivo as any)._litrosRecogidos || viajeActivo.totalLitrosFinca || viajeActivo.totalLitrosRecogidos)
-        : (fincasT || []).reduce((a: number, f: any) => a + Number(f.litros || f.Litros || 0), 0);
+      const cargasTicketPend = (cargas || []).filter((c: any) => {
+        if (c.synced || Number(c.litros || 0) <= 0) return false;
+        const cTk = ticketsLocales.resolverId(Number(c.serverTicketId || 0)) || Number(c.serverTicketId || 0);
+        const curTk = ticketsLocales.resolverId(Number(viajeActivo.id || 0)) || Number(viajeActivo.id || 0);
+        return !c.serverTicketId || cTk === curTk;
+      });
+      const fincasConLitros = (fincasT || []).filter((f: any) => Number(f.litros || f.Litros || 0) > 0);
+      const totalLtsFincas =
+        fincasConLitros.reduce((a: number, f: any) => a + Number(f.litros || f.Litros || 0), 0) +
+        cargasTicketPend.reduce((a: number, c: any) => a + Number(c.litros || 0), 0);
+      const cantFincasConLitros = fincasConLitros.length + cargasTicketPend.length;
+
+      if (cantFincasConLitros <= 0 || totalLtsFincas <= 0) {
+        await Swal.fire({
+          icon: 'warning',
+          title: 'Ticket sin fincas ni litros',
+          text: 'No se puede enviar a Receptoría un ticket sin fincas ni litros asociados. Registra al menos una finca con litros antes de despachar.',
+          confirmButtonText: 'Entendido',
+          confirmButtonColor: '#d97706',
+        });
+        return;
+      }
+
+      const totalCamion = totalLtsFincas;
       const yaAsignado = (viajeActivo as any)._litrosEntregados || (viajeActivo as any).litrosEntregadosCompania || viajeActivo.totalLitrosEntregados || 0;
     const faltante = Math.max(0, totalCamion - yaAsignado);
 
@@ -6482,6 +6693,17 @@ export const AppMovilPage: React.FC = () => {
   const handleSubmitEntregaDirecta = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!viajeActivo) return;
+    const gpsOk = await exigirGpsActivoChofer();
+    if (!gpsOk) return;
+
+    const totalLtsActual = totalLitrosCargados;
+    const tieneFincasConLitros =
+      (todasLasParadas || []).some((p: any) => Number(p.litros || p.Litros || 0) > 0) ||
+      (fincasDeMiRuta || []).some((f: any) => !f.recogidaPorOtro && Number(f.litrosRecolectados || 0) > 0);
+    if (!tieneFincasConLitros || totalLtsActual <= 0) {
+      toast.error('No se puede enviar a Receptoría un ticket sin fincas ni litros asociados.');
+      return;
+    }
 
     if (filasEntregaDirecta.length === 0) {
       toast.error('Agregue al menos un destino');
@@ -6844,8 +7066,10 @@ export const AppMovilPage: React.FC = () => {
       <div
         style={{
           minHeight: '100vh',
-          background: 'linear-gradient(180deg, #f8fafc 0%, #edf2f7 50%, #e2e8f0 100%)',
-          color: '#0f172a',
+          background: '#0b0f14',
+          backgroundImage:
+            'radial-gradient(circle at 18% 12%, rgba(16,185,129,0.16), transparent 45%), radial-gradient(circle at 86% 88%, rgba(245,158,11,0.12), transparent 42%)',
+          color: '#f8fafc',
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
@@ -6858,62 +7082,59 @@ export const AppMovilPage: React.FC = () => {
           style={{
             width: '100%',
             maxWidth: '430px',
-            background: '#ffffff',
-            borderRadius: '24px',
-            padding: '32px 24px',
-            border: '1px solid #e2e8f0',
-            boxShadow: '0 20px 45px -10px rgba(15, 23, 42, 0.1)',
+            background: '#141b24',
+            borderRadius: '26px',
+            overflow: 'hidden',
+            border: '1px solid #22303c',
+            boxShadow: '0 26px 60px -12px rgba(0, 0, 0, 0.7)',
             textAlign: 'center',
           }}
         >
-          {/* Logo / Cabecera Dinámica (Toma el logo de la empresa como icono del móvil) */}
-          {logoGuardado ? (
-            <div
+          {/* Barra superior de identidad Esmeralda ➔ Dorado */}
+          <div style={{ height: '3.5px', width: '100%', background: 'linear-gradient(90deg, #10b981 0%, #34d399 58%, #f59e0b 100%)' }} />
+          <div style={{ padding: '28px 22px' }}>
+          {/* Logo oficial TrazaLac 3C + badge dinámico de empresa */}
+          <div style={{ position: 'relative', width: '78px', height: '78px', margin: '0 auto 14px auto' }}>
+            <img
+              src="/icon-192.png"
+              alt="TrazaLac"
               style={{
                 width: '78px',
                 height: '78px',
-                borderRadius: '22px',
-                background: '#ffffff',
-                border: '2px solid #e2e8f0',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                margin: '0 auto 16px auto',
-                boxShadow: '0 10px 25px rgba(0, 0, 0, 0.08)',
-                padding: '8px',
+                borderRadius: '20px',
+                display: 'block',
+                boxShadow: '0 12px 28px rgba(16, 185, 129, 0.32)',
+                border: '1.5px solid rgba(16, 185, 129, 0.4)',
               }}
-            >
-              <img
-                src={logoGuardado}
-                alt="Logo Empresa"
-                style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
-              />
-            </div>
-          ) : (
-            <div
-              style={{
-                width: '74px',
-                height: '74px',
-                borderRadius: '22px',
-                background: 'linear-gradient(135deg, #0284c7, #2563eb)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                margin: '0 auto 16px auto',
-                fontSize: '32px',
-                color: '#ffffff',
-                boxShadow: '0 10px 25px rgba(2, 132, 199, 0.35)',
-              }}
-            >
-              <i className="fa-solid fa-truck-droplet"></i>
-            </div>
-          )}
+            />
+            {logoGuardado && (
+              <div
+                style={{
+                  position: 'absolute',
+                  bottom: '-6px',
+                  right: '-6px',
+                  width: '30px',
+                  height: '30px',
+                  borderRadius: '9px',
+                  background: '#ffffff',
+                  border: '1px solid #e2e8f0',
+                  padding: '3px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  boxShadow: '0 4px 10px rgba(0,0,0,0.28)',
+                }}
+              >
+                <img src={logoGuardado} alt="Logo Empresa" style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
+              </div>
+            )}
+          </div>
 
-          <h1 style={{ fontSize: '21px', fontWeight: 900, margin: '0 0 4px 0', letterSpacing: '-0.5px', color: '#0f172a' }}>
-            Rutas de Leche
+          <h1 style={{ fontSize: '25px', fontWeight: 900, margin: '0 0 4px 0', letterSpacing: '-0.5px', color: '#f8fafc' }}>
+            Traza<span style={{ color: '#10b981' }}>Lac</span>
           </h1>
-          <p style={{ fontSize: '13px', color: '#64748b', margin: '0 0 14px 0', fontWeight: 600 }}>
-            Terminal Móvil de Conductor {nombreEmpresaActual ? `• ${nombreEmpresaActual}` : ''}
+          <p style={{ fontSize: '12.5px', color: '#94a3b8', margin: '0 0 14px 0', fontWeight: 600 }}>
+            Terminal Móvil {nombreEmpresaActual ? `• ${nombreEmpresaActual}` : ''}
           </p>
 
           <div style={{ marginBottom: '18px' }}>
@@ -6922,9 +7143,9 @@ export const AppMovilPage: React.FC = () => {
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '6px',
-                background: '#e0f2fe',
-                color: '#0284c7',
-                border: '1px solid #bae6fd',
+                background: 'rgba(16, 185, 129, 0.14)',
+                color: '#6ee7b7',
+                border: '1px solid rgba(16, 185, 129, 0.35)',
                 padding: '3px 12px',
                 borderRadius: '16px',
                 fontSize: '11px',
@@ -6932,7 +7153,7 @@ export const AppMovilPage: React.FC = () => {
                 letterSpacing: '0.5px',
               }}
             >
-              <i className="fa-solid fa-code-branch"></i> Versión {APP_VERSION}
+              <i className="fa-solid fa-code-branch"></i> PWA {APP_VERSION}
             </span>
           </div>
 
@@ -6940,12 +7161,11 @@ export const AppMovilPage: React.FC = () => {
           <div
             style={{
               marginBottom: '18px',
-              background: 'linear-gradient(135deg, #f0f9ff 0%, #f0fdf4 100%)',
-              border: '1.5px solid #bae6fd',
+              background: '#0b0f14',
+              border: '1px solid #22303c',
               borderRadius: '18px',
               padding: '16px',
               textAlign: 'left',
-              boxShadow: '0 4px 15px rgba(2, 132, 199, 0.08)',
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px' }}>
@@ -6954,34 +7174,30 @@ export const AppMovilPage: React.FC = () => {
                   width: '36px',
                   height: '36px',
                   borderRadius: '10px',
-                  background: logoGuardado ? '#ffffff' : '#dbeafe',
-                  color: '#0284c7',
-                  border: logoGuardado ? '1px solid #e2e8f0' : 'none',
+                  background: 'rgba(16, 185, 129, 0.15)',
+                  color: '#34d399',
+                  border: '1px solid rgba(16, 185, 129, 0.35)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                   fontSize: '17px',
                   flexShrink: 0,
                   overflow: 'hidden',
-                  padding: logoGuardado ? '3px' : '0',
+                  padding: '2px',
                 }}
               >
-                {logoGuardado ? (
-                  <img src={logoGuardado} alt="Logo" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
-                ) : (
-                  <i className="fa-solid fa-mobile-screen-button"></i>
-                )}
+                <img src="/icon-192.png" alt="TrazaLac" style={{ width: '100%', height: '100%', borderRadius: '8px', objectFit: 'cover' }} />
               </div>
               <div style={{ flex: 1 }}>
-                <div style={{ fontSize: '10px', color: '#0284c7', textTransform: 'uppercase', fontWeight: 800, letterSpacing: '0.5px' }}>
+                <div style={{ fontSize: '10px', color: '#fbbf24', textTransform: 'uppercase', fontWeight: 800, letterSpacing: '0.6px' }}>
                   Paso 1: Instalación
                 </div>
-                <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#0f172a' }}>
-                  Descarga la App de Rutas de Leche
+                <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#f8fafc' }}>
+                  Instala TrazaLac en tu teléfono
                 </div>
               </div>
             </div>
-            <p style={{ fontSize: '12px', color: '#475569', margin: '0 0 12px 0', lineHeight: 1.4 }}>
+            <p style={{ fontSize: '12px', color: '#94a3b8', margin: '0 0 12px 0', lineHeight: 1.4 }}>
               Instala la aplicación en tu teléfono para recolectar leche sin internet y sincronizar con la central.
             </p>
             <button
@@ -6991,7 +7207,7 @@ export const AppMovilPage: React.FC = () => {
                 width: '100%',
                 padding: '11px 14px',
                 borderRadius: '12px',
-                background: 'linear-gradient(135deg, #0284c7, #2563eb)',
+                background: 'linear-gradient(135deg, #10b981, #059669)',
                 color: '#ffffff',
                 border: 'none',
                 fontWeight: 800,
@@ -7001,7 +7217,7 @@ export const AppMovilPage: React.FC = () => {
                 alignItems: 'center',
                 justifyContent: 'center',
                 gap: '8px',
-                boxShadow: '0 4px 15px rgba(2, 132, 199, 0.35)',
+                boxShadow: '0 6px 18px rgba(16, 185, 129, 0.35)',
               }}
             >
               <i className="fa-solid fa-download"></i>
@@ -7064,7 +7280,7 @@ export const AppMovilPage: React.FC = () => {
                   borderRadius: '10px',
                   border: 'none',
                   background: modoLogin === 'credenciales' ? '#ffffff' : 'transparent',
-                  color: modoLogin === 'credenciales' ? '#0284c7' : '#64748b',
+                  color: modoLogin === 'credenciales' ? '#059669' : '#64748b',
                   fontWeight: 800,
                   fontSize: '12px',
                   cursor: 'pointer',
@@ -7291,14 +7507,14 @@ export const AppMovilPage: React.FC = () => {
                     borderRadius: '12px',
                     background:
                       loginUsername.trim() && loginPassword.trim()
-                        ? 'linear-gradient(135deg, #0284c7, #2563eb)'
-                        : '#cbd5e1',
+                        ? 'linear-gradient(135deg, #10b981, #059669)'
+                        : '#334155',
                     color: '#ffffff',
                     border: 'none',
                     fontSize: '14.5px',
                     fontWeight: 800,
                     cursor: loginUsername.trim() && loginPassword.trim() ? 'pointer' : 'not-allowed',
-                    boxShadow: loginUsername.trim() && loginPassword.trim() ? '0 8px 20px rgba(37, 99, 235, 0.35)' : 'none',
+                    boxShadow: loginUsername.trim() && loginPassword.trim() ? '0 8px 20px rgba(16, 185, 129, 0.35)' : 'none',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
@@ -7441,7 +7657,7 @@ export const AppMovilPage: React.FC = () => {
                     width: '100%',
                     height: '42px',
                     borderRadius: '10px',
-                    background: '#0284c7',
+                    background: '#10b981',
                     border: 'none',
                     color: '#ffffff',
                     fontWeight: 800,
@@ -7454,6 +7670,7 @@ export const AppMovilPage: React.FC = () => {
               </div>
             </div>
           )}
+          </div>
         </div>
       </div>
     );
@@ -7610,9 +7827,9 @@ export const AppMovilPage: React.FC = () => {
     <div
       style={{
         minHeight: '100vh',
-        background: '#f8fafc',
+        background: '#f1f5f9',
         fontFamily: 'system-ui, -apple-system, sans-serif',
-        paddingBottom: '90px',
+        paddingBottom: '104px',
       }}
     >
       {/* Estilos para animación de Titilar al ingresar litros en fincas */}
@@ -7636,202 +7853,126 @@ export const AppMovilPage: React.FC = () => {
         }
       `}</style>
 
-      {/* Header Fijo Superior */}
+      {/* Header Fijo Superior — Diseño Oficial Carbono Fleet Pro (1:1 App Expo) */}
       <header
         style={{
-          background: '#ffffff',
-          color: '#0f172a',
-          padding: '10px 14px',
+          background: '#090d16',
+          color: '#f8fafc',
+          padding: 'max(12px, env(safe-area-inset-top, 12px)) 14px 12px 14px',
           position: 'sticky',
           top: 0,
           zIndex: 100,
-          boxShadow: '0 2px 10px rgba(0, 0, 0, 0.05)',
-          borderBottom: '1px solid #e2e8f0',
+          borderTop: '2.5px solid #38bdf8',
+          borderBottomLeftRadius: '24px',
+          borderBottomRightRadius: '24px',
+          boxShadow: '0 8px 24px rgba(9, 13, 22, 0.35)',
         }}
       >
-        {/* Fila 1: Conectividad, Nombre de Empresa y Versión */}
+        {/* Fila Principal Carbono Fleet Pro: Iniciales + Empresa/Usuario + Campana + Sync + Salir */}
         <div
           style={{
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            gap: '8px',
-            paddingBottom: '6px',
-            borderBottom: '1px solid #f1f5f9',
+            gap: '10px',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, flex: 1 }}>
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '4px',
-                background: isOnline ? '#ecfdf5' : '#fef3c7',
-                color: isOnline ? '#059669' : '#d97706',
-                padding: '2px 8px',
-                borderRadius: '999px',
-                fontSize: '10.5px',
-                fontWeight: 800,
-                border: isOnline ? '1px solid #a7f3d0' : '1px solid #fde68a',
-                whiteSpace: 'nowrap',
-                flexShrink: 0,
-              }}
-            >
-              <i className={`fa-solid ${isOnline ? 'fa-signal' : 'fa-plane'}`}></i>
-              {isOnline ? 'En Línea' : 'Offline'}
-            </span>
-            <span
-              style={{
-                fontSize: '11.5px',
-                color: '#475569',
-                fontWeight: 700,
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px',
-                minWidth: 0,
-              }}
-            >
-              {(dispositivo.empresaLogo || logoGuardado) && (
-                <img
-                  src={dispositivo.empresaLogo || logoGuardado}
-                  alt="Logo"
-                  style={{ width: '16px', height: '16px', objectFit: 'contain', borderRadius: '3px', flexShrink: 0 }}
-                />
-              )}
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {dispositivo.empresaNombre}
-              </span>
-            </span>
-          </div>
-
-          <span
+          {/* Avatar Iniciales (Estilo Expo Carbono) */}
+          <div
             style={{
-              background: '#e0f2fe',
-              color: '#0284c7',
-              padding: '2px 7px',
-              borderRadius: '6px',
-              fontSize: '10px',
-              fontWeight: 800,
-              border: '1px solid #bae6fd',
-              whiteSpace: 'nowrap',
+              width: '38px',
+              height: '38px',
+              borderRadius: '12px',
+              background: 'rgba(56, 189, 248, 0.16)',
+              border: '1px solid rgba(56, 189, 248, 0.35)',
+              color: '#38bdf8',
+              fontSize: '13px',
+              fontWeight: 900,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
               flexShrink: 0,
             }}
           >
-            {APP_VERSION}
-          </span>
-        </div>
+            {(dispositivo.nombreCompleto || 'U')
+              .trim()
+              .split(/\s+/)
+              .slice(0, 2)
+              .map((p) => p.charAt(0).toUpperCase())
+              .join('') || 'U'}
+          </div>
 
-        {/* Fila 2: Usuario, Sync, Notificaciones y Cerrar Sesión */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '8px',
-            paddingTop: '7px',
-          }}
-        >
-          <h2
-            style={{
-              fontSize: '15.5px',
-              fontWeight: 900,
-              margin: 0,
-              color: '#0f172a',
-              minWidth: 0,
-              flex: 1,
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {dispositivo.nombreCompleto}
-          </h2>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
-            {/* Botón Unificado Sync y Actualizar Versión */}
-            <button
-              type="button"
-              onClick={async () => {
-                await sincronizarCargas(true);
-                await handleForzarRecarga();
-              }}
-              disabled={sincronizando}
-              title="Sincronizar cargas y actualizar aplicación"
-              style={{
-                background: sincronizando ? '#fef3c7' : (pendientesTotalCount > 0 ? '#fff7ed' : '#ecfdf5'),
-                border: sincronizando ? '1.5px solid #fde68a' : (pendientesTotalCount > 0 ? '1.5px solid #fdba74' : '1.5px solid #a7f3d0'),
-                color: sincronizando ? '#b45309' : (pendientesTotalCount > 0 ? '#c2410c' : '#059669'),
-                height: '34px',
-                padding: '0 11px',
-                borderRadius: '9px',
-                fontSize: '11.5px',
-                fontWeight: 800,
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px',
-                whiteSpace: 'nowrap',
-                cursor: sincronizando ? 'wait' : 'pointer',
-                boxShadow: pendientesTotalCount > 0 ? '0 2px 8px rgba(234,88,12,0.2)' : '0 1px 4px rgba(16,185,129,0.12)',
-              }}
-            >
-              <i className={`fa-solid ${sincronizando ? 'fa-rotate fa-spin' : (pendientesTotalCount > 0 ? 'fa-cloud-arrow-up' : 'fa-arrows-rotate')}`}></i>
-              <span>{sincronizando ? 'Sync...' : 'Sync'}</span>
-              {pendientesTotalCount > 0 && (
-                <span
-                  style={{
-                    background: '#ef4444',
-                    color: '#ffffff',
-                    fontSize: '9.5px',
-                    fontWeight: 900,
-                    borderRadius: '999px',
-                    padding: '0 5px',
-                    minWidth: '16px',
-                    textAlign: 'center',
-                  }}
-                >
-                  {pendientesTotalCount}
-                </span>
-              )}
-            </button>
-
-            {pendientesTotalCount > 0 && puedeEliminarOfflineOCeroLitros && (
-              <button
-                type="button"
-                onClick={handleEliminarDataOfflineMovil}
-                title="Eliminar data no sincronizada del teléfono"
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <h2
                 style={{
-                  background: '#fef2f2',
-                  border: '1.5px solid #fca5a5',
-                  color: '#dc2626',
-                  height: '34px',
-                  width: '34px',
-                  padding: 0,
-                  borderRadius: '9px',
-                  fontSize: '12px',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  cursor: 'pointer',
+                  fontSize: '14.5px',
+                  fontWeight: 900,
+                  margin: 0,
+                  color: '#f8fafc',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {dispositivo.empresaNombre || 'TrazaLac'}
+              </h2>
+              <span
+                style={{
+                  background: 'rgba(56, 189, 248, 0.14)',
+                  color: '#38bdf8',
+                  padding: '1px 6px',
+                  borderRadius: '6px',
+                  fontSize: '9.5px',
+                  fontWeight: 800,
+                  border: '1px solid rgba(56, 189, 248, 0.3)',
+                  whiteSpace: 'nowrap',
                   flexShrink: 0,
                 }}
               >
-                <i className="fa-solid fa-trash-can"></i>
-              </button>
-            )}
+                {APP_VERSION}
+              </span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '2px' }}>
+              <span
+                style={{
+                  width: '7px',
+                  height: '7px',
+                  borderRadius: '999px',
+                  background: !isOnline ? '#f59e0b' : pendientesTotalCount > 0 ? '#f59e0b' : '#10b981',
+                  flexShrink: 0,
+                }}
+              />
+              <span
+                style={{
+                  fontSize: '11.5px',
+                  color: '#94a3b8',
+                  fontWeight: 700,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {dispositivo.nombreCompleto} • {isOnline ? 'En línea' : 'Offline'}
+              </span>
+            </div>
+          </div>
 
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
             {/* Botón de Notificaciones con Badge */}
             <button
               type="button"
               onClick={() => setModalNotificaciones(true)}
               title="Notificaciones de Rutas y Salidas"
+              aria-label="Notificaciones"
               style={{
                 position: 'relative',
-                background: noLeidasCount > 0 ? '#fee2e2' : '#f8fafc',
-                border: noLeidasCount > 0 ? '1px solid #fca5a5' : '1px solid #e2e8f0',
-                color: noLeidasCount > 0 ? '#ef4444' : '#64748b',
-                width: '34px',
-                height: '34px',
-                borderRadius: '9px',
+                background: noLeidasCount > 0 ? 'rgba(239, 68, 68, 0.2)' : 'rgba(56, 189, 248, 0.14)',
+                border: noLeidasCount > 0 ? '1px solid rgba(239, 68, 68, 0.5)' : '1px solid rgba(56, 189, 248, 0.35)',
+                color: noLeidasCount > 0 ? '#fca5a5' : '#38bdf8',
+                width: '36px',
+                height: '36px',
+                borderRadius: '12px',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -7844,21 +7985,20 @@ export const AppMovilPage: React.FC = () => {
                 <span
                   style={{
                     position: 'absolute',
-                    top: '-5px',
-                    right: '-5px',
+                    top: '-4px',
+                    right: '-4px',
                     background: '#ef4444',
                     color: '#ffffff',
                     fontSize: '9.5px',
                     fontWeight: 900,
                     minWidth: '17px',
                     height: '17px',
-                    borderRadius: '9px',
+                    borderRadius: '99px',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                     padding: '0 4px',
-                    border: '1.5px solid #ffffff',
-                    boxShadow: '0 2px 5px rgba(239,68,68,0.3)',
+                    border: '1.5px solid #090d16',
                   }}
                 >
                   {noLeidasCount > 9 ? '9+' : noLeidasCount}
@@ -7866,17 +8006,81 @@ export const AppMovilPage: React.FC = () => {
               )}
             </button>
 
+            {/* Botón Unificado Sync (Carbono Pill) */}
+            <button
+              type="button"
+              onClick={async () => {
+                await sincronizarCargas(true);
+                await handleForzarRecarga();
+              }}
+              disabled={sincronizando}
+              title="Sincronizar cargas y actualizar aplicación"
+              style={{
+                background: sincronizando
+                  ? 'rgba(245, 158, 11, 0.2)'
+                  : pendientesTotalCount > 0
+                  ? 'rgba(245, 158, 11, 0.2)'
+                  : 'rgba(56, 189, 248, 0.14)',
+                border: sincronizando
+                  ? '1px solid #f59e0b'
+                  : pendientesTotalCount > 0
+                  ? '1px solid #f59e0b'
+                  : '1px solid rgba(56, 189, 248, 0.35)',
+                color: sincronizando || pendientesTotalCount > 0 ? '#fcd34d' : '#38bdf8',
+                height: '36px',
+                padding: '0 11px',
+                borderRadius: '12px',
+                fontSize: '11px',
+                fontWeight: 800,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                whiteSpace: 'nowrap',
+                cursor: sincronizando ? 'wait' : 'pointer',
+              }}
+            >
+              <i className={`fa-solid ${sincronizando ? 'fa-rotate fa-spin' : pendientesTotalCount > 0 ? 'fa-cloud-arrow-up' : 'fa-arrows-rotate'}`}></i>
+              <span>{sincronizando ? 'Sync...' : pendientesTotalCount > 0 ? `${pendientesTotalCount}` : 'Sync'}</span>
+            </button>
+
+            {pendientesTotalCount > 0 && puedeEliminarOfflineOCeroLitros && (
+              <button
+                type="button"
+                onClick={handleEliminarDataOfflineMovil}
+                title="Eliminar data no sincronizada del teléfono"
+                aria-label="Eliminar datos locales pendientes"
+                style={{
+                  background: 'rgba(239, 68, 68, 0.18)',
+                  border: '1px solid rgba(239, 68, 68, 0.45)',
+                  color: '#fca5a5',
+                  height: '36px',
+                  width: '36px',
+                  padding: 0,
+                  borderRadius: '12px',
+                  fontSize: '12px',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                  flexShrink: 0,
+                }}
+              >
+                <i className="fa-solid fa-trash-can"></i>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={handleCerrarSesion}
               title="Cerrar Sesión (Mantener Empresa)"
+              aria-label="Cerrar sesión"
               style={{
-                background: '#fef3c7',
-                border: '1px solid #fde68a',
-                color: '#d97706',
-                width: '34px',
-                height: '34px',
-                borderRadius: '9px',
+                background: 'rgba(245, 158, 11, 0.16)',
+                border: '1px solid rgba(245, 158, 11, 0.38)',
+                color: '#fbbf24',
+                width: '36px',
+                height: '36px',
+                borderRadius: '12px',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -7894,8 +8098,8 @@ export const AppMovilPage: React.FC = () => {
           <div
             style={{
               marginTop: '10px',
-              background: 'linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%)',
-              border: '1.5px solid #93c5fd',
+              background: 'rgba(56, 189, 248, 0.12)',
+              border: '1px solid rgba(56, 189, 248, 0.3)',
               borderRadius: '12px',
               padding: '8px 12px',
               display: 'flex',
@@ -7905,8 +8109,8 @@ export const AppMovilPage: React.FC = () => {
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
-              <i className="fa-solid fa-bell text-blue-600" style={{ fontSize: '15px' }}></i>
-              <div style={{ fontSize: '11px', color: '#1e40af', fontWeight: 700, lineHeight: 1.2 }}>
+              <i className="fa-solid fa-bell" style={{ fontSize: '14px', color: '#38bdf8' }}></i>
+              <div style={{ fontSize: '11px', color: '#e0f2fe', fontWeight: 700, lineHeight: 1.2 }}>
                 Activar avisos en teléfono (sonido y pantalla bloqueada)
               </div>
             </div>
@@ -7914,16 +8118,15 @@ export const AppMovilPage: React.FC = () => {
               type="button"
               onClick={solicitarPermisoNotificaciones}
               style={{
-                background: '#2563eb',
-                color: '#ffffff',
+                background: '#38bdf8',
+                color: '#090d16',
                 border: 'none',
-                borderRadius: '7px',
+                borderRadius: '8px',
                 padding: '5px 10px',
                 fontSize: '11px',
-                fontWeight: 800,
+                fontWeight: 900,
                 cursor: 'pointer',
                 whiteSpace: 'nowrap',
-                boxShadow: '0 2px 6px rgba(37,99,235,0.25)',
               }}
             >
               Activar
@@ -7931,108 +8134,54 @@ export const AppMovilPage: React.FC = () => {
           </div>
         )}
 
-
-
-        {/* Barra de Cambio Rápido de Módulo (Chofer / Admin / Taller / Receptoría) - Exclusivo Administradores */}
+        {/* Segmented Pill Selector de Modos embebido en el Header Carbono (1:1 Expo — Exclusivo Administradores) */}
         {esAdminReal && (
           <div
             style={{
               marginTop: '10px',
-              paddingTop: '8px',
-              borderTop: '1px solid #f1f5f9',
+              background: 'rgba(56, 189, 248, 0.12)',
+              borderRadius: '12px',
+              padding: '3px',
               display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: '6px',
-              overflowX: 'auto',
+              gap: '3px',
             }}
           >
-            <div style={{ fontSize: '11px', color: '#64748b', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '5px' }}>
-              <i className="fa-solid fa-layer-group text-sky-600"></i>
-              <span>VISTA:</span>
-            </div>
-            <div style={{ display: 'flex', gap: '4px', background: '#f1f5f9', padding: '3px', borderRadius: '10px' }}>
-              <button
-                type="button"
-                onClick={() => cambiarModo('CHOFER')}
-                style={{
-                  background: modoActivo === 'CHOFER' ? '#10b981' : 'transparent',
-                  color: modoActivo === 'CHOFER' ? '#ffffff' : '#64748b',
-                  border: 'none',
-                  borderRadius: '7px',
-                  padding: '4px 10px',
-                  fontSize: '11px',
-                  fontWeight: 900,
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                  boxShadow: modoActivo === 'CHOFER' ? '0 2px 6px rgba(16, 185, 129, 0.3)' : 'none',
-                }}
-              >
-                <i className="fa-solid fa-truck"></i> Chofer
-              </button>
-              <button
-                type="button"
-                onClick={() => cambiarModo('ADMIN')}
-                style={{
-                  background: modoActivo === 'ADMIN' ? '#2563eb' : 'transparent',
-                  color: modoActivo === 'ADMIN' ? '#ffffff' : '#64748b',
-                  border: 'none',
-                  borderRadius: '7px',
-                  padding: '4px 10px',
-                  fontSize: '11px',
-                  fontWeight: 900,
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                  boxShadow: modoActivo === 'ADMIN' ? '0 2px 6px rgba(37, 99, 235, 0.3)' : 'none',
-                }}
-              >
-                <i className="fa-solid fa-tower-broadcast"></i> Admin
-              </button>
-              <button
-                type="button"
-                onClick={() => cambiarModo('TALLER')}
-                style={{
-                  background: modoActivo === 'TALLER' ? '#ea580c' : 'transparent',
-                  color: modoActivo === 'TALLER' ? '#ffffff' : '#64748b',
-                  border: 'none',
-                  borderRadius: '7px',
-                  padding: '4px 10px',
-                  fontSize: '11px',
-                  fontWeight: 900,
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                  boxShadow: modoActivo === 'TALLER' ? '0 2px 6px rgba(234, 88, 12, 0.3)' : 'none',
-                }}
-              >
-                <i className="fa-solid fa-wrench"></i> Taller
-              </button>
-              <button
-                type="button"
-                onClick={() => cambiarModo('RECEPTORIA')}
-                style={{
-                  background: modoActivo === 'RECEPTORIA' ? '#4f46e5' : 'transparent',
-                  color: modoActivo === 'RECEPTORIA' ? '#ffffff' : '#64748b',
-                  border: 'none',
-                  borderRadius: '7px',
-                  padding: '4px 10px',
-                  fontSize: '11px',
-                  fontWeight: 900,
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                  boxShadow: modoActivo === 'RECEPTORIA' ? '0 2px 6px rgba(79, 70, 229, 0.3)' : 'none',
-                }}
-              >
-                <i className="fa-solid fa-warehouse"></i> Recept
-              </button>
-            </div>
+            {(
+              [
+                { key: 'CHOFER' as ModoMovil, label: 'Chofer', icon: 'fa-truck' },
+                { key: 'RECEPTORIA' as ModoMovil, label: 'Recept.', icon: 'fa-warehouse' },
+                { key: 'TALLER' as ModoMovil, label: 'Taller', icon: 'fa-wrench' },
+                { key: 'ADMIN' as ModoMovil, label: 'Admin', icon: 'fa-tower-broadcast' },
+              ]
+            ).map((m) => {
+              const active = modoActivo === m.key;
+              return (
+                <button
+                  key={m.key}
+                  type="button"
+                  onClick={() => cambiarModo(m.key)}
+                  style={{
+                    flex: 1,
+                    background: active ? '#38bdf8' : 'transparent',
+                    color: active ? '#090d16' : '#cbd5e1',
+                    border: 'none',
+                    borderRadius: '9px',
+                    padding: '7px 4px',
+                    fontSize: '11px',
+                    fontWeight: 900,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '4px',
+                    transition: 'all 0.2s ease',
+                  }}
+                >
+                  <i className={`fa-solid ${m.icon}`}></i>
+                  <span>{m.label}</span>
+                </button>
+              );
+            })}
           </div>
         )}
       </header>
@@ -8041,6 +8190,47 @@ export const AppMovilPage: React.FC = () => {
 
       {/* CONTENIDO SEGÚN LA PESTAÑA ACTIVA */}
       <main style={{ padding: '16px', maxWidth: '600px', margin: '0 auto' }}>
+        {/* BANNER ROJO BLOQUEANTE SI EL CHOFER APAGÓ EL GPS CON TICKET ABIERTO */}
+        {esChoferReal && gpsErrorBannerPwa && (
+          <div
+            style={{
+              marginBottom: '12px',
+              background: '#fef2f2',
+              border: '2px solid #ef4444',
+              borderRadius: '14px',
+              padding: '12px 14px',
+              color: '#991b1b',
+              fontSize: '12px',
+              fontWeight: 800,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '10px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: 1 }}>
+              <i className="fa-solid fa-location-crosshairs" style={{ fontSize: '18px', color: '#dc2626' }}></i>
+              <span>{gpsErrorBannerPwa}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => exigirGpsActivoChofer()}
+              style={{
+                background: '#dc2626',
+                color: '#ffffff',
+                border: 'none',
+                borderRadius: '8px',
+                padding: '6px 10px',
+                fontSize: '11px',
+                fontWeight: 900,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              Reintentar GPS
+            </button>
+          </div>
+        )}
         
         {/* ===================================================================
             PESTAÑA 1: PRINCIPAL / INICIO (DASHBOARD MÓVIL PREMIUM)
@@ -8757,69 +8947,60 @@ export const AppMovilPage: React.FC = () => {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
                   <div
                     style={{
-                      background: '#ffffff',
+                      background: 'linear-gradient(135deg, #090d16 0%, #17253d 100%)',
                       borderRadius: '20px',
-                      padding: '24px 18px',
-                      border: '1.5px dashed #cbd5e1',
-                      textAlign: 'center',
-                      boxShadow: '0 2px 8px rgba(0,0,0,0.02)',
+                      padding: '18px 16px',
+                      border: '1px solid #1e293b',
+                      color: '#f8fafc',
+                      boxShadow: '0 10px 26px rgba(9, 13, 22, 0.25)',
                     }}
                   >
-                    <div
-                      style={{
-                        width: '48px',
-                        height: '48px',
-                        borderRadius: '14px',
-                        background: '#eff6ff',
-                        color: '#2563eb',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        fontSize: '22px',
-                        margin: '0 auto 10px auto',
-                      }}
-                    >
-                      <i className="fa-solid fa-truck-ramp-box"></i>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                      <span style={{ fontSize: '11px', fontWeight: 900, color: '#38bdf8', letterSpacing: '0.6px', textTransform: 'uppercase' }}>
+                        🚛 CISTERNA ASIGNADA{dispositivo.placaCamion ? ` • ${dispositivo.placaCamion}` : ''}
+                      </span>
+                      <span style={{ fontSize: '11px', fontWeight: 800, color: '#94a3b8' }}>📅 {hoyStr}</span>
                     </div>
-                    <div style={{ fontSize: '14.5px', fontWeight: 800, color: '#1e293b' }}>
-                      Sin Ticket de Ruta Activo
+                    <div style={{ fontSize: '14px', fontWeight: 800, color: '#f8fafc', marginBottom: '4px' }}>
+                      Sin turno de recolección abierto
                     </div>
-                    <p style={{ fontSize: '12px', color: '#64748b', margin: '4px 0 14px 0', lineHeight: '1.4' }}>
-                      Inicia un nuevo turno o recorrido para comenzar a recolectar leche.
+                    <p style={{ fontSize: '12px', color: '#94a3b8', margin: '0 0 14px 0', lineHeight: '1.4' }}>
+                      Inicia un nuevo viaje para comenzar a recolectar leche en las fincas.
                     </p>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxWidth: '320px', margin: '0 auto' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                       <button
                         type="button"
                         onClick={() => abrirModalCrearTicket()}
                         style={{
-                          background: 'linear-gradient(135deg, #059669, #10b981)',
+                          background: 'linear-gradient(135deg, #10b981, #059669)',
                           color: '#ffffff',
                           border: 'none',
                           borderRadius: '12px',
-                          padding: '11px 18px',
+                          padding: '12px 18px',
                           fontSize: '13.5px',
-                          fontWeight: 800,
+                          fontWeight: 900,
                           cursor: 'pointer',
                           display: 'inline-flex',
                           alignItems: 'center',
                           justifyContent: 'center',
                           gap: '8px',
-                          boxShadow: '0 4px 12px rgba(16,185,129,0.25)',
+                          boxShadow: '0 6px 16px rgba(16, 185, 129, 0.35)',
                         }}
                       >
-                        <i className="fa-solid fa-truck-fast"></i>
-                        <span>Inicio de Nuevo Turno</span>
+                        <i className="fa-solid fa-plus-circle"></i>
+                        <span>Iniciar Nuevo Viaje</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => cargarViajeActivo()}
                         style={{
-                          background: 'transparent',
-                          color: '#64748b',
-                          border: 'none',
-                          padding: '6px 12px',
+                          background: 'rgba(56, 189, 248, 0.1)',
+                          color: '#38bdf8',
+                          border: '1px solid rgba(56, 189, 248, 0.25)',
+                          borderRadius: '10px',
+                          padding: '7px 12px',
                           fontSize: '11.5px',
-                          fontWeight: 700,
+                          fontWeight: 800,
                           cursor: 'pointer',
                           display: 'inline-flex',
                           alignItems: 'center',
@@ -8834,6 +9015,81 @@ export const AppMovilPage: React.FC = () => {
                   </div>
                 </div>
               )}
+
+              {/* BANNER: TICKET DEVUELTO POR RECEPTORÍA PARA CORRECCIÓN */}
+              {viajeActivo && Boolean((viajeActivo as any).devueltoReceptoria) && esTicketAbiertoEnRuta(viajeActivo) && (
+                <div
+                  style={{
+                    background: '#fff7ed',
+                    border: '2px solid #f97316',
+                    borderRadius: '16px',
+                    padding: '12px 14px',
+                    color: '#9a3412',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '4px',
+                  }}
+                >
+                  <div style={{ fontSize: '12px', fontWeight: 900, display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <span>↩️ DEVUELTO POR RECEPTORÍA PARA CORRECCIÓN</span>
+                  </div>
+                  <div style={{ fontSize: '11.5px', fontWeight: 600, color: '#7c2d12' }}>
+                    {(viajeActivo as any).motivoDevolucion
+                      ? `Motivo: ${(viajeActivo as any).motivoDevolucion}`
+                      : 'Revisa las fincas/litros de este ticket y vuelve a enviarlo a Receptoría.'}
+                  </div>
+                </div>
+              )}
+
+              {/* BANNER: RUTA ASIGNADA POR ADMINISTRACIÓN (ARRANCAR GPS EN VIVO AL SALIR DEL PATIO) */}
+              {esChoferReal &&
+                viajeActivo &&
+                esTicketAbiertoEnRuta(viajeActivo) &&
+                Number(viajeActivo.id) > 0 &&
+                totalLitrosCargados === 0 &&
+                !rutasIniciadasPwa[Number(viajeActivo.id)] && (
+                  <div
+                    style={{
+                      background: 'linear-gradient(135deg, #090d16 0%, #1e293b 100%)',
+                      border: '1.5px solid #38bdf8',
+                      borderRadius: '18px',
+                      padding: '14px 16px',
+                      color: '#f8fafc',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '10px',
+                      boxShadow: '0 8px 20px rgba(56, 189, 248, 0.16)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                      <span style={{ fontSize: '12px', fontWeight: 900, color: '#38bdf8', textTransform: 'uppercase' }}>
+                        📋 Ruta Asignada · Ticket #{viajeActivo.codigoTicket || viajeActivo.id}
+                      </span>
+                      <span style={{ fontSize: '10px', fontWeight: 900, background: 'rgba(99,102,241,0.25)', color: '#c7d2fe', padding: '2px 8px', borderRadius: '99px' }}>
+                        ⏳ POR INICIAR
+                      </span>
+                    </div>
+                    <div style={{ fontSize: '12.5px', color: '#e2e8f0', lineHeight: 1.4 }}>
+                      Ruta <strong>{viajeActivo.rutaLogisticaNombre || 'Ruta Libre'}</strong> lista. Toca iniciar al salir para activar el GPS en vivo.
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleIniciarRutaAsignadaPwa}
+                      style={{
+                        background: 'linear-gradient(135deg, #10b981, #059669)',
+                        color: '#ffffff',
+                        border: 'none',
+                        borderRadius: '12px',
+                        padding: '11px 16px',
+                        fontSize: '13px',
+                        fontWeight: 900,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      ▶️ Iniciar Ruta (Activar GPS)
+                    </button>
+                  </div>
+                )}
 
               {/* SECCIÓN DIRECTA: FINCAS DE LA RUTA Y RECOLECCIÓN RÁPIDA (SOLO SI EL VIAJE ESTÁ ABIERTO EN RUTA) */}
               {viajeActivo && esTicketAbiertoEnRuta(viajeActivo) && (
@@ -12085,15 +12341,15 @@ export const AppMovilPage: React.FC = () => {
            =================================================================== */}
         {tabActiva === 'perfil' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            {/* Tarjeta de Identidad */}
+            {/* Tarjeta de Identidad — Carbono Fleet Pro (1:1 Expo) */}
             <div
               style={{
-                background: 'linear-gradient(135deg, #ffffff 0%, #f0f9ff 100%)',
+                background: 'linear-gradient(135deg, #090d16 0%, #17253d 100%)',
                 borderRadius: '18px',
                 padding: '20px',
-                color: '#0f172a',
-                boxShadow: '0 4px 16px rgba(2, 132, 199, 0.08)',
-                border: '1.5px solid #bae6fd',
+                color: '#f8fafc',
+                boxShadow: '0 8px 22px rgba(9, 13, 22, 0.22)',
+                border: '1px solid #1e293b',
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
@@ -12102,31 +12358,77 @@ export const AppMovilPage: React.FC = () => {
                     width: '52px',
                     height: '52px',
                     borderRadius: '14px',
-                    background: 'linear-gradient(135deg, #0284c7, #2563eb)',
-                    color: '#ffffff',
+                    background: 'rgba(56, 189, 248, 0.16)',
+                    border: '1.5px solid rgba(56, 189, 248, 0.4)',
+                    color: '#38bdf8',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    fontSize: '22px',
+                    fontSize: '20px',
                     fontWeight: 900,
                   }}
                 >
                   {dispositivo.nombreCompleto.charAt(0).toUpperCase()}
                 </div>
                 <div>
-                  <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>
+                  <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 900, color: '#f8fafc' }}>
                     {dispositivo.nombreCompleto}
                   </h3>
-                  <div style={{ fontSize: '12px', color: '#0284c7', marginTop: '2px', fontWeight: 700 }}>
+                  <div style={{ fontSize: '12px', color: '#38bdf8', marginTop: '2px', fontWeight: 700 }}>
                     @{dispositivo.username} • <span style={{ textTransform: 'uppercase' }}>{dispositivo.rol}</span>
                   </div>
                   {dispositivo.placaCamion && (
-                    <div style={{ fontSize: '12px', color: '#059669', marginTop: '2px', fontWeight: 700 }}>
+                    <div style={{ fontSize: '12px', color: '#34d399', marginTop: '2px', fontWeight: 700 }}>
                       <i className="fa-solid fa-truck mr-1"></i> Cisterna: {dispositivo.placaCamion} ({capacidad.toLocaleString()} L)
                     </div>
                   )}
                 </div>
               </div>
+            </div>
+
+            {/* Tarjeta Guía Rápida Interactiva del Chofer (1:1 con App Expo) */}
+            <div
+              style={{
+                background: '#ecfdf5',
+                borderRadius: '18px',
+                padding: '16px',
+                border: '1.5px solid #6ee7b7',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '12px',
+              }}
+            >
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: '10.5px', color: '#047857', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                  Ayuda Interactiva
+                </div>
+                <div style={{ fontSize: '14.5px', fontWeight: 900, color: '#0f172a', marginTop: '2px' }}>
+                  📖 Guía Rápida del Chofer
+                </div>
+                <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '2px', lineHeight: 1.35 }}>
+                  Cómo crear tickets, elegir ruta, enviar a receptoría/compañías y ver tus viajes asignados.
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setGuiaRapidaVisible(true)}
+                style={{
+                  background: '#059669',
+                  color: '#ffffff',
+                  border: 'none',
+                  borderRadius: '11px',
+                  padding: '10px 14px',
+                  fontSize: '12px',
+                  fontWeight: 900,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0,
+                  boxShadow: '0 4px 12px rgba(5, 150, 105, 0.25)',
+                }}
+              >
+                Ver Guía
+              </button>
             </div>
 
             {/* SELECTOR DE MODOS OPERATIVOS (SOLO ADMIN / SUPERADMIN) */}
@@ -12960,6 +13262,37 @@ export const AppMovilPage: React.FC = () => {
                       resize: 'vertical',
                     }}
                   />
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
+                    Foto de la Avería (Opcional)
+                  </label>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (!f) return;
+                      const reader = new FileReader();
+                      reader.onload = () => setFormIncidente((prev) => ({ ...prev, fotoUrl: String(reader.result || '') }));
+                      reader.readAsDataURL(f);
+                    }}
+                    style={{ fontSize: '12px', width: '100%' }}
+                  />
+                  {formIncidente.fotoUrl && (
+                    <div style={{ marginTop: '8px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <img src={formIncidente.fotoUrl} alt="Avería" style={{ height: '64px', width: '96px', objectFit: 'cover', borderRadius: '8px', border: '1px solid #cbd5e1' }} />
+                      <button
+                        type="button"
+                        onClick={() => setFormIncidente((prev) => ({ ...prev, fotoUrl: '' }))}
+                        style={{ background: '#fef2f2', color: '#dc2626', border: '1px solid #fecaca', borderRadius: '8px', padding: '4px 8px', fontSize: '11px', fontWeight: 800, cursor: 'pointer' }}
+                      >
+                        Quitar foto
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 <button
@@ -14548,6 +14881,34 @@ export const AppMovilPage: React.FC = () => {
               </div>
             )}
 
+            {/* Mapa Interactivo Flota en Vivo (Colores por Camión / Ruta) */}
+            <div style={{ marginBottom: '14px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px', gap: '8px' }}>
+                <span style={{ fontSize: '13px', fontWeight: 900, color: '#0f172a' }}>
+                  🛰️ Mapa GPS en Vivo (Recorrido por Color)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setMostrarMapaEnVivoAdmin((v) => !v)}
+                  style={{
+                    background: mostrarMapaEnVivoAdmin ? '#090d16' : '#e0f2fe',
+                    color: mostrarMapaEnVivoAdmin ? '#38bdf8' : '#0369a1',
+                    border: '1px solid #cbd5e1',
+                    borderRadius: '8px',
+                    padding: '4px 10px',
+                    fontSize: '11px',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {mostrarMapaEnVivoAdmin ? 'Ocultar Mapa' : '🗺️ Mostrar Mapa'}
+                </button>
+              </div>
+              {mostrarMapaEnVivoAdmin && (
+                <FlotaEnVivoMapPanel compacto alturaMapa="320px" />
+              )}
+            </div>
+
             {/* Lista de Camiones Cisterna En Ruta */}
             <div>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px', flexWrap: 'wrap', gap: '6px' }}>
@@ -15894,6 +16255,24 @@ export const AppMovilPage: React.FC = () => {
                             ⛔ Inactivo
                           </button>
                         </div>
+                        <button
+                          type="button"
+                          onClick={() => setExpedienteCamionId(camion.id)}
+                          style={{
+                            marginTop: '8px',
+                            width: '100%',
+                            background: '#eff6ff',
+                            color: '#1d4ed8',
+                            border: '1px solid #bfdbfe',
+                            borderRadius: '8px',
+                            padding: '7px',
+                            fontSize: '11.5px',
+                            fontWeight: 800,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          📋 Ver Historial Completo (Taller, Combustible y Fotos)
+                        </button>
                       </div>
                     </div>
                   );
@@ -16031,6 +16410,29 @@ export const AppMovilPage: React.FC = () => {
                         </div>
                       )}
 
+                      {(inc.fotoUrl || inc.fotoSolucionUrl) && (
+                        <div style={{ display: 'flex', gap: '8px', marginTop: '8px', flexWrap: 'wrap' }}>
+                          {inc.fotoUrl && (
+                            <button
+                              type="button"
+                              onClick={() => setFotoReciboVerModal(inc.fotoUrl!)}
+                              style={{ background: '#fffbeb', color: '#b45309', border: '1px solid #fde68a', borderRadius: '8px', padding: '5px 10px', fontSize: '11px', fontWeight: 800, cursor: 'pointer' }}
+                            >
+                              📷 Ver Foto Avería
+                            </button>
+                          )}
+                          {inc.fotoSolucionUrl && (
+                            <button
+                              type="button"
+                              onClick={() => setFotoReciboVerModal(inc.fotoSolucionUrl!)}
+                              style={{ background: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0', borderRadius: '8px', padding: '5px 10px', fontSize: '11px', fontWeight: 800, cursor: 'pointer' }}
+                            >
+                              🔧 Ver Foto Reparación
+                            </button>
+                          )}
+                        </div>
+                      )}
+
                       {/* Acciones del Mecánico */}
                       {!esRep && (
                         <div style={{ display: 'flex', gap: '8px', marginTop: '12px', paddingTop: '10px', borderTop: '1px solid #f1f5f9' }}>
@@ -16057,7 +16459,7 @@ export const AppMovilPage: React.FC = () => {
                             type="button"
                             onClick={() => {
                               setModalReparacion({ open: true, incidenteId: inc.id, titulo: inc.titulo });
-                              setFormReparacion({ solucion: '', costo: '' });
+                              setFormReparacion({ solucion: '', costo: '', fotoSolucionUrl: '' });
                             }}
                             style={{
                               flex: 1,
@@ -16083,24 +16485,26 @@ export const AppMovilPage: React.FC = () => {
         )}
       </main>
 
-      {/* BARRA DE NAVEGACIÓN INFERIOR MÓVIL ESTILO NATIVO DINÁMICA SEGÚN MODO */}
+      {/* BARRA DE NAVEGACIÓN INFERIOR FLOTANTE CARBONO FLEET PRO (1:1 APP EXPO) */}
       <nav
+        aria-label="Navegación principal móvil"
         style={{
           position: 'fixed',
-          bottom: 0,
-          left: 0,
-          right: 0,
-          height: '68px',
-          background: 'rgba(255, 255, 255, 0.94)',
-          backdropFilter: 'blur(20px)',
-          WebkitBackdropFilter: 'blur(20px)',
-          borderTop: '1px solid rgba(226, 232, 240, 0.8)',
+          bottom: 'max(10px, env(safe-area-inset-bottom, 10px))',
+          left: '10px',
+          right: '10px',
+          maxWidth: '580px',
+          margin: '0 auto',
+          background: '#090d16',
+          borderRadius: '20px',
+          border: '1px solid #1e293b',
           display: 'grid',
           gridTemplateColumns: `repeat(${tabsNavegacion.length}, 1fr)`,
           alignItems: 'center',
           zIndex: 1000,
-          boxShadow: '0 -4px 20px rgba(15, 23, 42, 0.06)',
-          padding: '0 8px env(safe-area-inset-bottom, 0px) 8px',
+          boxShadow: '0 10px 28px rgba(9, 13, 22, 0.45)',
+          padding: '6px 6px',
+          gap: '2px',
         }}
       >
         {tabsNavegacion.map((item) => {
@@ -16109,22 +16513,22 @@ export const AppMovilPage: React.FC = () => {
             <button
               key={item.key}
               type="button"
+              aria-current={isActiva ? 'page' : undefined}
               onClick={() => setTabActiva(item.key)}
               style={{
-                background: isActiva ? item.bg : 'transparent',
-                border: 'none',
-                borderRadius: '12px',
+                background: isActiva ? 'rgba(56, 189, 248, 0.16)' : 'transparent',
+                border: isActiva ? '1px solid rgba(56, 189, 248, 0.3)' : '1px solid transparent',
+                borderRadius: '14px',
                 display: 'flex',
                 flexDirection: 'column',
                 alignItems: 'center',
                 justifyContent: 'center',
                 gap: '3px',
-                color: isActiva ? item.color : '#64748b',
+                color: isActiva ? '#38bdf8' : '#94a3b8',
                 cursor: 'pointer',
-                padding: '6px 2px',
+                padding: '7px 2px',
                 position: 'relative',
                 transition: 'all 0.2s cubic-bezier(0.4, 0, 0.2, 1)',
-                transform: isActiva ? 'scale(1.05)' : 'scale(1)',
               }}
             >
               {item.key === 'entregas' && (tieneTicketReceptoriaHoy || tieneDespachoOtraCompaniaHoy) ? (
@@ -16178,7 +16582,7 @@ export const AppMovilPage: React.FC = () => {
                     height: '8px',
                     borderRadius: '50%',
                     background: item.key === 'recoleccion' ? '#f59e0b' : '#ef4444',
-                    boxShadow: '0 0 0 2px #ffffff',
+                    boxShadow: '0 0 0 2px #090d16',
                   }}
                 ></span>
               ) : null}
@@ -16233,9 +16637,10 @@ export const AppMovilPage: React.FC = () => {
                 e.preventDefault();
                 handleAtenderIncidenteTaller(
                   modalReparacion.incidenteId,
-                  'REPARADO',
+                  'RESUELTO',
                   formReparacion.solucion,
-                  formReparacion.costo ? Number(formReparacion.costo) : undefined
+                  formReparacion.costo ? Number(formReparacion.costo) : undefined,
+                  formReparacion.fotoSolucionUrl || undefined
                 );
                 setModalReparacion(null);
               }}
@@ -16281,6 +16686,28 @@ export const AppMovilPage: React.FC = () => {
                     outline: 'none',
                   }}
                 />
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
+                  Foto de Reparación / Evidencia (Opcional)
+                </label>
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (!f) return;
+                    const reader = new FileReader();
+                    reader.onload = () => setFormReparacion((prev) => ({ ...prev, fotoSolucionUrl: String(reader.result || '') }));
+                    reader.readAsDataURL(f);
+                  }}
+                  style={{ fontSize: '12px', width: '100%' }}
+                />
+                {formReparacion.fotoSolucionUrl && (
+                  <img src={formReparacion.fotoSolucionUrl} alt="Reparación" style={{ marginTop: '6px', height: '64px', width: '96px', objectFit: 'cover', borderRadius: '8px', border: '1px solid #cbd5e1' }} />
+                )}
               </div>
 
               <div style={{ display: 'flex', gap: '8px', marginTop: '8px' }}>
@@ -16909,6 +17336,13 @@ export const AppMovilPage: React.FC = () => {
                   fotos={formCarga.fotosEvidencia}
                   onChange={(next) => setFormCarga((prev) => ({ ...prev, fotosEvidencia: next }))}
                   onPreview={(img) => setFotoReciboVerModal(img)}
+                  observacionActual={formCarga.observacion}
+                  onToggleEtiquetaObservacion={(tag) =>
+                    setFormCarga((prev) => ({
+                      ...prev,
+                      observacion: toggleEtiquetaEnObservacion(prev.observacion, tag),
+                    }))
+                  }
                 />
               </div>
 
@@ -22275,7 +22709,27 @@ export const AppMovilPage: React.FC = () => {
           : null;
         const esFincaBloqueada = Boolean(modalAdminCargarLitros.paradaExistente && fincaFijada);
 
+        const tiposRecolectadosAdmin = new Map<number, Set<string>>();
+        if (!esFincaBloqueada && viajeTimelapseMovil && Number(viajeTimelapseMovil.id) === Number(ticket.id)) {
+          (paradasTimelapseMovil || []).forEach((p: any) => {
+            const pFincaId = Number(p.fincaId ?? p.FincaId ?? 0);
+            const pLitros = Number(p.litros ?? p.Litros ?? 0);
+            if (pFincaId > 0 && pLitros > 0) {
+              const pTipo = String(p.tipoLeche || p.TipoLeche || 'VACA').toUpperCase().includes('BUFAL') ? 'BUFALA' : 'VACA';
+              if (!tiposRecolectadosAdmin.has(pFincaId)) tiposRecolectadosAdmin.set(pFincaId, new Set());
+              tiposRecolectadosAdmin.get(pFincaId)!.add(pTipo);
+            }
+          });
+        }
+
         const fincasFiltradas = fincas.filter((f) => {
+          if (!esFincaBloqueada) {
+            const tipos = tiposRecolectadosAdmin.get(Number(f.id));
+            if (tipos && tipos.size > 0) {
+              const esDual = tieneModuloBufala && (Boolean((f as any).tieneDosTiposLeche) || String(f.tipoLeche || '').toUpperCase() === 'AMBOS');
+              if (!esDual || (tipos.has('VACA') && tipos.has('BUFALA'))) return false;
+            }
+          }
           if (!busquedaFincaAdmin.trim()) return true;
           const q = busquedaFincaAdmin.toLowerCase();
           return (
@@ -22767,6 +23221,23 @@ export const AppMovilPage: React.FC = () => {
           </div>
         );
       })()}
+
+      <ExpedienteCamionModal
+        camionId={expedienteCamionId}
+        onClose={() => setExpedienteCamionId(null)}
+      />
+
+      <GuiaRapidaChoferPwaModal
+        visible={guiaRapidaVisible}
+        empresaNombre={dispositivo?.empresaNombre || 'TrazaLac'}
+        receptoriaNombre={
+          companiasReceptoria.find((c) => esReceptoriaPrincipal(c))?.nombre ||
+          companiasReceptoria[0]?.nombre ||
+          null
+        }
+        tieneBufala={tieneModuloBufala}
+        onClose={cerrarGuiaRapida}
+      />
     </div>
   );
 };

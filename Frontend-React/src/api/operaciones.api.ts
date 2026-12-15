@@ -475,6 +475,7 @@ export const operacionesApi = {
     numeroGuiaSADA?: string;
     observaciones?: string;
     observacion?: string;
+    cicloId?: number;
   }): Promise<{ id: number; message: string }> => {
     const payload = {
       ...dto,

@@ -14,7 +14,7 @@ namespace TrazaLac.API.Controllers
     [Route("api/combustible")]
     [Authorize]
     [RequireTenantModule("MOD_COMBUSTIBLE")]
-    [RequirePermission("COMBUSTIBLE_VER", "CAMIONES_VER")]
+    [RequirePermission("COMBUSTIBLE_VER", "CAMIONES_VER", "HISTORIAL_CAMIONES_VER", "TALLER_MANTENIMIENTO_VER", "RUTAS_VER")]
     public class CombustibleController : ControllerBase
     {
         private readonly ICombustibleRepository _repo;
@@ -81,7 +81,8 @@ namespace TrazaLac.API.Controllers
         }
 
         [HttpPost("despacho")]
-        [RequirePermission("COMBUSTIBLE_CREAR")]
+        [RequirePermission("COMBUSTIBLE_CREAR", "RUTAS_CREAR", "RUTAS_VER")]
+        [RequestSizeLimit(10_485_760)]
         public async Task<IActionResult> RegistrarDespacho([FromBody] RegistrarDespachoCombustibleDto dto)
         {
             if (dto == null || dto.Litros <= 0)
@@ -139,6 +140,7 @@ namespace TrazaLac.API.Controllers
         }
 
         [HttpDelete("historial/{id}")]
+        [RequirePermission("COMBUSTIBLE_ELIMINAR")]
         public async Task<IActionResult> EliminarMovimiento(int id)
         {
             try

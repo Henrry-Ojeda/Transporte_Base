@@ -24,6 +24,7 @@ namespace TrazaLac.Core.DTOs
         public int? ChoferPredeterminadoId { get; set; }
         public string? ChoferNombre { get; set; }
         public int TotalLitrosEstimados { get; set; }
+        public List<int> FincasIds { get; set; } = new List<int>();
         public DateTime CreatedAt { get; set; }
     }
 
@@ -231,9 +232,13 @@ namespace TrazaLac.Core.DTOs
     {
         public int CamionId { get; set; }
         public string TipoCombustible { get; set; } = "GASOIL";
+        public string OrigenCombustible { get; set; } = "TANQUE_INTERNO"; // TANQUE_INTERNO | BOMBA_EXTERNA
         public decimal Litros { get; set; }
         public long? ControlRutaId { get; set; }
         public decimal? OdometroKm { get; set; }
+        public decimal? CostoTotalUSD { get; set; }
+        public string? Estacion { get; set; }
+        public string? FotoUrl { get; set; }
         public DateTime Fecha { get; set; }
         public string? Observaciones { get; set; }
     }
@@ -243,17 +248,22 @@ namespace TrazaLac.Core.DTOs
         public int Id { get; set; }
         public string TipoMovimiento { get; set; } = string.Empty; // COMPRA_INGRESO, DESPACHO_CAMION, AJUSTE
         public string TipoCombustible { get; set; } = string.Empty;
+        public string OrigenCombustible { get; set; } = "TANQUE_INTERNO";
         public decimal Litros { get; set; }
         public decimal StockAnteriorLitros { get; set; }
         public decimal StockNuevoLitros { get; set; }
         public int? CamionId { get; set; }
         public string? CamionPlaca { get; set; }
+        public string? MarcaModelo { get; set; }
         public string? ChoferNombre { get; set; }
         public long? ControlRutaId { get; set; }
         public string? RutaNombre { get; set; }
         public decimal? OdometroKm { get; set; }
         public decimal CostoPorLitroUSD { get; set; }
+        public decimal? CostoTotalUSD { get; set; }
         public string? Proveedor { get; set; }
+        public string? Estacion { get; set; }
+        public string? FotoUrl { get; set; }
         public string? Observaciones { get; set; }
         public DateTime Fecha { get; set; }
         public DateTime CreatedAt { get; set; }
@@ -268,7 +278,8 @@ namespace TrazaLac.Core.DTOs
         public int CamionId { get; set; }
         public string? CamionPlaca { get; set; }
         public string? MarcaModelo { get; set; }
-        public string TipoEvento { get; set; } = string.Empty; // CAMBIO_ACEITE, CAUCHOS, PREVENTIVO, CORRECTIVO, MEJORA, SINIESTRO_CHOFER
+        public string TipoEvento { get; set; } = string.Empty; // CAMBIO_ACEITE, CAUCHOS, PREVENTIVO, CORRECTIVO, MEJORA, INCIDENTE
+        public string? Categoria { get; set; }
         public string Titulo { get; set; } = string.Empty;
         public string Descripcion { get; set; } = string.Empty;
         public DateTime FechaEvento { get; set; }
@@ -276,9 +287,12 @@ namespace TrazaLac.Core.DTOs
         public decimal? ProximoKmSugerido { get; set; }
         public DateTime? ProximaFechaSugerida { get; set; }
         public string? TallerOMecanico { get; set; }
-        public string Estado { get; set; } = "RESUELTO"; // REPORTADO_CHOFER, PENDIENTE, EN_TALLER, RESUELTO, COMPLETADO, CANCELADO
+        public string Estado { get; set; } = "RESUELTO"; // PENDIENTE, EN_TALLER, EN_PROCESO, RESUELTO, COMPLETADO, CANCELADO
         public string Urgencia { get; set; } = "MEDIA"; // BAJA, MEDIA, ALTA, CRITICA
         public string? FotoUrl { get; set; }
+        public string? FotoSolucionUrl { get; set; }
+        public DateTime? FechaResolucion { get; set; }
+        public int? ResueltoPor { get; set; }
         public int? ReportadoPorChoferId { get; set; }
         public string? ChoferNombre { get; set; }
         public decimal CostoTotalUSD { get; set; }
@@ -289,6 +303,7 @@ namespace TrazaLac.Core.DTOs
     {
         public int CamionId { get; set; }
         public string TipoEvento { get; set; } = "PREVENTIVO";
+        public string? Categoria { get; set; }
         public string Titulo { get; set; } = string.Empty;
         public string Descripcion { get; set; } = string.Empty;
         public DateTime FechaEvento { get; set; }
@@ -299,6 +314,7 @@ namespace TrazaLac.Core.DTOs
         public string Estado { get; set; } = "RESUELTO";
         public string Urgencia { get; set; } = "MEDIA";
         public string? FotoUrl { get; set; }
+        public string? FotoSolucionUrl { get; set; }
         public decimal CostoTotalUSD { get; set; } = 0;
     }
 
@@ -315,10 +331,40 @@ namespace TrazaLac.Core.DTOs
 
     public class ActualizarEstadoIncidenteDto
     {
-        public string Estado { get; set; } = "EN_TALLER"; // PENDIENTE, EN_TALLER, RESUELTO, COMPLETADO, CANCELADO
+        public string Estado { get; set; } = "EN_TALLER"; // PENDIENTE, EN_TALLER, EN_PROCESO, RESUELTO, COMPLETADO, CANCELADO
         public string? TallerOMecanico { get; set; }
         public decimal? CostoTotalUSD { get; set; }
         public string? SolucionAplicada { get; set; }
+        public string? FotoSolucionUrl { get; set; }
+    }
+
+    public class ExpedienteCamionDto
+    {
+        public int CamionId { get; set; }
+        public string Placa { get; set; } = string.Empty;
+        public string MarcaModelo { get; set; } = string.Empty;
+        public int? Anio { get; set; }
+        public decimal CapacidadLitros { get; set; }
+        public string Estado { get; set; } = "ACTIVO";
+        public string? ChoferNombre { get; set; }
+        public decimal OdometroActualKm { get; set; }
+
+        public decimal TotalCombustibleLitros { get; set; }
+        public decimal TotalCombustibleUSD { get; set; }
+        public int TotalCargasCombustible { get; set; }
+
+        public int TotalMantenimientos { get; set; }
+        public int AveriasAbiertas { get; set; }
+        public int AveriasResueltas { get; set; }
+        public decimal TotalMantenimientoUSD { get; set; }
+
+        public int TotalMovimientosRepuestos { get; set; }
+        public decimal TotalRepuestosUSD { get; set; }
+        public int TotalFotosEvidencia { get; set; }
+
+        public List<MantenimientoCamionDto> Mantenimientos { get; set; } = new();
+        public List<CombustibleHistorialDto> Combustible { get; set; } = new();
+        public List<MovimientoRepuestoDto> Repuestos { get; set; } = new();
     }
 
     public class AlertaPreventivaCamionDto
@@ -641,6 +687,54 @@ namespace TrazaLac.Core.DTOs
         public List<FincaMapaDto> Fincas { get; set; } = new();
         public List<ViajeGpsResumenDto> Viajes { get; set; } = new();
         public List<CruceRutasDto> Cruces { get; set; } = new();
+    }
+
+    public class ParadaEnVivoDto
+    {
+        public int FincaId { get; set; }
+        public string FincaNombre { get; set; } = string.Empty;
+        public decimal? Latitud { get; set; }
+        public decimal? Longitud { get; set; }
+        public int Litros { get; set; }
+        public bool Recolectada { get; set; }
+        public DateTime? FechaHora { get; set; }
+    }
+
+    public class CamionEnVivoDto
+    {
+        public long ControlRutaId { get; set; }
+        public DateTime Fecha { get; set; }
+        public int UsuarioId { get; set; }
+        public string ChoferNombre { get; set; } = string.Empty;
+        public int? CamionId { get; set; }
+        public string? CamionPlaca { get; set; }
+        public string? CamionModelo { get; set; }
+        public int CapacidadLitros { get; set; }
+        public int? RutaLogisticaId { get; set; }
+        public string? RutaNombre { get; set; }
+        public string ColorHex { get; set; } = "#10b981";
+        public string Estado { get; set; } = "ABIERTO";
+        public int TotalLitrosFinca { get; set; }
+        public int ParadasRecolectadas { get; set; }
+        public int ParadasTotalesRuta { get; set; }
+        public decimal? UltimaLatitud { get; set; }
+        public decimal? UltimaLongitud { get; set; }
+        public decimal? UltimaPrecisionMetros { get; set; }
+        public DateTime? UltimaFechaHora { get; set; }
+        public int? SegundosDesdeUltimaSenal { get; set; }
+        public string EstadoSenal { get; set; } = "SIN_GPS"; // EN_VIVO | SENAL_DEBIL | SIN_SENAL | SIN_GPS
+        public double DistanciaEstimadaKm { get; set; }
+        public int DuracionMinutos { get; set; }
+        public List<PuntoGpsViajeDto> Puntos { get; set; } = new();
+        public List<ParadaEnVivoDto> Paradas { get; set; } = new();
+    }
+
+    public class FlotaEnVivoResponseDto
+    {
+        public DateTime ServidorFechaHora { get; set; }
+        public int TotalActivos { get; set; }
+        public int TotalConGpsEnVivo { get; set; }
+        public List<CamionEnVivoDto> Camiones { get; set; } = new();
     }
 
     public class CrearEntradaTerceroDto

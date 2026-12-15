@@ -7,6 +7,8 @@ import { catalogosApi } from '@/api/catalogos.api';
 import { DataTable, type ColumnDef } from '@/components/common/DataTable';
 import { SearchableSelect, type SelectOption } from '@/components/common/SearchableSelect';
 import { confirmDeleteOrDeactivate } from '@/lib/sweetalert';
+import { ExpedienteCamionModal } from '@/components/common/ExpedienteCamionModal';
+import { ImagenLightboxModal } from '@/modules/operaciones/components/ImagenLightboxModal';
 import { useModulePermissions } from '@/hooks/useModulePermissions';
 import Swal from 'sweetalert2';
 import type {
@@ -36,7 +38,10 @@ export const MantenimientoPage: React.FC = () => {
     titulo: '',
     descripcion: '',
     odometroKm: '',
+    fotoUrl: '',
   });
+  const [expedienteCamionId, setExpedienteCamionId] = useState<number | null>(null);
+  const [lightbox, setLightbox] = useState<{ src: string; title: string } | null>(null);
   const [filtroCamion, setFiltroCamion] = useState<string>('');
   const [filtroTipo, setFiltroTipo] = useState<string>('');
   const [filtroEstado, setFiltroEstado] = useState<string>('');
@@ -119,12 +124,12 @@ export const MantenimientoPage: React.FC = () => {
 
   // Mutación: Crear Nueva Tarea / Notificar al Mecánico (Admin -> Taller)
   const mutationReportarTarea = useMutation({
-    mutationFn: (dto: { camionId: number; titulo: string; descripcion: string; urgencia: string; odometroKm?: number }) =>
+    mutationFn: (dto: { camionId: number; titulo: string; descripcion: string; urgencia: string; odometroKm?: number; fotoUrl?: string }) =>
       mantenimientoApi.reportarIncidente(dto),
     onSuccess: (data) => {
       toast.success(data?.message || 'Tarea enviada al mecánico / taller exitosamente');
       setModalNuevaTarea(false);
-      setFormNuevaTarea({ camionId: '', urgencia: 'ALTA', titulo: '', descripcion: '', odometroKm: '' });
+      setFormNuevaTarea({ camionId: '', urgencia: 'ALTA', titulo: '', descripcion: '', odometroKm: '', fotoUrl: '' });
       queryClient.invalidateQueries({ queryKey: ['mantenimientos-incidentes'] });
       queryClient.invalidateQueries({ queryKey: ['mantenimientos'] });
       queryClient.invalidateQueries({ queryKey: ['mantenimientos-evaluacion-flota'] });
@@ -137,7 +142,7 @@ export const MantenimientoPage: React.FC = () => {
 
   // Mutación: Cambiar Estado de Incidente (Taller <-> Chofer)
   const mutationCambiarEstadoIncidente = useMutation({
-    mutationFn: ({ id, dto }: { id: number; dto: { estado: string; tallerOMecanico?: string; costoTotalUSD?: number; solucionAplicada?: string } }) =>
+    mutationFn: ({ id, dto }: { id: number; dto: { estado: string; tallerOMecanico?: string; costoTotalUSD?: number; solucionAplicada?: string; fotoSolucionUrl?: string } }) =>
       mantenimientoApi.actualizarEstadoIncidente(id, dto),
     onSuccess: (data: any) => {
       toast.success(data?.message || 'Estado del incidente actualizado correctamente');
@@ -261,13 +266,42 @@ export const MantenimientoPage: React.FC = () => {
       header: 'CAMIÓN',
       accessorKey: 'camionPlaca',
       sortable: true,
-      width: '130px',
+      width: '150px',
       cell: (row) => (
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <i className="fa-solid fa-truck" style={{ color: '#2563eb' }}></i>
           <div>
-            <div style={{ fontWeight: 800, color: '#0f172a' }}>{row.camionPlaca || `ID #${row.camionId}`}</div>
-            <span style={{ fontSize: '11px', color: '#64748b' }}>{row.choferNombre || 'Chofer'}</span>
+            <button
+              type="button"
+              onClick={() => setExpedienteCamionId(row.camionId)}
+              style={{ fontWeight: 800, color: '#1d4ed8', background: 'none', border: 'none', padding: 0, cursor: 'pointer', textAlign: 'left' }}
+              title="Abrir Expediente Integral del Camión"
+            >
+              {row.camionPlaca || `ID #${row.camionId}`}
+            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '2px' }}>
+              <span style={{ fontSize: '11px', color: '#64748b' }}>{row.choferNombre || 'Chofer'}</span>
+              {row.fotoUrl && (
+                <button
+                  type="button"
+                  onClick={() => setLightbox({ src: row.fotoUrl!, title: `Avería: ${row.titulo}` })}
+                  className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 cursor-pointer"
+                  title="Ver foto avería"
+                >
+                  <i className="fa-solid fa-camera"></i>
+                </button>
+              )}
+              {row.fotoSolucionUrl && (
+                <button
+                  type="button"
+                  onClick={() => setLightbox({ src: row.fotoSolucionUrl!, title: `Reparación: ${row.titulo}` })}
+                  className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 cursor-pointer"
+                  title="Ver foto reparación"
+                >
+                  <i className="fa-solid fa-screwdriver-wrench"></i>
+                </button>
+              )}
+            </div>
           </div>
         </div>
       ),
@@ -436,17 +470,44 @@ export const MantenimientoPage: React.FC = () => {
       header: 'CAMIÓN & CHOFER',
       accessorKey: 'camionPlaca',
       sortable: true,
-      width: '160px',
+      width: '175px',
       cell: (row) => (
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <i className="fa-solid fa-truck" style={{ color: '#2563eb' }}></i>
           <div>
-            <div style={{ fontWeight: 800, color: '#0f172a', fontFamily: 'monospace' }}>
+            <button
+              type="button"
+              onClick={() => setExpedienteCamionId(row.camionId)}
+              style={{ fontWeight: 800, color: '#1d4ed8', fontFamily: 'monospace', background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}
+              title="Ver Expediente Integral del Camión"
+            >
               {row.camionPlaca || `Camión #${row.camionId}`}
-            </div>
-            <span style={{ fontSize: '11px', color: '#64748b' }}>
+            </button>
+            <span style={{ fontSize: '11px', color: '#64748b', display: 'block' }}>
               {row.choferNombre || 'Chofer asignado'}
             </span>
+            {(row.fotoUrl || row.fotoSolucionUrl) && (
+              <div className="flex gap-1 mt-1">
+                {row.fotoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setLightbox({ src: row.fotoUrl!, title: `Foto Avería — ${row.titulo}` })}
+                    className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 cursor-pointer"
+                  >
+                    <i className="fa-solid fa-camera mr-1"></i>Avería
+                  </button>
+                )}
+                {row.fotoSolucionUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setLightbox({ src: row.fotoSolucionUrl!, title: `Foto Reparación — ${row.titulo}` })}
+                    className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 cursor-pointer"
+                  >
+                    <i className="fa-solid fa-check mr-1"></i>Reparación
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </div>
       ),
@@ -651,7 +712,9 @@ export const MantenimientoPage: React.FC = () => {
                         <label style="font-weight: 700; display: block; margin-bottom: 4px;">Solución / Tareas Realizadas:</label>
                         <textarea id="swal-solucion" class="swal2-textarea" placeholder="Ej: Cambio de aceite y filtro 15W40, ajuste de frenos..." style="width: 100%; margin: 0 0 10px 0; height: 70px;"></textarea>
                         <label style="font-weight: 700; display: block; margin-bottom: 4px;">Costo Total Invertido (USD):</label>
-                        <input id="swal-costo" type="number" step="0.01" class="swal2-input" placeholder="0.00" style="width: 100%; margin: 0;" />
+                        <input id="swal-costo" type="number" step="0.01" class="swal2-input" placeholder="0.00" style="width: 100%; margin: 0 0 10px 0;" />
+                        <label style="font-weight: 700; display: block; margin-bottom: 4px;">Foto de Reparación / Evidencia (Opcional):</label>
+                        <input id="swal-foto-sol" type="file" accept="image/*" style="width: 100%; font-size: 12px;" />
                       </div>
                     `,
                     focusConfirm: false,
@@ -659,10 +722,21 @@ export const MantenimientoPage: React.FC = () => {
                     confirmButtonText: '✅ Reparado (Habilitar Camión)',
                     cancelButtonText: 'Cancelar',
                     confirmButtonColor: '#059669',
-                    preConfirm: () => {
+                    preConfirm: async () => {
                       const sol = (document.getElementById('swal-solucion') as HTMLTextAreaElement)?.value || '';
                       const costo = parseFloat((document.getElementById('swal-costo') as HTMLInputElement)?.value || '0');
-                      return { solucionAplicada: sol, costoTotalUSD: isNaN(costo) ? 0 : costo };
+                      const fileInput = document.getElementById('swal-foto-sol') as HTMLInputElement | null;
+                      let fotoSolucionUrl: string | undefined;
+                      const file = fileInput?.files?.[0];
+                      if (file) {
+                        fotoSolucionUrl = await new Promise<string>((resolve) => {
+                          const r = new FileReader();
+                          r.onload = () => resolve(String(r.result || ''));
+                          r.onerror = () => resolve('');
+                          r.readAsDataURL(file);
+                        });
+                      }
+                      return { solucionAplicada: sol, costoTotalUSD: isNaN(costo) ? 0 : costo, fotoSolucionUrl };
                     },
                   }).then((res) => {
                     if (res.isConfirmed && res.value) {
@@ -672,6 +746,7 @@ export const MantenimientoPage: React.FC = () => {
                           estado: 'RESUELTO',
                           solucionAplicada: res.value.solucionAplicada,
                           costoTotalUSD: res.value.costoTotalUSD,
+                          fotoSolucionUrl: res.value.fotoSolucionUrl || undefined,
                         },
                       });
                     }
@@ -743,13 +818,40 @@ export const MantenimientoPage: React.FC = () => {
       header: 'CAMIÓN',
       accessorKey: 'camionPlaca',
       sortable: true,
-      width: '150px',
+      width: '175px',
       cell: (row) => (
         <div>
-          <div style={{ fontWeight: 800, color: '#0f172a', fontFamily: 'monospace' }}>
+          <button
+            type="button"
+            onClick={() => setExpedienteCamionId(row.camionId)}
+            style={{ fontWeight: 800, color: '#1d4ed8', fontFamily: 'monospace', background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}
+            title="Ver Expediente Integral del Camión"
+          >
             {row.camionPlaca || `Camión #${row.camionId}`}
-          </div>
-          <span style={{ fontSize: '11px', color: '#64748b' }}>{row.choferNombre || 'Flota'}</span>
+          </button>
+          <span style={{ fontSize: '11px', color: '#64748b', display: 'block' }}>{row.choferNombre || 'Flota'}</span>
+          {(row.fotoUrl || row.fotoSolucionUrl) && (
+            <div className="flex gap-1 mt-1">
+              {row.fotoUrl && (
+                <button
+                  type="button"
+                  onClick={() => setLightbox({ src: row.fotoUrl!, title: `Foto Avería — ${row.titulo}` })}
+                  className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 cursor-pointer"
+                >
+                  <i className="fa-solid fa-camera mr-1"></i>Avería
+                </button>
+              )}
+              {row.fotoSolucionUrl && (
+                <button
+                  type="button"
+                  onClick={() => setLightbox({ src: row.fotoSolucionUrl!, title: `Foto Reparación — ${row.titulo}` })}
+                  className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 cursor-pointer"
+                >
+                  <i className="fa-solid fa-check mr-1"></i>Reparación
+                </button>
+              )}
+            </div>
+          )}
         </div>
       ),
     },
@@ -1021,6 +1123,14 @@ export const MantenimientoPage: React.FC = () => {
                           <span className="text-base font-black font-mono text-slate-900">{c.placa}</span>
                           <span className="text-xs font-bold text-slate-600">{limpiarMarcaModelo(c)}</span>
                           {c.anio && <span className="text-[11px] font-semibold text-slate-400">({c.anio})</span>}
+                          <button
+                            type="button"
+                            onClick={() => setExpedienteCamionId(c.camionId)}
+                            className="text-[10.5px] font-extrabold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 cursor-pointer"
+                            title="Abrir Expediente Integral (Taller, Combustible, Repuestos y Fotos)"
+                          >
+                            <i className="fa-solid fa-folder-open mr-1"></i>Expediente
+                          </button>
                           {c.estado?.toUpperCase() === 'MANTENIMIENTO' && (
                             <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
                               EN TALLER
@@ -1626,6 +1736,7 @@ export const MantenimientoPage: React.FC = () => {
                   descripcion: formNuevaTarea.descripcion.trim() || formNuevaTarea.titulo.trim(),
                   urgencia: formNuevaTarea.urgencia,
                   odometroKm: formNuevaTarea.odometroKm ? Number(formNuevaTarea.odometroKm) : undefined,
+                  fotoUrl: formNuevaTarea.fotoUrl || undefined,
                 });
               }}
               className="flex flex-col flex-1 min-h-0"
@@ -1686,6 +1797,33 @@ export const MantenimientoPage: React.FC = () => {
                     placeholder="Describe el problema, prioridad o repuestos a revisar..."
                   />
                 </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">Foto de la Avería / Evidencia (Opcional)</label>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (!f) return;
+                      const r = new FileReader();
+                      r.onload = () => setFormNuevaTarea((p) => ({ ...p, fotoUrl: String(r.result || '') }));
+                      r.readAsDataURL(f);
+                    }}
+                    className="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-amber-50 file:text-amber-800 hover:file:bg-amber-100"
+                  />
+                  {formNuevaTarea.fotoUrl && (
+                    <div className="mt-2 flex items-center gap-3">
+                      <img src={formNuevaTarea.fotoUrl} alt="Preview" className="h-16 w-24 object-cover rounded-lg border border-slate-200" />
+                      <button
+                        type="button"
+                        onClick={() => setFormNuevaTarea((p) => ({ ...p, fotoUrl: '' }))}
+                        className="text-xs font-bold text-rose-600 bg-rose-50 border border-rose-200 px-2.5 py-1 rounded-lg cursor-pointer"
+                      >
+                        Quitar
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
               <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 rounded-b-2xl flex justify-end gap-2.5 shrink-0">
                 <button
@@ -1707,6 +1845,18 @@ export const MantenimientoPage: React.FC = () => {
             </form>
           </div>
         </div>
+      )}
+
+      <ExpedienteCamionModal
+        camionId={expedienteCamionId}
+        onClose={() => setExpedienteCamionId(null)}
+      />
+      {lightbox && (
+        <ImagenLightboxModal
+          src={lightbox.src}
+          title={lightbox.title}
+          onClose={() => setLightbox(null)}
+        />
       )}
     </section>
   );

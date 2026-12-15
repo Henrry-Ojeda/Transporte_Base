@@ -216,7 +216,12 @@ apiClient.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
     const token = typeof window !== 'undefined' ? (localStorage.getItem(AUTH_TOKEN_KEY) || localStorage.getItem('token')) : null;
     const url = config.url || '';
-    const isPublic = url.includes('/auth/login') || url.includes('/auth/refresh') || url.includes('/auth/vincular-dispositivo') || url.includes('/public');
+    const isPublic =
+      url.includes('/auth/login') ||
+      url.includes('/auth/refresh') ||
+      url.includes('/auth/tenant') ||
+      url.includes('/auth/vincular-dispositivo') ||
+      url.includes('/public');
     const isLoginPage = typeof window !== 'undefined' && window.location.pathname === '/login';
 
     // OFFLINE-FIRST: en la terminal móvil (/movil, /app), PWA instalada o sin conexión, JAMÁS se cierra la sesión por

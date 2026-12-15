@@ -15,6 +15,7 @@ export const ConfiguracionPage: React.FC = () => {
 
   const [toleranciaMerma, setToleranciaMerma] = useState<string>('1.50');
   const [diaCorteSemana, setDiaCorteSemana] = useState<string>('DOMINGO');
+  const [maxSemanasAbiertas, setMaxSemanasAbiertas] = useState<string>('3');
   const [alertaCombustibleMin, setAlertaCombustibleMin] = useState<string>('500');
   const [alertaKmSugerido, setAlertaKmSugerido] = useState<string>('500');
   const [balanceIncluirDiferidos, setBalanceIncluirDiferidos] = useState<string>('false');
@@ -361,6 +362,7 @@ export const ConfiguracionPage: React.FC = () => {
 
       setToleranciaMerma(getVal('TOLERANCIA_MERMA_PCT', '1.50'));
       setDiaCorteSemana(getVal('DIA_CORTE_SEMANA', 'DOMINGO'));
+      setMaxSemanasAbiertas(getVal('MAX_SEMANAS_ABIERTAS', '3'));
       setAlertaCombustibleMin(getVal('ALERTA_COMBUSTIBLE_MIN_LITROS', '500'));
       setAlertaKmSugerido(getVal('ALERTA_MANTENIMIENTO_KM', '500'));
       setBalanceIncluirDiferidos(getVal('BALANCE_INCLUIR_DIFERIDOS', 'false'));
@@ -375,6 +377,7 @@ export const ConfiguracionPage: React.FC = () => {
         await sistemaApi.guardarParametro('TOLERANCIA_MERMA_PCT', toleranciaMerma);
       }
       await sistemaApi.guardarParametro('DIA_CORTE_SEMANA', diaCorteSemana);
+      await sistemaApi.guardarParametro('MAX_SEMANAS_ABIERTAS', maxSemanasAbiertas);
       await sistemaApi.guardarParametro('ALERTA_COMBUSTIBLE_MIN_LITROS', alertaCombustibleMin);
       await sistemaApi.guardarParametro('ALERTA_MANTENIMIENTO_KM', alertaKmSugerido);
       await sistemaApi.guardarParametro('BALANCE_INCLUIR_DIFERIDOS', balanceIncluirDiferidos);
@@ -699,6 +702,30 @@ export const ConfiguracionPage: React.FC = () => {
                 />
                 <small style={{ color: '#64748b', fontSize: '11px', marginTop: '4px', display: 'block' }}>
                   Día utilizado como límite de agrupación en nóminas y conciliaciones.
+                </small>
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
+                  Límite de Semanas Operativas Abiertas Simultáneamente
+                </label>
+                <SearchableSelect
+                  value={maxSemanasAbiertas}
+                  onChange={(val) => setMaxSemanasAbiertas(String(val ?? '3'))}
+                  options={[
+                    { value: '1', label: '1 semana abierta (estricto)' },
+                    { value: '2', label: '2 semanas abiertas' },
+                    { value: '3', label: '3 semanas abiertas (Recomendado)' },
+                    { value: '4', label: '4 semanas abiertas' },
+                    { value: '5', label: '5 semanas abiertas' },
+                    { value: '6', label: '6 semanas abiertas' },
+                    { value: '10', label: '10 semanas abiertas' },
+                    { value: '0', label: '∞ Sin límite (Ilimitado)' },
+                  ]}
+                  placeholder="Seleccionar límite..."
+                />
+                <small style={{ color: '#64748b', fontSize: '11px', marginTop: '4px', display: 'block' }}>
+                  Cantidad máxima de semanas que pueden permanecer abiertas al mismo tiempo (0 = sin límite).
                 </small>
               </div>
 

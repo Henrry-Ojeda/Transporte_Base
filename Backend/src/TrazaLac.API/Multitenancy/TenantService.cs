@@ -163,6 +163,12 @@ namespace TrazaLac.API.Multitenancy
                 {
                     host = qTenant.ToString().Trim();
                 }
+                else if (context.Request.Path.StartsWithSegments("/api/webhooks/whatsapp-gastos", out var webhookRem) && webhookRem.HasValue)
+                {
+                    var seg = webhookRem.Value.Trim('/').Split('/')[0];
+                    if (!string.IsNullOrWhiteSpace(seg))
+                        host = seg.Trim();
+                }
                 else if (context.Request.Headers.TryGetValue("Origin", out var origin) && !string.IsNullOrWhiteSpace(origin))
                 {
                     host = origin.ToString().Trim();
@@ -197,9 +203,13 @@ namespace TrazaLac.API.Multitenancy
                     var emp = db.QueryFirstOrDefault<dynamic>(
                         @"SELECT TOP 1 Id, Codigo, NombreComercial, CadenaConexion, Estado, PlanNombre, FechaVencimientoLicencia, DiasGraciaMora, AiTablasPermitidas
                           FROM TB_EMPRESAS
-                          WHERE LOWER(DominioPrincipal) = @h
-                             OR LOWER(ISNULL(SubdominioAlterno, '')) = @h
-                             OR LOWER(Codigo) = @h",
+                          WHERE LOWER(LTRIM(RTRIM(ISNULL(DominioPrincipal, '')))) = @h
+                             OR LOWER(LTRIM(RTRIM(ISNULL(Codigo, '')))) = @h
+                             OR EXISTS (
+                                 SELECT 1
+                                 FROM STRING_SPLIT(ISNULL(SubdominioAlterno, ''), ',') s
+                                 WHERE LOWER(LTRIM(RTRIM(s.value))) = @h
+                             )",
                         new { h = host });
 
                     if (emp == null && (host == "localhost" || host == "127.0.0.1"))

@@ -33,26 +33,26 @@ export const updateAppIcon = (logoUrl?: string, appTitle: string = 'TrazaLac') =
       document.head.appendChild(link);
     }
 
-    // 2. Apple Touch Icon para iOS Safari ("Agregar a Pantalla de Inicio")
+    // 2. Apple Touch Icon para iOS Safari ("Agregar a Pantalla de Inicio"):
+    //    Siempre conserva el ícono oficial TrazaLac 3C (idéntico al APK de Expo) para que la PWA en iPhone luzca 1:1.
     let appleIcon = document.querySelector<HTMLLinkElement>("link[rel='apple-touch-icon']");
     if (!appleIcon) {
       appleIcon = document.createElement('link');
       appleIcon.rel = 'apple-touch-icon';
       document.head.appendChild(appleIcon);
     }
-    appleIcon.href = cleanLogoUrl;
+    appleIcon.href = '/apple-touch-icon.png';
 
-    // 3. Manifest Dinámico PWA para teléfonos Android / Chrome ("Instalar Aplicación")
-    // Usar URLs absolutas en start_url y scope porque un manifest servido desde blob: rechaza rutas relativas
+    // 3. Manifest Dinámico PWA para iOS / Android ("Instalar Aplicación"):
+    //    Mantiene identidad oficial TrazaLac + ícono 3C Carbono/Esmeralda/Dorado + paleta Carbono Fleet Pro (#090d16).
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
-    const absIconUrl = cleanLogoUrl.startsWith('http') || cleanLogoUrl.startsWith('data:')
-      ? cleanLogoUrl
-      : `${origin}${cleanLogoUrl.startsWith('/') ? '' : '/'}${cleanLogoUrl}`;
+    const icon192 = `${origin}/icon-192.png`;
+    const icon512 = `${origin}/icon-512.png`;
 
     const dynamicManifest = {
       id: '/movil',
-      name: appTitle,
-      short_name: appTitle,
+      name: 'TrazaLac',
+      short_name: 'TrazaLac',
       description: 'Sistema de Gestión y Trazabilidad Láctea',
       start_url: `${origin}/movil`,
       scope: `${origin}/`,
@@ -62,14 +62,18 @@ export const updateAppIcon = (logoUrl?: string, appTitle: string = 'TrazaLac') =
       orientation: 'portrait',
       icons: [
         {
-          src: absIconUrl,
-          sizes: '192x192 512x512',
-          type: cleanLogoUrl.startsWith('data:image/svg') || cleanLogoUrl.endsWith('.svg')
-            ? 'image/svg+xml'
-            : 'image/png',
-          purpose: 'any maskable'
-        }
-      ]
+          src: icon192,
+          sizes: '192x192',
+          type: 'image/png',
+          purpose: 'any maskable',
+        },
+        {
+          src: icon512,
+          sizes: '512x512',
+          type: 'image/png',
+          purpose: 'any maskable',
+        },
+      ],
     };
 
     const blob = new Blob([JSON.stringify(dynamicManifest)], { type: 'application/manifest+json' });

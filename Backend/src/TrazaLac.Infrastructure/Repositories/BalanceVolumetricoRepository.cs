@@ -647,11 +647,67 @@ namespace TrazaLac.Infrastructure.Repositories
                 }
             }
 
+            var (jsonAuto, sumEntradas, sumSalidas, countAuto) = await ConstruirMovimientosDiariosAsync(connection, fecha);
+
+            if (record != null)
+            {
+                bool esPasadoOConfirmado = record.CierreConfirmado;
+                record.PuedeModificar = esAdmin || !esPasadoOConfirmado;
+
+                if (!record.AperturaConfirmada && record.TotalInicialLitros == 0 && record.Tanque1Inicial == 0 && record.Tanque2Inicial == 0 && record.Tanque3Inicial == 0 && record.Tanque4Inicial == 0 && record.Tanque5Inicial == 0 && totalIni > 0)
+                {
+                    record.Tanque1Inicial = t1Ini;
+                    record.Tanque2Inicial = t2Ini;
+                    record.Tanque3Inicial = t3Ini;
+                    record.Tanque4Inicial = t4Ini;
+                    record.Tanque5Inicial = t5Ini;
+                    record.TotalInicialLitros = totalIni;
+                    if (!string.IsNullOrWhiteSpace(lecturasInicialesAuto))
+                    {
+                        record.LecturasTanquesJson = lecturasInicialesAuto;
+                    }
+                }
+
+                // Sincronizar SIEMPRE en vivo con TB_ENTREGAS_COMPANIA (Entradas a Silos y Salidas a Plantas)
+                // para que cualquier ticket verificado o despacho posterior aparezca de inmediato sin quedar congelado.
+                if (countAuto > 0 || !record.CierreConfirmado)
+                {
+                    record.FilasRecepcionJson = jsonAuto;
+                    record.TotalEntradasRutasLitros = sumEntradas;
+                    record.TotalSalidasPlantasLitros = sumSalidas;
+                    record.TotalTeoricoLitros = record.TotalInicialLitros + sumEntradas - sumSalidas;
+                    record.DiferenciaMermaLitros = record.TotalFinalFisicoLitros - record.TotalTeoricoLitros;
+                }
+
+                return record;
+            }
+
+            return new ControlTanquesDiarioDto
+            {
+                Fecha = fecha.Date,
+                Tanque1Inicial = t1Ini,
+                Tanque2Inicial = t2Ini,
+                Tanque3Inicial = t3Ini,
+                Tanque4Inicial = t4Ini,
+                Tanque5Inicial = t5Ini,
+                TotalInicialLitros = totalIni,
+                FilasRecepcionJson = jsonAuto,
+                LecturasTanquesJson = lecturasInicialesAuto,
+                TotalEntradasRutasLitros = sumEntradas,
+                TotalSalidasPlantasLitros = sumSalidas,
+                TotalTeoricoLitros = totalIni + sumEntradas - sumSalidas,
+                PuedeModificar = true,
+                Estado = "BORRADOR"
+            };
+        }
+
+        private async Task<(string JsonAuto, int SumEntradas, int SumSalidas, int Count)> ConstruirMovimientosDiariosAsync(SqlConnection connection, DateTime fecha)
+        {
             var sqlMovimientos = @"
                 SELECT 
                     e.Id,
                     CONVERT(varchar(10), e.Fecha, 120) AS FechaStr,
-                    ISNULL(u.NombreCompleto, u.Username) AS Chofer,
+                    COALESCE(u.NombreCompleto, u.Username, uc.NombreCompleto, uc.Username, 'Chofer') AS Chofer,
                     e.Litros AS Litros,
                     'ENTRADA' AS TipoMovimiento,
                     ISNULL(e.TipoLeche, 'VACA') AS TipoLeche,
@@ -662,6 +718,7 @@ namespace TrazaLac.Infrastructure.Repositories
                 INNER JOIN TB_COMPANIAS c ON e.CompaniaId = c.Id
                 LEFT JOIN TB_USUARIOS u ON e.UsuarioId = u.Id
                 LEFT JOIN TB_CONTROL_RUTAS cr ON e.ControlRutaId = cr.Id
+                LEFT JOIN TB_USUARIOS uc ON cr.UsuarioId = uc.Id
                 WHERE CAST(e.Fecha AS DATE) = @fecha 
                   AND (ISNULL(c.EsPrincipal, 0) = 1 OR UPPER(c.Nombre) LIKE '%RECEPTORIA%')
 
@@ -754,55 +811,7 @@ namespace TrazaLac.Infrastructure.Repositories
             }
 
             string jsonAuto = System.Text.Json.JsonSerializer.Serialize(filasAuto);
-
-            if (record != null)
-            {
-                bool esPasadoOConfirmado = record.CierreConfirmado;
-                record.PuedeModificar = esAdmin || !esPasadoOConfirmado;
-
-                if (!record.AperturaConfirmada && record.TotalInicialLitros == 0 && record.Tanque1Inicial == 0 && record.Tanque2Inicial == 0 && record.Tanque3Inicial == 0 && record.Tanque4Inicial == 0 && record.Tanque5Inicial == 0 && totalIni > 0)
-                {
-                    record.Tanque1Inicial = t1Ini;
-                    record.Tanque2Inicial = t2Ini;
-                    record.Tanque3Inicial = t3Ini;
-                    record.Tanque4Inicial = t4Ini;
-                    record.Tanque5Inicial = t5Ini;
-                    record.TotalInicialLitros = totalIni;
-                    if (!string.IsNullOrWhiteSpace(lecturasInicialesAuto))
-                    {
-                        record.LecturasTanquesJson = lecturasInicialesAuto;
-                    }
-                }
-
-                if (string.IsNullOrWhiteSpace(record.FilasRecepcionJson) || record.FilasRecepcionJson == "[]" || record.TotalEntradasRutasLitros == 0)
-                {
-                    if (filasAuto.Count > 0)
-                    {
-                        record.FilasRecepcionJson = jsonAuto;
-                        record.TotalEntradasRutasLitros = sumEntradas;
-                        record.TotalSalidasPlantasLitros = sumSalidas;
-                    }
-                }
-
-                return record;
-            }
-
-            return new ControlTanquesDiarioDto
-            {
-                Fecha = fecha.Date,
-                Tanque1Inicial = t1Ini,
-                Tanque2Inicial = t2Ini,
-                Tanque3Inicial = t3Ini,
-                Tanque4Inicial = t4Ini,
-                Tanque5Inicial = t5Ini,
-                TotalInicialLitros = totalIni,
-                FilasRecepcionJson = jsonAuto,
-                LecturasTanquesJson = lecturasInicialesAuto,
-                TotalEntradasRutasLitros = sumEntradas,
-                TotalSalidasPlantasLitros = sumSalidas,
-                PuedeModificar = true,
-                Estado = "BORRADOR"
-            };
+            return (jsonAuto, sumEntradas, sumSalidas, filasAuto.Count);
         }
 
         public async Task<int> GuardarControlTanquesDiarioAsync(ControlTanquesDiarioDto dto, int userId, string userName, string rol)
@@ -838,6 +847,15 @@ namespace TrazaLac.Infrastructure.Repositories
                 catch { }
             }
 
+            // Sincronizar movimientos y totales reales desde TB_ENTREGAS_COMPANIA al guardar
+            var (jsonAutoSave, sumEntSave, sumSalSave, countSave) = await ConstruirMovimientosDiariosAsync(connection, dto.Fecha);
+            if (countSave > 0 || !dto.CierreConfirmado)
+            {
+                dto.FilasRecepcionJson = jsonAutoSave;
+                dto.TotalEntradasRutasLitros = sumEntSave;
+                dto.TotalSalidasPlantasLitros = sumSalSave;
+            }
+
             dto.TotalInicialLitros = sumIni;
             dto.TotalFinalFisicoLitros = sumFin;
             dto.TotalTeoricoLitros = dto.TotalInicialLitros + dto.TotalEntradasRutasLitros - dto.TotalSalidasPlantasLitros;
@@ -851,7 +869,7 @@ namespace TrazaLac.Infrastructure.Repositories
                         AperturaConfirmada, AperturaConfirmadaPorId, AperturaConfirmadaPorNombre, AperturaConfirmadaAt,
                         TotalEntradasRutasLitros, TotalSalidasPlantasLitros,
                         Tanque1Final, Tanque2Final, Tanque3Final, Tanque4Final, Tanque5Final, TotalFinalFisicoLitros,
-                        TotalTeoricoLitros, DiferenciaMermaLitros, CierreConfirmado, Estado, FilasRecepcionJson, LecturasTanquesJson, Observaciones,
+                        TotalFinalTeoricoLitros, DiferenciaLitros, CierreConfirmado, Estado, FilasRecepcionJson, LecturasTanquesJson, Observaciones,
                         CreatedBy, CreatedAt
                     )
                     VALUES (
@@ -913,8 +931,8 @@ namespace TrazaLac.Infrastructure.Repositories
                         Tanque4Final = @Tanque4Final,
                         Tanque5Final = @Tanque5Final,
                         TotalFinalFisicoLitros = @TotalFinalFisicoLitros,
-                        TotalTeoricoLitros = @TotalTeoricoLitros,
-                        DiferenciaMermaLitros = @DiferenciaMermaLitros,
+                        TotalFinalTeoricoLitros = @TotalTeoricoLitros,
+                        DiferenciaLitros = @DiferenciaMermaLitros,
                         FilasRecepcionJson = @FilasRecepcionJson,
                         LecturasTanquesJson = @LecturasTanquesJson,
                         Observaciones = @Observaciones,

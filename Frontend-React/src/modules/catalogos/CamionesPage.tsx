@@ -5,6 +5,7 @@ import { catalogosApi } from '@/api/catalogos.api';
 import { DataTable, type ColumnDef } from '@/components/common/DataTable';
 import { ChoferSelect } from '@/components/selectors';
 import { confirmDeleteOrDeactivate } from '@/lib/sweetalert';
+import { ExpedienteCamionModal } from '@/components/common/ExpedienteCamionModal';
 import { useModulePermissions } from '@/hooks/useModulePermissions';
 import type { CamionDto, GuardarCamionDto, ChoferDto } from '@/types';
 
@@ -15,6 +16,7 @@ export const CamionesPage: React.FC = () => {
   const [modalAbierto, setModalAbierto] = useState(false);
   const [modoEdicionId, setModoEdicionId] = useState<number | null>(null);
   const [filtroEstado, setFiltroEstado] = useState<'OPERATIVOS' | 'ACTIVO' | 'MANTENIMIENTO' | 'TODOS'>('OPERATIVOS');
+  const [expedienteCamionId, setExpedienteCamionId] = useState<number | null>(null);
 
   const initialForm: GuardarCamionDto = {
     placa: '',
@@ -271,6 +273,15 @@ export const CamionesPage: React.FC = () => {
       className: 'text-right',
       cell: (row) => (
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '6px' }}>
+          <button
+            type="button"
+            onClick={() => setExpedienteCamionId(row.id)}
+            className="btn btn-sm btn-outline"
+            style={{ height: '30px', padding: '0 8px', fontSize: '11.5px', color: '#1d4ed8', borderColor: '#bfdbfe', background: '#eff6ff', fontWeight: 700 }}
+            title="Ver Historial Completo (Taller, Combustible, Repuestos y Fotos)"
+          >
+            <i className="fa-solid fa-folder-open mr-1"></i> Historial
+          </button>
           {canEdit && (
             <button
               type="button"
@@ -628,6 +639,11 @@ export const CamionesPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      <ExpedienteCamionModal
+        camionId={expedienteCamionId}
+        onClose={() => setExpedienteCamionId(null)}
+      />
     </div>
   );
 };

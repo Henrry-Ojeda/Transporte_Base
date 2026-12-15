@@ -11,6 +11,8 @@ export interface ControlRutaDto {
   choferId?: number;
   choferNombre?: string;
   procesoActualId?: number;
+  devueltoReceptoria?: boolean;
+  motivoDevolucion?: string;
   rutaLogisticaId?: number;
   rutasLogisticasIds?: number[];
   rutasLogisticasNombres?: string;
@@ -96,6 +98,7 @@ export interface RutaLogisticaDto {
 export interface DespachoCompaniaDto {
   id: number;
   fecha: string;
+  cicloId?: number;
   usuarioId?: number;
   conductorId?: number;
   nombreConductor?: string;

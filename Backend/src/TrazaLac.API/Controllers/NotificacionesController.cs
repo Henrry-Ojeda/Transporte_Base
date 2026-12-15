@@ -116,6 +116,18 @@ namespace TrazaLac.API.Controllers
             return Ok(new { success = ok });
         }
 
+        [HttpPost("push/desactivar-token")]
+        public async Task<IActionResult> DesactivarTokenFcm([FromBody] RegistrarTokenFcmRequest dto)
+        {
+            var userId = GetCurrentUserId();
+            if (userId <= 0) return Unauthorized(new { message = "Usuario no identificado." });
+            if (string.IsNullOrWhiteSpace(dto?.Token))
+                return BadRequest(new { message = "Token FCM requerido." });
+
+            await _notificacionesRepository.DesactivarTokenFcmAsync(dto.Token.Trim());
+            return Ok(new { success = true });
+        }
+
         [HttpPost("push/enviar-actualizacion")]
         [Authorize(Roles = "ADMIN,SUPERADMIN")]
         public async Task<IActionResult> EnviarPushActualizacion([FromBody] EnviarPushActualizacionRequest dto)

@@ -1,5 +1,5 @@
 {
-  "version": "2.0.1",
+  "version": "2.0.25",
   "apkUrl": "https://transporte-base.vercel.app/downloads/trazalac-app-movil.apk",
-  "notas": "v2.0.1: Arranque directo sin flash de Login, bloqueo anti-doble descarga en notificaciones de actualización y Receptoría móvil desglosada por Vaca, Búfala, Ácida y Transporte."
+  "notas": "v2.0.25: Caché inteligente de actualización (reutiliza el APK ya descargado al conceder permiso sin volver a descargar ni gastar datos + auto-limpieza automática del espacio en disco al instalar) + validación anti-envío de tickets vacíos + orden cronológico estricto."
 }

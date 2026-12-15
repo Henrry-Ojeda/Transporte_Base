@@ -55,6 +55,7 @@ export const EmpresaPage: React.FC = () => {
 
   const [form, setForm] = useState<EmpresaConfigDto>({
     nombreEmpresa: '',
+    nombreCorto: '',
     rif: '',
     direccion: '',
     telefono: '',
@@ -82,6 +83,7 @@ export const EmpresaPage: React.FC = () => {
       setForm({
         id: config.id,
         nombreEmpresa: nom,
+        nombreCorto: (config as any).nombreCorto || (config as any).NombreCorto || '',
         rif: config.rif || (config as any).Rif || '',
         direccion: config.direccion || (config as any).Direccion || '',
         telefono: config.telefono || (config as any).Telefono || '',
@@ -133,6 +135,7 @@ export const EmpresaPage: React.FC = () => {
       ...form,
       nombre: nombreLimpio,
       nombreEmpresa: nombreLimpio,
+      nombreCorto: (form.nombreCorto || '').trim(),
       reciboConfigJson: JSON.stringify(reciboConfig),
     };
     guardarMutation.mutate(payload);
@@ -344,19 +347,39 @@ export const EmpresaPage: React.FC = () => {
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
-                Nombre Comercial / Razón Social <span className="text-rose-500">*</span>
-              </label>
-              <input
-                type="text"
-                value={form.nombreEmpresa}
-                onChange={(e) => setForm({ ...form, nombreEmpresa: e.target.value })}
-                placeholder="Ej: Mi Empresa Láctea C.A."
-                disabled={!canEdit}
-                className="form-input w-full h-9 text-sm font-bold text-slate-900 rounded-lg"
-                required
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Nombre Comercial / Razón Social <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={form.nombreEmpresa}
+                  onChange={(e) => setForm({ ...form, nombreEmpresa: e.target.value })}
+                  placeholder="Ej: Mi Empresa Láctea C.A."
+                  disabled={!canEdit}
+                  className="form-input w-full h-9 text-sm font-bold text-slate-900 rounded-lg"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Nombre Corto (Etiquetas Operativas)
+                </label>
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={form.nombreCorto || ''}
+                  onChange={(e) => setForm({ ...form, nombreCorto: e.target.value })}
+                  placeholder="Ej: Campo Verde (vacío = usa Nombre Comercial)"
+                  disabled={!canEdit}
+                  className="form-input w-full h-9 text-sm font-bold text-sky-900 rounded-lg"
+                />
+                <span className="text-[10.5px] text-slate-500">
+                  Se muestra en Dashboard y Administración como &ldquo;Entradas {form.nombreCorto?.trim() || form.nombreEmpresa || 'Empresa'}&rdquo;.
+                </span>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

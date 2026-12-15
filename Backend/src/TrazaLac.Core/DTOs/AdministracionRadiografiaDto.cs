@@ -61,6 +61,7 @@ namespace TrazaLac.Core.DTOs
         public decimal GastoCombustibleUSD { get; set; }
         public decimal GastoMantenimientoUSD { get; set; }
         public decimal GastoRepuestosUSD { get; set; }
+        public decimal GastoWhatsAppUSD { get; set; }
         public decimal CostoMermaValorizadaUSD { get; set; }
         public decimal TotalGastosOperativosUSD { get; set; }
         public decimal TotalGastosOperativosBs { get; set; }

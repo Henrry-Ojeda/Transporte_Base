@@ -56,6 +56,8 @@ namespace TrazaLac.Core.Security
             ["PAGOS_PERSONAL"] = new[] { "MOD_PAGOS_PERSONAL" },
             ["HISTORIAL_PAGOS"] = new[] { "MOD_HISTORIAL_PAGOS", "MOD_PAGOS_PERSONAL" },
             ["ADMINISTRACION"] = new[] { "MOD_ADMINISTRACION_GENERAL" },
+            ["CONTROL_GASTOS"] = new[] { "MOD_CONTROL_GASTOS" },
+            ["GASTOS"] = new[] { "MOD_CONTROL_GASTOS" },
 
             // Adelantos & Cobranzas
             ["ADELANTOS_FINCAS"] = new[] { "MOD_LIQUIDACIONES" },

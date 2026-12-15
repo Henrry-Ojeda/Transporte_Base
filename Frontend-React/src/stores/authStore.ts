@@ -254,6 +254,9 @@ export const useAuthStore = create<AuthState>()(
         if (tabId.toLowerCase() === 'bufala' && !hasTenantModule('MOD_LECHE_BUFALA')) {
           return false;
         }
+        if (tabId.toLowerCase() === 'gastos-operativos' && !hasTenantModule('MOD_CONTROL_GASTOS')) {
+          return false;
+        }
 
         if (isAdmin()) return true;
 
@@ -266,6 +269,7 @@ export const useAuthStore = create<AuthState>()(
           'entregas': ['ENTREGAS_VER'],
           'receptoria': ['ENTREGAS_VER'],
           'calidad-leche': ['CALIDAD_VER', 'CALIDAD_LECHE_VER'],
+          'seguimiento-fincas': ['SEGUIMIENTO_FINCAS_VER', 'FINCAS_VER'],
           'balance': ['BALANCE_LECHE_VER'],
           'control-tanques': ['BALANCE_LECHE_VER'],
           'bufala': ['TRAZABILIDAD_BUFALA_VER'],
@@ -297,6 +301,7 @@ export const useAuthStore = create<AuthState>()(
           'pagos-usuarios': ['PAGOS_PERSONAL_VER'],
           'historial-pagos': ['HISTORIAL_PAGOS_VER', 'PAGOS_PERSONAL_VER'],
           'administracion': ['ADMINISTRACION_VER'],
+          'gastos-operativos': ['GASTOS_VER'],
 
           // Adelantos
           'adelantos': ['ADELANTOS_FINCAS_VER', 'ADELANTOS_PERSONAL_VER', 'ADELANTOS_RECEPTORIA_VER'],

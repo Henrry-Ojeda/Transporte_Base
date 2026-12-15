@@ -45,10 +45,6 @@ namespace TrazaLac.API.Controllers
             {
                 return BadRequest(new { message = "El nombre de la ruta es obligatorio." });
             }
-            if (string.IsNullOrWhiteSpace(dto.Codigo))
-            {
-                dto.Codigo = dto.Nombre.ToUpper().Replace(" ", "_");
-            }
 
             try
             {

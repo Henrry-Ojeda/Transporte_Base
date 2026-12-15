@@ -124,7 +124,7 @@ namespace TrazaLac.Infrastructure.Repositories
                            OR e.Observacion LIKE '%Control Companias #' + CAST(cc2.Id AS VARCHAR) + '%'
                            OR e.Observacion LIKE 'Entrega #' + CAST(cc2.Id AS VARCHAR) + '%'
                            OR (e.ControlRutaId IS NOT NULL AND cc2.ControlRutaId = e.ControlRutaId AND cc2.CompaniaId = e.CompaniaId)
-                           OR (e.ControlRutaId IS NULL AND cc2.UsuarioId = e.UsuarioId AND CAST(cc2.Fecha AS DATE) = CAST(e.Fecha AS DATE) AND cc2.CompaniaId = e.CompaniaId)
+                           OR (e.ControlRutaId IS NULL AND cc2.ControlRutaId IS NULL AND cc2.UsuarioId = e.UsuarioId AND CAST(cc2.Fecha AS DATE) = CAST(e.Fecha AS DATE) AND cc2.CompaniaId = e.CompaniaId)
                        ))
                     ORDER BY cc2.Id DESC
                 ) cc
@@ -163,16 +163,26 @@ namespace TrazaLac.Infrastructure.Repositories
 
             if (rol == "CHOFER")
             {
-                var ticket = await connection.QueryFirstOrDefaultAsync<dynamic>(
-                    @"SELECT ProcesoActualId, Estado 
-                      FROM TB_CONTROL_RUTAS 
-                      WHERE UsuarioId = @choferEfectivo AND CAST(Fecha AS DATE) = @fechaEntrega 
-                      ORDER BY Id DESC",
+                // Solo bloquear si NO existe ningún ticket abierto para el chofer en esa fecha y sí existe uno ya cerrado
+                var tieneAbierto = await connection.ExecuteScalarAsync<int>(
+                    @"SELECT COUNT(1) FROM TB_CONTROL_RUTAS
+                      WHERE UsuarioId = @choferEfectivo AND CAST(Fecha AS DATE) = @fechaEntrega
+                        AND ISNULL(ProcesoActualId, 1) = 1
+                        AND UPPER(ISNULL(Estado, '')) NOT IN ('RECIBIDO', 'ENTREGADO', 'FINALIZADO', 'CERRADO')",
                     new { choferEfectivo, fechaEntrega });
 
-                if (ticket != null && (ticket.ProcesoActualId > 1 || ticket.Estado == "RECIBIDO" || ticket.Estado == "ENTREGADO" || ticket.Estado == "FINALIZADO" || ticket.Estado == "CERRADO"))
+                if (tieneAbierto == 0)
                 {
-                    throw new InvalidOperationException("El ticket del dÃ­a ya fue recibido o finalizado. El chofer no puede registrar entregas.");
+                    var ticketCerrado = await connection.ExecuteScalarAsync<int>(
+                        @"SELECT COUNT(1) FROM TB_CONTROL_RUTAS
+                          WHERE UsuarioId = @choferEfectivo AND CAST(Fecha AS DATE) = @fechaEntrega
+                            AND (ISNULL(ProcesoActualId, 1) > 1 OR UPPER(ISNULL(Estado, '')) IN ('RECIBIDO', 'ENTREGADO', 'FINALIZADO', 'CERRADO'))",
+                        new { choferEfectivo, fechaEntrega });
+
+                    if (ticketCerrado > 0)
+                    {
+                        throw new InvalidOperationException("El ticket del dÃ­a ya fue recibido o finalizado. Crea un nuevo ticket antes de registrar otra entrega.");
+                    }
                 }
             }
 

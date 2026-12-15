@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { QrCode, Copy, Check, ExternalLink, X, Smartphone, Globe } from 'lucide-react';
 import { useAuthStore } from '@/stores/authStore';
@@ -29,8 +29,24 @@ export const tieneModuloAppMovil = (modulosExternos?: string[] | null): boolean 
 export const QrDescargaAppModal: React.FC<QrDescargaAppModalProps> = ({ open, onClose }) => {
   const [modoApp, setModoApp] = useState<'PWA' | 'EXPO'>('PWA');
   const [copiado, setCopiado] = useState(false);
+  const [apkVersion, setApkVersion] = useState<string>('');
+
+  useEffect(() => {
+    if (!open) return;
+    fetch(`/downloads/app-version.json?t=${Date.now()}`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.version) {
+          const clean = String(data.version).trim();
+          setApkVersion(clean.startsWith('v') ? clean : `v${clean}`);
+        }
+      })
+      .catch(() => {});
+  }, [open]);
 
   if (!open) return null;
+
+  const versionLabel = apkVersion || 'Android';
 
   const origin = getOrigin();
   const urlPwa = `${origin}/movil`;
@@ -88,7 +104,7 @@ export const QrDescargaAppModal: React.FC<QrDescargaAppModalProps> = ({ open, on
             {modoApp === 'PWA' ? <Globe size={20} /> : <Smartphone size={20} />}
             <div>
               <div style={{ fontSize: '15px', fontWeight: 900 }}>
-                {modoApp === 'PWA' ? 'App Web PWA (En Uso Actual)' : 'App Nativa Expo (Próximamente)'}
+                {modoApp === 'PWA' ? 'App Web PWA (En Uso Actual)' : `App Nativa Android (${versionLabel})`}
               </div>
               <div style={{ fontSize: '11px', opacity: 0.9 }}>
                 {useAuthStore.getState().user?.empresaNombre || 'TrazaLac'}
@@ -147,7 +163,7 @@ export const QrDescargaAppModal: React.FC<QrDescargaAppModalProps> = ({ open, on
               cursor: 'pointer',
             }}
           >
-            📱 Expo APK (Pronto)
+            📱 Expo APK ({versionLabel})
           </button>
         </div>
 
@@ -172,7 +188,7 @@ export const QrDescargaAppModal: React.FC<QrDescargaAppModalProps> = ({ open, on
           <p style={{ fontSize: '12px', color: '#475569', marginTop: '10px', marginBottom: '12px', lineHeight: 1.4 }}>
             {modoApp === 'PWA'
               ? 'App Web PWA actualmente en producción. Escanea para abrir directamente desde Chrome y añadir a pantalla de inicio.'
-              : 'Nueva App Nativa Android (Expo + SQLite v1.6.1) en preparación para implementación próxima.'}
+              : `App Nativa Android TrazaLac (${versionLabel}) con SQLite Offline-First, GPS y sincronización automática. Escanea para descargar el APK oficial.`}
           </p>
 
           <div
@@ -225,7 +241,7 @@ export const QrDescargaAppModal: React.FC<QrDescargaAppModalProps> = ({ open, on
                   .post('/telemetria/evento', {
                     tipoEvento: modoApp === 'PWA' ? 'APERTURA_PWA' : 'DESCARGA_APK',
                     appOrigen: modoApp === 'PWA' ? 'PWA' : 'EXPO_APK',
-                    versionApp: modoApp === 'PWA' ? 'PWA' : 'v1.6.1',
+                    versionApp: modoApp === 'PWA' ? 'PWA' : versionLabel,
                     rutaDestino: urlEfectiva,
                     dominio: typeof window !== 'undefined' ? window.location.host : undefined,
                     detalle: `Clic desde Modal QR (${modoApp})`,

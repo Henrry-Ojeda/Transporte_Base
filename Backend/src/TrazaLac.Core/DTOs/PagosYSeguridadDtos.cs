@@ -241,6 +241,7 @@ namespace TrazaLac.Core.DTOs
         public int Id { get; set; } = 1;
         public string Nombre { get; set; } = "";
         public string? NombreEmpresa { get; set; }
+        public string? NombreCorto { get; set; }
         public string? Rif { get; set; } = "";
         public string? Direccion { get; set; } = "";
         public string? Telefono { get; set; } = "";

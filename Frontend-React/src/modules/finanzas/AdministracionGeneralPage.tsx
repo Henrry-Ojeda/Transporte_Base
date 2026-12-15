@@ -27,6 +27,7 @@ import { SearchableSelect } from '@/components/common/SearchableSelect';
 import { DataTable, type ColumnDef } from '@/components/common/DataTable';
 import apiClient from '@/api/client';
 import { useAuthStore } from '@/stores/authStore';
+import { useEmpresaNombreCorto } from '@/hooks/useEmpresaNombreCorto';
 import type { CicloSemanalDto } from '@/types';
 
 type TabAdmin = 'resumen' | 'volumen' | 'fincas' | 'companias' | 'gastos';
@@ -61,6 +62,7 @@ interface RadiografiaData {
     gastoCombustibleUSD: number;
     gastoMantenimientoUSD: number;
     gastoRepuestosUSD: number;
+    gastoWhatsAppUSD?: number;
     costoMermaValorizadaUSD: number;
     totalGastosOperativosUSD: number;
     totalGastosOperativosBs: number;
@@ -269,6 +271,14 @@ export const AdministracionGeneralPage: React.FC = () => {
   const hasCombustible = useAuthStore((s) => s.hasTenantModule('MOD_COMBUSTIBLE'));
   const hasMantenimiento = useAuthStore((s) => s.hasTenantModule('MOD_MANTENIMIENTO'));
   const hasRepuestos = useAuthStore((s) => s.hasTenantModule('MOD_REPUESTOS'));
+  const hasGastosWhatsApp = useAuthStore((s) => s.hasTenantModule('MOD_CONTROL_GASTOS'));
+  const {
+    nombreCorto,
+    labelEntradasPropia,
+    labelEntradasTerceros,
+    labelServicioPropio,
+    labelServicioTerceros,
+  } = useEmpresaNombreCorto();
 
   const [tab, setTab] = useState<TabAdmin>('resumen');
   const [cicloSeleccionado, setCicloSeleccionado] = useState<string>('');
@@ -281,6 +291,7 @@ export const AdministracionGeneralPage: React.FC = () => {
   const [incCombustible, setIncCombustible] = useState(true);
   const [incMantenimiento, setIncMantenimiento] = useState(true);
   const [incRepuestos, setIncRepuestos] = useState(true);
+  const [incGastosWhatsApp, setIncGastosWhatsApp] = useState(false);
   const [incMermaValorizada, setIncMermaValorizada] = useState(false);
 
   // Filtros rápidos interactivos desde tarjetas internas
@@ -359,6 +370,7 @@ export const AdministracionGeneralPage: React.FC = () => {
       (incCombustible && hasCombustible ? pl.gastoCombustibleUSD : 0) +
       (incMantenimiento && hasMantenimiento ? pl.gastoMantenimientoUSD : 0) +
       (incRepuestos && hasRepuestos ? pl.gastoRepuestosUSD : 0) +
+      (incGastosWhatsApp && hasGastosWhatsApp ? Number(pl.gastoWhatsAppUSD || 0) : 0) +
       (incMermaValorizada ? pl.costoMermaValorizadaUSD : 0);
 
     const netoUSD = pl.margenBrutoUSD - gastosSel;
@@ -373,7 +385,7 @@ export const AdministracionGeneralPage: React.FC = () => {
       margenNetoDinamicoPct: netoPct,
       gananciaPorLitroDinamicaUSD: porLitro,
     };
-  }, [rad, incNomina, incCombustible, incMantenimiento, incRepuestos, incMermaValorizada, hasCombustible, hasMantenimiento, hasRepuestos]);
+  }, [rad, incNomina, incCombustible, incMantenimiento, incRepuestos, incGastosWhatsApp, incMermaValorizada, hasCombustible, hasMantenimiento, hasRepuestos, hasGastosWhatsApp]);
 
   const exportarExcelCompleto = () => {
     if (!rad) {
@@ -411,8 +423,8 @@ export const AdministracionGeneralPage: React.FC = () => {
       XLSX.utils.json_to_sheet(
         rad.diario.map((d) => ({
           Fecha: fmtFecha(d.fecha),
-          Ruta_Lts: d.litrosRuta,
-          Transporte_Lts: d.litrosTransporte,
+          [`Entradas_${nombreCorto.replace(/\s+/g, '_')}_Lts`]: d.litrosRuta,
+          Entradas_Transporte_Terceros_Lts: d.litrosTransporte,
           Total_Entradas_Lts: d.totalEntradas,
           Salidas_Companias_Lts: d.salidasQueseras,
           Neto_Dia_Lts: d.netoDia,
@@ -506,8 +518,8 @@ export const AdministracionGeneralPage: React.FC = () => {
   // Columnas DataTables
   const colDiario: ColumnDef<any>[] = [
     { accessorKey: 'fecha', header: 'Fecha', sortable: true, cell: (r) => <span className="font-bold text-slate-800">{fmtFecha(r.fecha)}</span> },
-    { accessorKey: 'litrosRuta', header: 'Recolección Ruta', sortable: true, className: 'text-right', cell: (r) => <span className="font-mono text-sky-700 font-semibold">{fmtLts(r.litrosRuta)}</span> },
-    { accessorKey: 'litrosTransporte', header: 'Transporte', sortable: true, className: 'text-right', cell: (r) => <span className="font-mono text-purple-700 font-semibold">{fmtLts(r.litrosTransporte)}</span> },
+    { accessorKey: 'litrosRuta', header: labelEntradasPropia, sortable: true, className: 'text-right', cell: (r) => <span className="font-mono text-sky-700 font-semibold">{fmtLts(r.litrosRuta)}</span> },
+    { accessorKey: 'litrosTransporte', header: labelEntradasTerceros, sortable: true, className: 'text-right', cell: (r) => <span className="font-mono text-purple-700 font-semibold">{fmtLts(r.litrosTransporte)}</span> },
     { accessorKey: 'totalEntradas', header: 'Total Entradas', sortable: true, className: 'text-right', cell: (r) => <span className="font-mono font-black text-slate-900">{fmtLts(r.totalEntradas)}</span> },
     { accessorKey: 'salidasQueseras', header: 'Salidas Compañías', sortable: true, className: 'text-right', cell: (r) => <span className="font-mono font-bold text-emerald-700">{fmtLts(r.salidasQueseras)}</span> },
     {
@@ -1000,6 +1012,7 @@ export const AdministracionGeneralPage: React.FC = () => {
           COMBUSTIBLE: 'bg-amber-50 text-amber-800 border-amber-200',
           MANTENIMIENTO: 'bg-rose-50 text-rose-800 border-rose-200',
           REPUESTOS: 'bg-purple-50 text-purple-800 border-purple-200',
+          WHATSAPP: 'bg-emerald-50 text-emerald-800 border-emerald-200',
         };
         return (
           <span className={`px-2 py-0.5 rounded text-[10px] font-extrabold border ${badgeColor[r.categoria] || 'bg-slate-50 text-slate-700'}`}>
@@ -1149,8 +1162,8 @@ export const AdministracionGeneralPage: React.FC = () => {
           <div className="filter-pills-bar" style={{ padding: '2px', gap: '2px' }}>
             {[
               { id: 0, label: 'Todos' },
-              { id: 1, label: 'Ruta' },
-              { id: 2, label: 'Transporte' },
+              { id: 1, label: labelServicioPropio },
+              { id: 2, label: labelServicioTerceros },
             ].map((s) => (
               <button
                 key={s.id}
@@ -1231,13 +1244,13 @@ export const AdministracionGeneralPage: React.FC = () => {
               <div className="text-[10.5px] font-mono text-slate-500 space-y-0.5 mt-0.5">
                 {(Number(pl?.litrosVendidosRuta || 0) > 0 || Number(pl?.litrosFleteTransporte || 0) === 0) && (
                   <div className="flex items-center justify-between gap-1">
-                    <span className="text-sky-700 font-bold">Ruta: {fmtUSD(pl?.ingresosVentaRutaUSD ?? facturadoUSD)}</span>
+                    <span className="text-sky-700 font-bold">{labelServicioPropio}: {fmtUSD(pl?.ingresosVentaRutaUSD ?? facturadoUSD)}</span>
                     <span className="text-slate-500">{fmtUSD(pl?.precioPromedioVentaUSD, 4)}/L</span>
                   </div>
                 )}
                 {Number(pl?.litrosFleteTransporte || 0) > 0 && (
                   <div className="flex items-center justify-between gap-1">
-                    <span className="text-purple-700 font-bold">Transp: {fmtUSD(pl?.ingresosFleteTransporteUSD)}</span>
+                    <span className="text-purple-700 font-bold">Transp. Terceros: {fmtUSD(pl?.ingresosFleteTransporteUSD)}</span>
                     <span className="text-slate-500">{fmtUSD(pl?.precioPromedioFleteUSD, 4)}/L</span>
                   </div>
                 )}
@@ -1344,6 +1357,7 @@ export const AdministracionGeneralPage: React.FC = () => {
           { label: `Combustible (${fmtUSD(pl?.gastoCombustibleUSD)})`, checked: incCombustible, set: setIncCombustible, show: hasCombustible },
           { label: `Mantenimiento (${fmtUSD(pl?.gastoMantenimientoUSD)})`, checked: incMantenimiento, set: setIncMantenimiento, show: hasMantenimiento },
           { label: `Repuestos (${fmtUSD(pl?.gastoRepuestosUSD)})`, checked: incRepuestos, set: setIncRepuestos, show: hasRepuestos },
+          { label: `Gastos WhatsApp (${fmtUSD(pl?.gastoWhatsAppUSD)})`, checked: incGastosWhatsApp, set: setIncGastosWhatsApp, show: hasGastosWhatsApp },
           { label: `Merma Valorizada (${fmtUSD(pl?.costoMermaValorizadaUSD)})`, checked: incMermaValorizada, set: setIncMermaValorizada, show: true },
         ]
           .filter((g) => g.show)
@@ -1505,11 +1519,11 @@ export const AdministracionGeneralPage: React.FC = () => {
             </h3>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
               <div className="p-3 rounded-lg bg-sky-50 border border-sky-200">
-                <span className="text-sky-700 font-bold block">Entradas Ruta</span>
+                <span className="text-sky-700 font-bold block">{labelEntradasPropia}</span>
                 <strong className="font-mono text-sm text-sky-950">{fmtLts(vol?.litrosEntradosRuta)}</strong>
               </div>
               <div className="p-3 rounded-lg bg-purple-50 border border-purple-200">
-                <span className="text-purple-700 font-bold block">Entradas Transporte</span>
+                <span className="text-purple-700 font-bold block">{labelEntradasTerceros}</span>
                 <strong className="font-mono text-sm text-purple-950">{fmtLts(vol?.litrosEntradosTransporte)}</strong>
               </div>
               <div className="p-3 rounded-lg bg-slate-100 border border-slate-200">
@@ -1869,6 +1883,20 @@ export const AdministracionGeneralPage: React.FC = () => {
                 <span className="text-[11px] font-bold text-purple-700">Repuestos</span>
                 <div className="text-lg font-black font-mono text-purple-800">{fmtUSD(pl?.gastoRepuestosUSD)}</div>
                 <div className="text-[11px] font-mono text-slate-400">{fmtBs((pl?.gastoRepuestosUSD || 0) * tasaBcv)}</div>
+              </div>
+            )}
+            {hasGastosWhatsApp && (
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => setFiltroCatGasto((p) => (p === 'WHATSAPP' ? 'TODOS' : 'WHATSAPP'))}
+                className={`bg-white p-3.5 rounded-xl border cursor-pointer transition-all ${
+                  filtroCatGasto === 'WHATSAPP' ? 'border-emerald-600 ring-2 ring-emerald-500/20' : 'border-emerald-200'
+                }`}
+              >
+                <span className="text-[11px] font-bold text-emerald-700">Gastos WhatsApp (P&amp;L)</span>
+                <div className="text-lg font-black font-mono text-emerald-800">{fmtUSD(pl?.gastoWhatsAppUSD)}</div>
+                <div className="text-[11px] font-mono text-slate-400">{fmtBs((pl?.gastoWhatsAppUSD || 0) * tasaBcv)}</div>
               </div>
             )}
           </div>

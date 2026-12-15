@@ -1488,7 +1488,7 @@ REGLAS DE RESPUESTA:
             };
 
             string json = JsonSerializer.Serialize(requestBody);
-            string[] modelos = { "gemini-2.5-flash-lite", "gemini-flash-lite-latest", "gemini-2.5-flash", "gemini-2.0-flash" };
+            string[] modelos = { "gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-flash-latest", "gemini-flash-lite-latest" };
             Exception? ultimoError = null;
 
             foreach (var modelo in modelos)

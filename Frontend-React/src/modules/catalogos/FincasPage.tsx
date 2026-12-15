@@ -516,16 +516,14 @@ export const FincasPage: React.FC = () => {
       header: 'ACCIONES',
       cell: (row) => (
         <div style={{ display: 'flex', gap: '6px' }}>
-          {hasCalidadLeche && (
-            <button
-              onClick={() => setFincaHistorial({ id: row.id, nombre: row.nombre })}
-              className="btn btn-sm btn-outline"
-              title="Historial Integral y Exámenes de Leche"
-              style={{ padding: '4px 8px' }}
-            >
-              <i className="fa-solid fa-flask-vial" style={{ color: '#0891b2' }}></i>
-            </button>
-          )}
+          <button
+            onClick={() => setFincaHistorial({ id: row.id, nombre: row.nombre })}
+            className="btn btn-sm btn-outline"
+            title={hasCalidadLeche ? 'Historial de Observaciones, Fotos y Calidad' : 'Historial de Observaciones y Fotos'}
+            style={{ padding: '4px 8px' }}
+          >
+            <i className="fa-solid fa-clipboard-list" style={{ color: '#d97706' }}></i>
+          </button>
           {canEdit && (
             <button
               onClick={() => abrirModalEditar(row)}
@@ -1476,12 +1474,10 @@ export const FincasPage: React.FC = () => {
         </div>
       )}
 
-      {hasCalidadLeche && (
-        <HistorialFincaModal
-          finca={fincaHistorial}
-          onClose={() => setFincaHistorial(null)}
-        />
-      )}
+      <HistorialFincaModal
+        finca={fincaHistorial}
+        onClose={() => setFincaHistorial(null)}
+      />
     </div>
   );
 };

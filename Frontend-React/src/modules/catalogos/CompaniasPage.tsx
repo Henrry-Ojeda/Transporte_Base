@@ -6,6 +6,7 @@ import { DataTable, type ColumnDef } from '@/components/common/DataTable';
 import { SearchableSelect, type SelectOption } from '@/components/common/SearchableSelect';
 import { confirmDeleteOrDeactivate } from '@/lib/sweetalert';
 import { useModulePermissions } from '@/hooks/useModulePermissions';
+import { LeafletMapPicker } from '@/components/maps/LeafletMapPicker';
 import type { CompaniaDto, GuardarCompaniaDto } from '@/types';
 
 const DIAS_APERTURA_OPTIONS: SelectOption[] = [
@@ -41,6 +42,7 @@ export const CompaniasPage: React.FC = () => {
   const [modalPrecio, setModalPrecio] = useState(false);
   const [filtroEstado, setFiltroEstado] = useState<'OPERATIVAS' | 'INACTIVAS' | 'TODAS'>('OPERATIVAS');
   const [filtroServicio, setFiltroServicio] = useState<'TODOS' | '1' | '2'>('TODOS');
+  const [soloSinGps, setSoloSinGps] = useState(false);
   const [companiaSeleccionada, setCompaniaSeleccionada] = useState<CompaniaDto | null>(null);
   const [nuevoPrecio, setNuevoPrecio] = useState<number>(0);
   const [modoEdicionId, setModoEdicionId] = useState<number | null>(null);
@@ -49,6 +51,8 @@ export const CompaniasPage: React.FC = () => {
     nombre: '',
     rif: '',
     direccion: '',
+    latitud: null,
+    longitud: null,
     telefono: '',
     contacto: '',
     tipoServicioId: 1,
@@ -66,9 +70,10 @@ export const CompaniasPage: React.FC = () => {
     queryFn: () => catalogosApi.getCompanias(false),
   });
 
-  const { operativasCount, inactivasCount, rutaCount, transporteCount, companiasFiltradas } = useMemo(() => {
+  const { operativasCount, inactivasCount, sinGpsCount, rutaCount, transporteCount, companiasFiltradas } = useMemo(() => {
     const ops = companias.filter((c) => c.activo);
     const inacts = companias.filter((c) => !c.activo);
+    const sinGps = ops.filter((c) => c.latitud == null || c.longitud == null).length;
     const baseEstado = companias.filter((c) => {
       if (filtroEstado === 'OPERATIVAS') return c.activo;
       if (filtroEstado === 'INACTIVAS') return !c.activo;
@@ -77,22 +82,25 @@ export const CompaniasPage: React.FC = () => {
     const rCount = baseEstado.filter((c) => Number(c.tipoServicioId ?? 1) !== 2).length;
     const tCount = baseEstado.filter((c) => Number(c.tipoServicioId ?? 1) === 2).length;
     const list = baseEstado.filter((c) => {
-      if (filtroServicio === '1') return Number(c.tipoServicioId ?? 1) !== 2;
-      if (filtroServicio === '2') return Number(c.tipoServicioId ?? 1) === 2;
+      if (filtroServicio === '1' && Number(c.tipoServicioId ?? 1) === 2) return false;
+      if (filtroServicio === '2' && Number(c.tipoServicioId ?? 1) !== 2) return false;
+      if (soloSinGps && c.latitud != null && c.longitud != null) return false;
       return true;
     });
     return {
       operativasCount: ops.length,
       inactivasCount: inacts.length,
+      sinGpsCount: sinGps,
       rutaCount: rCount,
       transporteCount: tCount,
       companiasFiltradas: list,
     };
-  }, [companias, filtroEstado, filtroServicio]);
+  }, [companias, filtroEstado, filtroServicio, soloSinGps]);
 
   // Mutaciones
   const guardarMutation = useMutation({
     mutationFn: (dto: GuardarCompaniaDto) => {
+      const tieneCoords = dto.latitud != null && dto.longitud != null && !Number.isNaN(Number(dto.latitud)) && !Number.isNaN(Number(dto.longitud));
       const payload: GuardarCompaniaDto = {
         ...dto,
         encargado: dto.contacto || dto.encargado,
@@ -100,12 +108,17 @@ export const CompaniasPage: React.FC = () => {
         precioCompraLitroUSD: dto.precioLitroUSD,
         diaAperturaSemana: dto.diaAperturaSemana || 'Martes',
         diaCierreSemana: dto.diaCierreSemana || 'Lunes',
+        latitud: tieneCoords ? Number(dto.latitud) : null,
+        longitud: tieneCoords ? Number(dto.longitud) : null,
+        limpiarCoordenadas: !tieneCoords,
       };
       return modoEdicionId ? catalogosApi.actualizarCompania(modoEdicionId, payload) : catalogosApi.crearCompania(payload);
     },
     onSuccess: (data: any) => {
       toast.success(data.message || 'Compañía guardada');
       queryClient.invalidateQueries({ queryKey: ['companias'] });
+      queryClient.invalidateQueries({ queryKey: ['companias-mapa-live'] });
+      queryClient.invalidateQueries({ queryKey: ['companias-mapa-hist'] });
       queryClient.invalidateQueries({ queryKey: ['companias-activas-cobranza'] });
       queryClient.invalidateQueries({ queryKey: ['companias-cobranzas-semanas'] });
       queryClient.invalidateQueries({ queryKey: ['companias-abonos-historial'] });
@@ -152,6 +165,8 @@ export const CompaniasPage: React.FC = () => {
       nombre: item.nombre,
       rif: item.rif || '',
       direccion: item.direccion || '',
+      latitud: item.latitud ?? null,
+      longitud: item.longitud ?? null,
       telefono: item.telefono || '',
       contacto: item.contacto || item.encargado || '',
       tipoServicioId: Number(item.tipoServicioId || 1),
@@ -227,7 +242,7 @@ export const CompaniasPage: React.FC = () => {
             <div style={{ fontSize: '11px', color: '#64748b' }}>
               {row.rif ? `RIF: ${row.rif}` : (row.direccion || 'Planta de acopio')}
             </div>
-            <div style={{ marginTop: '3px' }}>
+            <div style={{ marginTop: '3px', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
               <span
                 style={{
                   background: '#f8fafc',
@@ -247,6 +262,23 @@ export const CompaniasPage: React.FC = () => {
                 {row.diaAperturaSemana || 'Martes'} a {row.diaCierreSemana || 'Lunes'} (Cierre:{' '}
                 <strong style={{ color: '#e11d48' }}>{row.diaCierreSemana || 'Lunes'}</strong>)
               </span>
+              {row.latitud != null && row.longitud != null ? (
+                <a
+                  href={`https://www.google.com/maps?q=${row.latitud},${row.longitud}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                  className="inline-flex items-center gap-1 text-[10.5px] font-mono font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-1.5 py-0.5 rounded"
+                  title="Abrir ubicación GPS en Google Maps"
+                >
+                  <i className="fa-solid fa-location-dot text-[9px]"></i>
+                  {Number(row.latitud).toFixed(4)}, {Number(row.longitud).toFixed(4)}
+                </a>
+              ) : (
+                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-600 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
+                  <i className="fa-solid fa-location-dot text-[9px] opacity-75"></i> Sin GPS
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -447,6 +479,19 @@ export const CompaniasPage: React.FC = () => {
               {item.label}
             </button>
           ))}
+          <button
+            type="button"
+            onClick={() => setSoloSinGps((s) => !s)}
+            className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer inline-flex items-center gap-1 ${
+              soloSinGps
+                ? 'bg-amber-600 text-white'
+                : 'bg-white border border-amber-200 text-amber-700 hover:bg-amber-50'
+            }`}
+            title="Mostrar solo compañías o receptoría sin coordenadas GPS"
+          >
+            <i className="fa-solid fa-location-dot text-[10px]"></i>
+            Sin GPS ({sinGpsCount})
+          </button>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
@@ -495,7 +540,7 @@ export const CompaniasPage: React.FC = () => {
       {/* Modal Compañía (Diseño Unificado Premium + Scroll Seguro) */}
       {modalAbierto && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/65 backdrop-blur-xs">
-          <div className="bg-white w-full max-w-xl rounded-2xl shadow-2xl border border-slate-200 flex flex-col max-h-[92vh]">
+          <div className="bg-white w-full max-w-2xl rounded-2xl shadow-2xl border border-slate-200 flex flex-col max-h-[92vh]">
             <div className="px-6 py-4 bg-gradient-to-r from-slate-900 to-slate-800 text-white rounded-t-2xl flex items-center justify-between shrink-0">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 flex items-center justify-center text-base shrink-0">
@@ -621,6 +666,71 @@ export const CompaniasPage: React.FC = () => {
                     placeholder="Zona Industrial, Galpón 4..."
                     className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 outline-none"
                   />
+                </div>
+
+                {/* Coordenadas GPS (Compañía / Receptoría Principal) */}
+                <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
+                      <i className="fa-solid fa-location-crosshairs text-emerald-600"></i>
+                      Coordenadas GPS ({form.esPrincipal ? 'Receptoría Principal' : 'Compañía / Planta'})
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {form.latitud != null && form.longitud != null && (
+                        <>
+                          <a
+                            href={`https://www.google.com/maps?q=${form.latitud},${form.longitud}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[11px] font-bold text-sky-700 hover:underline inline-flex items-center gap-1"
+                          >
+                            <i className="fa-solid fa-arrow-up-right-from-square text-[9px]"></i>
+                            Google Maps
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => setForm((prev) => ({ ...prev, latitud: null, longitud: null }))}
+                            className="text-[11px] font-bold text-rose-600 hover:text-rose-700 cursor-pointer"
+                          >
+                            Limpiar
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">Latitud (GPS)</label>
+                      <input
+                        type="number"
+                        step="0.000001"
+                        value={form.latitud ?? ''}
+                        onChange={(e) => setForm({ ...form, latitud: e.target.value !== '' ? Number(e.target.value) : null })}
+                        placeholder="Ej: 10.058400"
+                        className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white font-mono text-xs text-slate-900 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">Longitud (GPS)</label>
+                      <input
+                        type="number"
+                        step="0.000001"
+                        value={form.longitud ?? ''}
+                        onChange={(e) => setForm({ ...form, longitud: e.target.value !== '' ? Number(e.target.value) : null })}
+                        placeholder="Ej: -72.553200"
+                        className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white font-mono text-xs text-slate-900 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 outline-none"
+                      />
+                    </div>
+                  </div>
+                  <LeafletMapPicker
+                    latitud={form.latitud}
+                    longitud={form.longitud}
+                    onChange={(lat, lng) => setForm((prev) => ({ ...prev, latitud: lat, longitud: lng }))}
+                    height="220px"
+                  />
+                  <p className="m-0 text-[11px] text-slate-500">
+                    Haz clic en el mapa o escribe las coordenadas exactas. Se mostrarán en el Mapa de Rutas &amp; GPS y guiarán a los choferes en la App Móvil.
+                  </p>
                 </div>
 
                 {/* Ciclo Operativo */}

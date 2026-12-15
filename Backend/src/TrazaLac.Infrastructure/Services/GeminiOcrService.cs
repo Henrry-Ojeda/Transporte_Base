@@ -68,9 +68,10 @@ namespace TrazaLac.Infrastructure.Services
             {
                 var modelEndpoints = new[]
                 {
-                    $"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={apiKeyEfectiva}",
-                    $"https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent?key={apiKeyEfectiva}",
-                    $"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={apiKeyEfectiva}"
+                    $"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key={apiKeyEfectiva}",
+                    $"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={apiKeyEfectiva}",
+                    $"https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key={apiKeyEfectiva}",
+                    $"https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent?key={apiKeyEfectiva}"
                 };
 
                 var empresaNombre = _tenantService?.GetTenantName();
@@ -395,9 +396,10 @@ Devuelve ÚNICAMENTE un JSON estricto con esta estructura (sin markdown ni expli
             var cleanBase64 = base64Imagen.Contains(",") ? base64Imagen.Split(',')[1] : base64Imagen;
             var modelEndpoints = new[]
             {
-                $"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={apiKeyEfectiva}",
-                $"https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent?key={apiKeyEfectiva}",
-                $"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={apiKeyEfectiva}"
+                $"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key={apiKeyEfectiva}",
+                $"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={apiKeyEfectiva}",
+                $"https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key={apiKeyEfectiva}",
+                $"https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent?key={apiKeyEfectiva}"
             };
 
             const string prompt = @"Eres un lector OCR de tickets térmicos de analizadores de leche (ej. Lactoscan S50 / Milkotester).

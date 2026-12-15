@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { operacionesApi } from '@/api/operaciones.api';
 import { catalogosApi } from '@/api/catalogos.api';
 import { sistemaApi } from '@/api/sistema.api';
+import { finanzasApi } from '@/api/finanzas.api';
 import { useAuth } from '@/hooks/useAuth';
 import { useAuthStore } from '@/stores/authStore';
 import { useModulePermissions } from '@/hooks/useModulePermissions';
@@ -102,6 +103,7 @@ export const ReceptoriaPage: React.FC = () => {
     tipoLeche: string;
     numeroGuiaSADA: string;
     observacion: string;
+    cicloId?: number;
   }
 
   const [despachoCamionId, setDespachoCamionId] = useState<number>(0);
@@ -361,6 +363,29 @@ export const ReceptoriaPage: React.FC = () => {
     observaciones: '',
   });
 
+  // Catálogo de Semanas Operativas para imputación contable de despachos en días de cierre
+  const { data: ciclosOperativos = [] } = useQuery<any[]>({
+    queryKey: ['ciclos-operativos-receptoria'],
+    queryFn: () => finanzasApi.getCiclos(),
+    staleTime: 1000 * 60 * 10,
+  });
+
+  const ciclosDespachoOptions = useMemo(() => {
+    const sorted = [...(ciclosOperativos || [])].sort((a: any, b: any) => Number(b.id || 0) - Number(a.id || 0));
+    return [
+      { value: '', label: 'Auto (según fecha)' },
+      ...sorted.map((c: any) => {
+        const ini = c.fechaInicio ? String(c.fechaInicio).split('T')[0] : '';
+        const fin = c.fechaFin ? String(c.fechaFin).split('T')[0] : '';
+        const act = String(c.estado || '').toUpperCase() === 'ABIERTO' ? ' ★ Activa' : '';
+        return {
+          value: String(c.id),
+          label: (c.codigo || ('Semana #' + c.id)) + ' (' + ini + ' al ' + fin + ')' + act,
+        };
+      }),
+    ];
+  }, [ciclosOperativos]);
+
   // Queries con auto-actualización reactiva en tiempo real (cada 8s)
   const { data: entregasHoy = [], isLoading: loadingEntregas } = useQuery<any[]>({
     queryKey: ['receptoria-hoy', filtroFecha],
@@ -515,6 +540,7 @@ export const ReceptoriaPage: React.FC = () => {
           tipoLeche: dest.tipoLeche,
           numeroGuiaSADA: dest.numeroGuiaSADA,
           observaciones: dest.observacion,
+          cicloId: dest.cicloId && dest.cicloId > 0 ? dest.cicloId : undefined,
         });
         results.push(res);
       }
@@ -540,12 +566,13 @@ export const ReceptoriaPage: React.FC = () => {
   });
 
   const actualizarDespachoMutation = useMutation({
-    mutationFn: (dto: { id: number; fecha: string; litrosDespachados: number; tipoLeche?: string; observacion?: string }) =>
+    mutationFn: (dto: { id: number; fecha: string; litrosDespachados: number; tipoLeche?: string; observacion?: string; cicloId?: number }) =>
       operacionesApi.actualizarDespachoCompania(dto.id, {
         fecha: dto.fecha,
         litrosDespachados: dto.litrosDespachados,
         tipoLeche: dto.tipoLeche,
-        observacion: dto.observacion
+        observacion: dto.observacion,
+        cicloId: dto.cicloId && dto.cicloId > 0 ? dto.cicloId : undefined
       }),
     onSuccess: () => {
       toast.success('Ticket de salida actualizado correctamente');
@@ -2577,154 +2604,244 @@ export const ReceptoriaPage: React.FC = () => {
                 No hay viajes a compañías en tránsito para la fecha seleccionada.
               </div>
             ) : (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '14px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(335px, 1fr))', gap: '14px' }}>
                 {salidasTransito.map((d) => {
                   const compObj = companias.find((c) => c.id === d.companiaId);
                   const camionObj = camiones.find((c) => c.id === d.camionId);
                   const nombreComp = d.nombreCompania || d.companiaNombre || compObj?.nombre || `Planta #${d.companiaId}`;
                   const placaCamion = d.camionPlaca || camionObj?.placa || 'Cisterna Planta';
+                  const conductorNom =
+                    d.nombreConductor ||
+                    (d as any).conductorNombre ||
+                    (d as any).choferNombre ||
+                    usuarios.find((u) => u.id === ((d as any).usuarioId || (d as any).conductorId))?.nombreCompleto ||
+                    'Chofer Asignado';
                   const despachados = Number(d.litrosDespachados || 0);
+                  const origenInfo = getOrigenDespacho(d);
+                  const esBufalaDesp = (d.tipoLeche || '').toUpperCase().includes('BUFAL');
+                  const fechaFmt = d.fecha ? new Date(d.fecha).toLocaleDateString('es-VE') : hoyStr;
 
                   return (
-                    <div
+                    <article
                       key={d.id}
                       style={{
                         background: '#ffffff',
                         border: '1px solid #e2e8f0',
-                        borderTop: '4px solid #9333ea',
-                        borderRadius: '10px',
-                        padding: '14px',
-                        boxShadow: '0 2px 8px rgba(0,0,0,0.04)',
+                        borderTop: '3px solid #9333ea',
+                        borderRadius: '14px',
+                        padding: '14px 15px',
+                        boxShadow: '0 2px 10px rgba(15, 23, 42, 0.05)',
                         display: 'flex',
                         flexDirection: 'column',
                         justifyContent: 'space-between',
+                        gap: '10px',
+                        overflow: 'hidden',
+                        minWidth: 0,
                       }}
                     >
-                      <div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                          <strong style={{ color: '#9333ea', fontSize: '15px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                            <i className="fa-solid fa-file-invoice"></i> Salida #{d.id}
+                      {/* Header semántico: Fila 1 (ID + Estado sin desbordar), Fila 2 (Metadatos en chips) */}
+                      <header style={{ display: 'flex', flexDirection: 'column', gap: '7px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                          <strong
+                            style={{
+                              color: '#6b21a8',
+                              fontSize: '14.5px',
+                              fontWeight: 800,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '6px',
+                              whiteSpace: 'nowrap',
+                              flexShrink: 0,
+                            }}
+                          >
+                            <i className="fa-solid fa-file-invoice" style={{ color: '#9333ea' }}></i>
+                            Salida #{d.id}
                           </strong>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                            {hasBufala && (
-                              <span
-                                className="badge"
-                                style={{
-                                  background: (d.tipoLeche || '').toUpperCase().includes('BUFAL') ? '#f3e8ff' : '#e0f2fe',
-                                  color: (d.tipoLeche || '').toUpperCase().includes('BUFAL') ? '#7e22ce' : '#0369a1',
-                                  border: `1px solid ${(d.tipoLeche || '').toUpperCase().includes('BUFAL') ? '#d8b4fe' : '#bae6fd'}`,
-                                  fontWeight: 800,
-                                  fontSize: '10.5px',
-                                  padding: '2px 8px',
-                                  borderRadius: '6px',
-                                }}
-                              >
-                                {(d.tipoLeche || '').toUpperCase().includes('BUFAL') ? '🐃 BÚFALA' : '🥛 VACA'}
-                              </span>
-                            )}
+                          <span
+                            style={{
+                              background: '#fef3c7',
+                              color: '#b45309',
+                              fontWeight: 800,
+                              fontSize: '10.5px',
+                              border: '1px solid #fcd34d',
+                              letterSpacing: '0.03em',
+                              padding: '3px 8px',
+                              borderRadius: '999px',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              whiteSpace: 'nowrap',
+                              flexShrink: 0,
+                            }}
+                          >
+                            <i className="fa-solid fa-clock-rotate-left"></i> ESPERANDO CHOFER
+                          </span>
+                        </div>
+
+                        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '5px' }}>
+                          {hasBufala && (
                             <span
-                              className="badge"
                               style={{
-                                background: getOrigenDespacho(d).bg,
-                                color: getOrigenDespacho(d).color,
-                                border: `1px solid ${getOrigenDespacho(d).border}`,
+                                background: esBufalaDesp ? '#f3e8ff' : '#e0f2fe',
+                                color: esBufalaDesp ? '#7e22ce' : '#0369a1',
+                                border: `1px solid ${esBufalaDesp ? '#d8b4fe' : '#bae6fd'}`,
                                 fontWeight: 800,
                                 fontSize: '10px',
                                 padding: '2px 7px',
                                 borderRadius: '6px',
+                                whiteSpace: 'nowrap',
                               }}
                             >
-                              {getOrigenDespacho(d).label}
+                              {esBufalaDesp ? '🐃 BÚFALA' : '🥛 VACA'}
                             </span>
-                            <span
-                              className="badge"
-                              style={{
-                                background: '#fef3c7',
-                                color: '#b45309',
-                                fontWeight: 800,
-                                fontSize: '11px',
-                                border: '1px solid #fde68a',
-                                letterSpacing: '0.04em',
-                                padding: '3px 8px',
-                                borderRadius: '6px',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '4px',
-                              }}
-                            >
-                              <i className="fa-solid fa-clock-rotate-left"></i> ESPERANDO CHOFER
-                            </span>
-                          </div>
-                        </div>
-
-                        <div style={{ fontSize: '12px', color: '#64748b', fontWeight: 600, marginBottom: '6px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                          <i className="fa-regular fa-calendar-days" style={{ color: '#9333ea' }}></i>
-                          <span>Fecha: <strong style={{ color: '#0f172a' }}>{d.fecha ? new Date(d.fecha).toLocaleDateString('es-VE') : hoyStr}</strong></span>
-                        </div>
-
-                        <div style={{ fontSize: '14px', color: '#0f172a', fontWeight: 800, marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                          <i className="fa-solid fa-user-tie" style={{ color: '#9333ea' }}></i>
-                          <span>{d.nombreConductor || (d as any).conductorNombre || (d as any).choferNombre || usuarios.find(u => u.id === ((d as any).usuarioId || (d as any).conductorId))?.nombreCompleto || 'Chofer Asignado'}</span>
-                          <span style={{ fontSize: '11.5px', color: '#64748b', fontWeight: 500 }}>• {placaCamion}</span>
-                        </div>
-
-                        {d.numeroGuiaSADA && (
-                          <div style={{ fontSize: '11.5px', color: '#64748b', marginBottom: '4px' }}>
-                            <i className="fa-solid fa-file-shield" style={{ color: '#9333ea', marginRight: '5px' }}></i>
-                            Guía SADA: <strong style={{ color: '#1e293b' }}>{d.numeroGuiaSADA}</strong>
-                          </div>
-                        )}
-
-                        <div style={{ fontSize: '12.5px', color: '#475569', marginBottom: '8px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                            <i className="fa-solid fa-building-wheat" style={{ color: '#9333ea' }}></i>
-                            <span>Destino: <strong style={{ color: '#1e293b' }}>{nombreComp}</strong></span>
-                          </div>
+                          )}
+                          <span
+                            style={{
+                              background: origenInfo.bg,
+                              color: origenInfo.color,
+                              border: `1px solid ${origenInfo.border}`,
+                              fontWeight: 800,
+                              fontSize: '10px',
+                              padding: '2px 7px',
+                              borderRadius: '6px',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {origenInfo.label}
+                          </span>
+                          <span
+                            style={{
+                              background: '#f8fafc',
+                              color: '#475569',
+                              border: '1px solid #e2e8f0',
+                              fontWeight: 700,
+                              fontSize: '10px',
+                              padding: '2px 7px',
+                              borderRadius: '6px',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            <i className="fa-regular fa-calendar-days" style={{ color: '#9333ea' }}></i>
+                            {fechaFmt}
+                          </span>
                           {esReceptoriaPrincipal(nombreComp) && (
                             <span
-                              className="badge"
                               style={{
                                 background: '#dcfce7',
                                 color: '#166534',
                                 border: '1px solid #86efac',
                                 fontWeight: 800,
                                 fontSize: '10px',
-                                padding: '2px 8px',
+                                padding: '2px 7px',
                                 borderRadius: '6px',
+                                whiteSpace: 'nowrap',
                               }}
                             >
                               🏢 PLANTA PRINCIPAL
                             </span>
                           )}
                         </div>
+                      </header>
 
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#faf5ff', border: '1px solid #e9d5ff', padding: '8px 10px', borderRadius: '6px', margin: '8px 0' }}>
-                          <span style={{ fontSize: '12px', color: '#7e22ce', fontWeight: 600 }}>Litros Salida:</span>
-                          <strong style={{ fontFamily: 'monospace', fontSize: '16px', color: '#9333ea', fontWeight: 800 }}>{despachados.toLocaleString()} Lts</strong>
-                        </div>
-
-                        {/* Aviso Operativo de Confirmación por Chofer */}
+                      {/* Contenido principal: Destino + Chofer a la izquierda, KPI Litros a la derecha */}
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                         <div
                           style={{
-                            background: '#eff6ff',
-                            border: '1px solid #bfdbfe',
-                            borderRadius: '8px',
-                            padding: '6px 8px',
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: '10px',
+                            background: 'linear-gradient(135deg, #faf5ff, #f8fafc)',
+                            border: '1px solid #e9d5ff',
+                            borderRadius: '10px',
+                            padding: '10px 12px',
+                          }}
+                        >
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div style={{ fontSize: '10px', fontWeight: 700, color: '#7e22ce', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                              Destino
+                            </div>
+                            <div
+                              style={{
+                                fontSize: '14.5px',
+                                fontWeight: 800,
+                                color: '#0f172a',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                              title={nombreComp}
+                            >
+                              {nombreComp}
+                            </div>
+                            <div
+                              style={{
+                                fontSize: '11.5px',
+                                color: '#475569',
+                                fontWeight: 600,
+                                marginTop: '3px',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '5px',
+                                flexWrap: 'wrap',
+                              }}
+                            >
+                              <i className="fa-solid fa-user-tie" style={{ color: '#9333ea', fontSize: '11px' }}></i>
+                              <span style={{ color: '#1e293b', fontWeight: 700 }}>{conductorNom}</span>
+                              <span style={{ color: '#94a3b8' }}>•</span>
+                              <span>{placaCamion}</span>
+                            </div>
+                            {d.numeroGuiaSADA && (
+                              <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>
+                                <i className="fa-solid fa-file-shield" style={{ color: '#9333ea', marginRight: '4px' }}></i>
+                                Guía: <strong style={{ color: '#1e293b' }}>{d.numeroGuiaSADA}</strong>
+                              </div>
+                            )}
+                          </div>
+
+                          <div
+                            style={{
+                              textAlign: 'right',
+                              background: '#ffffff',
+                              border: '1px solid #e9d5ff',
+                              borderRadius: '8px',
+                              padding: '6px 10px',
+                              flexShrink: 0,
+                            }}
+                          >
+                            <div style={{ fontSize: '9.5px', fontWeight: 700, color: '#7e22ce', textTransform: 'uppercase' }}>
+                              Salida
+                            </div>
+                            <strong style={{ fontFamily: 'monospace', fontSize: '16px', color: '#7e22ce', fontWeight: 900, whiteSpace: 'nowrap' }}>
+                              {despachados.toLocaleString()} L
+                            </strong>
+                          </div>
+                        </div>
+
+                        <div
+                          style={{
                             fontSize: '11px',
-                            color: '#1e40af',
+                            color: '#1d4ed8',
+                            background: '#eff6ff',
+                            border: '1px solid #dbeafe',
+                            borderRadius: '8px',
+                            padding: '5px 9px',
                             fontWeight: 600,
                             display: 'flex',
                             alignItems: 'center',
                             gap: '6px',
-                            marginBottom: '10px',
                           }}
                         >
-                          <i className="fa-solid fa-mobile-screen-button text-blue-600"></i>
-                          <span>El chofer confirma litros y foto del recibo desde la App Móvil.</span>
+                          <i className="fa-solid fa-mobile-screen-button" style={{ flexShrink: 0 }}></i>
+                          <span>El chofer confirma litros y recibo desde la App Móvil.</span>
                         </div>
                       </div>
 
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      {/* Footer semántico: Acciones compactas en fila sin apilar 4 botones gigantes */}
+                      <footer style={{ display: 'flex', flexDirection: 'column', gap: '6px', paddingTop: '2px' }}>
                         {d.controlRutaId && (fincasCatalogo || []).some((fc: any) => Number(fc.companiaId) === Number(d.companiaId)) && (
                           <button
                             type="button"
@@ -2735,152 +2852,157 @@ export const ReceptoriaPage: React.FC = () => {
                               fontWeight: 700,
                               fontSize: '11.5px',
                               background: ticketsFincasValidadas.has(Number(d.controlRutaId)) ? '#dcfce7' : '#ecfdf5',
-                              border: `1.5px solid ${ticketsFincasValidadas.has(Number(d.controlRutaId)) ? '#86efac' : '#a7f3d0'}`,
+                              border: `1px solid ${ticketsFincasValidadas.has(Number(d.controlRutaId)) ? '#86efac' : '#a7f3d0'}`,
                               color: ticketsFincasValidadas.has(Number(d.controlRutaId)) ? '#15803d' : '#047857',
-                              padding: '7px',
-                              borderRadius: '6px',
+                              padding: '6px 10px',
+                              borderRadius: '8px',
                               display: 'inline-flex',
                               alignItems: 'center',
                               justifyContent: 'center',
                               gap: '6px',
                               cursor: 'pointer',
-                              boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
                             }}
                             title="Auditar y validar litros y recibos de cada finca antes de confirmar"
                           >
                             <i className={`fa-solid ${ticketsFincasValidadas.has(Number(d.controlRutaId)) ? 'fa-circle-check text-green-600' : 'fa-clipboard-check text-emerald-600'}`}></i>
-                            {ticketsFincasValidadas.has(Number(d.controlRutaId)) ? '✅ Fincas & Recibos Auditados' : '📋 Auditar Fincas & Recibos'}
+                            {ticketsFincasValidadas.has(Number(d.controlRutaId)) ? 'Fincas & Recibos Auditados' : 'Auditar Fincas & Recibos'}
                           </button>
                         )}
 
-                        {canEditEntregas && (
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            onClick={() => {
-                              setDespachoAEditar({
-                                id: d.id,
-                                fecha: d.fecha ? String(d.fecha).split('T')[0] : hoyStr,
-                                litrosDespachados: despachados,
-                                tipoLeche: d.tipoLeche || 'VACA',
-                                observacion: d.observacion || '',
-                              });
-                              setModalEditarDespacho(true);
-                            }}
-                            style={{
-                              width: '100%',
-                              fontWeight: 700,
-                              fontSize: '11.5px',
-                              background: '#eff6ff',
-                              border: '1px solid #bfdbfe',
-                              color: '#1d4ed8',
-                              padding: '7px',
-                              borderRadius: '6px',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              gap: '6px',
-                              cursor: 'pointer',
-                            }}
-                            title="Editar fecha, litros o detalles antes de que el chofer confirme"
-                          >
-                            <i className="fa-solid fa-pen-to-square"></i> Editar Ticket
-                          </button>
-                        )}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                          {(canCreateEntregas || canEditEntregas) && (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() => {
+                                setDespachoSeleccionado(d);
+                                setLitrosConfirmadosInput(Number(d.litrosDespachados || (d as any).LitrosDespachados || 0));
+                                setObsConfirmacionInput('');
+                                if (
+                                  d.controlRutaId &&
+                                  !ticketsFincasValidadas.has(Number(d.controlRutaId)) &&
+                                  (fincasCatalogo || []).some((fc: any) => Number(fc.companiaId) === Number(d.companiaId))
+                                ) {
+                                  abrirModalValidarFincasDesdeDespacho(d);
+                                } else {
+                                  setModalConfirmar(true);
+                                }
+                              }}
+                              style={{
+                                flex: 1,
+                                minWidth: '125px',
+                                fontWeight: 700,
+                                fontSize: '11.5px',
+                                background: '#ecfdf5',
+                                border: '1px solid #a7f3d0',
+                                color: '#047857',
+                                padding: '7px 10px',
+                                borderRadius: '8px',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                gap: '5px',
+                                cursor: 'pointer',
+                                whiteSpace: 'nowrap',
+                              }}
+                              title="Validar manualmente en caso de contingencia (Soporte Admin)"
+                            >
+                              <i className="fa-solid fa-clipboard-check"></i> Validar Manual
+                            </button>
+                          )}
 
-                        {(canCreateEntregas || canEditEntregas) && (
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            onClick={() => {
-                              setDespachoSeleccionado(d);
-                              setLitrosConfirmadosInput(Number(d.litrosDespachados || (d as any).LitrosDespachados || 0));
-                              setObsConfirmacionInput('');
-                              if (
-                                d.controlRutaId &&
-                                !ticketsFincasValidadas.has(Number(d.controlRutaId)) &&
-                                (fincasCatalogo || []).some((fc: any) => Number(fc.companiaId) === Number(d.companiaId))
-                              ) {
-                                abrirModalValidarFincasDesdeDespacho(d);
-                              } else {
-                                setModalConfirmar(true);
-                              }
-                            }}
-                            style={{
-                              width: '100%',
-                              fontWeight: 700,
-                              fontSize: '11.5px',
-                              background: '#f8fafc',
-                              border: '1px solid #cbd5e1',
-                              color: '#334155',
-                              padding: '7px',
-                              borderRadius: '6px',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              gap: '6px',
-                              cursor: 'pointer',
-                            }}
-                            title="Validar manualmente en caso de contingencia"
-                          >
-                            <i className="fa-solid fa-clipboard-check text-emerald-600"></i> Validar Manualmente (Soporte Admin)
-                          </button>
-                        )}
+                          {canEditEntregas && (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() => {
+                                setDespachoAEditar({
+                                  id: d.id,
+                                  fecha: d.fecha ? String(d.fecha).split('T')[0] : hoyStr,
+                                  litrosDespachados: despachados,
+                                  tipoLeche: d.tipoLeche || 'VACA',
+                                  observacion: d.observacion || '',
+                                  cicloId: Number(d.cicloId || 0) || undefined,
+                                });
+                                setModalEditarDespacho(true);
+                              }}
+                              style={{
+                                fontWeight: 700,
+                                fontSize: '11.5px',
+                                background: '#eff6ff',
+                                border: '1px solid #bfdbfe',
+                                color: '#1d4ed8',
+                                padding: '7px 11px',
+                                borderRadius: '8px',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                gap: '5px',
+                                cursor: 'pointer',
+                                whiteSpace: 'nowrap',
+                              }}
+                              title="Editar fecha, litros o detalles antes de que el chofer confirme"
+                            >
+                              <i className="fa-solid fa-pen-to-square"></i> Editar
+                            </button>
+                          )}
 
-                        {canDeleteEntregas && d.controlRutaId && (
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            onClick={() => handleDevolverTicketAlChofer(Number(d.controlRutaId))}
-                            style={{
-                              width: '100%',
-                              fontWeight: 700,
-                              fontSize: '11px',
-                              background: '#fff1f2',
-                              color: '#be123c',
-                              border: '1px solid #fecdd3',
-                              padding: '6px',
-                              borderRadius: '6px',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              gap: '6px',
-                              cursor: 'pointer',
-                            }}
-                            title="Devolver ticket al chofer para que pueda agregar o modificar fincas"
-                          >
-                            <i className="fa-solid fa-arrow-rotate-left"></i> Devolver Ticket al Chofer
-                          </button>
-                        )}
+                          {canDeleteEntregas && d.controlRutaId && (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() => handleDevolverTicketAlChofer(Number(d.controlRutaId))}
+                              style={{
+                                fontWeight: 700,
+                                fontSize: '11.5px',
+                                background: '#fff1f2',
+                                color: '#be123c',
+                                border: '1px solid #fecdd3',
+                                padding: '7px 9px',
+                                borderRadius: '8px',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                gap: '4px',
+                                cursor: 'pointer',
+                                whiteSpace: 'nowrap',
+                              }}
+                              title="Devolver ticket al chofer para que pueda agregar o modificar fincas"
+                              aria-label="Devolver ticket al chofer"
+                            >
+                              <i className="fa-solid fa-arrow-rotate-left"></i> Devolver
+                            </button>
+                          )}
 
-                        {canDeleteEntregas && (
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            disabled={eliminarDespachoMutation.isPending}
-                            onClick={() => handleEliminarDespacho(d)}
-                            style={{
-                              width: '100%',
-                              fontWeight: 700,
-                              fontSize: '11px',
-                              background: '#fef2f2',
-                              color: '#b91c1c',
-                              border: '1px solid #fca5a5',
-                              padding: '6px',
-                              borderRadius: '6px',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              gap: '6px',
-                              cursor: 'pointer',
-                            }}
-                            title="Eliminar definitivamente este ticket de despacho y su entrega asociada"
-                          >
-                            <i className="fa-solid fa-trash-can"></i> Eliminar Despacho
-                          </button>
-                        )}
-                      </div>
-                    </div>
+                          {canDeleteEntregas && (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              disabled={eliminarDespachoMutation.isPending}
+                              onClick={() => handleEliminarDespacho(d)}
+                              style={{
+                                fontWeight: 700,
+                                fontSize: '12px',
+                                background: '#fef2f2',
+                                color: '#b91c1c',
+                                border: '1px solid #fca5a5',
+                                padding: '7px 10px',
+                                borderRadius: '8px',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                cursor: 'pointer',
+                                flexShrink: 0,
+                              }}
+                              title="Eliminar definitivamente este ticket de despacho y su entrega asociada"
+                              aria-label="Eliminar despacho"
+                            >
+                              <i className="fa-solid fa-trash-can"></i>
+                            </button>
+                          )}
+                        </div>
+                      </footer>
+                    </article>
                   );
                 })}
               </div>
@@ -3768,8 +3890,8 @@ export const ReceptoriaPage: React.FC = () => {
             className="content-card"
             style={{
               width: '100%',
-              maxWidth: '960px',
-              maxHeight: '90vh',
+              maxWidth: '1140px',
+              maxHeight: '88vh',
               display: 'flex',
               flexDirection: 'column',
               background: '#ffffff',
@@ -3782,26 +3904,28 @@ export const ReceptoriaPage: React.FC = () => {
             {/* Cabecera del Modal */}
             <div
               style={{
-                padding: '16px 22px',
+                padding: '13px 20px',
                 background: 'linear-gradient(135deg, #9333ea, #7e22ce)',
                 color: '#ffffff',
                 display: 'flex',
                 justifyContent: 'space-between',
                 alignItems: 'center',
+                flexShrink: 0,
               }}
             >
               <div>
-                <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#ffffff', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <h3 style={{ margin: 0, fontSize: '15.5px', fontWeight: 800, color: '#ffffff', display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <i className="fa-solid fa-truck-arrow-right"></i> Nuevo Ticket Salida a Compañía
                 </h3>
                 <span style={{ fontSize: '11.5px', color: '#e9d5ff', marginTop: '2px', display: 'block' }}>
-                  Despacho desde tanques de receptoría hacia plantas procesadoras (Soporta múltiples destinos)
+                  Despacho desde tanques de receptoría hacia plantas procesadoras (soporta múltiples destinos)
                 </span>
               </div>
               <button
                 type="button"
                 onClick={() => setModalNuevoDespacho(false)}
                 style={{ background: 'transparent', border: 'none', color: '#ffffff', fontSize: '18px', cursor: 'pointer', padding: '4px' }}
+                aria-label="Cerrar modal"
               >
                 <i className="fa-solid fa-xmark"></i>
               </button>
@@ -3826,327 +3950,387 @@ export const ReceptoriaPage: React.FC = () => {
                   destinos: destinosSalida,
                 });
               }}
-              style={{ padding: '20px', overflowY: 'auto', flex: 1 }}
+              style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}
             >
-              {/* SECCIÓN 1: TRANSPORTE Y CONDUCTOR */}
-              <div style={{ background: '#faf5ff', border: '1.5px solid #d8b4fe', borderRadius: '12px', padding: '14px 16px', marginBottom: '18px' }}>
-                <div style={{ fontSize: '12px', fontWeight: 800, color: '#6b21a8', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '10px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <i className="fa-solid fa-truck"></i> 1. Unidad de Transporte y Conductor
+              {/* Cuerpo scrollable */}
+              <div style={{ padding: '16px 20px', overflowY: 'auto', flex: 1 }}>
+                {/* SECCIÓN 1: TRANSPORTE Y CONDUCTOR (compacta) */}
+                <div style={{ background: '#faf5ff', border: '1px solid #d8b4fe', borderRadius: '11px', padding: '10px 14px', marginBottom: '12px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
+                    <div style={{ fontSize: '11.5px', fontWeight: 800, color: '#6b21a8', textTransform: 'uppercase', letterSpacing: '0.04em', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <i className="fa-solid fa-truck"></i> 1. Unidad de Transporte y Conductor
+                    </div>
+                    {despachoCamionId > 0 && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '11.5px', color: '#7e22ce', fontWeight: 600 }}>
+                        <span>
+                          <i className="fa-solid fa-gauge-high"></i> Cap:{' '}
+                          <strong>{(camiones.find((c) => c.id === despachoCamionId)?.capacidadLitros || 0).toLocaleString()} L</strong>
+                        </span>
+                        <span>&bull;</span>
+                        <span>
+                          <i className="fa-solid fa-user-check"></i>{' '}
+                          <strong>{camiones.find((c) => c.id === despachoCamionId)?.choferNombre || 'Sin chofer fijo'}</strong>
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '10px' }}>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
+                        Fecha del Despacho *
+                      </label>
+                      <input
+                        type="date"
+                        value={fechaDespacho}
+                        onChange={(e) => setFechaDespacho(e.target.value)}
+                        required
+                        style={{
+                          width: '100%',
+                          height: '38px',
+                          padding: '6px 10px',
+                          fontSize: '12.5px',
+                          fontWeight: 700,
+                          color: '#1e293b',
+                          background: '#ffffff',
+                          border: '1.5px solid #cbd5e1',
+                          borderRadius: '8px',
+                        }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
+                        Camión Cisterna *
+                      </label>
+                      <CamionSelect
+                        value={despachoCamionId || undefined}
+                        onChange={(val) => {
+                          const num = val || 0;
+                          setDespachoCamionId(num);
+                          const cMatch = camiones.find((c) => c.id === num);
+                          if (cMatch && cMatch.usuarioId) {
+                            setDespachoUsuarioId(cMatch.usuarioId);
+                          }
+                        }}
+                        placeholder="-- Seleccionar Camión --"
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
+                        Conductor Asignado *
+                      </label>
+                      <ChoferSelect
+                        value={despachoUsuarioId || undefined}
+                        onChange={(val) => setDespachoUsuarioId(val || 0)}
+                        placeholder="-- Seleccionar Conductor --"
+                      />
+                    </div>
+                  </div>
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '14px', marginBottom: '8px' }}>
-                  {/* Fecha del Despacho */}
-                  <div>
-                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
-                      Fecha del Despacho / Ticket *
-                    </label>
-                    <input
-                      type="date"
-                      value={fechaDespacho}
-                      onChange={(e) => setFechaDespacho(e.target.value)}
-                      required
+
+                {/* SECCIÓN 2: DESTINOS Y CARGAS (FILAS COMPACTAS EN 1 LÍNEA) */}
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', gap: '8px', flexWrap: 'wrap' }}>
+                    <div style={{ fontSize: '11.5px', fontWeight: 800, color: '#0f172a', textTransform: 'uppercase', letterSpacing: '0.04em', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <i className="fa-solid fa-building-wheat" style={{ color: '#9333ea' }}></i>
+                      2. Destinos y Plantas a Despachar
+                      <span style={{ fontSize: '10.5px', fontWeight: 800, background: '#f3e8ff', color: '#7e22ce', padding: '1px 7px', borderRadius: '999px' }}>
+                        {destinosSalida.length}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDestinosSalida([
+                          ...destinosSalida,
+                          {
+                            id: String(Date.now()),
+                            companiaId: 0,
+                            litrosDespachados: 0,
+                            tipoLeche: 'VACA',
+                            numeroGuiaSADA: '',
+                            observacion: '',
+                          },
+                        ]);
+                      }}
                       style={{
-                        width: '100%',
-                        padding: '9px 12px',
-                        fontSize: '13px',
+                        background: 'linear-gradient(135deg, #10b981, #059669)',
+                        border: 'none',
+                        color: '#ffffff',
                         fontWeight: 700,
-                        color: '#1e293b',
-                        background: '#ffffff',
-                        border: '1.5px solid #cbd5e1',
-                        borderRadius: '8px'
-                      }}
-                    />
-                  </div>
-
-                  {/* Selector de Camión */}
-                  <div>
-                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
-                      Camión Cisterna Asignado *
-                    </label>
-                    <CamionSelect
-                      value={despachoCamionId || undefined}
-                      onChange={(val) => {
-                        const num = val || 0;
-                        setDespachoCamionId(num);
-                        const cMatch = camiones.find((c) => c.id === num);
-                        if (cMatch && cMatch.usuarioId) {
-                          setDespachoUsuarioId(cMatch.usuarioId);
-                        }
-                      }}
-                      placeholder="-- Seleccionar Camión Cisterna --"
-                    />
-                  </div>
-
-                  {/* Selector de Conductor */}
-                  <div>
-                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
-                      Conductor Asignado *
-                    </label>
-                    <ChoferSelect
-                      value={despachoUsuarioId || undefined}
-                      onChange={(val) => setDespachoUsuarioId(val || 0)}
-                      placeholder="-- Seleccionar Conductor --"
-                    />
-                  </div>
-                </div>
-
-                {despachoCamionId > 0 && (
-                  <div style={{ marginTop: '10px', display: 'flex', alignItems: 'center', gap: '12px', fontSize: '12px', color: '#7e22ce', fontWeight: 600 }}>
-                    <span>
-                      <i className="fa-solid fa-gauge-high"></i> Capacidad Cisterna:{' '}
-                      <strong>{(camiones.find((c) => c.id === despachoCamionId)?.capacidadLitros || 0).toLocaleString()} Lts</strong>
-                    </span>
-                    <span>&bull;</span>
-                    <span>
-                      <i className="fa-solid fa-user-check"></i> Chofer Registrado:{' '}
-                      <strong>{camiones.find((c) => c.id === despachoCamionId)?.choferNombre || 'Sin asignar en catálogo'}</strong>
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              {/* SECCIÓN 2: DESTINOS Y CARGAS (SOPORTE MULTI-DESTINO) */}
-              <div style={{ marginBottom: '18px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-                  <div style={{ fontSize: '12px', fontWeight: 800, color: '#0f172a', textTransform: 'uppercase', letterSpacing: '0.04em', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <i className="fa-solid fa-building-wheat" style={{ color: '#9333ea' }}></i> 2. Destinos y Plantas a Despachar
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDestinosSalida([
-                        ...destinosSalida,
-                        {
-                          id: String(Date.now()),
-                          companiaId: 0,
-                          litrosDespachados: 0,
-                          tipoLeche: 'VACA',
-                          numeroGuiaSADA: '',
-                          observacion: '',
-                        },
-                      ]);
-                    }}
-                    style={{
-                      background: 'linear-gradient(135deg, #10b981, #059669)',
-                      border: 'none',
-                      color: '#ffffff',
-                      fontWeight: 700,
-                      fontSize: '11.5px',
-                      cursor: 'pointer',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '6px',
-                      padding: '5px 12px',
-                      borderRadius: '6px',
-                      boxShadow: '0 2px 4px rgba(16, 185, 129, 0.25)',
-                    }}
-                  >
-                    <i className="fa-solid fa-plus"></i> + Añadir Otra Planta / Destino
-                  </button>
-                </div>
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                  {destinosSalida.map((dest, idx) => (
-                    <div
-                      key={dest.id}
-                      style={{
-                        background: '#f8fafc',
-                        border: '1.5px solid #e2e8f0',
-                        borderRadius: '10px',
-                        padding: '12px 14px',
-                        position: 'relative',
+                        fontSize: '11.5px',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '5px',
+                        padding: '6px 12px',
+                        borderRadius: '7px',
+                        boxShadow: '0 2px 4px rgba(16, 185, 129, 0.25)',
                       }}
                     >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                        <span style={{ fontSize: '11px', fontWeight: 800, color: '#7e22ce', textTransform: 'uppercase', background: '#f3e8ff', padding: '2px 8px', borderRadius: '4px' }}>
-                          Destino #{idx + 1}
-                        </span>
-                        {destinosSalida.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setDestinosSalida(destinosSalida.filter((d) => d.id !== dest.id));
-                            }}
-                            style={{
-                              background: 'transparent',
-                              border: 'none',
-                              color: '#ef4444',
-                              cursor: 'pointer',
-                              fontSize: '12px',
-                              fontWeight: 700,
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: '4px',
-                            }}
-                            title="Quitar este destino"
-                          >
-                            <i className="fa-solid fa-trash-can"></i> Quitar
-                          </button>
-                        )}
+                      <i className="fa-solid fa-plus"></i> Añadir Destino
+                    </button>
+                  </div>
+
+                  {/* Cabecera única de columnas en desktop (evita repetir 5 labels por destino) */}
+                  <div className="hidden lg:grid lg:grid-cols-[32px_minmax(210px,1.75fr)_110px_148px_minmax(145px,1.05fr)_minmax(175px,1.2fr)_34px] gap-2.5 px-3 pb-1.5 text-[10.5px] font-bold uppercase tracking-wide text-slate-500">
+                    <span>#</span>
+                    <span>Planta Destino *</span>
+                    <span>Litros *</span>
+                    <span>Tipo Leche *</span>
+                    <span>Guía / Obs</span>
+                    <span>Semana Contable</span>
+                    <span></span>
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    {destinosSalida.map((dest, idx) => (
+                      <div
+                        key={dest.id}
+                        className="rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2.5 transition-colors hover:border-purple-300 hover:bg-white"
+                      >
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[32px_minmax(210px,1.75fr)_110px_148px_minmax(145px,1.05fr)_minmax(175px,1.2fr)_34px] items-center gap-2.5">
+                          {/* Número de destino */}
+                          <div className="flex items-center justify-between lg:justify-center">
+                            <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-md bg-purple-100 px-1.5 text-[11px] font-extrabold text-purple-700">
+                              #{idx + 1}
+                            </span>
+                            {destinosSalida.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => setDestinosSalida(destinosSalida.filter((d) => d.id !== dest.id))}
+                                className="inline-flex items-center gap-1 text-xs font-bold text-red-500 lg:hidden"
+                                title="Quitar este destino"
+                              >
+                                <i className="fa-solid fa-trash-can"></i> Quitar
+                              </button>
+                            )}
+                          </div>
+
+                          {/* Compañía Destino */}
+                          <div>
+                            <label className="mb-0.5 block text-[10.5px] font-bold text-slate-500 lg:hidden">Planta Destino *</label>
+                            <CompaniaSelect
+                              value={dest.companiaId || undefined}
+                              onChange={(val) => {
+                                const updated = destinosSalida.map((d) =>
+                                  d.id === dest.id ? { ...d, companiaId: val || 0 } : d
+                                );
+                                setDestinosSalida(updated);
+                              }}
+                              placeholder="-- Seleccionar Planta --"
+                            />
+                          </div>
+
+                          {/* Litros */}
+                          <div>
+                            <label className="mb-0.5 block text-[10.5px] font-bold text-slate-500 lg:hidden">Litros *</label>
+                            <input
+                              type="number"
+                              className="form-input"
+                              required
+                              placeholder="Litros"
+                              value={dest.litrosDespachados || ''}
+                              onChange={(e) => {
+                                const val = Number(e.target.value);
+                                const updated = destinosSalida.map((d) =>
+                                  d.id === dest.id ? { ...d, litrosDespachados: val } : d
+                                );
+                                setDestinosSalida(updated);
+                              }}
+                              style={{ height: '38px', fontWeight: 800, fontSize: '14px', color: '#7e22ce', padding: '0 10px' }}
+                            />
+                          </div>
+
+                          {/* Tipo de Leche */}
+                          <div>
+                            <label className="mb-0.5 block text-[10.5px] font-bold text-slate-500 lg:hidden">Tipo Leche *</label>
+                            <TipoLecheSelect
+                              value={dest.tipoLeche}
+                              onChange={(val) => {
+                                const updated = destinosSalida.map((d) =>
+                                  d.id === dest.id ? { ...d, tipoLeche: val || 'VACA' } : d
+                                );
+                                setDestinosSalida(updated);
+                              }}
+                              allowClear={false}
+                            />
+                          </div>
+
+                          {/* Guía SADA / Observación */}
+                          <div>
+                            <label className="mb-0.5 block text-[10.5px] font-bold text-slate-500 lg:hidden">Guía SADA / Obs</label>
+                            <input
+                              type="text"
+                              className="form-input"
+                              placeholder="Guía / Obs..."
+                              value={dest.numeroGuiaSADA}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                const updated = destinosSalida.map((d) =>
+                                  d.id === dest.id ? { ...d, numeroGuiaSADA: val } : d
+                                );
+                                setDestinosSalida(updated);
+                              }}
+                              style={{ height: '38px', fontSize: '12.5px', padding: '0 10px' }}
+                            />
+                          </div>
+
+                          {/* Semana Operativa Contable (inline compacta) */}
+                          <div>
+                            <label className="mb-0.5 block text-[10.5px] font-bold text-purple-700 lg:hidden">Semana Contable (opcional)</label>
+                            <SearchableSelect
+                              options={ciclosDespachoOptions}
+                              value={dest.cicloId ? String(dest.cicloId) : ''}
+                              onChange={(val) => {
+                                const num = val ? Number(val) : undefined;
+                                const updated = destinosSalida.map((d) =>
+                                  d.id === dest.id ? { ...d, cicloId: num } : d
+                                );
+                                setDestinosSalida(updated);
+                              }}
+                              placeholder="Auto (según fecha)"
+                              searchPlaceholder="Buscar semana..."
+                              allowClear={Boolean(dest.cicloId)}
+                            />
+                          </div>
+
+                          {/* Botón Quitar (icono compacto en desktop) */}
+                          <div className="hidden lg:flex lg:justify-center">
+                            {destinosSalida.length > 1 ? (
+                              <button
+                                type="button"
+                                onClick={() => setDestinosSalida(destinosSalida.filter((d) => d.id !== dest.id))}
+                                style={{
+                                  width: '30px',
+                                  height: '30px',
+                                  borderRadius: '7px',
+                                  border: '1px solid #fecaca',
+                                  background: '#fef2f2',
+                                  color: '#dc2626',
+                                  cursor: 'pointer',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                }}
+                                title="Quitar este destino"
+                                aria-label={`Quitar destino ${idx + 1}`}
+                              >
+                                <i className="fa-solid fa-trash-can text-xs"></i>
+                              </button>
+                            ) : (
+                              <span className="inline-block h-7 w-7" />
+                            )}
+                          </div>
+                        </div>
+
+                        {dest.cicloId ? (
+                          <div style={{ fontSize: '10.5px', color: '#7e22ce', fontWeight: 600, marginTop: '4px', paddingLeft: '2px' }}>
+                            <i className="fa-solid fa-calendar-week" style={{ marginRight: '4px' }}></i>
+                            Imputado a la semana seleccionada (fecha física {fechaDespacho}).
+                          </div>
+                        ) : null}
                       </div>
-
-                      <div className="destino-row-4col">
-                        {/* Compañía Destino */}
-                        <div>
-                          <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
-                            Planta Destino *
-                          </label>
-                          <CompaniaSelect
-                            value={dest.companiaId || undefined}
-                            onChange={(val) => {
-                              const updated = destinosSalida.map((d) =>
-                                d.id === dest.id ? { ...d, companiaId: val || 0 } : d
-                              );
-                              setDestinosSalida(updated);
-                            }}
-                            placeholder="-- Seleccionar Planta Destino --"
-                          />
-                        </div>
-
-                        {/* Litros a Despachar */}
-                        <div>
-                          <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
-                            Litros a Despachar *
-                          </label>
-                          <input
-                            type="number"
-                            className="form-input"
-                            required
-                            placeholder="Litros"
-                            value={dest.litrosDespachados || ''}
-                            onChange={(e) => {
-                              const val = Number(e.target.value);
-                              const updated = destinosSalida.map((d) =>
-                                d.id === dest.id ? { ...d, litrosDespachados: val } : d
-                              );
-                              setDestinosSalida(updated);
-                            }}
-                            style={{ height: '38px', fontWeight: 800, fontSize: '14.5px', color: '#7e22ce' }}
-                          />
-                        </div>
-
-                        {/* Tipo de Leche (Ambos tipos SIEMPRE disponibles) */}
-                        <div>
-                          <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
-                            Tipo de Leche *
-                          </label>
-                          <TipoLecheSelect
-                            value={dest.tipoLeche}
-                            onChange={(val) => {
-                              const updated = destinosSalida.map((d) =>
-                                d.id === dest.id ? { ...d, tipoLeche: val || 'VACA' } : d
-                              );
-                              setDestinosSalida(updated);
-                            }}
-                            allowClear={false}
-                          />
-                        </div>
-
-                        {/* N° Guía SADA */}
-                        <div>
-                          <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
-                            Guía SADA / Observación
-                          </label>
-                          <input
-                            type="text"
-                            className="form-input"
-                            placeholder="Ej: SADA-89123..."
-                            value={dest.numeroGuiaSADA}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              const updated = destinosSalida.map((d) =>
-                                d.id === dest.id ? { ...d, numeroGuiaSADA: val } : d
-                              );
-                              setDestinosSalida(updated);
-                            }}
-                            style={{ height: '38px', fontSize: '12.5px' }}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
               </div>
 
-              {/* BARRA DE RESUMEN Y BALANCE DE CARGA */}
-              {(() => {
-                const camionSel = camiones.find((c) => c.id === despachoCamionId);
-                const cap = camionSel?.capacidadLitros || 0;
-                const totLitros = destinosSalida.reduce((acc, d) => acc + (Number(d.litrosDespachados) || 0), 0);
-                const excede = cap > 0 && totLitros > cap;
+              {/* PIE FIJO DEL MODAL: Resumen + Botones siempre visibles */}
+              <div
+                style={{
+                  padding: '12px 18px',
+                  borderTop: '1px solid #e2e8f0',
+                  background: '#ffffff',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: '10px',
+                  flexShrink: 0,
+                }}
+              >
+                {(() => {
+                  const camionSel = camiones.find((c) => c.id === despachoCamionId);
+                  const cap = camionSel?.capacidadLitros || 0;
+                  const totLitros = destinosSalida.reduce((acc, d) => acc + (Number(d.litrosDespachados) || 0), 0);
+                  const excede = cap > 0 && totLitros > cap;
 
-                return (
-                  <div
-                    style={{
-                      background: excede ? '#fef2f2' : '#f0fdf4',
-                      border: `1.5px solid ${excede ? '#fca5a5' : '#86efac'}`,
-                      borderRadius: '10px',
-                      padding: '12px 16px',
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      flexWrap: 'wrap',
-                      gap: '10px',
-                    }}
-                  >
-                    <div>
-                      <span style={{ fontSize: '11.5px', color: excede ? '#991b1b' : '#166534', fontWeight: 700, textTransform: 'uppercase' }}>
-                        Total a Despachar:
-                      </span>
-                      <strong style={{ fontSize: '17px', color: excede ? '#dc2626' : '#15803d', marginLeft: '6px' }}>
-                        {totLitros.toLocaleString()} Lts
-                      </strong>
-                      {cap > 0 && (
-                        <span style={{ fontSize: '12px', color: '#64748b', marginLeft: '8px' }}>
-                          (de {cap.toLocaleString()} Lts capacidad cisterna)
+                  return (
+                    <div
+                      style={{
+                        background: excede ? '#fef2f2' : '#f0fdf4',
+                        border: `1px solid ${excede ? '#fca5a5' : '#86efac'}`,
+                        borderRadius: '9px',
+                        padding: '7px 12px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: '10px',
+                        flex: 1,
+                        minWidth: '240px',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'baseline', gap: '6px', flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: '11px', color: excede ? '#991b1b' : '#166534', fontWeight: 700, textTransform: 'uppercase' }}>
+                          Total:
+                        </span>
+                        <strong style={{ fontSize: '16px', color: excede ? '#dc2626' : '#15803d', fontFamily: 'monospace' }}>
+                          {totLitros.toLocaleString()} Lts
+                        </strong>
+                        {cap > 0 && (
+                          <span style={{ fontSize: '11.5px', color: '#64748b' }}>
+                            / {cap.toLocaleString()} Lts
+                          </span>
+                        )}
+                      </div>
+                      {excede ? (
+                        <span style={{ fontSize: '11.5px', color: '#dc2626', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                          <i className="fa-solid fa-triangle-exclamation"></i> Excede por {(totLitros - cap).toLocaleString()} Lts
+                        </span>
+                      ) : (
+                        <span style={{ fontSize: '11.5px', color: '#16a34a', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                          <i className="fa-solid fa-circle-check"></i> Dentro del límite ({destinosSalida.length} destino{destinosSalida.length > 1 ? 's' : ''})
                         </span>
                       )}
                     </div>
-                    {excede ? (
-                      <span style={{ fontSize: '12px', color: '#dc2626', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <i className="fa-solid fa-triangle-exclamation"></i> Carga excede capacidad del camión por {(totLitros - cap).toLocaleString()} Lts
-                      </span>
-                    ) : (
-                      <span style={{ fontSize: '12px', color: '#16a34a', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <i className="fa-solid fa-circle-check"></i> Carga dentro del límite ({destinosSalida.length} destino{destinosSalida.length > 1 ? 's' : ''})
-                      </span>
-                    )}
-                  </div>
-                );
-              })()}
+                  );
+                })()}
 
-              {/* Botones del Modal */}
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '20px' }}>
-                <button
-                  type="button"
-                  className="btn btn-outline"
-                  onClick={() => setModalNuevoDespacho(false)}
-                  style={{ height: '40px', padding: '0 18px', fontWeight: 600 }}
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  className="btn btn-primary"
-                  disabled={crearDespachosMultiMutation.isPending}
-                  style={{
-                    height: '40px',
-                    padding: '0 24px',
-                    fontWeight: 800,
-                    fontSize: '13.5px',
-                    background: 'linear-gradient(135deg, #9333ea, #7e22ce)',
-                    border: 'none',
-                    borderRadius: '8px',
-                    boxShadow: '0 4px 14px rgba(147, 51, 234, 0.35)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                  }}
-                >
-                  <i className="fa-solid fa-paper-plane"></i>
-                  {crearDespachosMultiMutation.isPending
-                    ? 'Emitiendo Tickets...'
-                    : `Emitir ${destinosSalida.length > 1 ? `${destinosSalida.length} Tickets de Salida` : 'Ticket de Salida'}`}
-                </button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={() => setModalNuevoDespacho(false)}
+                    style={{ height: '38px', padding: '0 16px', fontWeight: 600 }}
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={crearDespachosMultiMutation.isPending}
+                    style={{
+                      height: '38px',
+                      padding: '0 22px',
+                      fontWeight: 800,
+                      fontSize: '13px',
+                      color: '#ffffff',
+                      background: 'linear-gradient(135deg, #9333ea, #7e22ce)',
+                      border: 'none',
+                      borderRadius: '9px',
+                      boxShadow: '0 4px 12px rgba(147, 51, 234, 0.32)',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '7px',
+                      cursor: crearDespachosMultiMutation.isPending ? 'not-allowed' : 'pointer',
+                      opacity: crearDespachosMultiMutation.isPending ? 0.7 : 1,
+                    }}
+                  >
+                    <i className="fa-solid fa-paper-plane"></i>
+                    {crearDespachosMultiMutation.isPending
+                      ? 'Emitiendo...'
+                      : `Emitir ${destinosSalida.length > 1 ? `${destinosSalida.length} Tickets de Salida` : 'Ticket de Salida'}`}
+                  </button>
+                </div>
               </div>
             </form>
           </div>
@@ -4514,7 +4698,8 @@ export const ReceptoriaPage: React.FC = () => {
                   fecha: despachoAEditar.fecha,
                   litrosDespachados: Number(despachoAEditar.litrosDespachados),
                   tipoLeche: despachoAEditar.tipoLeche || 'VACA',
-                  observacion: despachoAEditar.observacion
+                  observacion: despachoAEditar.observacion,
+                  cicloId: despachoAEditar.cicloId ? Number(despachoAEditar.cicloId) : undefined
                 });
               }}
               style={{ padding: '20px' }}
@@ -4531,6 +4716,25 @@ export const ReceptoriaPage: React.FC = () => {
                   onChange={(e) => setDespachoAEditar({ ...despachoAEditar, fecha: e.target.value })}
                   style={{ height: '38px', width: '100%', fontWeight: 700 }}
                 />
+              </div>
+
+              <div style={{ marginBottom: '14px' }}>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#6b21a8', marginBottom: '6px' }}>
+                  <i className="fa-solid fa-calendar-week" style={{ marginRight: '5px' }}></i>
+                  Semana Operativa (Ciclo Contable)
+                </label>
+                <SearchableSelect
+                  options={ciclosDespachoOptions}
+                  value={despachoAEditar.cicloId ? String(despachoAEditar.cicloId) : ''}
+                  onChange={(val) =>
+                    setDespachoAEditar({ ...despachoAEditar, cicloId: val ? Number(val) : undefined })
+                  }
+                  placeholder="Automático (según fecha del despacho)"
+                  searchPlaceholder="Buscar semana..."
+                />
+                <div style={{ fontSize: '10.5px', color: '#64748b', marginTop: '4px' }}>
+                  Permite imputar este despacho al cierre de la semana anterior o a la semana siguiente sin alterar su fecha física.
+                </div>
               </div>
 
               <div style={{ marginBottom: '14px' }}>

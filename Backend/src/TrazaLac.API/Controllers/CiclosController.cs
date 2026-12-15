@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc;
 using TrazaLac.Core.DTOs;
 using TrazaLac.Infrastructure.Repositories;
 using TrazaLac.API.Multitenancy;
+using TrazaLac.API.Security;
 
 namespace TrazaLac.API.Controllers
 {
@@ -53,6 +54,7 @@ namespace TrazaLac.API.Controllers
         }
 
         [HttpPut("{id}")]
+        [RequirePermission("CICLOS_EDITAR")]
         public async Task<IActionResult> EditarSemana([FromRoute] int id, [FromBody] EditarCicloDto dto)
         {
             try
@@ -65,6 +67,27 @@ namespace TrazaLac.API.Controllers
             catch (Exception ex)
             {
                 return StatusCode(500, new { message = "Error al modificar semana: " + ex.Message });
+            }
+        }
+
+        [HttpDelete("{id}")]
+        [RequirePermission("CICLOS_ELIMINAR")]
+        public async Task<IActionResult> EliminarSemana([FromRoute] int id)
+        {
+            try
+            {
+                var success = await _ciclosRepository.EliminarSemanaAsync(id);
+                if (!success) return BadRequest(new { message = "No se pudo eliminar la semana operativa." });
+                var semanas = await _ciclosRepository.ObtenerSemanasAsync();
+                return Ok(new { message = "Semana operativa eliminada exitosamente.", semanas });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { message = ex.Message });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { message = "Error al eliminar semana: " + ex.Message });
             }
         }
 
@@ -124,6 +147,10 @@ namespace TrazaLac.API.Controllers
                 if (!success) return BadRequest(new { message = "No se pudo activar la semana." });
                 var semanas = await _ciclosRepository.ObtenerSemanasAsync();
                 return Ok(new { message = "Semana establecida como ABIERTA (activa).", semanas });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { message = ex.Message });
             }
             catch (Exception ex)
             {

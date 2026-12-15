@@ -14,7 +14,7 @@ namespace TrazaLac.API.Controllers
     [Route("api/mantenimiento-camiones")]
     [Authorize]
     [RequireTenantModule("MOD_MANTENIMIENTO")]
-    [RequirePermission("HISTORIAL_CAMIONES_VER", "CAMIONES_VER", "RUTAS_CAPTURAR", "RUTAS_VER")]
+    [RequirePermission("HISTORIAL_CAMIONES_VER", "TALLER_MANTENIMIENTO_VER", "CAMIONES_VER", "RUTAS_CAPTURAR", "RUTAS_VER")]
     public class MantenimientoCamionesController : ControllerBase
     {
         private readonly IMantenimientoCamionesRepository _repo;
@@ -32,7 +32,7 @@ namespace TrazaLac.API.Controllers
         }
 
         [HttpGet]
-        [RequirePermission("HISTORIAL_CAMIONES_VER", "CAMIONES_VER")]
+        [RequirePermission("HISTORIAL_CAMIONES_VER", "TALLER_MANTENIMIENTO_VER", "CAMIONES_VER")]
         public async Task<IActionResult> ObtenerMantenimientos([FromQuery] int? camionId, [FromQuery] string? tipoEvento, [FromQuery] string? estado)
         {
             try
@@ -47,7 +47,7 @@ namespace TrazaLac.API.Controllers
         }
 
         [HttpGet("alertas")]
-        [RequirePermission("HISTORIAL_CAMIONES_VER", "CAMIONES_VER")]
+        [RequirePermission("HISTORIAL_CAMIONES_VER", "TALLER_MANTENIMIENTO_VER", "CAMIONES_VER")]
         public async Task<IActionResult> ObtenerAlertas()
         {
             try
@@ -62,7 +62,7 @@ namespace TrazaLac.API.Controllers
         }
 
         [HttpGet("evaluacion-flota")]
-        [RequirePermission("HISTORIAL_CAMIONES_VER", "CAMIONES_VER")]
+        [RequirePermission("HISTORIAL_CAMIONES_VER", "TALLER_MANTENIMIENTO_VER", "CAMIONES_VER")]
         public async Task<IActionResult> ObtenerEvaluacionFlota()
         {
             try
@@ -73,6 +73,23 @@ namespace TrazaLac.API.Controllers
             catch (Exception ex)
             {
                 return StatusCode(500, new { message = "Error al obtener evaluación de flota: " + ex.Message });
+            }
+        }
+
+        [HttpGet("expediente/{camionId:int}")]
+        [RequirePermission("HISTORIAL_CAMIONES_VER", "TALLER_MANTENIMIENTO_VER", "CAMIONES_VER", "COMBUSTIBLE_VER", "RUTAS_VER")]
+        public async Task<IActionResult> ObtenerExpedienteCamion([FromRoute] int camionId)
+        {
+            if (camionId <= 0) return BadRequest(new { message = "Camión inválido." });
+            try
+            {
+                var expediente = await _repo.ObtenerExpedienteCamionAsync(camionId);
+                if (expediente == null) return NotFound(new { message = "Camión no encontrado." });
+                return Ok(expediente);
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { message = "Error al obtener expediente del camión: " + ex.Message });
             }
         }
 
@@ -92,7 +109,8 @@ namespace TrazaLac.API.Controllers
         }
 
         [HttpPost]
-        [RequirePermission("HISTORIAL_CAMIONES_VER", "CAMIONES_VER")]
+        [RequirePermission("HISTORIAL_CAMIONES_CREAR", "HISTORIAL_CAMIONES_VER", "TALLER_MANTENIMIENTO_CREAR", "CAMIONES_VER")]
+        [RequestSizeLimit(10_485_760)]
         public async Task<IActionResult> Crear([FromBody] CrearMantenimientoCamionDto dto)
         {
             if (dto == null || dto.CamionId <= 0 || string.IsNullOrWhiteSpace(dto.Titulo))
@@ -113,7 +131,8 @@ namespace TrazaLac.API.Controllers
         }
 
         [HttpPut("{id}")]
-        [RequirePermission("HISTORIAL_CAMIONES_VER", "CAMIONES_VER")]
+        [RequirePermission("HISTORIAL_CAMIONES_EDITAR", "HISTORIAL_CAMIONES_VER", "TALLER_MANTENIMIENTO_EDITAR", "CAMIONES_VER")]
+        [RequestSizeLimit(10_485_760)]
         public async Task<IActionResult> Actualizar(int id, [FromBody] CrearMantenimientoCamionDto dto)
         {
             if (dto == null || dto.CamionId <= 0 || string.IsNullOrWhiteSpace(dto.Titulo))
@@ -153,6 +172,7 @@ namespace TrazaLac.API.Controllers
         // INCIDENTES Y TAREAS DE TALLER (CHOFER <-> TALLER <-> ADMIN)
         // ====================================================================
         [HttpPost("incidentes")]
+        [RequestSizeLimit(10_485_760)]
         public async Task<IActionResult> ReportarIncidente([FromBody] ReportarIncidenteChoferDto dto)
         {
             if (dto.CamionId <= 0 || string.IsNullOrWhiteSpace(dto.Titulo))
@@ -196,7 +216,8 @@ namespace TrazaLac.API.Controllers
         }
 
         [HttpPut("incidentes/{id}/estado")]
-        [RequirePermission("HISTORIAL_CAMIONES_VER", "CAMIONES_VER")]
+        [RequirePermission("HISTORIAL_CAMIONES_EDITAR", "HISTORIAL_CAMIONES_VER", "TALLER_MANTENIMIENTO_EDITAR", "TALLER_MANTENIMIENTO_VER", "CAMIONES_VER")]
+        [RequestSizeLimit(10_485_760)]
         public async Task<IActionResult> ActualizarEstadoIncidente([FromRoute] int id, [FromBody] ActualizarEstadoIncidenteDto dto)
         {
             if (string.IsNullOrWhiteSpace(dto.Estado))

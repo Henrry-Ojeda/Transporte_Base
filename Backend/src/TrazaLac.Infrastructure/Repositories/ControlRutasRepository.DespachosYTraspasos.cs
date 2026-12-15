@@ -1,4 +1,4 @@
-﻿using System.Data;
+using System.Data;
 using System.Text.RegularExpressions;
 using Microsoft.Data.SqlClient;
 using Dapper;
@@ -22,25 +22,55 @@ namespace TrazaLac.Infrastructure.Repositories
             int procesoActual = viaje.ProcesoActualId != null ? Convert.ToInt32(viaje.ProcesoActualId) : 1;
             if (estadoActual == "RECEPCIONADO" || estadoActual == "FINALIZADO" || estadoActual == "CERRADO" || procesoActual >= 3)
             {
-                throw new InvalidOperationException($"El ticket #{controlRutaId} ya fue recepcionado y despachado a compaÃ±Ã­a.");
+                throw new InvalidOperationException($"El ticket #{controlRutaId} ya fue recepcionado y despachado a compañía.");
             }
 
-            // Priorizar el chofer asignado explÃ­citamente o el que recolectÃ³ la ruta (no el admin creador)
+            await ValidarTicketTieneFincasYLitrosAsync(connection, controlRutaId);
+
+            // Priorizar el conductor asignado explícitamente o el usuario operativo que recolectó la ruta
             int choferDespacho = (dto.ChoferId.HasValue && dto.ChoferId.Value > 0)
                 ? dto.ChoferId.Value
-                : ((viaje.UsuarioId != null && (int)viaje.UsuarioId > 0) ? (int)viaje.UsuarioId : 0);
+                : ((viaje.UsuarioId != null && (int)viaje.UsuarioId > 0) ? (int)viaje.UsuarioId : usuarioId);
 
             if (choferDespacho <= 0)
             {
-                throw new InvalidOperationException("Debe especificar un conductor asignado vÃ¡lido para el traslado.");
+                throw new InvalidOperationException("Debe especificar un usuario/conductor activo válido para el traslado.");
             }
 
-            var esChoferValido = await connection.ExecuteScalarAsync<int>(
-                "SELECT COUNT(1) FROM TB_USUARIOS WHERE Id = @choferId AND UPPER(Rol) = 'CHOFER' AND Activo = 1",
+            // Validación 100% dinámica (Cero Hardcodeo de roles): permite cualquier usuario activo con permisos operativos en TB_ROL_PERMISOS, permiso explícito de viaje o camión asignado
+            var esUsuarioOperativoValido = await connection.ExecuteScalarAsync<int>(@"
+                SELECT COUNT(1)
+                FROM TB_USUARIOS u
+                WHERE u.Id = @choferId
+                  AND u.Activo = 1
+                  AND ISNULL(u.IsDeleted, 0) = 0
+                  AND (
+                      ISNULL(u.PermisoCrearViaje, 0) = 1
+                      OR EXISTS (
+                          SELECT 1
+                          FROM TB_CAMIONES cam
+                          WHERE cam.UsuarioId = u.Id
+                            AND cam.Activo = 1
+                            AND ISNULL(cam.IsDeleted, 0) = 0
+                      )
+                      OR EXISTS (
+                          SELECT 1
+                          FROM TB_ROLES r
+                          INNER JOIN TB_ROL_PERMISOS rp ON rp.RolId = r.Id AND rp.Concedido = 1
+                          INNER JOIN TB_PERMISOS p ON rp.PermisoId = p.Id AND p.Activo = 1
+                          WHERE (r.Id = u.RolId OR (u.RolId IS NULL AND UPPER(r.Codigo) = UPPER(ISNULL(u.Rol, ''))))
+                            AND UPPER(p.Codigo) IN (
+                                'ADMINISTRACION_VER', 'ADMINISTRACION_CREAR', 'ADMINISTRACION_EDITAR',
+                                'RUTAS_VER', 'RUTAS_CREAR', 'RUTAS_EDITAR',
+                                'CONTROL_RUTAS_VER', 'CONTROL_RUTAS_CREAR', 'CONTROL_RUTAS_EDITAR',
+                                'ENTREGAS_VER', 'ENTREGAS_CREAR', 'ENTREGAS_EDITAR'
+                            )
+                      )
+                  )",
                 new { choferId = choferDespacho });
-            if (esChoferValido == 0)
+            if (esUsuarioOperativoValido == 0)
             {
-                throw new InvalidOperationException("El conductor asignado para el traslado debe tener el rol de CHOFER.");
+                throw new InvalidOperationException("El usuario asignado al traslado está inactivo o no tiene permisos operativos de rutas/entregas.");
             }
             var cicloId = (int?)viaje.CicloId;
             var fecha = (DateTime)viaje.Fecha;
@@ -162,6 +192,7 @@ namespace TrazaLac.Infrastructure.Repositories
             await connection.ExecuteAsync(@"
                 UPDATE TB_CONTROL_RUTAS
                 SET Estado = @estadoRuta,
+                    DevueltoReceptoria = 0,
                     TipoDestino = @tipoDestinoRuta,
                     ProcesoActualId = @procesoRuta,
                     CompaniaDestinoId = @companiaId,

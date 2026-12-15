@@ -25,6 +25,8 @@ namespace TrazaLac.Core.DTOs
         public string? NombreProceso { get; set; }
         public string? ColorProceso { get; set; }
         public string? IconoProceso { get; set; }
+        public bool DevueltoReceptoria { get; set; }
+        public string? MotivoDevolucion { get; set; }
 
         // Campos logísticos de viaje y mermas por tramo
         public string? TipoDestino { get; set; }
@@ -142,6 +144,8 @@ namespace TrazaLac.Core.DTOs
         public string NombreProceso { get; set; } = string.Empty;
         public string? ColorProceso { get; set; }
         public string? IconoProceso { get; set; }
+        public bool DevueltoReceptoria { get; set; }
+        public string? MotivoDevolucion { get; set; }
         public DateTime FechaCambio { get; set; }
         public int CambiadoPor { get; set; }
         public string? NombreUsuario { get; set; }
@@ -170,6 +174,8 @@ namespace TrazaLac.Core.DTOs
     public class AdjuntarFotoFincaDto
     {
         public string? FotoComprobante { get; set; }
+        public string? FotosEvidenciaJson { get; set; }
+        public string? TituloEvidencia { get; set; }
         public int? FincaId { get; set; }
     }
 
@@ -509,6 +515,7 @@ namespace TrazaLac.Core.DTOs
         public string? TipoLeche { get; set; }       // VACA, BUFALO
         public string? Observacion { get; set; }
         public string? NumeroGuiaSADA { get; set; }
+        public int? CicloId { get; set; }
     }
 
     public class DesgloseEntregaCompaniaDto
@@ -545,6 +552,7 @@ namespace TrazaLac.Core.DTOs
         public string? Estado { get; set; }
         public string? Observacion { get; set; }
         public string? FotoReciboUrl { get; set; }
+        public int? CicloId { get; set; }
     }
 
     public class DestinoEnvioRutaDto
@@ -600,6 +608,18 @@ namespace TrazaLac.Core.DTOs
         public string? FotoComprobante { get; set; }
         public string? FotosEvidenciaJson { get; set; }
         public string Motivo { get; set; } = string.Empty;
+    }
+
+    public class EditarFincaMovilDto
+    {
+        public int? Litros { get; set; }
+        public bool? EsAcida { get; set; }
+        public string? TipoLeche { get; set; }
+        public string? Observacion { get; set; }
+        public string? NuevoComentario { get; set; }
+        public string? FotoComprobante { get; set; }
+        public bool EliminarFotoComprobante { get; set; } = false;
+        public string? FotosEvidenciaJson { get; set; }
     }
 
     public class EditarEntregaViajeAuditadoDto

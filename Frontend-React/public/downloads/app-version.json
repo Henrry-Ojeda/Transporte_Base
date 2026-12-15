@@ -1,5 +1,5 @@
 {
-  "version": "2.0.27",
+  "version": "2.0.28",
   "apkUrl": "https://transporte-base.vercel.app/downloads/trazalac-app-movil.apk",
-  "notas": "v2.0.27: Chofer puede eliminar tickets activos en estado ABIERTO creados únicamente por él mismo (bloqueo total para tickets asignados por Administración, en Receptoría o Finalizados) + Guía GPS condicional solo si la finca tiene coordenadas."
+  "notas": "v2.0.28: Guía interactiva del chofer actualizada 1:1 (eliminación solo tickets abiertos propios, GPS visible solo con coordenadas, 1 ticket/día + devueltos, anti-envío vacío, multi-ruta, orden cronológico y caché inteligente)."
 }

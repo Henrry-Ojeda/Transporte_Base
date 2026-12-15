@@ -22,11 +22,11 @@ export interface VersionInfo {
 export const VERSION_DATA: VersionInfo = {
   major: 3,
   minor: 101,
-  patch: 0,
-  tag: 'v3.101.0',
+  patch: 1,
+  tag: 'v3.101.1',
   ultimaActualizacion: '2026-12-15',
   tipoUltimoCambio: 'DISEÑO_LOGICA',
-  descripcion: 'v3.101.0: Chofer solo puede eliminar tickets en estado ABIERTO creados por él mismo (bloqueo total para tickets asignados por Admin, en Receptoría o Finalizados).',
+  descripcion: 'v3.101.1: Guía rápida interactiva del chofer actualizada 1:1 con eliminación de tickets propios abiertos, GPS condicional, anti-envío vacío, multi-ruta, orden cronológico y caché de actualización.',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

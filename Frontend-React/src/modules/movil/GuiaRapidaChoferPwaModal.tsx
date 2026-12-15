@@ -37,58 +37,58 @@ export const GuiaRapidaChoferPwaModal: React.FC<Props> = ({
     {
       id: 1,
       shortLabel: '1. Ticket',
-      kicker: 'PASO 1 DE 7 • CÓMO CREAR UN TICKET',
-      titulo: 'Cómo crear o abrir tu Ticket de Viaje',
-      subtitulo: 'El ticket es tu hoja de viaje del día donde se suman todas las fincas que recolectas.',
+      kicker: 'PASO 1 DE 7 • CREAR, INICIAR O ELIMINAR TICKET',
+      titulo: 'Cómo crear, abrir o eliminar tu Ticket',
+      subtitulo: 'El ticket es tu hoja de viaje del día donde se registran todas las fincas que recolectas.',
       accent: '#10b981',
       bullets: [
-        'Si el Administrador ya te asignó un viaje para hoy, aparecerá en "Tickets de Hoy": solo toca "🥛 Recolectar" para empezar.',
-        'Si vas a abrir un viaje nuevo por tu cuenta, toca el botón verde "➕ Iniciar Nuevo Viaje" en la pantalla de Inicio.',
-        'Funciona incluso sin internet en las fincas: la app guarda todo en tu teléfono y sube automáticamente cuando vuelva la señal.',
+        'Si Administración ya te asignó una ruta hoy, toca "▶️ Iniciar Ruta (Activar GPS)" o "🥛 Agregar Fincas" en "Tickets de Hoy" para empezar.',
+        'Para abrir un viaje nuevo por tu cuenta, toca "➕ Iniciar Nuevo Viaje". Funciona incluso sin internet y sincroniza al volver la señal.',
+        '🗑️ Eliminar Ticket: solo puedes eliminar tickets en estado ABIERTO que hayas creado tú mismo. Los tickets asignados por Administración, en Receptoría o Finalizados NO se pueden eliminar.',
       ],
-      tip: 'Solo puedes tener un ticket abierto en recolección a la vez hasta que lo envíes a destino.',
+      tip: 'Solo puedes tener 1 ticket normal abierto por día (salvo que Receptoría te devuelva uno con "↩️ DEVUELTO POR RECEPTORÍA" para corregir).',
     },
     {
       id: 2,
-      shortLabel: '2. Ruta',
-      kicker: 'PASO 2 DE 7 • RUTA LOGÍSTICA VS. RUTA LIBRE',
-      titulo: 'Cómo elegir Ruta Logística o Ruta Libre',
-      subtitulo: 'Al crear tu ticket eliges la modalidad de recorrido según el trabajo del día.',
+      shortLabel: '2. Ruta y GPS',
+      kicker: 'PASO 2 DE 7 • RUTA LOGÍSTICA, LIBRE Y GPS',
+      titulo: 'Ruta Logística, Ruta Libre y Uso del GPS',
+      subtitulo: 'Elige la modalidad del día; la app combina rutas y cuida tu GPS automáticamente.',
       accent: '#38bdf8',
       bullets: [
-        '🧭 Ruta Logística: eliges una ruta fija configurada (ej. Ilapeca, San Felipe) y la app te guía parada por parada mostrando cuántas fincas faltan.',
-        '🆓 Ruta Libre: te permite escoger cualquier finca del catálogo en el orden que prefieras, sin circuito fijo.',
-        'Si estás en Ruta Logística y necesitas cargar una finca extra fuera de la lista, activa "Ver todas las fincas".',
+        '🧭 Ruta Logística: puedes llevar 1 o varias rutas combinadas; la app muestra todas sus fincas y cuántas faltan. Si necesitas una finca extra, activa "Todas".',
+        '🆓 Ruta Libre: escoge cualquier finca del catálogo en el orden que prefieras, sin circuito fijo.',
+        '📍 GPS en ruta: tu ubicación se mantiene activa mientras el ticket esté ABIERTO (se apaga sola al despachar). La Guía "Ver GPS / Ir con GPS" solo aparece si la finca tiene coordenadas guardadas.',
       ],
-      tip: 'En ambos modos, cada finca ya recolectada desaparece del selector de ese ticket para evitar duplicados.',
+      tip: 'Cada finca ya recolectada desaparece del selector de ese ticket para evitar duplicados (en otros tickets sí aparece).',
     },
     {
       id: 3,
       shortLabel: '3. Agregar Finca',
-      kicker: 'PASO 3 DE 7 • CÓMO AGREGAR UNA FINCA',
+      kicker: 'PASO 3 DE 7 • LITROS, RECIBO Y COORDENADAS',
       titulo: 'Cómo registrar Litros, Recibo y Novedades',
-      subtitulo: 'Registra cada parada de finca completa en menos de 15 segundos.',
+      subtitulo: 'Registra cada finca en el orden exacto de visita en menos de 15 segundos.',
       accent: '#f59e0b',
       bullets: [
-        `Selecciona la finca en el buscador, escribe los litros${tieneBufala ? ' (eligiendo Vaca o Búfala)' : ''} y marca el interruptor solo si la leche está ácida.`,
-        'Toma la foto del recibo de la finca con la cámara (o selecciónala de tu galería).',
-        'Si hay alguna novedad (leche sucia, tanque sucio, mal graduado, moscas), toca una etiqueta rápida y adjunta fotos de evidencia. Luego toca "Guardar".',
+        `Selecciona la finca, ingresa los litros${tieneBufala ? ' (Vaca o Búfala)' : ''} y marca si la leche llegó ácida. El orden en que las guardas (1, 2, 3...) se conserva siempre en el historial.`,
+        'Toma la foto del recibo (cámara o galería). Si la finca aún no tiene ubicación, toca "📍 Fijar Coordenadas de la Finca" estando en el lugar.',
+        'Si hay novedad (leche sucia, tanque sucio, mal graduado), elige una etiqueta rápida, adjunta evidencias y toca "Guardar".',
       ],
-      tip: 'Una vez guardada y sincronizada, las fotos se limpian de la memoria local del teléfono automáticamente.',
+      tip: 'Al sincronizarse todo con el servidor, las fotos se borran automáticamente del teléfono para no llenar tu memoria.',
     },
     {
       id: 4,
-      shortLabel: '4. Editar Finca',
-      kicker: 'PASO 4 DE 7 • AGREGAR MÁS O EDITAR FINCA',
-      titulo: 'Cómo agregar otra Finca o editar una guardada',
-      subtitulo: 'Continúa tu recorrido o corrige litros, comentarios y fotos en cualquier momento.',
+      shortLabel: '4. Editar / Devuelto',
+      kicker: 'PASO 4 DE 7 • EDITAR FINCAS Y CORRECCIONES',
+      titulo: 'Cómo editar una finca o corregir un ticket devuelto',
+      subtitulo: 'Corrige litros, notas y fotos sin alterar el orden de tu recorrido.',
       accent: '#a855f7',
       bullets: [
-        'Para seguir agregando fincas: al guardar te muestra la siguiente parada en ruta o "Elegir otra finca" para cargar la próxima.',
-        'Para corregir una finca ya cargada: entra a tu ticket abierto y toca "✏️ Editar / + Nota" en la parada que deseas modificar.',
-        'Desde Editar puedes cambiar los litros, anexar nuevos comentarios con hora, reemplazar/borrar la foto del recibo y agregar, renombrar o eliminar fotos de evidencia.',
+        'Para seguir agregando fincas: al guardar te muestra la siguiente parada en ruta o "Elegir otra finca" (el botón "Ir con GPS" solo aparece si esa finca tiene coordenadas).',
+        'Para corregir una parada: entra a tu ticket abierto y toca "✏️ Editar / + Nota" para cambiar litros, añadir notas con hora o editar/borrar el recibo y evidencias.',
+        'Si Receptoría devuelve un ticket ("↩️ DEVUELTO POR RECEPTORÍA"), verás el motivo en naranja para corregirlo y volver a enviarlo.',
       ],
-      tip: 'Toca cualquier miniatura de foto para verla en pantalla completa antes de guardar cambios.',
+      tip: 'Editar litros o subir fotos después nunca cambia el orden cronológico en que visitaste las fincas.',
     },
     {
       id: 5,
@@ -98,9 +98,9 @@ export const GuiaRapidaChoferPwaModal: React.FC<Props> = ({
       subtitulo: 'Al terminar tu recorrido, despacha la cisterna hacia su destino final.',
       accent: '#22c55e',
       bullets: [
-        'Toca el botón verde "🚚 Enviar a Receptoría / Cía" (en Ruta Libre está siempre disponible; en Ruta Logística aparece al llevar al menos 75% de las fincas).',
-        `Selecciona "${nombreReceptoria}" para entregar en planta, o elige una o varias Compañías si repartes los litros en varios destinos.`,
-        'Revisa el total de litros y confirma el envío: el ticket queda enviado automáticamente a Receptoría Web.',
+        '🚫 No se pueden enviar tickets vacíos: debes tener al menos 1 finca y litros cargados para que aparezca y permita usar "🚚 Enviar" / "Despachar".',
+        `Elige "${nombreReceptoria}" para entregar en planta, o selecciona una o varias Compañías si repartes los litros en varios destinos (en Ruta Logística el acceso rápido de cierre sale desde el 75%).`,
+        'Al despachar, tu rastreo GPS se detiene automáticamente y si abres otro viaje hoy con la misma ruta, ambos tickets se mantienen separados sin sumar litros.',
       ],
       tip: 'Si todavía hay fincas pendientes por subir por falta de señal, el despacho espera y se envía apenas suban todas.',
     },
@@ -120,15 +120,15 @@ export const GuiaRapidaChoferPwaModal: React.FC<Props> = ({
     },
     {
       id: 7,
-      shortLabel: '7. Mi Reporte',
-      kicker: 'PASO 7 DE 7 • CÓMO HACER TU REPORTE PERSONAL',
-      titulo: 'Cómo consultar y compartir tu Reporte Personal',
-      subtitulo: 'Revisa tus litros recolectados, viajes de la semana y envíalos por WhatsApp.',
+      shortLabel: '7. Reporte y App',
+      kicker: 'PASO 7 DE 7 • REPORTE PERSONAL Y ACTUALIZACIONES',
+      titulo: 'Tu Reporte Personal y Actualización Inteligente',
+      subtitulo: 'Revisa tus litros recolectados, compártelos por WhatsApp y mantén la app al día.',
       accent: '#06b6d4',
       bullets: [
-        'Toca la pestaña inferior "📊 Reportes" en la barra oscura de abajo.',
-        'Elige el tipo de reporte: "📅 Diarios" (litros por día), "🏭 Receptorías" (entregas y mermas) o "💵 Relación Chofer" (resumen de todos tus viajes del período).',
-        'Selecciona las fechas (Desde / Hasta), toca "Consultar" y usa el botón "WhatsApp / Compartir" para enviarlo o guardarlo como imagen.',
+        'Toca la pestaña inferior "📊 Reportes" y elige "📅 Diarios", "🏭 Receptorías" o "💵 Relación Chofer" para ver tus litros y viajes del período.',
+        'Selecciona las fechas (Desde / Hasta), toca "Consultar" y usa "WhatsApp / Compartir" para enviarlo o guardarlo como respaldo.',
+        '📲 Actualizaciones sin llenar memoria: al actualizar la app en Android, si otorgas permiso de instalación reutiliza el archivo ya descargado sin gastar datos dos veces y lo borra al terminar.',
       ],
       tip: 'Puedes abrir esta guía cuando la necesites en Perfil ➔ 📖 Guía Rápida del Chofer.',
     },
@@ -180,8 +180,8 @@ export const GuiaRapidaChoferPwaModal: React.FC<Props> = ({
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
               <span style={{ fontSize: '18px' }}>📋</span>
               <div>
-                <div style={{ fontSize: '11.5px', fontWeight: 900, color: '#f8fafc' }}>Ticket Asignado Hoy</div>
-                <div style={{ fontSize: '10px', color: '#94a3b8' }}>Ruta Logística • Listo para salir</div>
+                <div style={{ fontSize: '11.5px', fontWeight: 900, color: '#f8fafc' }}>Ticket Asignado • Admin</div>
+                <div style={{ fontSize: '10px', color: '#94a3b8' }}>⏳ Por Iniciar • No eliminable</div>
               </div>
             </div>
             <span
@@ -195,27 +195,41 @@ export const GuiaRapidaChoferPwaModal: React.FC<Props> = ({
                 whiteSpace: 'nowrap',
               }}
             >
-              🥛 Recolectar
+              ▶️ Iniciar Ruta
             </span>
           </div>
-          <div style={{ textAlign: 'center', fontSize: '10px', color: '#64748b', fontWeight: 800 }}>
-            — O CREA TU TICKET NUEVO —
-          </div>
-          <div
-            className="tz-guia-pulse"
-            style={{
-              background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
-              color: '#ffffff',
-              borderRadius: '12px',
-              padding: '11px 14px',
-              fontSize: '13px',
-              fontWeight: 900,
-              textAlign: 'center',
-              boxShadow: '0 8px 20px rgba(16, 185, 129, 0.35)',
-            }}
-          >
-            <i className="fa-solid fa-plus-circle" style={{ marginRight: '6px' }}></i>
-            Iniciar Nuevo Viaje
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+            <div
+              className="tz-guia-pulse"
+              style={{
+                flex: 1,
+                background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+                color: '#ffffff',
+                borderRadius: '12px',
+                padding: '10px 12px',
+                fontSize: '12px',
+                fontWeight: 900,
+                textAlign: 'center',
+                boxShadow: '0 8px 20px rgba(16, 185, 129, 0.35)',
+              }}
+            >
+              <i className="fa-solid fa-plus-circle" style={{ marginRight: '6px' }}></i>
+              Iniciar Nuevo Viaje
+            </div>
+            <span
+              style={{
+                background: 'rgba(239, 68, 68, 0.16)',
+                border: '1px solid rgba(248, 113, 113, 0.45)',
+                color: '#fca5a5',
+                fontSize: '10.5px',
+                fontWeight: 900,
+                padding: '10px 10px',
+                borderRadius: '12px',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              🗑️ Solo propio ABIERTO
+            </span>
           </div>
         </div>
       );
@@ -269,9 +283,9 @@ export const GuiaRapidaChoferPwaModal: React.FC<Props> = ({
             }}
           >
             <span>
-              {esLog ? '📍 Paradas en orden (Finca 1 ➔ 2 ➔ 3)' : '✨ Elige libremente cualquier finca'}
+              {esLog ? '📍 Guía GPS visible solo si la finca tiene coordenadas' : '🛰️ GPS activo mientras el ticket esté ABIERTO'}
             </span>
-            <span style={{ color: '#38bdf8', fontWeight: 900 }}>{esLog ? '3/4' : 'LIBRE'}</span>
+            <span style={{ color: '#38bdf8', fontWeight: 900 }}>{esLog ? 'GPS' : 'LIBRE'}</span>
           </div>
         </div>
       );

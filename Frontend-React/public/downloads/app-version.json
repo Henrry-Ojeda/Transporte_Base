@@ -1,5 +1,5 @@
 {
-  "version": "2.0.25",
+  "version": "2.0.26",
   "apkUrl": "https://transporte-base.vercel.app/downloads/trazalac-app-movil.apk",
-  "notas": "v2.0.25: Caché inteligente de actualización (reutiliza el APK ya descargado al conceder permiso sin volver a descargar ni gastar datos + auto-limpieza automática del espacio en disco al instalar) + validación anti-envío de tickets vacíos + orden cronológico estricto."
+  "notas": "v2.0.26: Guía GPS en chofer visible únicamente cuando la finca tiene coordenadas válidas + botón Fijar Coordenadas refleja el estado real de la finca + caché inteligente de actualización."
 }

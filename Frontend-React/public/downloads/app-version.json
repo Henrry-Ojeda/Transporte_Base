@@ -1,5 +1,5 @@
 {
-  "version": "2.0.28",
+  "version": "2.0.29",
   "apkUrl": "https://transporte-base.vercel.app/downloads/trazalac-app-movil.apk",
-  "notas": "v2.0.28: Guía interactiva del chofer actualizada 1:1 (eliminación solo tickets abiertos propios, GPS visible solo con coordenadas, 1 ticket/día + devueltos, anti-envío vacío, multi-ruta, orden cronológico y caché inteligente)."
+  "notas": "v2.0.29: Fix crítico SQLite — transacciones exclusivas serializadas (withExclusiveTransactionAsync + busy_timeout), UPSERT sin borrado previo en las 4 tablas de catálogos (fincas, rutas, compañías, categorías) y mutex en descargarCatalogos; elimina la desaparición/fluctuación de listas de fincas."
 }

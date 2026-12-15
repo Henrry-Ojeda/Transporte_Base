@@ -1535,8 +1535,50 @@ export const AppMovilPage: React.FC = () => {
     }
   };
 
+  const puedeEliminarTicketAbiertoPwa = (ticket: any): boolean => {
+    if (!ticket) return false;
+    const idNum = Number(ticket.id || 0);
+    const esLocal = ticketsLocales.esLocal(idNum) || idNum <= 0;
+    const estUpper = String(ticket.estado || '').trim().toUpperCase();
+    const procId = Number(ticket.procesoActualId ?? 1);
+    const devueltoRecep = Boolean(ticket.devueltoReceptoria);
+    const ltsRecep = Number(ticket.totalLitrosReceptoria || 0) + Number(ticket.litrosRecibidosReceptoria || 0);
+    const estadoBloqueado =
+      estUpper.includes('RECEPT') ||
+      estUpper.includes('FINAL') ||
+      estUpper.includes('CERRAD') ||
+      estUpper.includes('ENTREG') ||
+      estUpper.includes('COMPAN') ||
+      estUpper.includes('VERIFIC') ||
+      estUpper.includes('AUDIT') ||
+      estUpper.includes('CUADRAD');
+    const esAbiertoPuro = procId <= 1 && !estadoBloqueado && !devueltoRecep && ltsRecep <= 0 && !viajeEstaEnviadoAReceptoria(ticket);
+
+    if (!esAbiertoPuro) return false;
+    if (esAdminReal) return true;
+    if (!esChoferReal && !puedeEliminarOfflineOCeroLitros) return false;
+
+    // Chofer: SOLO si fue creado por el propio chofer (offline local o CreatedBy == UsuarioId). Asignados por Admin NO.
+    if (esLocal) return ticket.creadoPorChofer !== false;
+    if (ticket.creadoPorChofer === true) return true;
+    const myId = Number(dispositivo?.id || useAuthStore.getState().user?.id || choferEfectivoId || 0);
+    const createdBy = Number(ticket.createdBy || 0);
+    return myId > 0 && createdBy > 0 && createdBy === myId;
+  };
+
   const handleEliminarTicketCeroLitros = async (ticket: any) => {
-    if (!puedeEliminarOfflineOCeroLitros || !ticket) return;
+    if (!ticket) return;
+    if (!puedeEliminarTicketAbiertoPwa(ticket)) {
+      const estUpper = String(ticket.estado || '').trim().toUpperCase();
+      const procId = Number(ticket.procesoActualId ?? 1);
+      if (procId >= 2 || estUpper.includes('RECEPT') || estUpper.includes('FINAL') || estUpper.includes('CERRAD') || Boolean(ticket.devueltoReceptoria)) {
+        toast.error('Solo se pueden eliminar tickets en estado ABIERTO. Los tickets en Receptoría o Finalizados no se pueden eliminar.');
+      } else {
+        toast.error('Solo puedes eliminar tickets creados por ti. Los tickets asignados por Administración no pueden ser eliminados por el chofer.');
+      }
+      return;
+    }
+
     const idNum = Number(ticket.id);
     const esLocal = ticketsLocales.esLocal(idNum) || idNum <= 0;
     const litrosServidor = Number(ticket.totalLitrosFinca || ticket.totalLitrosRecogidos || ticket.litrosCargadosTotal || 0);
@@ -1546,18 +1588,17 @@ export const AppMovilPage: React.FC = () => {
       return Number(c.serverTicketId || 0) === idNum || cTicket === idNum;
     });
 
-    // Solo bloquear si ya tiene litros confirmados EN EL SERVIDOR (si solo tiene cargas offline locales, sí permitir descartar todo)
-    if (!esLocal && litrosServidor > 0) {
-      toast.error(`Solo se pueden eliminar tickets sin litros en la Web (0 L). Este ticket ya tiene ${litrosServidor.toLocaleString()} L sincronizados.`);
-      return;
-    }
-
     const tieneCargasOffline = cargasPendientesTicket.length > 0;
-    const res = await Swal.fire({
-      title: `¿Eliminar Ticket #${ticket.codigoTicket || ticket.id}${esLocal ? ' (Offline)' : ' (0 L)'}?`,
-      text: tieneCargasOffline
+    const detalleBorrado =
+      litrosServidor > 0
+        ? `Este ticket abierto tiene ${litrosServidor.toLocaleString()} L registrados${tieneCargasOffline ? ` y ${cargasPendientesTicket.length} carga(s) offline` : ''}. Se eliminará permanentemente junto con sus recolecciones.`
+        : tieneCargasOffline
         ? `Se eliminará este ticket y se descartarán ${cargasPendientesTicket.length} carga(s) offline pendientes en el teléfono.`
-        : 'Este ticket no tiene litros recolectados en la Web. Se eliminará permanentemente (si estás sin señal, se borrará en la Web al reconectar).',
+        : 'Este ticket abierto fue creado por ti y se eliminará permanentemente (si estás sin señal, se borrará en la Web al reconectar).';
+
+    const res = await Swal.fire({
+      title: `¿Eliminar Ticket #${ticket.codigoTicket || ticket.id}${esLocal ? ' (Offline)' : ''}?`,
+      text: detalleBorrado,
       icon: 'warning',
       showCancelButton: true,
       confirmButtonText: 'Sí, Eliminar Ticket',
@@ -3380,6 +3421,8 @@ export const AppMovilPage: React.FC = () => {
         totalFincas: 0,
         observacion: payloadViaje.observaciones,
         createdAt: new Date().toISOString(),
+        createdBy: Number(dispositivo?.id || useAuthStore.getState().user?.id || choferEfectivoId || 0) || undefined,
+        creadoPorChofer: !esAdminReal,
         _pendienteSync: true,
       };
       ticketsLocales.agregar({
@@ -8744,6 +8787,29 @@ export const AppMovilPage: React.FC = () => {
                         <i className="fa-solid fa-pen-to-square"></i>
                         <span>Editar</span>
                       </button>
+                      {puedeEliminarTicketAbiertoPwa(viajeActivo) && (
+                        <button
+                          type="button"
+                          onClick={() => handleEliminarTicketCeroLitros(viajeActivo)}
+                          style={{
+                            background: '#fef2f2',
+                            border: '1.5px solid #fca5a5',
+                            color: '#dc2626',
+                            borderRadius: '8px',
+                            padding: '4px 9px',
+                            fontSize: '11px',
+                            fontWeight: 800,
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                          }}
+                          title="Eliminar ticket abierto creado por ti"
+                        >
+                          <i className="fa-solid fa-trash-can"></i>
+                          <span>Eliminar</span>
+                        </button>
+                      )}
                       {tienePermisoCrearRuta && (
                         <button
                           type="button"
@@ -9727,8 +9793,7 @@ export const AppMovilPage: React.FC = () => {
                   <div style={{ fontSize: '11px', color: '#166534', fontWeight: 700 }}>
                     {todasLasParadas.length} parada(s)
                   </div>
-                  {puedeEliminarOfflineOCeroLitros &&
-                    Number(viajeActivo.totalLitrosFinca || 0) === 0 && (
+                  {puedeEliminarTicketAbiertoPwa(viajeActivo) && (
                       <button
                         type="button"
                         onClick={() => handleEliminarTicketCeroLitros(viajeActivo)}
@@ -9746,10 +9811,10 @@ export const AppMovilPage: React.FC = () => {
                           alignItems: 'center',
                           gap: '4px',
                         }}
-                        title="Eliminar ticket vacío (0 L)"
+                        title="Eliminar ticket abierto creado por ti"
                       >
                         <i className="fa-solid fa-trash-can"></i>
-                        <span>Eliminar (0 L)</span>
+                        <span>Eliminar Ticket</span>
                       </button>
                     )}
                 </div>

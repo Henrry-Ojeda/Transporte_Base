@@ -225,6 +225,8 @@ namespace TrazaLac.Infrastructure.Repositories
                     ) AS TotalLitrosFinca, 
                     cr.TotalLitrosReceptoria,
                     cr.DiferenciaLitros, cr.PorcentajeMerma, cr.Estado, cr.Observacion, cr.CreatedAt,
+                    cr.CreatedBy,
+                    CAST(CASE WHEN cr.CreatedBy IS NOT NULL AND cr.CreatedBy = cr.UsuarioId THEN 1 ELSE 0 END AS BIT) AS CreadoPorChofer,
                     cr.ProcesoActualId,
                     pt.Codigo AS CodigoProceso,
                     pt.Nombre AS NombreProceso,
@@ -267,6 +269,8 @@ namespace TrazaLac.Infrastructure.Repositories
                 SELECT cr.Id, cr.Fecha, cr.UsuarioId, u.NombreCompleto AS NombreConductor,
                        cr.CicloId, cr.TotalLitrosFinca, cr.TotalLitrosReceptoria,
                        cr.DiferenciaLitros, cr.PorcentajeMerma, cr.Estado, cr.Observacion, cr.CreatedAt,
+                       cr.CreatedBy,
+                       CAST(CASE WHEN cr.CreatedBy IS NOT NULL AND cr.CreatedBy = cr.UsuarioId THEN 1 ELSE 0 END AS BIT) AS CreadoPorChofer,
                        cr.ProcesoActualId,
                        pt.Codigo AS CodigoProceso,
                        pt.Nombre AS NombreProceso,
@@ -751,16 +755,57 @@ namespace TrazaLac.Infrastructure.Repositories
             var control = await connection.QueryFirstOrDefaultAsync<dynamic>("SELECT * FROM TB_CONTROL_RUTAS WHERE Id = @id", new { id });
             if (control == null) return false;
 
-            if (rol == "CHOFER")
+            // Validación RBAC 100% dinámica (Cero hardcodeo de roles):
+            // Solo un administrador o rol con permiso global de eliminación (y sin restricción *_SOLO_PROPIOS) puede borrar cualquier ticket.
+            bool tienePermisoGlobalEliminar = await TieneAccesoAdminOPermisoAsync(
+                connection, usuarioId, rol, "CONTROL_RUTAS_ELIMINAR", "RUTAS_ELIMINAR");
+            bool esSoloPropios = !EsRolAdmin(rol) && await TieneAccesoAdminOPermisoAsync(
+                connection, usuarioId, rol, "DASHBOARD_SOLO_PROPIOS", "REPORTES_SOLO_PROPIOS");
+            bool puedeEliminarComoAdmin = tienePermisoGlobalEliminar && !esSoloPropios;
+
+            if (!puedeEliminarComoAdmin)
             {
                 if ((int)control.UsuarioId != usuarioId)
                     throw new UnauthorizedAccessException("No tienes permiso para eliminar controles de otros conductores.");
 
-                string estadoActual = ((string)control.Estado ?? "").Trim().ToUpper();
-                int procesoId = control.ProcesoActualId != null ? (int)control.ProcesoActualId : 0;
-                bool esAbierto = (estadoActual == "ABIERTO" || estadoActual == "PENDIENTE" || procesoId == 1) && procesoId != 2 && procesoId != 3 && procesoId != 4;
-                if (!esAbierto)
-                    throw new InvalidOperationException("Los choferes solo pueden eliminar tickets en estado ABIERTO.");
+                int? creadoPor = control.CreatedBy != null ? (int?)Convert.ToInt32(control.CreatedBy) : null;
+                if (!creadoPor.HasValue || creadoPor.Value != usuarioId)
+                    throw new UnauthorizedAccessException("Solo puedes eliminar tickets creados por ti. Los tickets asignados por Administración no pueden ser eliminados por el chofer.");
+
+                string estadoActual = ((string?)control.Estado ?? "").Trim().ToUpperInvariant();
+                int procesoId = control.ProcesoActualId != null ? Convert.ToInt32(control.ProcesoActualId) : 1;
+                bool devueltoReceptoria = control.DevueltoReceptoria != null && Convert.ToBoolean(control.DevueltoReceptoria);
+                int litrosRecibidosReceptoria = control.LitrosRecibidosReceptoria != null ? Convert.ToInt32(control.LitrosRecibidosReceptoria) : 0;
+                int totalLitrosReceptoria = control.TotalLitrosReceptoria != null ? Convert.ToInt32(control.TotalLitrosReceptoria) : 0;
+                bool tieneFechaReceptoria = control.FechaLlegadaReceptoria != null || control.FechaEntregaCompania != null;
+
+                bool estadoBloqueado =
+                    estadoActual.Contains("RECEPT") ||
+                    estadoActual.Contains("FINAL") ||
+                    estadoActual.Contains("CERRAD") ||
+                    estadoActual.Contains("ENTREG") ||
+                    estadoActual.Contains("COMPAN") ||
+                    estadoActual.Contains("VERIFIC") ||
+                    estadoActual.Contains("AUDIT") ||
+                    estadoActual.Contains("CUADRAD");
+
+                bool esAbiertoPuro =
+                    procesoId <= 1 &&
+                    !estadoBloqueado &&
+                    !devueltoReceptoria &&
+                    litrosRecibidosReceptoria <= 0 &&
+                    totalLitrosReceptoria <= 0 &&
+                    !tieneFechaReceptoria;
+
+                if (!esAbiertoPuro)
+                    throw new InvalidOperationException("Solo puedes eliminar tickets en estado ABIERTO. Los tickets en Receptoría o Finalizados no pueden ser eliminados.");
+
+                int despachosVinculados = await connection.ExecuteScalarAsync<int>(
+                    @"SELECT (SELECT COUNT(1) FROM TB_CONTROL_COMPANIAS WHERE ControlRutaId = @id)
+                           + (SELECT COUNT(1) FROM TB_ENTREGAS_COMPANIA WHERE ControlRutaId = @id)",
+                    new { id });
+                if (despachosVinculados > 0)
+                    throw new InvalidOperationException("No puedes eliminar un ticket que ya tiene despachos o entregas registradas en Receptoría/Compañía.");
             }
 
             // Eliminar registros de fincas vinculados a este ticket de ruta, entregas en receptorÃ­a/compaÃ±Ã­as y su historial
@@ -768,7 +813,19 @@ namespace TrazaLac.Infrastructure.Repositories
             var fecha = (DateTime)control.Fecha;
 
             // Desvincular y desactivar la planificación asociada para que ObtenerControlesAsync NO vuelva a recrear el ticket eliminado
-            try { await connection.ExecuteAsync("UPDATE TB_PLANIFICACION_RUTAS_CHOFERES SET ControlRutaId = NULL, Activo = 0 WHERE ControlRutaId = @id OR (CAST(Fecha AS DATE) = CAST(@fecha AS DATE) AND ConductorId = @choferId AND ControlRutaId IS NULL)", new { id, fecha, choferId }); } catch { }
+            // Si el que elimina es chofer, solo desactiva la planificación exactamente vinculada a este ticket (nunca planes asignados por Admin)
+            try
+            {
+                if (puedeEliminarComoAdmin)
+                {
+                    await connection.ExecuteAsync("UPDATE TB_PLANIFICACION_RUTAS_CHOFERES SET ControlRutaId = NULL, Activo = 0 WHERE ControlRutaId = @id OR (CAST(Fecha AS DATE) = CAST(@fecha AS DATE) AND ConductorId = @choferId AND ControlRutaId IS NULL)", new { id, fecha, choferId });
+                }
+                else
+                {
+                    await connection.ExecuteAsync("UPDATE TB_PLANIFICACION_RUTAS_CHOFERES SET ControlRutaId = NULL, Activo = 0 WHERE ControlRutaId = @id", new { id });
+                }
+            }
+            catch { }
 
             // Asegurar que TB_LOG_MODIFICACIONES_CONTROL sea inmutable (quitar FK hacia TB_CONTROL_RUTAS si existe y registrar eliminación)
             try
@@ -927,6 +984,8 @@ namespace TrazaLac.Infrastructure.Repositories
                     cr.Id, cr.Fecha, cr.UsuarioId, u.NombreCompleto AS NombreConductor,
                     cr.CicloId, cr.TotalLitrosFinca, cr.TotalLitrosReceptoria,
                     cr.DiferenciaLitros, cr.PorcentajeMerma, cr.Estado, cr.Observacion, cr.CreatedAt,
+                    cr.CreatedBy,
+                    CAST(CASE WHEN cr.CreatedBy IS NOT NULL AND cr.CreatedBy = cr.UsuarioId THEN 1 ELSE 0 END AS BIT) AS CreadoPorChofer,
                     cr.ProcesoActualId,
                     pt.Codigo AS CodigoProceso,
                     pt.Nombre AS NombreProceso,
@@ -989,6 +1048,8 @@ namespace TrazaLac.Infrastructure.Repositories
                     ) AS TotalLitrosFinca, 
                     cr.TotalLitrosReceptoria,
                     cr.DiferenciaLitros, cr.PorcentajeMerma, cr.Estado, cr.Observacion, cr.CreatedAt,
+                    cr.CreatedBy,
+                    CAST(CASE WHEN cr.CreatedBy IS NOT NULL AND cr.CreatedBy = cr.UsuarioId THEN 1 ELSE 0 END AS BIT) AS CreadoPorChofer,
                     cr.ProcesoActualId,
                     pt.Codigo AS CodigoProceso,
                     pt.Nombre AS NombreProceso,

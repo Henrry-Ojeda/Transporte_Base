@@ -181,9 +181,9 @@ namespace TrazaLac.Infrastructure.Repositories
                         INSERT INTO TB_CONTROL_RUTAS 
                         (Fecha, UsuarioId, CicloId, TotalLitrosFinca, TotalLitrosReceptoria, DiferenciaLitros, PorcentajeMerma, Estado, ProcesoActualId, CreatedAt, CreatedBy)
                         VALUES 
-                        (@fechaRuta, @choferEfectivo, @cicloId, 0, 0, 0, 0, 'ABIERTO', 1, GETDATE(), @choferEfectivo);
+                        (@fechaRuta, @choferEfectivo, @cicloId, 0, 0, 0, 0, 'ABIERTO', 1, GETDATE(), @conductorId);
                         SELECT CAST(SCOPE_IDENTITY() as bigint);";
-                    ticketId = await connection.ExecuteScalarAsync<long>(sqlCrearTicket, new { fechaRuta, choferEfectivo, cicloId });
+                    ticketId = await connection.ExecuteScalarAsync<long>(sqlCrearTicket, new { fechaRuta, choferEfectivo, cicloId, conductorId });
 
                     await connection.ExecuteAsync(@"
                         INSERT INTO TB_HISTORIAL_PROCESOS_TICKET (ControlRutaId, ProcesoId, FechaCambio, CambiadoPor, Observacion)
@@ -394,9 +394,9 @@ namespace TrazaLac.Infrastructure.Repositories
                             INSERT INTO TB_CONTROL_RUTAS 
                             (Fecha, UsuarioId, CicloId, TotalLitrosFinca, TotalLitrosReceptoria, DiferenciaLitros, PorcentajeMerma, Estado, ProcesoActualId, CreatedAt, CreatedBy)
                             VALUES 
-                            (@fechaRuta, @choferEfectivo, @cicloId, 0, 0, 0, 0, 'ABIERTO', 1, GETDATE(), @choferEfectivo);
+                            (@fechaRuta, @choferEfectivo, @cicloId, 0, 0, 0, 0, 'ABIERTO', 1, GETDATE(), @conductorId);
                             SELECT CAST(SCOPE_IDENTITY() as bigint);";
-                        ticketId = await connection.ExecuteScalarAsync<long>(sqlCrearTicket, new { fechaRuta, choferEfectivo, cicloId }, transaction);
+                        ticketId = await connection.ExecuteScalarAsync<long>(sqlCrearTicket, new { fechaRuta, choferEfectivo, cicloId, conductorId }, transaction);
 
                         await connection.ExecuteAsync(@"
                             INSERT INTO TB_HISTORIAL_PROCESOS_TICKET (ControlRutaId, ProcesoId, FechaCambio, CambiadoPor, Observacion)

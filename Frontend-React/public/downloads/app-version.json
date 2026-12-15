@@ -1,5 +1,5 @@
 {
-  "version": "2.0.26",
+  "version": "2.0.27",
   "apkUrl": "https://transporte-base.vercel.app/downloads/trazalac-app-movil.apk",
-  "notas": "v2.0.26: Guía GPS en chofer visible únicamente cuando la finca tiene coordenadas válidas + botón Fijar Coordenadas refleja el estado real de la finca + caché inteligente de actualización."
+  "notas": "v2.0.27: Chofer puede eliminar tickets activos en estado ABIERTO creados únicamente por él mismo (bloqueo total para tickets asignados por Administración, en Receptoría o Finalizados) + Guía GPS condicional solo si la finca tiene coordenadas."
 }

@@ -40,6 +40,8 @@ export interface ControlRutaDto {
   observaciones?: string;
   fincasPlanificadasIds?: number[];
   createdAt: string;
+  createdBy?: number | null;
+  creadoPorChofer?: boolean;
   fincasDetalle?: ControlRutaFincaDto[];
   entregasDetalle?: ControlRutaEntregaDto[];
 }

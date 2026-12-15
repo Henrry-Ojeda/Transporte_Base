@@ -21,12 +21,12 @@ export interface VersionInfo {
 
 export const VERSION_DATA: VersionInfo = {
   major: 3,
-  minor: 100,
-  patch: 1,
-  tag: 'v3.100.1',
+  minor: 101,
+  patch: 0,
+  tag: 'v3.101.0',
   ultimaActualizacion: '2026-12-15',
   tipoUltimoCambio: 'DISEÑO_LOGICA',
-  descripcion: 'v3.96.9: Regla estricta de máximo 1 ticket normal abierto por chofer/día con excepción de tickets devueltos por Receptoría (DevueltoReceptoria + motivo visible en PWA y Expo) y bloqueo sp_getapplock.',
+  descripcion: 'v3.101.0: Chofer solo puede eliminar tickets en estado ABIERTO creados por él mismo (bloqueo total para tickets asignados por Admin, en Receptoría o Finalizados).',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

@@ -64,6 +64,8 @@ namespace TrazaLac.Core.DTOs
         public string? FotoReciboReceptoria { get; set; }
         public string? Observacion { get; set; }
         public DateTime CreatedAt { get; set; }
+        public int? CreatedBy { get; set; }
+        public bool CreadoPorChofer { get; set; }
     }
 
     public class RegistrarControlRutaDto

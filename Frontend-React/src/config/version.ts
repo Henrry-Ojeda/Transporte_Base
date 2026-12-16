@@ -21,12 +21,12 @@ export interface VersionInfo {
 
 export const VERSION_DATA: VersionInfo = {
   major: 3,
-  minor: 101,
-  patch: 1,
-  tag: 'v3.101.1',
-  ultimaActualizacion: '2026-12-15',
+  minor: 102,
+  patch: 0,
+  tag: 'v3.102.0',
+  ultimaActualizacion: '2026-12-16',
   tipoUltimoCambio: 'DISEÑO_LOGICA',
-  descripcion: 'v3.101.1: Guía rápida interactiva del chofer actualizada 1:1 con eliminación de tickets propios abiertos, GPS condicional, anti-envío vacío, multi-ruta, orden cronológico y caché de actualización.',
+  descripcion: 'v3.102.0: Rediseño completo del panel de Notificaciones Web (NotificacionesPopover.tsx) con soporte Modo Claro/Oscuro, filtros por estado/categoría, agrupación Hoy/Ayer/Anteriores, filas compactas clicables, íconos semánticos y scrollbar moderno.',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

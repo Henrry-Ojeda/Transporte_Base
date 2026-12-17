@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { catalogosApi } from '@/api/catalogos.api';
@@ -7,14 +7,15 @@ import { SearchableSelect } from '@/components/common/SearchableSelect';
 import { PropietarioSelect, CompaniaSelect } from '@/components/selectors';
 import { confirmDeleteOrDeactivate } from '@/lib/sweetalert';
 import { useAuthStore } from '@/stores/authStore';
+import { useModulePermissions } from '@/hooks/useModulePermissions';
 import { LeafletMapPicker } from '@/components/maps/LeafletMapPicker';
 import { HistorialFincaModal } from './components/HistorialFincaModal';
 import type { FincaDto, GuardarFincaDto, PropietarioDto } from '@/types';
 
 export const FincasPage: React.FC = () => {
   const queryClient = useQueryClient();
+  const { canCreate, canEdit, canDelete } = useModulePermissions('FINCAS');
   const hasBufala = useAuthStore((state) => state.hasTenantModule('MOD_LECHE_BUFALA'));
-  const hasMapaRutas = useAuthStore((state) => state.hasTenantModule('MOD_MAPA_RUTAS'));
   const hasCalidadLeche = useAuthStore((state) => state.hasTenantModule('MOD_CALIDAD_LECHE'));
 
   const [modalAbierto, setModalAbierto] = useState(false);
@@ -22,6 +23,9 @@ export const FincasPage: React.FC = () => {
   const [fincaHistorial, setFincaHistorial] = useState<{ id: number; nombre: string } | null>(null);
   const [modoEdicionId, setModoEdicionId] = useState<number | null>(null);
   const [nuevoPrecioMasivo, setNuevoPrecioMasivo] = useState<number>(0.35);
+  const [filtroEstado, setFiltroEstado] = useState<'ACTIVAS' | 'INACTIVAS' | 'TODAS'>('ACTIVAS');
+  const [filtroServicio, setFiltroServicio] = useState<'TODOS' | 'RUTA' | 'TRANSPORTE' | 'DUAL'>('TODOS');
+  const [soloSinGps, setSoloSinGps] = useState(false);
 
   const initialForm: GuardarFincaDto = {
     codigo: '',
@@ -30,6 +34,8 @@ export const FincasPage: React.FC = () => {
     rutaId: undefined,
     tipoServicioId: 1,
     companiaId: undefined,
+    trabajaAmbosServicios: false,
+    precioTransporteLitroUSD: undefined,
     precioLitroUSD: 0.35,
     precioLitroAcidaUSD: 0.20,
     tieneDosTiposLeche: false,
@@ -48,6 +54,37 @@ export const FincasPage: React.FC = () => {
     queryKey: ['fincas-catalogo-completo'],
     queryFn: () => catalogosApi.getFincas(false),
   });
+
+  const { fincasActivas, fincasInactivas, fincasSinGpsCount, precioPromedioVacaActivo, fincasFiltradas } = useMemo(() => {
+    const activas = fincas.filter((f) => f.activo);
+    const inactivas = fincas.filter((f) => !f.activo);
+    const sinGpsCount = activas.filter((f) => f.latitud == null || f.longitud == null).length;
+    const conPrecio = activas.filter((f) => Number(f.precioLitroUSD || 0) > 0);
+    const prom =
+      conPrecio.length > 0
+        ? conPrecio.reduce((acc, f) => acc + Number(f.precioLitroUSD || 0), 0) / conPrecio.length
+        : 0;
+
+    const filtradas = fincas.filter((f) => {
+      if (filtroEstado === 'ACTIVAS' && !f.activo) return false;
+      if (filtroEstado === 'INACTIVAS' && f.activo) return false;
+      const esDual = Boolean((f as any).trabajaAmbosServicios);
+      const esTransp = Number(f.tipoServicioId) === 2 && !esDual;
+      if (filtroServicio === 'DUAL' && !esDual) return false;
+      if (filtroServicio === 'TRANSPORTE' && !esTransp) return false;
+      if (filtroServicio === 'RUTA' && (esTransp || esDual)) return false;
+      if (soloSinGps && f.latitud != null && f.longitud != null) return false;
+      return true;
+    });
+
+    return {
+      fincasActivas: activas,
+      fincasInactivas: inactivas,
+      fincasSinGpsCount: sinGpsCount,
+      precioPromedioVacaActivo: prom,
+      fincasFiltradas: filtradas,
+    };
+  }, [fincas, filtroEstado, filtroServicio, soloSinGps]);
 
   const { data: propietarios = [] } = useQuery<PropietarioDto[]>({
     queryKey: ['propietarios-selector'],
@@ -79,7 +116,12 @@ export const FincasPage: React.FC = () => {
       const payload: any = {
         ...dto,
         tipoServicioId: Number(dto.tipoServicioId) || 1,
-        companiaId: Number(dto.tipoServicioId) === 2 ? (dto.companiaId ? Number(dto.companiaId) : null) : null,
+        trabajaAmbosServicios: Boolean(dto.trabajaAmbosServicios),
+        precioTransporteLitroUSD:
+          dto.precioTransporteLitroUSD !== undefined && (dto.precioTransporteLitroUSD as any) !== ''
+            ? Number(dto.precioTransporteLitroUSD)
+            : null,
+        companiaId: Number(dto.tipoServicioId) === 2 || dto.trabajaAmbosServicios ? (dto.companiaId ? Number(dto.companiaId) : null) : null,
         propietario: propNombre,
         propietarioNombre: propNombre,
         rutaId: dto.activo === false ? undefined : dto.rutaId,
@@ -147,6 +189,8 @@ export const FincasPage: React.FC = () => {
       propietarioId: matchedProp ? matchedProp.id : item.propietarioId,
       rutaId: item.activo !== false ? item.rutaId : undefined,
       tipoServicioId: item.tipoServicioId || 1,
+      trabajaAmbosServicios: Boolean(item.trabajaAmbosServicios),
+      precioTransporteLitroUSD: item.precioTransporteLitroUSD ?? undefined,
       companiaId: item.companiaId || undefined,
       precioLitroUSD: item.precioLitroUSD ?? 0.35,
       precioLitroAcidaUSD: item.precioLitroAcidaUSD ?? 0,
@@ -180,15 +224,39 @@ export const FincasPage: React.FC = () => {
       ),
     },
     {
-      header: 'NOMBRE FINCA',
+      header: 'NOMBRE FINCA / GPS',
       accessorKey: 'nombre',
       sortable: true,
-      cell: (row) => (
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <i className="fa-solid fa-seedling" style={{ color: '#10b981' }}></i>
-          <span style={{ fontWeight: 700, color: '#0f172a' }}>{row.nombre}</span>
-        </div>
-      ),
+      cell: (row) => {
+        const tieneGps = row.latitud != null && row.longitud != null;
+        return (
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <i className="fa-solid fa-seedling" style={{ color: '#10b981' }}></i>
+              <span style={{ fontWeight: 700, color: '#0f172a' }}>{row.nombre}</span>
+            </div>
+            <div className="mt-0.5 pl-6">
+              {tieneGps ? (
+                <a
+                  href={`https://www.google.com/maps?q=${row.latitud},${row.longitud}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                  className="inline-flex items-center gap-1 text-[10.5px] font-mono font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-1.5 py-0.2 rounded"
+                  title="Abrir ubicación GPS en Google Maps"
+                >
+                  <i className="fa-solid fa-location-dot text-[9px]"></i>
+                  {Number(row.latitud).toFixed(4)}, {Number(row.longitud).toFixed(4)}
+                </a>
+              ) : (
+                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-400">
+                  <i className="fa-solid fa-location-dot text-[9px] opacity-60"></i> Sin GPS
+                </span>
+              )}
+            </div>
+          </div>
+        );
+      },
     },
     {
       header: 'SERVICIO',
@@ -390,7 +458,9 @@ export const FincasPage: React.FC = () => {
       cell: (row) => (
         <button
           type="button"
+          disabled={!canEdit}
           onClick={async () => {
+            if (!canEdit) return;
             const nuevoEstado = !row.activo;
             try {
               await catalogosApi.actualizarFinca(row.id, {
@@ -398,10 +468,14 @@ export const FincasPage: React.FC = () => {
                 nombre: row.nombre,
                 propietarioId: row.propietarioId,
                 rutaId: nuevoEstado ? row.rutaId : undefined,
-                precioLitroUSD: row.precioLitroUSD ?? 0.35,
+                tipoServicioId: row.tipoServicioId ?? 1,
+                companiaId: row.companiaId,
+                latitud: row.latitud,
+                longitud: row.longitud,
+                precioLitroUSD: row.precioLitroUSD ?? 0,
                 precioLitroAcidaUSD: row.precioLitroAcidaUSD ?? 0,
                 tieneDosTiposLeche: Boolean(row.tieneDosTiposLeche),
-                precioBufalaLitroUSD: row.precioBufalaLitroUSD ?? 0.4,
+                precioBufalaLitroUSD: row.precioBufalaLitroUSD ?? 0,
                 tipoLeche: row.tipoLeche || 'VACA',
                 telefono: row.telefono || '',
                 ubicacion: row.ubicacion || '',
@@ -418,13 +492,14 @@ export const FincasPage: React.FC = () => {
               toast.error('No se pudo cambiar el estado de la finca');
             }
           }}
-          title="Clic para cambiar entre Activo / Inactivo"
+          title={canEdit ? 'Clic para cambiar entre Activo / Inactivo' : 'Sin permiso para cambiar estado'}
           className="badge"
           style={{
             background: row.activo ? '#ecfdf5' : '#fff1f2',
             color: row.activo ? '#047857' : '#e11d48',
             border: `1.5px solid ${row.activo ? '#a7f3d0' : '#fecdd3'}`,
-            cursor: 'pointer',
+            cursor: canEdit ? 'pointer' : 'not-allowed',
+            opacity: canEdit ? 1 : 0.75,
             display: 'inline-flex',
             alignItems: 'center',
             gap: '5px',
@@ -441,253 +516,208 @@ export const FincasPage: React.FC = () => {
       header: 'ACCIONES',
       cell: (row) => (
         <div style={{ display: 'flex', gap: '6px' }}>
-          {hasCalidadLeche && (
+          <button
+            onClick={() => setFincaHistorial({ id: row.id, nombre: row.nombre })}
+            className="btn btn-sm btn-outline"
+            title={hasCalidadLeche ? 'Historial de Observaciones, Fotos y Calidad' : 'Historial de Observaciones y Fotos'}
+            style={{ padding: '4px 8px' }}
+          >
+            <i className="fa-solid fa-clipboard-list" style={{ color: '#d97706' }}></i>
+          </button>
+          {canEdit && (
             <button
-              onClick={() => setFincaHistorial({ id: row.id, nombre: row.nombre })}
+              onClick={() => abrirModalEditar(row)}
               className="btn btn-sm btn-outline"
-              title="Historial Integral y Exámenes de Leche"
+              title="Editar Finca"
               style={{ padding: '4px 8px' }}
             >
-              <i className="fa-solid fa-flask-vial" style={{ color: '#0891b2' }}></i>
+              <i className="fa-solid fa-pen-to-square" style={{ color: '#4f46e5' }}></i>
             </button>
           )}
-          <button
-            onClick={() => abrirModalEditar(row)}
-            className="btn btn-sm btn-outline"
-            title="Editar Finca"
-            style={{ padding: '4px 8px' }}
-          >
-            <i className="fa-solid fa-pen-to-square" style={{ color: '#4f46e5' }}></i>
-          </button>
-          <button
-            onClick={async () => {
-              if (await confirmDeleteOrDeactivate('Desactivar la finca', row.nombre)) {
-                eliminarMutation.mutate(row.id);
-              }
-            }}
-            className="btn btn-sm btn-outline"
-            title="Desactivar Finca"
-            style={{ padding: '4px 8px' }}
-          >
-            <i className="fa-solid fa-trash-can" style={{ color: '#e11d48' }}></i>
-          </button>
+          {canDelete && (
+            <button
+              onClick={async () => {
+                if (await confirmDeleteOrDeactivate('Desactivar la finca', row.nombre)) {
+                  eliminarMutation.mutate(row.id);
+                }
+              }}
+              className="btn btn-sm btn-outline"
+              title="Desactivar Finca"
+              style={{ padding: '4px 8px' }}
+            >
+              <i className="fa-solid fa-trash-can" style={{ color: '#e11d48' }}></i>
+            </button>
+          )}
         </div>
       ),
     },
   ];
 
   return (
-    <div className="catalogos-page">
-      {/* HEADER DE LA VISTA */}
-      <div className="view-header" style={{ marginBottom: '24px' }}>
+    <div className="catalogos-page space-y-4">
+      {/* HEADER COMPACTO */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="view-title" style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <i className="fa-solid fa-seedling" style={{ color: '#10b981' }}></i>
+          <h1 className="text-lg font-extrabold text-slate-900 flex items-center gap-2 m-0">
+            <i className="fa-solid fa-seedling text-emerald-600"></i>
             Fincas Ganaderas
           </h1>
-          <p className="view-subtitle">
-            Catálogo maestro de unidades de producción de leche, precios por litro y asignación de productores
+          <p className="text-xs text-slate-500 mt-0.5 mb-0">
+            Catálogo maestro de unidades de producción de leche, precios por litro y asignación de productores.
           </p>
         </div>
 
-        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-          <button
-            onClick={() => setModalPrecioMasivo(true)}
-            className="btn btn-secondary"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '8px',
-              background: '#ecfdf5',
-              color: '#059669',
-              border: '1.5px solid #a7f3d0',
-              fontWeight: 700,
-            }}
-          >
-            <i className="fa-solid fa-tags"></i>
-            Actualizar Precios en Lote
-          </button>
+        <div className="flex items-center gap-2 flex-wrap">
+          {canEdit && (
+            <button
+              type="button"
+              onClick={() => setModalPrecioMasivo(true)}
+              className="h-9 px-3.5 rounded-lg text-xs font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <i className="fa-solid fa-tags"></i>
+              Actualizar Precios en Lote
+            </button>
+          )}
 
-          <button
-            onClick={abrirModalCrear}
-            className="btn btn-primary"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '8px',
-              boxShadow: '0 4px 14px rgba(79, 70, 229, 0.3)',
-            }}
-          >
-            <i className="fa-solid fa-plus"></i>
-            Nueva Finca
-          </button>
+          {canCreate && (
+            <button
+              type="button"
+              onClick={abrirModalCrear}
+              className="h-9 px-4 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <i className="fa-solid fa-plus"></i>
+              Nueva Finca
+            </button>
+          )}
         </div>
       </div>
 
-      {/* MÉTRICAS RÁPIDAS SUPERIORES */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-          gap: '16px',
-          marginBottom: '24px',
-        }}
-      >
-        <div
-          className="dashboard-card"
-          style={{
-            padding: '16px 20px',
-            background: '#ffffff',
-            borderRadius: '12px',
-            border: '1px solid #e2e8f0',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '16px',
-          }}
+      {/* MÉTRICAS RÁPIDAS COMPACTAS (CLICABLES) */}
+      <div className={`grid grid-cols-2 ${hasBufala ? 'lg:grid-cols-4' : 'lg:grid-cols-3'} gap-3`}>
+        <button
+          type="button"
+          onClick={() => setFiltroEstado('TODAS')}
+          className={`text-left px-4 py-3 rounded-xl border bg-white shadow-xs flex items-center justify-between cursor-pointer transition ${
+            filtroEstado === 'TODAS' ? 'border-indigo-400 ring-2 ring-indigo-100' : 'border-slate-200 hover:border-indigo-300'
+          }`}
         >
-          <div
-            style={{
-              width: '46px',
-              height: '46px',
-              borderRadius: '10px',
-              background: '#eef2ff',
-              color: '#4f46e5',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: '20px',
-            }}
-          >
+          <div>
+            <div className="text-[11px] font-bold text-slate-500 uppercase">Total Fincas</div>
+            <div className="text-xl font-black text-slate-900 mt-0.5">{fincas.length}</div>
+          </div>
+          <div className="w-9 h-9 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">
             <i className="fa-solid fa-cow"></i>
           </div>
-          <div>
-            <div style={{ fontSize: '12px', fontWeight: 600, color: '#64748b', textTransform: 'uppercase' }}>
-              Total Fincas
-            </div>
-            <div style={{ fontSize: '22px', fontWeight: 800, color: '#0f172a' }}>{fincas.length}</div>
-          </div>
-        </div>
+        </button>
 
-        <div
-          className="dashboard-card"
-          style={{
-            padding: '16px 20px',
-            background: '#ffffff',
-            borderRadius: '12px',
-            border: '1px solid #e2e8f0',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '16px',
-          }}
+        <button
+          type="button"
+          onClick={() => setFiltroEstado('ACTIVAS')}
+          className={`text-left px-4 py-3 rounded-xl border bg-white shadow-xs flex items-center justify-between cursor-pointer transition ${
+            filtroEstado === 'ACTIVAS' ? 'border-emerald-400 ring-2 ring-emerald-100' : 'border-slate-200 hover:border-emerald-300'
+          }`}
         >
-          <div
-            style={{
-              width: '46px',
-              height: '46px',
-              borderRadius: '10px',
-              background: '#ecfdf5',
-              color: '#059669',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: '20px',
-            }}
-          >
+          <div>
+            <div className="text-[11px] font-bold text-slate-500 uppercase">Fincas Activas</div>
+            <div className="text-xl font-black text-emerald-700 mt-0.5">{fincasActivas.length}</div>
+          </div>
+          <div className="w-9 h-9 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
             <i className="fa-solid fa-circle-check"></i>
           </div>
-          <div>
-            <div style={{ fontSize: '12px', fontWeight: 600, color: '#64748b', textTransform: 'uppercase' }}>
-              Fincas Activas
-            </div>
-            <div style={{ fontSize: '22px', fontWeight: 800, color: '#059669' }}>
-              {fincas.filter((f) => f.activo).length}
-            </div>
-          </div>
-        </div>
+        </button>
 
-        <div
-          className="dashboard-card"
-          style={{
-            padding: '16px 20px',
-            background: '#ffffff',
-            borderRadius: '12px',
-            border: '1px solid #e2e8f0',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '16px',
-          }}
-        >
-          <div
-            style={{
-              width: '46px',
-              height: '46px',
-              borderRadius: '10px',
-              background: '#f0fdf4',
-              color: '#16a34a',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: '20px',
-            }}
-          >
-            <i className="fa-solid fa-dollar-sign"></i>
-          </div>
+        <div className="px-4 py-3 rounded-xl border border-slate-200 bg-white shadow-xs flex items-center justify-between">
           <div>
-            <div style={{ fontSize: '12px', fontWeight: 600, color: '#64748b', textTransform: 'uppercase' }}>
-              Precio Promedio Vaca
+            <div className="text-[11px] font-bold text-slate-500 uppercase">Precio Prom. Vaca (Activas)</div>
+            <div className="text-xl font-black text-slate-900 font-mono mt-0.5">
+              ${precioPromedioVacaActivo.toFixed(4)}
             </div>
-            <div style={{ fontSize: '22px', fontWeight: 800, color: '#0f172a' }}>
-              $
-              {fincas.length > 0
-                ? (fincas.reduce((acc, f) => acc + (f.precioLitroUSD || 0), 0) / fincas.length).toFixed(4)
-                : '0.0000'}
-            </div>
+          </div>
+          <div className="w-9 h-9 rounded-lg bg-green-50 text-green-600 flex items-center justify-center">
+            <i className="fa-solid fa-dollar-sign"></i>
           </div>
         </div>
 
         {hasBufala && (
-          <div
-            className="dashboard-card"
-            style={{
-              padding: '16px 20px',
-              background: '#ffffff',
-              borderRadius: '12px',
-              border: '1px solid #e2e8f0',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '16px',
-            }}
-          >
-            <div
-              style={{
-                width: '46px',
-                height: '46px',
-                borderRadius: '10px',
-                background: '#f5f3ff',
-                color: '#7c3aed',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontSize: '20px',
-              }}
-            >
-              <i className="fa-solid fa-gem"></i>
-            </div>
+          <div className="px-4 py-3 rounded-xl border border-slate-200 bg-white shadow-xs flex items-center justify-between">
             <div>
-              <div style={{ fontSize: '12px', fontWeight: 600, color: '#64748b', textTransform: 'uppercase' }}>
-                Fincas con Búfala / Dual
+              <div className="text-[11px] font-bold text-slate-500 uppercase">Con Búfala / Dual</div>
+              <div className="text-xl font-black text-violet-700 mt-0.5">
+                {fincasActivas.filter((f) => f.tipoLeche === 'BUFALA' || f.tieneDosTiposLeche).length}
               </div>
-              <div style={{ fontSize: '22px', fontWeight: 800, color: '#7c3aed' }}>
-                {fincas.filter((f) => f.tipoLeche === 'BUFALA' || f.tieneDosTiposLeche).length}
-              </div>
+            </div>
+            <div className="w-9 h-9 rounded-lg bg-violet-50 text-violet-600 flex items-center justify-center">
+              <i className="fa-solid fa-gem"></i>
             </div>
           </div>
         )}
       </div>
 
+      {/* FILTROS RÁPIDOS DE ESTADO Y SERVICIO */}
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 shadow-xs">
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          <span className="font-bold text-slate-500 uppercase mr-1">Estado:</span>
+          {([
+            { id: 'ACTIVAS', label: `Activas (${fincasActivas.length})` },
+            { id: 'INACTIVAS', label: `Inactivas (${fincasInactivas.length})` },
+            { id: 'TODAS', label: `Todas (${fincas.length})` },
+          ] as const).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setFiltroEstado(item.id)}
+              className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
+                filtroEstado === item.id
+                  ? 'bg-slate-900 text-white'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          <span className="font-bold text-slate-500 uppercase mr-1">Servicio:</span>
+          {([
+            { id: 'TODOS', label: 'Todos' },
+            { id: 'RUTA', label: 'Ruta' },
+            { id: 'TRANSPORTE', label: 'Transporte' },
+            { id: 'DUAL', label: 'Dual' },
+          ] as const).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setFiltroServicio(item.id)}
+              className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
+                filtroServicio === item.id
+                  ? 'bg-indigo-600 text-white'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+          <span className="mx-1 text-slate-300">|</span>
+          <button
+            type="button"
+            onClick={() => setSoloSinGps((v) => !v)}
+            className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer inline-flex items-center gap-1 ${
+              soloSinGps
+                ? 'bg-amber-600 text-white'
+                : 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
+            }`}
+            title="Filtrar fincas sin coordenadas GPS registradas"
+          >
+            <i className="fa-solid fa-location-dot text-[10px]"></i>
+            Sin GPS ({fincasSinGpsCount})
+          </button>
+        </div>
+      </div>
+
       {/* TABLA PRINCIPAL DE DATOS */}
       <DataTable
-        data={fincas}
+        data={fincasFiltradas}
         columns={columns}
         isLoading={isLoading}
         searchPlaceholder="Buscar por código, nombre de finca o propietario..."
@@ -905,35 +935,38 @@ export const FincasPage: React.FC = () => {
                       <i className="fa-solid fa-truck-ramp-box" style={{ color: '#2563eb' }}></i> Tipo de Servicio{' '}
                       <span style={{ color: '#e11d48' }}>*</span>
                     </label>
-                    <select
-                      value={form.tipoServicioId || 1}
-                      onChange={(e) => {
-                        const val = parseInt(e.target.value) || 1;
-                        setForm({
-                          ...form,
-                          tipoServicioId: val,
-                          companiaId: val === 2 ? form.companiaId : undefined,
-                        });
+                    <SearchableSelect
+                      options={[
+                        { value: '1', label: 'RUTA' },
+                        { value: '2', label: 'TRANSPORTE' },
+                        { value: '3', label: 'RUTA + TRANSPORTE (Dual)' },
+                      ]}
+                      value={form.trabajaAmbosServicios ? '3' : String(form.tipoServicioId || 1)}
+                      onChange={(val) => {
+                        const sel = String(val || '1');
+                        if (sel === '3') {
+                          setForm({
+                            ...form,
+                            tipoServicioId: 1,
+                            trabajaAmbosServicios: true,
+                            precioTransporteLitroUSD: form.precioTransporteLitroUSD ?? form.precioLitroUSD,
+                          });
+                        } else {
+                          const num = Number(sel) || 1;
+                          setForm({
+                            ...form,
+                            tipoServicioId: num,
+                            trabajaAmbosServicios: false,
+                            companiaId: num === 2 ? form.companiaId : undefined,
+                          });
+                        }
                       }}
-                      className="form-input"
-                      style={{
-                        width: '100%',
-                        height: '42px',
-                        fontSize: '13.5px',
-                        fontWeight: 700,
-                        color: '#0f172a',
-                        borderRadius: '8px',
-                        border: '1.5px solid #cbd5e1',
-                        background: '#ffffff',
-                      }}
+                      allowClear={false}
                       required
-                    >
-                      <option value={1}>RUTA</option>
-                      <option value={2}>TRANSPORTE</option>
-                    </select>
+                    />
                   </div>
 
-                  {Number(form.tipoServicioId) === 2 && (
+                  {(Number(form.tipoServicioId) === 2 || form.trabajaAmbosServicios) && (
                     <div style={{ animation: 'fadeIn 0.2s ease-out' }}>
                       <label
                         style={{
@@ -947,13 +980,50 @@ export const FincasPage: React.FC = () => {
                         }}
                       >
                         <i className="fa-solid fa-building" style={{ color: '#9333ea' }}></i> Compañía / Destino Habitual (Transporte){' '}
-                        <span style={{ color: '#e11d48' }}>*</span>
+                        {!form.trabajaAmbosServicios && <span style={{ color: '#e11d48' }}>*</span>}
                       </label>
                       <CompaniaSelect
                         value={form.companiaId}
                         onChange={(val) => setForm({ ...form, companiaId: val })}
-                        placeholder="-- Seleccionar Compañía (ej. COLONA) --"
-                        required
+                        placeholder="-- Seleccionar Compañía Destino --"
+                        required={!form.trabajaAmbosServicios}
+                      />
+                    </div>
+                  )}
+
+                  {form.trabajaAmbosServicios && (
+                    <div style={{ animation: 'fadeIn 0.2s ease-out' }}>
+                      <label
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          fontSize: '13px',
+                          fontWeight: 700,
+                          color: '#6d28d9',
+                          marginBottom: '6px',
+                        }}
+                      >
+                        <i className="fa-solid fa-truck-fast" style={{ color: '#7c3aed' }}></i> Precio Servicio TRANSPORTE ($/Lt)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.0001"
+                        min="0"
+                        value={form.precioTransporteLitroUSD ?? ''}
+                        onChange={(e) => setForm({ ...form, precioTransporteLitroUSD: e.target.value as any })}
+                        placeholder="Ej: 0.3500"
+                        style={{
+                          width: '100%',
+                          height: '42px',
+                          padding: '0 12px',
+                          borderRadius: '8px',
+                          border: '1.5px solid #c4b5fd',
+                          fontSize: '14px',
+                          fontWeight: 700,
+                          color: '#5b21b6',
+                          background: '#faf5ff',
+                        }}
                       />
                     </div>
                   )}
@@ -1165,40 +1235,38 @@ export const FincasPage: React.FC = () => {
                   />
                 </div>
 
-                {hasMapaRutas && (
-                  <div style={{ padding: '12px 14px', borderRadius: '10px', border: '1px solid #cbd5e1', background: '#f8fafc' }}>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '10px' }}>
-                      <div>
-                        <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>Latitud (GPS)</label>
-                        <input
-                          type="number"
-                          step="0.000001"
-                          value={form.latitud ?? ''}
-                          onChange={(e) => setForm({ ...form, latitud: e.target.value ? Number(e.target.value) : null })}
-                          placeholder="Ej: 8.620000"
-                          style={{ width: '100%', height: '38px', fontSize: '13px', border: '1px solid #cbd5e1', borderRadius: '8px', padding: '0 10px', background: '#fff' }}
-                        />
-                      </div>
-                      <div>
-                        <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>Longitud (GPS)</label>
-                        <input
-                          type="number"
-                          step="0.000001"
-                          value={form.longitud ?? ''}
-                          onChange={(e) => setForm({ ...form, longitud: e.target.value ? Number(e.target.value) : null })}
-                          placeholder="Ej: -71.150000"
-                          style={{ width: '100%', height: '38px', fontSize: '13px', border: '1px solid #cbd5e1', borderRadius: '8px', padding: '0 10px', background: '#fff' }}
-                        />
-                      </div>
+                <div style={{ padding: '12px 14px', borderRadius: '10px', border: '1px solid #cbd5e1', background: '#f8fafc' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '10px' }}>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>Latitud (GPS)</label>
+                      <input
+                        type="number"
+                        step="0.000001"
+                        value={form.latitud ?? ''}
+                        onChange={(e) => setForm({ ...form, latitud: e.target.value ? Number(e.target.value) : null })}
+                        placeholder="Ej: 8.620000"
+                        style={{ width: '100%', height: '38px', fontSize: '13px', border: '1px solid #cbd5e1', borderRadius: '8px', padding: '0 10px', background: '#fff' }}
+                      />
                     </div>
-                    <LeafletMapPicker
-                      latitud={form.latitud}
-                      longitud={form.longitud}
-                      onChange={(lat, lng) => setForm((prev) => ({ ...prev, latitud: lat, longitud: lng }))}
-                      height="220px"
-                    />
+                    <div>
+                      <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>Longitud (GPS)</label>
+                      <input
+                        type="number"
+                        step="0.000001"
+                        value={form.longitud ?? ''}
+                        onChange={(e) => setForm({ ...form, longitud: e.target.value ? Number(e.target.value) : null })}
+                        placeholder="Ej: -71.150000"
+                        style={{ width: '100%', height: '38px', fontSize: '13px', border: '1px solid #cbd5e1', borderRadius: '8px', padding: '0 10px', background: '#fff' }}
+                      />
+                    </div>
                   </div>
-                )}
+                  <LeafletMapPicker
+                    latitud={form.latitud}
+                    longitud={form.longitud}
+                    onChange={(lat, lng) => setForm((prev) => ({ ...prev, latitud: lat, longitud: lng }))}
+                    height="220px"
+                  />
+                </div>
 
                 {/* 6. Checkbox Finca Activa */}
                 <div
@@ -1406,12 +1474,10 @@ export const FincasPage: React.FC = () => {
         </div>
       )}
 
-      {hasCalidadLeche && (
-        <HistorialFincaModal
-          finca={fincaHistorial}
-          onClose={() => setFincaHistorial(null)}
-        />
-      )}
+      <HistorialFincaModal
+        finca={fincaHistorial}
+        onClose={() => setFincaHistorial(null)}
+      />
     </div>
   );
 };

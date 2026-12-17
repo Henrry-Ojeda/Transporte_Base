@@ -22,11 +22,24 @@ import {
 } from 'lucide-react';
 import { mapaRutasApi, type CruceRutasDto, type FincaMapaDto, type ViajeGpsResumenDto } from '@/api/mapaRutas.api';
 import { operacionesApi } from '@/api/operaciones.api';
+import { catalogosApi } from '@/api/catalogos.api';
+import type { CompaniaDto } from '@/types';
 import { DataTable, type ColumnDef } from '@/components/common/DataTable';
 import { SearchableSelect, type SelectOption } from '@/components/common/SearchableSelect';
 import { CamionSelect, ChoferSelect } from '@/components/selectors';
 import { LeafletMapPicker } from '@/components/maps/LeafletMapPicker';
+import { FlotaEnVivoMapPanel } from '@/components/maps/FlotaEnVivoMapPanel';
+import { PlanificadorRutasMapPanel } from '@/components/maps/PlanificadorRutasMapPanel';
 import { useAuthStore } from '@/stores/authStore';
+import { useModulePermissions } from '@/hooks/useModulePermissions';
+
+const escapeHtml = (value: unknown): string =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 
 const formatHoy = () => {
   const d = new Date();
@@ -58,6 +71,21 @@ const createCrossIcon = () =>
     iconAnchor: [12, 12],
   });
 
+const createCompaniaHistIcon = (nombre: string, esPrincipal: boolean) =>
+  L.divIcon({
+    className: 'custom-compania-marker',
+    html: `<div style="display:flex;flex-direction:column;align-items:center;">
+      <div style="width:${esPrincipal ? 32 : 26}px;height:${esPrincipal ? 32 : 26}px;border-radius:9px;background:${esPrincipal ? '#059669' : '#4f46e5'};border:2.5px solid ${esPrincipal ? '#fbbf24' : '#ffffff'};box-shadow:0 3px 10px rgba(0,0,0,.4);display:flex;align-items:center;justify-content:center;font-size:${esPrincipal ? 16 : 13}px;">
+        ${esPrincipal ? '🏭' : '🏢'}
+      </div>
+      <span style="margin-top:2px;background:${esPrincipal ? 'rgba(6,78,59,.94)' : 'rgba(30,27,75,.92)'};color:#fff;border:1px solid ${esPrincipal ? '#34d399' : '#818cf8'};font-size:9.5px;font-weight:800;padding:1px 6px;border-radius:5px;white-space:nowrap;">
+        ${esPrincipal ? 'RECEPTORÍA • ' : ''}${escapeHtml(nombre)}
+      </span>
+    </div>`,
+    iconSize: [34, 44],
+    iconAnchor: [17, 17],
+  });
+
 export const MapaRutasPage: React.FC = () => {
   const queryClient = useQueryClient();
   const { hasTenantModule } = useAuthStore();
@@ -69,11 +97,13 @@ export const MapaRutasPage: React.FC = () => {
   const [choferId, setChoferId] = useState<string>('');
 
   const [mostrarFincas, setMostrarFincas] = useState(true);
+  const [mostrarCompanias, setMostrarCompanias] = useState(true);
   const [mostrarViajes, setMostrarViajes] = useState(true);
   const [mostrarCruces, setMostrarCruces] = useState(true);
   const [modoSatelite, setModoSatelite] = useState(false);
 
-  const [tabActiva, setTabActiva] = useState<'viajes' | 'fincas' | 'cruces' | 'simulador'>('viajes');
+  const [vistaMapa, setVistaMapa] = useState<'envivo' | 'planificador' | 'historico'>('envivo');
+  const [tabActiva, setTabActiva] = useState<'viajes' | 'fincas' | 'companias' | 'cruces' | 'simulador'>('viajes');
   const [viajeSeleccionado, setViajeSeleccionado] = useState<ViajeGpsResumenDto | null>(null);
   const [rutaOsrmInfo, setRutaOsrmInfo] = useState<{ distanciaKm: number; duracionMin: number } | null>(null);
   const [calculandoOsrm, setCalculandoOsrm] = useState(false);
@@ -84,6 +114,7 @@ export const MapaRutasPage: React.FC = () => {
   >([]);
 
   const [fincaEditando, setFincaEditando] = useState<FincaMapaDto | null>(null);
+  const [companiaEditando, setCompaniaEditando] = useState<CompaniaDto | null>(null);
   const [editLat, setEditLat] = useState<number | null>(null);
   const [editLng, setEditLng] = useState<number | null>(null);
 
@@ -94,9 +125,22 @@ export const MapaRutasPage: React.FC = () => {
   const osmLayerRef = useRef<L.TileLayer | null>(null);
   const satLayerRef = useRef<L.TileLayer | null>(null);
 
+  useEffect(() => {
+    if (vistaMapa === 'historico' && mapRef.current) {
+      const t = window.setTimeout(() => mapRef.current?.invalidateSize(), 120);
+      return () => window.clearTimeout(t);
+    }
+  }, [vistaMapa]);
+
   const { data: rutasLogistica = [] } = useQuery({
     queryKey: ['rutas-logistica-mapa'],
     queryFn: () => operacionesApi.getRutasLogistica(),
+  });
+
+  const { data: companiasLista = [] } = useQuery<CompaniaDto[]>({
+    queryKey: ['companias-mapa-hist'],
+    queryFn: () => catalogosApi.getCompanias(true),
+    enabled: hasTenantModule('MOD_MAPA_RUTAS'),
   });
 
   const rutasOptions: SelectOption[] = useMemo(
@@ -123,6 +167,8 @@ export const MapaRutasPage: React.FC = () => {
     enabled: hasTenantModule('MOD_MAPA_RUTAS'),
   });
 
+  const { canEdit } = useModulePermissions('RUTAS-PLANIFICACION');
+  const { canEdit: canEditCompanias } = useModulePermissions('COMPANIAS');
   const guardarCoordsMutation = useMutation({
     mutationFn: ({ id, lat, lng }: { id: number; lat: number; lng: number }) =>
       mapaRutasApi.actualizarCoordenadasFinca(id, { latitud: lat, longitud: lng }),
@@ -135,8 +181,30 @@ export const MapaRutasPage: React.FC = () => {
     onError: () => toast.error('No se pudieron guardar las coordenadas'),
   });
 
-  // Inicializar mapa OpenStreetMap
+  const guardarCoordsCompaniaMutation = useMutation({
+    mutationFn: ({ compania, lat, lng }: { compania: CompaniaDto; lat: number; lng: number }) =>
+      catalogosApi.actualizarCompania(compania.id, {
+        nombre: compania.nombre,
+        precioLitroUSD: compania.precioCompraLitroUSD ?? compania.precioLitroUSD ?? 0,
+        activo: compania.activo,
+        esPrincipal: compania.esPrincipal,
+        latitud: lat,
+        longitud: lng,
+        limpiarCoordenadas: false,
+      }),
+    onSuccess: () => {
+      toast.success('Coordenadas de compañía / receptoría actualizadas');
+      setCompaniaEditando(null);
+      queryClient.invalidateQueries({ queryKey: ['companias-mapa-hist'] });
+      queryClient.invalidateQueries({ queryKey: ['companias-mapa-live'] });
+      queryClient.invalidateQueries({ queryKey: ['companias'] });
+    },
+    onError: () => toast.error('No se pudieron guardar las coordenadas de la compañía'),
+  });
+
+  // Inicializar mapa OpenStreetMap al abrir la vista Histórica
   useEffect(() => {
+    if (vistaMapa !== 'historico') return;
     if (!mapContainerRef.current || mapRef.current) return;
 
     const map = L.map(mapContainerRef.current, {
@@ -165,8 +233,10 @@ export const MapaRutasPage: React.FC = () => {
       map.remove();
       mapRef.current = null;
       layersGroupRef.current = null;
+      osmLayerRef.current = null;
+      satLayerRef.current = null;
     };
-  }, []);
+  }, [vistaMapa]);
 
   // Cambiar capa OSM / Satélite
   useEffect(() => {
@@ -179,7 +249,7 @@ export const MapaRutasPage: React.FC = () => {
       map.removeLayer(satLayerRef.current);
       osmLayerRef.current.addTo(map);
     }
-  }, [modoSatelite]);
+  }, [modoSatelite, vistaMapa]);
 
   // Renderizar capas en el mapa
   useEffect(() => {
@@ -197,14 +267,38 @@ export const MapaRutasPage: React.FC = () => {
           const latlng: [number, number] = [Number(f.latitud), Number(f.longitud)];
           bounds.push(latlng);
           const color = f.rutaColor || '#0d9488';
-          const marker = L.marker(latlng, { icon: createCircleMarkerIcon(color, f.nombre) });
+          const marker = L.marker(latlng, { icon: createCircleMarkerIcon(color, escapeHtml(f.nombre)) });
           marker.bindPopup(`
             <div style="min-width:190px;font-family:sans-serif;">
-              <div style="font-weight:800;font-size:13px;color:#0f172a;">${f.nombre}</div>
-              <div style="font-size:11px;color:#475569;margin-top:2px;">Propietario: <b>${f.propietario || '-'}</b></div>
-              <div style="font-size:11px;color:#475569;">Ruta: <b style="color:${color}">${f.rutaNombre || 'Sin ruta'}</b></div>
-              <div style="font-size:11px;color:#475569;">Promedio: <b>${f.promedioLitrosDiarios} L/día</b></div>
-              <div style="font-size:10px;color:#64748b;margin-top:4px;">${f.latitud}, ${f.longitud}</div>
+              <div style="font-weight:800;font-size:13px;color:#0f172a;">${escapeHtml(f.nombre)}</div>
+              <div style="font-size:11px;color:#475569;margin-top:2px;">Propietario: <b>${escapeHtml(f.propietario || '-')}</b></div>
+              <div style="font-size:11px;color:#475569;">Ruta: <b style="color:${escapeHtml(color)}">${escapeHtml(f.rutaNombre || 'Sin ruta')}</b></div>
+              <div style="font-size:11px;color:#475569;">Promedio: <b>${Number(f.promedioLitrosDiarios || 0)} L/día</b></div>
+              <div style="font-size:10px;color:#64748b;margin-top:4px;">${Number(f.latitud)}, ${Number(f.longitud)}</div>
+            </div>
+          `);
+          marker.addTo(group);
+        });
+    }
+
+    if (mostrarCompanias) {
+      companiasLista
+        .filter((c) => c.latitud != null && c.longitud != null && Number(c.latitud) !== 0)
+        .forEach((c) => {
+          const latlng: [number, number] = [Number(c.latitud), Number(c.longitud)];
+          bounds.push(latlng);
+          const esPrincipal = Boolean(c.esPrincipal);
+          const marker = L.marker(latlng, {
+            icon: createCompaniaHistIcon(c.nombre, esPrincipal),
+            zIndexOffset: esPrincipal ? 450 : 350,
+          });
+          marker.bindPopup(`
+            <div style="min-width:195px;font-family:sans-serif;">
+              <div style="font-weight:800;font-size:13px;color:${esPrincipal ? '#065f46' : '#312e81'};">${esPrincipal ? '🏭' : '🏢'} ${escapeHtml(c.nombre)}</div>
+              <div style="font-size:10.5px;font-weight:800;color:${esPrincipal ? '#059669' : '#4f46e5'};margin-top:2px;">${esPrincipal ? 'RECEPTORÍA PRINCIPAL' : 'COMPAÑÍA / PLANTA'}</div>
+              ${c.direccion ? `<div style="font-size:11px;color:#475569;margin-top:2px;">${escapeHtml(c.direccion)}</div>` : ''}
+              <div style="font-size:10px;color:#64748b;margin-top:4px;font-family:monospace;">${Number(c.latitud).toFixed(6)}, ${Number(c.longitud).toFixed(6)}</div>
+              <a href="https://www.google.com/maps?q=${Number(c.latitud)},${Number(c.longitud)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin-top:4px;font-size:11px;font-weight:700;color:#0284c7;text-decoration:none;">Abrir en Google Maps ↗</a>
             </div>
           `);
           marker.addTo(group);
@@ -225,10 +319,10 @@ export const MapaRutasPage: React.FC = () => {
         });
         poly.bindPopup(`
           <div style="font-family:sans-serif;">
-            <div style="font-weight:800;font-size:13px;">Ticket #${v.controlRutaId} (${v.estado})</div>
-            <div style="font-size:11px;">Chofer: <b>${v.choferNombre}</b></div>
-            <div style="font-size:11px;">Camión: <b>${v.camionPlaca || 'N/A'}</b></div>
-            <div style="font-size:11px;">Distancia GPS: <b>${v.distanciaEstimadaKm} km</b> • ${v.duracionMinutos} min</div>
+            <div style="font-weight:800;font-size:13px;">Ticket #${Number(v.controlRutaId)} (${escapeHtml(v.estado)})</div>
+            <div style="font-size:11px;">Chofer: <b>${escapeHtml(v.choferNombre)}</b></div>
+            <div style="font-size:11px;">Camión: <b>${escapeHtml(v.camionPlaca || 'N/A')}</b></div>
+            <div style="font-size:11px;">Distancia GPS: <b>${Number(v.distanciaEstimadaKm || 0)} km</b> • ${Number(v.duracionMinutos || 0)} min</div>
           </div>
         `);
         poly.addTo(group);
@@ -244,9 +338,9 @@ export const MapaRutasPage: React.FC = () => {
           });
           circle.bindPopup(`
             <div style="font-family:sans-serif;font-size:11px;">
-              <b>Ticket #${v.controlRutaId}</b> — ${p.evento}<br/>
-              ${p.fincaNombre ? `Finca: <b>${p.fincaNombre}</b><br/>` : ''}
-              Hora: ${new Date(p.fechaHoraDispositivo).toLocaleString()}
+              <b>Ticket #${Number(v.controlRutaId)}</b> — ${escapeHtml(p.evento)}<br/>
+              ${p.fincaNombre ? `Finca: <b>${escapeHtml(p.fincaNombre)}</b><br/>` : ''}
+              Hora: ${escapeHtml(new Date(p.fechaHoraDispositivo).toLocaleString())}
             </div>
           `);
           circle.addTo(group);
@@ -262,7 +356,7 @@ export const MapaRutasPage: React.FC = () => {
         m.bindPopup(`
           <div style="font-family:sans-serif;">
             <div style="font-weight:800;color:#b45309;font-size:12px;">Punto de Cruce entre Rutas</div>
-            <div style="font-size:11px;margin-top:3px;">${c.descripcion}</div>
+            <div style="font-size:11px;margin-top:3px;">${escapeHtml(c.descripcion)}</div>
           </div>
         `);
         m.addTo(group);
@@ -277,19 +371,31 @@ export const MapaRutasPage: React.FC = () => {
       puntosSimulador.forEach((p, idx) => {
         const iconSim = L.divIcon({
           className: 'custom-sim-marker',
-          html: `<div style="display:flex;align-items:center;gap:4px;"><div style="width:24px;height:24px;border-radius:50%;background:#9333ea;border:2.5px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:900;font-size:11px;">${idx + 1}</div><span style="background:rgba(88,28,135,.9);color:#fff;font-size:10px;font-weight:700;padding:1px 6px;border-radius:4px;white-space:nowrap;">${p.nombre}</span></div>`,
+          html: `<div style="display:flex;align-items:center;gap:4px;"><div style="width:24px;height:24px;border-radius:50%;background:#9333ea;border:2.5px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:900;font-size:11px;">${idx + 1}</div><span style="background:rgba(88,28,135,.9);color:#fff;font-size:10px;font-weight:700;padding:1px 6px;border-radius:4px;white-space:nowrap;">${escapeHtml(p.nombre)}</span></div>`,
           iconSize: [26, 26],
           iconAnchor: [13, 13],
         });
         L.marker([p.latitud, p.longitud], { icon: iconSim })
-          .bindPopup(`<b>Parada #${idx + 1}: ${p.nombre}</b><br/>${p.detalle}`)
+          .bindPopup(`<b>Parada #${idx + 1}: ${escapeHtml(p.nombre)}</b><br/>${escapeHtml(p.detalle)}`)
           .addTo(group);
       });
     }
-  }, [analisis, mostrarFincas, mostrarViajes, mostrarCruces, viajeSeleccionado, puntosSimulador]);
+  }, [vistaMapa, analisis, mostrarFincas, mostrarCompanias, companiasLista, mostrarViajes, mostrarCruces, viajeSeleccionado, puntosSimulador]);
 
   const puntosDisponiblesSimulador = useMemo(() => {
     const optsPuntosGps: Array<{ value: string; label: string; nombre: string; latitud: number; longitud: number; detalle: string }> = [];
+    companiasLista.forEach((c) => {
+      if (c.latitud != null && c.longitud != null && Number(c.latitud) !== 0) {
+        optsPuntosGps.push({
+          value: `compania:${c.id}`,
+          label: `${c.esPrincipal ? '🏭 Receptoría Principal' : '🏢 Compañía'}: ${c.nombre}`,
+          nombre: c.nombre,
+          latitud: Number(c.latitud),
+          longitud: Number(c.longitud),
+          detalle: c.esPrincipal ? 'Receptoría Principal' : 'Compañía / Planta',
+        });
+      }
+    });
     (analisis?.fincas || []).forEach((f) => {
       if (f.latitud != null && f.longitud != null) {
         optsPuntosGps.push({
@@ -315,7 +421,7 @@ export const MapaRutasPage: React.FC = () => {
       });
     });
     return optsPuntosGps;
-  }, [analisis]);
+  }, [analisis, companiasLista]);
 
   const simuladorSelectOptions: SelectOption[] = useMemo(
     () => puntosDisponiblesSimulador.map((p) => ({ value: p.value, label: p.label })),
@@ -460,20 +566,23 @@ export const MapaRutasPage: React.FC = () => {
     {
       header: 'Ubicar',
       accessorKey: 'id',
-      cell: (row) => (
-        <button
-          type="button"
-          onClick={() => {
-            setFincaEditando(row);
-            setEditLat(row.latitud ?? null);
-            setEditLng(row.longitud ?? null);
-          }}
-          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-50 text-teal-700 border border-teal-200 text-xs font-semibold hover:bg-teal-100"
-        >
-          <Edit3 className="w-3.5 h-3.5" />
-          Fijar en Mapa
-        </button>
-      ),
+      cell: (row) =>
+        canEdit ? (
+          <button
+            type="button"
+            onClick={() => {
+              setFincaEditando(row);
+              setEditLat(row.latitud ?? null);
+              setEditLng(row.longitud ?? null);
+            }}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-50 text-teal-700 border border-teal-200 text-xs font-semibold hover:bg-teal-100"
+          >
+            <Edit3 className="w-3.5 h-3.5" />
+            Fijar en Mapa
+          </button>
+        ) : (
+          <span className="text-xs text-slate-400">Solo lectura</span>
+        ),
     },
   ];
 
@@ -503,6 +612,78 @@ export const MapaRutasPage: React.FC = () => {
   ];
 
   const fincasGeoCount = analisis?.fincas.filter((f) => f.latitud != null && f.longitud != null).length ?? 0;
+  const companiasGeoCount = companiasLista.filter((c) => c.latitud != null && c.longitud != null && Number(c.latitud) !== 0).length;
+
+  const companiasCols: ColumnDef<CompaniaDto>[] = [
+    {
+      header: 'Compañía / Receptoría',
+      accessorKey: 'nombre',
+      sortable: true,
+      cell: (row) => (
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="font-bold text-slate-900">{row.nombre}</span>
+          {row.esPrincipal && (
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-300">
+              🏭 RECEPTORÍA PRINCIPAL
+            </span>
+          )}
+        </div>
+      ),
+    },
+    {
+      header: 'Dirección',
+      accessorKey: 'direccion',
+      cell: (row) => <span className="text-xs text-slate-600">{row.direccion || '—'}</span>,
+    },
+    {
+      header: 'Coordenadas GPS',
+      accessorKey: 'latitud',
+      cell: (row) =>
+        row.latitud != null && row.longitud != null ? (
+          <a
+            href={`https://www.google.com/maps?q=${row.latitud},${row.longitud}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 text-xs font-mono font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2 py-0.5 rounded-lg"
+          >
+            <MapPin className="w-3 h-3" />
+            {Number(row.latitud).toFixed(5)}, {Number(row.longitud).toFixed(5)}
+          </a>
+        ) : (
+          <span className="text-xs font-semibold text-amber-600">Sin GPS</span>
+        ),
+    },
+    {
+      header: 'Acciones',
+      accessorKey: 'id',
+      cell: (row) => (
+        <div className="flex items-center gap-1.5">
+          {row.latitud != null && row.longitud != null && (
+            <button
+              type="button"
+              onClick={() => mapRef.current?.setView([Number(row.latitud), Number(row.longitud)], 15)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 text-sky-700 border border-sky-200 text-xs font-semibold hover:bg-sky-100"
+            >
+              <MapPin className="w-3.5 h-3.5" /> Centrar
+            </button>
+          )}
+          {(canEdit || canEditCompanias) && (
+            <button
+              type="button"
+              onClick={() => {
+                setCompaniaEditando(row);
+                setEditLat(row.latitud != null ? Number(row.latitud) : null);
+                setEditLng(row.longitud != null ? Number(row.longitud) : null);
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-50 text-teal-700 border border-teal-200 text-xs font-semibold hover:bg-teal-100"
+            >
+              <Edit3 className="w-3.5 h-3.5" /> Fijar GPS
+            </button>
+          )}
+        </div>
+      ),
+    },
+  ];
   const distanciaTotalKm =
     analisis?.viajes.reduce((acc, v) => acc + (v.distanciaEstimadaKm || 0), 0).toFixed(1) ?? '0.0';
 
@@ -512,22 +693,79 @@ export const MapaRutasPage: React.FC = () => {
         <div>
           <h1 className="text-xl font-extrabold text-slate-900 flex items-center gap-2">
             <MapPin className="w-6 h-6 text-teal-600" />
-            Mapa de Rutas & GPS (OpenStreetMap)
+            Mapa de Rutas &amp; GPS en Vivo
           </h1>
           <p className="text-xs text-slate-500 flex items-center gap-1.5 mt-0.5">
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-            Privacidad activa: solo se registran posiciones cuando el chofer tiene un ticket ABIERTO.
+            GPS obligatorio y continuo mientras el ticket esté ABIERTO; se desactiva automáticamente al cerrar/despachar.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => refetch()}
-          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-600 text-white text-xs font-bold hover:bg-teal-700"
-        >
-          <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
-          Actualizar Mapa
-        </button>
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="inline-flex bg-slate-900 p-1 rounded-xl border border-slate-700">
+            <button
+              type="button"
+              onClick={() => setVistaMapa('envivo')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition ${
+                vistaMapa === 'envivo'
+                  ? 'bg-emerald-500 text-slate-950 shadow'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              🛰️ Flota en Vivo
+            </button>
+            <button
+              type="button"
+              onClick={() => setVistaMapa('planificador')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition ${
+                vistaMapa === 'planificador'
+                  ? 'bg-violet-500 text-white shadow'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              🧭 Planificador &amp; Rutas
+            </button>
+            <button
+              type="button"
+              onClick={() => setVistaMapa('historico')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition ${
+                vistaMapa === 'historico'
+                  ? 'bg-sky-400 text-slate-950 shadow'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              📊 Histórico, Fincas y Cruces
+            </button>
+          </div>
+          {vistaMapa === 'historico' && (
+            <button
+              type="button"
+              onClick={() => refetch()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-600 text-white text-xs font-bold hover:bg-teal-700"
+            >
+              <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
+              Actualizar
+            </button>
+          )}
+        </div>
       </div>
+
+      {vistaMapa === 'envivo' && (
+        <FlotaEnVivoMapPanel
+          rutaId={rutaId ? Number(rutaId) : undefined}
+          camionId={camionId ? Number(camionId) : undefined}
+          choferId={choferId ? Number(choferId) : undefined}
+        />
+      )}
+
+      {vistaMapa === 'planificador' && (
+        <PlanificadorRutasMapPanel
+          fincas={analisis?.fincas ?? []}
+          companias={companiasLista}
+          rutasLogistica={Array.isArray(rutasLogistica) ? rutasLogistica : []}
+        />
+      )}
+
+      <div style={{ display: vistaMapa === 'historico' ? 'block' : 'none' }} className="space-y-4">
 
       {/* Filtros */}
       <div className="grid grid-cols-1 md:grid-cols-5 gap-3 bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm">
@@ -601,6 +839,10 @@ export const MapaRutasPage: React.FC = () => {
               <input type="checkbox" checked={mostrarFincas} onChange={(e) => setMostrarFincas(e.target.checked)} />
               Fincas
             </label>
+            <label className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-900 border border-emerald-200 cursor-pointer">
+              <input type="checkbox" checked={mostrarCompanias} onChange={(e) => setMostrarCompanias(e.target.checked)} />
+              🏭 Compañías / Receptoría ({companiasGeoCount}/{companiasLista.length})
+            </label>
             <label className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-lg bg-slate-100 cursor-pointer">
               <input type="checkbox" checked={mostrarViajes} onChange={(e) => setMostrarViajes(e.target.checked)} />
               Recorridos GPS
@@ -651,6 +893,13 @@ export const MapaRutasPage: React.FC = () => {
           </button>
           <button
             type="button"
+            onClick={() => setTabActiva('companias')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold ${tabActiva === 'companias' ? 'bg-emerald-600 text-white' : 'bg-emerald-50 text-emerald-800 border border-emerald-200'}`}
+          >
+            🏭 Compañías & Receptoría ({companiasGeoCount}/{companiasLista.length})
+          </button>
+          <button
+            type="button"
             onClick={() => setTabActiva('cruces')}
             className={`px-3 py-1.5 rounded-lg text-xs font-bold ${tabActiva === 'cruces' ? 'bg-amber-600 text-white' : 'bg-slate-100 text-slate-600'}`}
           >
@@ -671,6 +920,9 @@ export const MapaRutasPage: React.FC = () => {
         )}
         {tabActiva === 'fincas' && (
           <DataTable data={analisis?.fincas ?? []} columns={fincasCols} searchPlaceholder="Buscar finca o ruta..." exportFileName="fincas_coordenadas" />
+        )}
+        {tabActiva === 'companias' && (
+          <DataTable data={companiasLista} columns={companiasCols} searchPlaceholder="Buscar compañía o receptoría principal..." exportFileName="companias_coordenadas" />
         )}
         {tabActiva === 'cruces' && (
           <DataTable data={analisis?.cruces ?? []} columns={crucesCols} searchPlaceholder="Buscar cruce de rutas..." exportFileName="cruces_rutas" />
@@ -791,6 +1043,7 @@ export const MapaRutasPage: React.FC = () => {
           </div>
         )}
       </div>
+      </div>
 
       {/* Modal rápido para fijar coordenadas de finca */}
       {fincaEditando && (
@@ -852,6 +1105,74 @@ export const MapaRutasPage: React.FC = () => {
                 className="px-4 py-2 rounded-xl bg-teal-600 text-white text-sm font-bold hover:bg-teal-700 disabled:opacity-50"
               >
                 {guardarCoordsMutation.isPending ? 'Guardando...' : 'Guardar Coordenadas'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Modal rápido para fijar coordenadas de compañía / receptoría */}
+      {companiaEditando && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-2xl w-full p-5 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between">
+              <h3 className="font-extrabold text-slate-900">
+                Coordenadas GPS — {companiaEditando.esPrincipal ? '🏭 Receptoría Principal: ' : '🏢 '}
+                {companiaEditando.nombre}
+              </h3>
+              <button type="button" onClick={() => setCompaniaEditando(null)} className="p-1 rounded-lg hover:bg-slate-100">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <LeafletMapPicker
+              latitud={editLat}
+              longitud={editLng}
+              onChange={(lat, lng) => {
+                setEditLat(lat);
+                setEditLng(lng);
+              }}
+              height="320px"
+            />
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">Latitud</label>
+                <input
+                  type="number"
+                  step="0.000001"
+                  value={editLat ?? ''}
+                  onChange={(e) => setEditLat(e.target.value !== '' ? Number(e.target.value) : null)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">Longitud</label>
+                <input
+                  type="number"
+                  step="0.000001"
+                  value={editLng ?? ''}
+                  onChange={(e) => setEditLng(e.target.value !== '' ? Number(e.target.value) : null)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setCompaniaEditando(null)}
+                className="px-4 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={editLat == null || editLng == null || guardarCoordsCompaniaMutation.isPending}
+                onClick={() => {
+                  if (editLat != null && editLng != null) {
+                    guardarCoordsCompaniaMutation.mutate({ compania: companiaEditando, lat: editLat, lng: editLng });
+                  }
+                }}
+                className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-bold hover:bg-emerald-700 disabled:opacity-50"
+              >
+                {guardarCoordsCompaniaMutation.isPending ? 'Guardando...' : 'Guardar Coordenadas'}
               </button>
             </div>
           </div>

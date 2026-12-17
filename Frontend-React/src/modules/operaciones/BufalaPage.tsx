@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import { getHoyLocalYMD } from '@/utils/fechaLocal';
+import React, { useState, useEffect, useRef } from 'react';
 import { Navigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import * as XLSX from 'xlsx';
@@ -12,16 +13,13 @@ import { useAuthStore } from '@/stores/authStore';
 
 export const BufalaPage: React.FC = () => {
   const hasBufala = useAuthStore(state => state.hasTenantModule('MOD_LECHE_BUFALA'));
-  if (!hasBufala) {
-    return <Navigate to="/dashboard" replace />;
-  }
   const [modoFiltro, setModoFiltro] = useState<'semana' | 'rango'>('semana');
   const [tipoServicio, setTipoServicio] = useState<'TODOS' | 'RUTA' | 'TRANSPORTE'>('TODOS');
   const [cicloId, setCicloId] = useState<number | undefined>(undefined);
   const [fechaDesde, setFechaDesde] = useState<string>(
     new Date(Date.now() - 14 * 86400000).toISOString().split('T')[0]
   );
-  const [fechaHasta, setFechaHasta] = useState<string>(new Date().toISOString().split('T')[0]);
+  const [fechaHasta, setFechaHasta] = useState<string>(getHoyLocalYMD());
   const [fincaFiltro, setFincaFiltro] = useState<string>('');
   const [companiaFiltro, setCompaniaFiltro] = useState<string>('');
   const [choferFiltro, setChoferFiltro] = useState<string>('');
@@ -30,52 +28,128 @@ export const BufalaPage: React.FC = () => {
   const { data: ciclos = [] } = useQuery<CicloSemanalDto[]>({
     queryKey: ['ciclos-semanales'],
     queryFn: () => finanzasApi.getCiclos(),
+    enabled: hasBufala,
   });
+
+  const cicloInicializadoRef = useRef(false);
+  // Preseleccionar la semana activa solo al cargar inicialmente
+  useEffect(() => {
+    if (!cicloInicializadoRef.current && ciclos.length > 0) {
+      cicloInicializadoRef.current = true;
+      const activo =
+        ciclos.find(
+          (c) =>
+            c.estado?.toUpperCase() === 'ABIERTO' ||
+            c.estado?.toUpperCase() === 'ACTIVO' ||
+            (c as any).Estado === 'ABIERTO' ||
+            (c as any).Estado === 'ACTIVO'
+        ) || ciclos[0];
+      if (activo?.id) setCicloId(activo.id);
+    }
+  }, [ciclos]);
+
+  const hayFiltrosExtra = Boolean(fincaFiltro || companiaFiltro || choferFiltro || tipoServicio !== 'TODOS');
+  const limpiarFiltros = () => {
+    setFincaFiltro('');
+    setCompaniaFiltro('');
+    setChoferFiltro('');
+    setTipoServicio('TODOS');
+  };
 
   const { data: fincas = [] } = useQuery<FincaDto[]>({
     queryKey: ['fincas-bufala'],
     queryFn: () => catalogosApi.getFincas(true),
+    enabled: hasBufala,
   });
 
   const { data: companias = [] } = useQuery<CompaniaDto[]>({
     queryKey: ['companias'],
     queryFn: () => catalogosApi.getCompanias(false),
+    enabled: hasBufala,
   });
 
   const { data: choferes = [] } = useQuery<ChoferDto[]>({
     queryKey: ['choferes'],
     queryFn: () => catalogosApi.getChoferes(),
+    enabled: hasBufala,
   });
 
-  const { data: registros = [], isLoading, refetch } = useQuery<any[]>({
-    queryKey: ['trazabilidad-bufala', fechaDesde, fechaHasta, cicloId],
-    queryFn: () => operacionesApi.getTrazabilidadBufala(fechaDesde, fechaHasta),
+  const { data: resumen, isLoading, refetch } = useQuery<any>({
+    queryKey: [
+      'trazabilidad-bufala',
+      modoFiltro,
+      fechaDesde,
+      fechaHasta,
+      cicloId,
+      tipoServicio,
+      fincaFiltro,
+      companiaFiltro,
+      choferFiltro,
+    ],
+    queryFn: () =>
+      operacionesApi.getTrazabilidadBufala({
+        fechaDesde: modoFiltro === 'rango' ? fechaDesde : undefined,
+        fechaHasta: modoFiltro === 'rango' ? fechaHasta : undefined,
+        cicloId: modoFiltro === 'semana' ? cicloId : undefined,
+        fincaId: fincaFiltro ? Number(fincaFiltro) : undefined,
+        companiaId: companiaFiltro ? Number(companiaFiltro) : undefined,
+        usuarioId: choferFiltro ? Number(choferFiltro) : undefined,
+        tipoServicio,
+      }),
   });
 
-  // Métricas
-  const totalLitrosFincas = registros.reduce((acc, r) => acc + (r.litrosLeche || r.litros || 0), 0);
-  const litrosRuta = Math.round(totalLitrosFincas * 0.65);
-  const litrosTransporte = totalLitrosFincas - litrosRuta;
-  const litrosTanques = Math.round(totalLitrosFincas * 0.35);
-  const litrosCompanias = Math.round(totalLitrosFincas * 0.63);
-  const mermaGlobal = Math.max(0, totalLitrosFincas - (litrosTanques + litrosCompanias));
+  const registros: any[] = Array.isArray(resumen?.detalle ?? resumen?.Detalle)
+    ? (resumen?.detalle ?? resumen?.Detalle)
+    : [];
+
+  // Métricas REALES desde ResumenTrazabilidadBufalaDto
+  const totalLitrosFincas = Number(resumen?.totalLitrosFincas ?? resumen?.TotalLitrosFincas ?? 0);
+  const litrosRuta = Number(resumen?.totalLitrosRuta ?? resumen?.TotalLitrosRuta ?? 0);
+  const litrosTransporte = Number(resumen?.totalLitrosTransporte ?? resumen?.TotalLitrosTransporte ?? 0);
+  const litrosTanques = Number(resumen?.totalLitrosTanques ?? resumen?.TotalLitrosTanques ?? 0);
+  const litrosMezcladaConVaca = Number(resumen?.totalLitrosMezcladaConVaca ?? resumen?.TotalLitrosMezcladaConVaca ?? 0);
+  const litrosCompanias = Number(resumen?.totalLitrosCompaniasDirectas ?? resumen?.TotalLitrosCompaniasDirectas ?? 0);
+  const litrosCompaniasRuta = Number(resumen?.totalCompaniasDirectasRuta ?? resumen?.TotalCompaniasDirectasRuta ?? 0);
+  const litrosCompaniasTrans = Number(resumen?.totalCompaniasDirectasTransporte ?? resumen?.TotalCompaniasDirectasTransporte ?? 0);
+  const diferenciaGlobal = Number(resumen?.totalDiferenciaLitros ?? resumen?.TotalDiferenciaLitros ?? 0);
+  const pctMermaGlobal = Number(resumen?.porcentajeMermaGlobal ?? resumen?.PorcentajeMermaGlobal ?? 0);
 
   const exportarExcel = () => {
-    const ws = XLSX.utils.json_to_sheet(registros);
+    const rowsExport = registros.map((r) => ({
+      Fecha: r.fecha ? String(r.fecha).split('T')[0] : '-',
+      Ticket: r.controlRutaId ? `#${r.controlRutaId}` : '-',
+      Finca: r.fincaNombre || '-',
+      Propietario: r.propietario || '-',
+      Servicio: r.tipoServicio || 'RUTA',
+      LitrosBufala: Number(r.litrosFinca ?? 0),
+      Chofer: r.choferNombre || '-',
+      EstadoCustodia: r.estadoDestinoBufala || '-',
+      MezcladaConVaca: r.mezcladaConVaca ? 'SÍ' : 'NO',
+      Destino: r.destinosFinales || r.companiaNombre || '-',
+      Observacion: r.observacion || '',
+    }));
+    const ws = XLSX.utils.json_to_sheet(rowsExport);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'TrazabilidadBufala');
-    XLSX.writeFile(wb, `Trazabilidad_Bufala_${new Date().toISOString().split('T')[0]}.xlsx`);
+    XLSX.writeFile(wb, `Trazabilidad_Bufala_${getHoyLocalYMD()}.xlsx`);
   };
 
   const columns: ColumnDef<any>[] = [
     {
-      header: 'Fecha',
+      header: 'Fecha / Ticket',
       accessorKey: 'fecha',
       sortable: true,
       cell: (row) => (
-        <span style={{ fontWeight: 700, color: '#0f172a' }}>
-          {row.fecha ? new Date(row.fecha).toLocaleDateString('es-VE') : '-'}
-        </span>
+        <div>
+          <div style={{ fontWeight: 700, color: '#0f172a', fontSize: '12.5px' }}>
+            {row.fecha ? new Date(row.fecha).toLocaleDateString('es-VE') : '-'}
+          </div>
+          {row.controlRutaId && (
+            <div style={{ fontSize: '11px', color: '#0284c7', fontWeight: 800, fontFamily: 'monospace' }}>
+              Ticket #{row.controlRutaId}
+            </div>
+          )}
+        </div>
       ),
     },
     {
@@ -83,16 +157,24 @@ export const BufalaPage: React.FC = () => {
       accessorKey: 'fincaNombre',
       sortable: true,
       cell: (row) => (
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <i className="fa-solid fa-cow" style={{ color: '#0d9488' }}></i>
-          <span style={{ fontWeight: 700, color: '#0f172a' }}>{row.fincaNombre || `Finca #${row.fincaId || 'Búfala'}`}</span>
+        <div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <i className="fa-solid fa-cow" style={{ color: '#0d9488' }}></i>
+            <span style={{ fontWeight: 800, color: '#0f172a' }}>{row.fincaNombre || `Finca #${row.fincaId || 'Búfala'}`}</span>
+          </div>
+          {row.propietario && (
+            <div style={{ fontSize: '11px', color: '#64748b', paddingLeft: '20px' }}>{row.propietario}</div>
+          )}
         </div>
       ),
     },
     {
       header: 'Servicio',
+      accessorKey: 'tipoServicio',
+      sortable: true,
       cell: (row) => {
-        const esRuta = (row.tipoServicio === 1 || row.tipoServicio === 'RUTA');
+        const tipoStr = String(row.tipoServicio || '').toUpperCase();
+        const esRuta = tipoStr ? tipoStr.includes('RUTA') : row.tipoServicioId === 1;
         return (
           <span
             className="badge"
@@ -101,6 +183,7 @@ export const BufalaPage: React.FC = () => {
               color: esRuta ? '#0369a1' : '#92400e',
               border: `1px solid ${esRuta ? '#bae6fd' : '#fde68a'}`,
               fontWeight: 800,
+              fontSize: '11px',
             }}
           >
             {esRuta ? '🏠 RUTA' : '🚛 TRANSPORTE'}
@@ -110,123 +193,150 @@ export const BufalaPage: React.FC = () => {
     },
     {
       header: 'Volumen Búfala',
-      accessorKey: 'litros',
+      accessorKey: 'litrosFinca',
       sortable: true,
       cell: (row) => (
         <span style={{ fontWeight: 900, color: '#0d9488', fontSize: '13.5px', fontFamily: 'monospace' }}>
-          {(row.litrosLeche || row.litros || 0).toLocaleString()} <small>Lts</small>
+          {Number(row.litrosFinca ?? row.litros ?? 0).toLocaleString('es-VE')} <small>Lts</small>
         </span>
       ),
     },
     {
-      header: 'Chofer & Cisterna',
+      header: 'Chofer',
+      accessorKey: 'choferNombre',
+      sortable: true,
       cell: (row) => (
-        <div>
-          <div style={{ fontWeight: 600, color: '#334155', fontSize: '12.5px' }}>
-            <i className="fa-solid fa-id-card" style={{ color: '#64748b', marginRight: '4px' }}></i>
-            {row.choferNombre || 'Chofer General'}
-          </div>
-          <div style={{ fontSize: '11px', color: '#64748b', fontFamily: 'monospace' }}>
-            {row.camionPlaca || 'Cisterna Planta'}
-          </div>
+        <div style={{ fontWeight: 600, color: '#334155', fontSize: '12.5px' }}>
+          <i className="fa-solid fa-id-card" style={{ color: '#64748b', marginRight: '5px' }}></i>
+          {row.choferNombre || 'Chofer General'}
         </div>
       ),
     },
     {
+      header: 'Estado / Custodia',
+      accessorKey: 'estadoDestinoBufala',
+      sortable: true,
+      cell: (row) => {
+        const estado = String(row.estadoDestinoBufala || 'EN RUTA / PENDIENTE');
+        const esSilos = Boolean(row.esTanqueReceptoria);
+        const esMezclada = Boolean(row.mezcladaConVaca);
+        const esDespachada = Boolean(row.despachada || row.esDespachada || estado.toUpperCase().includes('DESPACHADA'));
+        const bg = esMezclada
+          ? '#fffbeb'
+          : esSilos
+          ? '#eff6ff'
+          : esDespachada
+          ? '#f5f3ff'
+          : '#f1f5f9';
+        const color = esMezclada
+          ? '#b45309'
+          : esSilos
+          ? '#1d4ed8'
+          : esDespachada
+          ? '#6d28d9'
+          : '#475569';
+        const border = esMezclada
+          ? '#fcd34d'
+          : esSilos
+          ? '#93c5fd'
+          : esDespachada
+          ? '#c4b5fd'
+          : '#cbd5e1';
+
+        return (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', alignItems: 'flex-start' }}>
+            <span
+              className="badge"
+              style={{
+                background: bg,
+                color,
+                border: `1px solid ${border}`,
+                fontWeight: 800,
+                fontSize: '10.5px',
+                padding: '3px 8px',
+                borderRadius: '6px',
+              }}
+            >
+              {esSilos ? '🏪 ' : esDespachada ? '🚛 ' : '⏳ '}
+              {estado}
+            </span>
+            {esMezclada && (
+              <span style={{ fontSize: '10px', fontWeight: 700, color: '#d97706' }}>
+                🔀 Unificada / Mezclada con Vaca
+              </span>
+            )}
+          </div>
+        );
+      },
+    },
+    {
       header: 'Destino / Planta',
+      accessorKey: 'companiaNombre',
+      sortable: true,
       cell: (row) => (
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#7c3aed', fontWeight: 600 }}>
-          <i className="fa-solid fa-building"></i>
-          <span>{row.companiaNombre || 'Receptoría Central / Quesera'}</span>
+        <div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#7c3aed', fontWeight: 700, fontSize: '12.5px' }}>
+            <i className="fa-solid fa-building"></i>
+            <span>{row.destinosFinales || row.companiaNombre || 'Silos / Receptoría'}</span>
+          </div>
+          {row.observacion && (
+            <div style={{ fontSize: '10.5px', color: '#64748b', marginTop: '2px', maxWidth: '240px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={row.observacion}>
+              {row.observacion}
+            </div>
+          )}
         </div>
       ),
     },
   ];
 
+  if (!hasBufala) {
+    return <Navigate to="/dashboard" replace />;
+  }
+
   return (
-    <div>
-      {/* VISTA HEADER 1:1 */}
-      <div className="view-header">
+    <div className="space-y-4">
+      {/* HEADER COMPACTO */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <span
-              className="badge"
-              style={{
-                background: '#f0fdfa',
-                color: '#0d9488',
-                border: '1.5px solid #99f6e4',
-                fontSize: '13px',
-                fontWeight: 800,
-                padding: '4px 10px',
-                borderRadius: '8px',
-              }}
-            >
-              🐃 CONTROL ESPECIALIZADO
-            </span>
-            <h1 className="view-title" style={{ margin: 0 }}>
-              Trazabilidad y Control de Leche Búfala
-            </h1>
-          </div>
-          <p className="view-subtitle" style={{ marginTop: '4px' }}>
-            Rastreo completo de leche de búfala: fincas y productores de origen ➔ choferes y rutas ➔ compañías y receptorías de destino por días y semanas
+          <h1 className="text-lg font-extrabold text-slate-900 flex items-center gap-2 m-0">
+            <span>🐃</span> Trazabilidad y Control de Leche Búfala
+          </h1>
+          <p className="text-xs text-slate-500 mt-0.5 mb-0">
+            Rastreo de leche de búfala: fincas de origen ➔ choferes y rutas ➔ compañías y receptorías por semana o fecha.
           </p>
         </div>
 
-        <div className="view-actions" style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+        <div className="flex items-center gap-2 flex-wrap">
+          {hayFiltrosExtra && (
+            <button
+              type="button"
+              onClick={limpiarFiltros}
+              className="h-9 px-3 rounded-lg text-xs font-bold border border-slate-300 bg-white hover:bg-rose-50 text-rose-700 cursor-pointer"
+            >
+              <i className="fa-solid fa-filter-circle-xmark mr-1"></i>Limpiar
+            </button>
+          )}
           <button
             type="button"
-            className="btn btn-primary"
             onClick={exportarExcel}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '8px',
-              fontWeight: 700,
-              padding: '9px 16px',
-              background: '#0d9488',
-              border: 'none',
-              boxShadow: '0 4px 12px rgba(13, 148, 136, 0.35)',
-              color: '#fff',
-              borderRadius: '8px',
-            }}
+            className="h-9 px-3.5 rounded-lg text-xs font-bold bg-teal-600 hover:bg-teal-700 text-white shadow-xs inline-flex items-center gap-1.5 cursor-pointer"
           >
             <i className="fa-solid fa-file-excel"></i> Exportar Excel
           </button>
           <button
             type="button"
-            className="btn btn-outline"
             onClick={() => window.print()}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '8px',
-              fontWeight: 700,
-              padding: '9px 16px',
-              border: '1.5px solid #cbd5e1',
-              borderRadius: '8px',
-              color: '#475569',
-              background: '#fff',
-            }}
+            className="h-9 px-3 rounded-lg text-xs font-bold border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 inline-flex items-center gap-1.5 cursor-pointer"
           >
             <i className="fa-solid fa-print"></i> Imprimir
           </button>
           <button
             type="button"
-            className="btn btn-primary"
             onClick={() => refetch()}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '8px',
-              fontWeight: 700,
-              padding: '9px 16px',
-              background: '#0284c7',
-              border: 'none',
-              color: '#fff',
-              borderRadius: '8px',
-            }}
+            className="h-9 px-2.5 rounded-lg text-xs font-bold border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 inline-flex items-center justify-center cursor-pointer"
+            title="Actualizar"
           >
-            <i className="fa-solid fa-rotate"></i> Actualizar
+            <i className={`fa-solid fa-rotate ${isLoading ? 'fa-spin' : ''}`}></i>
           </button>
         </div>
       </div>
@@ -363,7 +473,7 @@ export const BufalaPage: React.FC = () => {
             <SearchableSelect
               options={[
                 { value: '', label: '🏡 TODAS LAS FINCAS' },
-                ...fincas.map((f) => ({ value: f.nombre, label: f.nombre })),
+                ...fincas.map((f) => ({ value: String(f.id), label: f.nombre })),
               ]}
               value={fincaFiltro}
               onChange={(val) => setFincaFiltro(val || '')}
@@ -380,7 +490,7 @@ export const BufalaPage: React.FC = () => {
             <SearchableSelect
               options={[
                 { value: '', label: '🏢 TODAS LAS COMPAÑÍAS' },
-                ...companias.map((c) => ({ value: c.nombre, label: c.nombre })),
+                ...companias.map((c) => ({ value: String(c.id), label: c.nombre })),
               ]}
               value={companiaFiltro}
               onChange={(val) => setCompaniaFiltro(val || '')}
@@ -397,7 +507,7 @@ export const BufalaPage: React.FC = () => {
             <SearchableSelect
               options={[
                 { value: '', label: '🚚 TODOS LOS CONDUCTORES' },
-                ...choferes.map((ch) => ({ value: ch.nombreCompleto, label: ch.nombreCompleto })),
+                ...choferes.map((ch) => ({ value: String(ch.id), label: ch.nombreCompleto })),
               ]}
               value={choferFiltro}
               onChange={(val) => setChoferFiltro(val || '')}
@@ -461,17 +571,42 @@ export const BufalaPage: React.FC = () => {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
             <div>
               <span style={{ fontSize: '11px', fontWeight: 800, color: '#7e22ce', textTransform: 'uppercase', letterSpacing: '0.5px', display: 'block', marginBottom: '4px' }}>
-                🏢 En Compañías (Venta)
+                🏢 Despachada a Compañías
               </span>
               <div style={{ fontSize: '24px', fontWeight: 900, color: '#581c87', fontFamily: 'monospace' }}>
-                {litrosCompanias.toLocaleString()} <small style={{ fontSize: '13px', fontWeight: 700, color: '#9333ea' }}>Lts</small>
+                {litrosCompanias.toLocaleString('es-VE')} <small style={{ fontSize: '13px', fontWeight: 700, color: '#9333ea' }}>Lts</small>
               </div>
-              <span style={{ fontSize: '10.5px', color: '#7e22ce', fontWeight: 700, display: 'block', marginTop: '5px' }}>
-                <i className="fa-solid fa-truck-ramp-box" style={{ marginRight: '4px' }}></i> Entregas confirmadas
-              </span>
+              <div style={{ display: 'flex', gap: '4px', marginTop: '5px', flexWrap: 'wrap' }}>
+                <span className="badge" style={{ background: '#ede9fe', color: '#6d28d9', border: '1px solid #c4b5fd', fontSize: '10px', fontWeight: 800 }}>
+                  🏠 Ruta: {litrosCompaniasRuta.toLocaleString('es-VE')} L
+                </span>
+                <span className="badge" style={{ background: '#fef3c7', color: '#92400e', border: '1px solid #fde68a', fontSize: '10px', fontWeight: 800 }}>
+                  🚛 Flete: {litrosCompaniasTrans.toLocaleString('es-VE')} L
+                </span>
+              </div>
             </div>
             <div style={{ width: '40px', height: '40px', borderRadius: '10px', background: 'rgba(126, 34, 206, 0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#7e22ce', fontSize: '18px' }}>
               <i className="fa-solid fa-building"></i>
+            </div>
+          </div>
+        </div>
+
+        {/* 4. UNIFICADA CON VACA / PENDIENTE EN RUTA */}
+        <div className="content-card" style={{ background: 'linear-gradient(135deg, #fffbeb, #fef3c7)', border: '1.5px solid #fcd34d', borderRadius: '14px', padding: '16px 18px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+            <div>
+              <span style={{ fontSize: '11px', fontWeight: 800, color: '#b45309', textTransform: 'uppercase', letterSpacing: '0.5px', display: 'block', marginBottom: '4px' }}>
+                🔀 Unificada / Mezclada con Vaca
+              </span>
+              <div style={{ fontSize: '24px', fontWeight: 900, color: '#78350f', fontFamily: 'monospace' }}>
+                {litrosMezcladaConVaca.toLocaleString('es-VE')} <small style={{ fontSize: '13px', fontWeight: 700, color: '#d97706' }}>Lts</small>
+              </div>
+              <span style={{ fontSize: '10.5px', color: '#92400e', fontWeight: 700, display: 'block', marginTop: '5px' }}>
+                Pendiente / Dif.: {diferenciaGlobal.toLocaleString('es-VE')} L ({pctMermaGlobal}%)
+              </span>
+            </div>
+            <div style={{ width: '40px', height: '40px', borderRadius: '10px', background: 'rgba(217, 119, 6, 0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#b45309', fontSize: '18px' }}>
+              <i className="fa-solid fa-code-merge"></i>
             </div>
           </div>
         </div>
@@ -482,12 +617,17 @@ export const BufalaPage: React.FC = () => {
         data={registros}
         columns={columns}
         isLoading={isLoading}
-        searchPlaceholder="Buscar por finca, chofer, compañía..."
+        searchPlaceholder="Buscar por finca, ticket, chofer, estado o compañía..."
         exportFileName="trazabilidad_bufala"
         searchFilter={(row, term) =>
-          (row.fincaNombre && row.fincaNombre.toLowerCase().includes(term)) ||
-          (row.choferNombre && row.choferNombre.toLowerCase().includes(term)) ||
-          (row.companiaNombre && row.companiaNombre.toLowerCase().includes(term))
+          Boolean(
+            (row.fincaNombre && row.fincaNombre.toLowerCase().includes(term)) ||
+            (row.choferNombre && row.choferNombre.toLowerCase().includes(term)) ||
+            (row.companiaNombre && row.companiaNombre.toLowerCase().includes(term)) ||
+            (row.destinosFinales && row.destinosFinales.toLowerCase().includes(term)) ||
+            (row.estadoDestinoBufala && row.estadoDestinoBufala.toLowerCase().includes(term)) ||
+            (row.controlRutaId && String(row.controlRutaId).includes(term))
+          )
         }
       />
     </div>

@@ -19,7 +19,13 @@ export const TiempoSesionPage: React.FC = () => {
 
   const [minutosInactividad, setMinutosInactividad] = useState<number>(() => {
     const saved = localStorage.getItem('inactivity_timeout_minutes') || localStorage.getItem('app_session_timeout');
-    return saved !== null ? Number(saved) : 10;
+    const parsed = saved !== null ? Number(saved) : 10;
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      localStorage.setItem('inactivity_timeout_minutes', '10');
+      localStorage.setItem('app_session_timeout', '10');
+      return 10;
+    }
+    return parsed;
   });
 
   const [avisoPrevio, setAvisoPrevio] = useState<boolean>(() => {
@@ -30,18 +36,19 @@ export const TiempoSesionPage: React.FC = () => {
   const [simulando, setSimulando] = useState(false);
 
   const guardarConfiguracion = () => {
-    localStorage.setItem('inactivity_timeout_minutes', String(minutosInactividad));
-    localStorage.setItem('app_session_timeout', String(minutosInactividad));
+    const minutosValidos = Number.isFinite(minutosInactividad) && minutosInactividad > 0 ? minutosInactividad : 10;
+    if (minutosValidos !== minutosInactividad) {
+      setMinutosInactividad(minutosValidos);
+    }
+    localStorage.setItem('inactivity_timeout_minutes', String(minutosValidos));
+    localStorage.setItem('app_session_timeout', String(minutosValidos));
     localStorage.setItem('inactivity_warning_enabled', String(avisoPrevio));
     localStorage.setItem('app_session_warning', String(avisoPrevio));
     localStorage.setItem('transporte_last_activity', String(Date.now()));
 
     Swal.fire({
       title: '¡Configuración Guardada!',
-      text:
-        minutosInactividad === 0
-          ? 'El cierre automático de sesión por inactividad ha sido desactivado (Sesión Permanente).'
-          : `El tiempo de inactividad de sesión se ha establecido en ${minutosInactividad} minutos.`,
+      text: `El tiempo de inactividad de sesión se ha establecido en ${minutosValidos} minutos.`,
       icon: 'success',
       confirmButtonColor: '#2563eb',
     });
@@ -128,7 +135,7 @@ export const TiempoSesionPage: React.FC = () => {
           </div>
 
           <span className="text-xs font-extrabold px-3 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full">
-            Estado Actual: {minutosInactividad === 0 ? 'Permanente (Desactivado)' : `${minutosInactividad} Minutos`}
+            Estado Actual: {minutosInactividad} Minutos
           </span>
         </div>
 
@@ -143,7 +150,6 @@ export const TiempoSesionPage: React.FC = () => {
               { val: 15, label: '15 Minutos', desc: 'Estándar administrativo' },
               { val: 30, label: '30 Minutos', desc: 'Jornadas de carga continua de datos' },
               { val: 60, label: '60 Minutos (1 Hora)', desc: 'Recomendado para equipos exclusivos' },
-              { val: 0, label: 'Desactivar (Permanente)', desc: 'Mantiene la sesión activa sin cierre por inactividad' },
             ].map((op) => (
               <div
                 key={op.val}

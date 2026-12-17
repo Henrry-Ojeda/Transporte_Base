@@ -1,5 +1,5 @@
 // Service Worker para Rutas Móvil (Offline-First / PWA Ultra-Resiliente)
-const CACHE_NAME = 'rutas-movil-v3.94.2-mwwpuffv';
+const CACHE_NAME = 'trazalac-movil-v3.102.0-mxqrvg7q';
 const STATIC_ASSETS = [
   "/",
   "/app",
@@ -7,27 +7,34 @@ const STATIC_ASSETS = [
   "/login",
   "/index.html",
   "/manifest.json",
-  "/favicon.svg",
-  "/assets/index-BfnhiLXX.js",
-  "/assets/index-8kf6d0nu.css",
+  "/favicon.png",
+  "/icon-192.png",
+  "/apple-touch-icon.png",
+  "/assets/index-DNgq4hcV.js",
+  "/assets/index-DQW_43Pt.css",
   "/assets/rolldown-runtime-XKyaHtl9.js",
-  "/assets/vendor-react-4Y_iiQ3D.js",
-  "/assets/vendor-query-DpLNyWQW.js",
-  "/assets/vendor-ui-FCCJw_Oz.js",
-  "/assets/AppMovilPage-Bwb_Mp__.js",
+  "/assets/vendor-react-DWQRmKvt.js",
+  "/assets/vendor-query-CaLwJ_AT.js",
+  "/assets/vendor-ui-BxxhxyuP.js",
+  "/assets/AppMovilPage-D28w8VkP.js",
   "/assets/html2canvas-DtUBZbwz.js",
-  "/assets/catalogos.api-B6G7g2Dc.js",
-  "/assets/operaciones.api-EsS3cV7E.js",
-  "/assets/sistema.api-CijUzt5C.js",
-  "/assets/mantenimiento.api-DjBkM4Vk.js",
-  "/assets/combustible.api-CkO9jTjq.js",
-  "/assets/mapaRutas.api-DcMbUwCd.js",
-  "/assets/finanzas.api-DBg9l0zd.js",
+  "/assets/catalogos.api-BeF_xTag.js",
+  "/assets/operaciones.api-Ca9a3r0H.js",
+  "/assets/sistema.api-BE8CvCIi.js",
+  "/assets/mantenimiento.api-BEHfa01q.js",
+  "/assets/combustible.api-Ck6wWibT.js",
+  "/assets/FlotaEnVivoMapPanel-fnWtSTox.js",
+  "/assets/leaflet-BtxHvoB-.js",
+  "/assets/leaflet-vh-t_kPv.css",
+  "/assets/finanzas.api-BIKFD_7c.js",
   "/assets/procesoViaje-BXHymK1A.js",
-  "/assets/SearchableSelect--8TCFuEF.js",
-  "/assets/SemaforoToleranciaBadge-CSi5cJT7.js",
-  "/assets/timelapseUtils-WzvyvG66.js",
-  "/assets/CompaniaSelect-DYOmUbVd.js",
+  "/assets/SearchableSelect-BqOqO5hm.js",
+  "/assets/SemaforoToleranciaBadge-BkdiI5u9.js",
+  "/assets/ExpedienteCamionModal-C45Oxk-A.js",
+  "/assets/ImagenLightboxModal-MZcay9tE.js",
+  "/assets/timelapseUtils-svw5Hio3.js",
+  "/assets/seguimientoFincas.api-TDJZTqj5.js",
+  "/assets/CompaniaSelect-CKYbURPP.js",
   "https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css"
 ];
 
@@ -91,13 +98,24 @@ self.addEventListener('fetch', (event) => {
 
   // 2. Assets estáticos versionados de Vite (/assets/*) y librerías externas (CDN)
   if (url.pathname.startsWith('/assets/') || url.hostname.includes('cdnjs') || url.hostname.includes('fonts')) {
+    const extAsset = url.pathname.split('.').pop()?.toLowerCase();
+    const esJsOCss = extAsset === 'js' || extAsset === 'mjs' || extAsset === 'css';
+    const esRespuestaValida = (res) => {
+      if (!res) return false;
+      if (res.type === 'opaque') return true;
+      if (res.status !== 200) return false;
+      if (esJsOCss) {
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        if (ct.includes('text/html')) return false;
+      }
+      return true;
+    };
     event.respondWith(
       caches.match(req).then(async (cachedRes) => {
-        if (cachedRes) {
-          // Servir desde caché de inmediato y actualizar en segundo plano si hay red
+        if (cachedRes && esRespuestaValida(cachedRes)) {
           if (navigator.onLine) {
             fetch(req).then((netRes) => {
-              if (netRes && netRes.status === 200) {
+              if (esRespuestaValida(netRes)) {
                 const resClone = netRes.clone();
                 caches.open(CACHE_NAME).then((cache) => cache.put(req, resClone));
               }
@@ -105,19 +123,19 @@ self.addEventListener('fetch', (event) => {
           }
           return cachedRes;
         }
-
-        // Si no está en caché, intentar traer de red
         try {
           const networkRes = await fetch(req);
-          if (networkRes && networkRes.status === 200) {
+          if (esRespuestaValida(networkRes)) {
             const resClone = networkRes.clone();
             const cache = await caches.open(CACHE_NAME);
             await cache.put(req, resClone);
+            return networkRes;
           }
+          if (esJsOCss) return Response.error();
           return networkRes;
         } catch (err) {
-          // Fallback ultra-seguro para que el navegador jamás reciba un error 503 text/plain que aborte la app
-          const ext = url.pathname.split('.').pop()?.toLowerCase();
+          if (navigator.onLine && (extAsset === 'js' || extAsset === 'mjs')) return Response.error();
+          const ext = extAsset;
           const cache = await caches.open(CACHE_NAME);
           const allKeys = await cache.keys();
 

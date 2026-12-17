@@ -1,5 +1,5 @@
 {
-  "version": "1.0.8",
-  "apkUrl": "https://transporte-vergel-carrillo.vercel.app/downloads/transporte-vergel-carrillo.apk",
-  "notas": "v1.0.3: Nuevo icono oficial de Transporte Vergel & Carrillo, tema claro y offline-first."
+  "version": "2.0.29",
+  "apkUrl": "https://transporte-base.vercel.app/downloads/trazalac-app-movil.apk",
+  "notas": "v2.0.29: Fix crítico SQLite — transacciones exclusivas serializadas (withExclusiveTransactionAsync + busy_timeout), UPSERT sin borrado previo en las 4 tablas de catálogos (fincas, rutas, compañías, categorías) y mutex en descargarCatalogos; elimina la desaparición/fluctuación de listas de fincas."
 }

@@ -21,12 +21,12 @@ export interface VersionInfo {
 
 export const VERSION_DATA: VersionInfo = {
   major: 3,
-  minor: 94,
-  patch: 2,
-  tag: 'v3.94.2',
-  ultimaActualizacion: '2026-11-23',
+  minor: 102,
+  patch: 0,
+  tag: 'v3.102.0',
+  ultimaActualizacion: '2026-12-16',
   tipoUltimoCambio: 'DISEÑO_LOGICA',
-  descripcion: 'Web Vergel & Carrillo v3.94.2: Página pública blanca /descargar-app para descargar APK v1.0.2 sin bloqueo de Custom Tab y exclusión de /downloads/ en Service Worker.',
+  descripcion: 'v3.102.0: Rediseño completo del panel de Notificaciones Web (NotificacionesPopover.tsx) con soporte Modo Claro/Oscuro, filtros por estado/categoría, agrupación Hoy/Ayer/Anteriores, filas compactas clicables, íconos semánticos y scrollbar moderno.',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

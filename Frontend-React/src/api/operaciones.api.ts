@@ -8,6 +8,8 @@ import type {
   BalanceVolumetricoResumenDto,
   BalanceVolumetricoDto,
   ControlTanquesDiarioDto,
+  TanqueReceptoriaDto,
+  GuardarTanqueReceptoriaDto,
   PlanificacionRutaChoferDto,
   GuardarPlanificacionRutaChoferDto,
   FincaPromedioDto,
@@ -473,6 +475,7 @@ export const operacionesApi = {
     numeroGuiaSADA?: string;
     observaciones?: string;
     observacion?: string;
+    cicloId?: number;
   }): Promise<{ id: number; message: string }> => {
     const payload = {
       ...dto,
@@ -507,6 +510,17 @@ export const operacionesApi = {
 
   recibirEnReceptoria: async (id: number, dto: {
     litrosRecibidos: number;
+    tipoLeche?: string;
+    litrosRecibidosVaca?: number;
+    litrosRecibidosBufala?: number;
+    litrosRecibidosAcida?: number;
+    desgloseTransporte?: Array<{
+      companiaId?: number;
+      companiaNombre: string;
+      tipoLeche?: string;
+      litrosCampo: number;
+      litrosRecibidos: number;
+    }>;
     accion?: string;
     litrosCargadosAdicional?: number;
     companiaDestinoId?: number;
@@ -525,6 +539,11 @@ export const operacionesApi = {
   }): Promise<{ success?: boolean; message?: string }> => {
     const body = {
       litrosRecibidos: Math.round(Number(dto.litrosRecibidos)),
+      tipoLeche: dto.tipoLeche,
+      litrosRecibidosVaca: dto.litrosRecibidosVaca,
+      litrosRecibidosBufala: dto.litrosRecibidosBufala,
+      litrosRecibidosAcida: dto.litrosRecibidosAcida,
+      desgloseTransporte: dto.desgloseTransporte,
       accion: dto.accion || 'DEJAR_EN_RECEPTORIA',
       litrosCargadosAdicional: dto.litrosCargadosAdicional,
       companiaDestinoId: dto.companiaDestinoId,
@@ -544,13 +563,25 @@ export const operacionesApi = {
   },
 
   // TRAZABILIDAD BÚFALA
-  getTrazabilidadBufala: async (fechaInicio?: string, fechaFin?: string): Promise<any[]> => {
+  getTrazabilidadBufala: async (filtros?: {
+    fechaDesde?: string;
+    fechaHasta?: string;
+    cicloId?: number;
+    fincaId?: number;
+    companiaId?: number;
+    usuarioId?: number;
+    tipoServicio?: string;
+  }): Promise<any> => {
     const params: Record<string, any> = {};
-
-    if (fechaInicio) params.fechaInicio = fechaInicio;
-    if (fechaFin) params.fechaFin = fechaFin;
-    const res = await apiClient.get<any[]>('/controlcompanias/trazabilidad-bufala', { params });
-    return Array.isArray(res.data) ? res.data : [];
+    if (filtros?.fechaDesde) params.fechaDesde = filtros.fechaDesde;
+    if (filtros?.fechaHasta) params.fechaHasta = filtros.fechaHasta;
+    if (filtros?.cicloId) params.cicloId = filtros.cicloId;
+    if (filtros?.fincaId) params.fincaId = filtros.fincaId;
+    if (filtros?.companiaId) params.companiaId = filtros.companiaId;
+    if (filtros?.usuarioId) params.usuarioId = filtros.usuarioId;
+    if (filtros?.tipoServicio && filtros.tipoServicio !== 'TODOS') params.tipoServicio = filtros.tipoServicio;
+    const res = await apiClient.get<any>('/controlcompanias/trazabilidad-bufala', { params });
+    return res.data || { detalle: [] };
   },
 
   // RECEPTORIA HOY / ENTREGAS
@@ -684,6 +715,29 @@ export const operacionesApi = {
     return res.data;
   },
 
+  // CATÁLOGO DINÁMICO DE TANQUES / SILOS DE RECEPTORÍA (CRUD)
+  getTanquesReceptoria: async (soloActivos = false): Promise<TanqueReceptoriaDto[]> => {
+    const res = await apiClient.get<TanqueReceptoriaDto[]>('/receptoria/tanques', {
+      params: { soloActivos },
+    });
+    return res.data;
+  },
+
+  crearTanqueReceptoria: async (dto: GuardarTanqueReceptoriaDto): Promise<{ id: number; message: string }> => {
+    const res = await apiClient.post('/receptoria/tanques', dto);
+    return res.data;
+  },
+
+  actualizarTanqueReceptoria: async (id: number, dto: GuardarTanqueReceptoriaDto): Promise<{ success: boolean; message: string }> => {
+    const res = await apiClient.put(`/receptoria/tanques/${id}`, dto);
+    return res.data;
+  },
+
+  eliminarTanqueReceptoria: async (id: number): Promise<{ success: boolean; message: string }> => {
+    const res = await apiClient.delete(`/receptoria/tanques/${id}`);
+    return res.data;
+  },
+
   // CONTROL DIARIO DE TANQUES / SILOS
   getControlTanquesDiario: async (fecha?: string): Promise<ControlTanquesDiarioDto | null> => {
     try {
@@ -726,6 +780,15 @@ export const operacionesApi = {
 
   updateStockInicialTanques: async (cicloId: number, stockInicial: number): Promise<{ success: boolean; message: string }> => {
     const res = await apiClient.put(`/ciclos/${cicloId}/stock-inicial`, { stockInicial });
+    return res.data;
+  },
+
+  updateAjusteFinalSilo: async (
+    cicloId: number,
+    ajusteLitros: number,
+    motivo?: string
+  ): Promise<{ message: string; cicloId: number; ajusteLitros: number; motivo?: string }> => {
+    const res = await apiClient.put(`/ciclos/${cicloId}/ajuste-final-silo`, { ajusteLitros, motivo });
     return res.data;
   },
 

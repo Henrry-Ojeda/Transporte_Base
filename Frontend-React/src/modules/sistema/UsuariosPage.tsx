@@ -1,12 +1,15 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { sistemaApi } from '@/api/sistema.api';
 import { authApi } from '@/api/auth.api';
 import { catalogosApi } from '@/api/catalogos.api';
 import { DataTable, type ColumnDef } from '@/components/common/DataTable';
+import { SearchableSelect } from '@/components/common/SearchableSelect';
 import { confirmDeleteOrDeactivate } from '@/lib/sweetalert';
 import { useAuthStore } from '@/stores/authStore';
+import { useModulePermissions } from '@/hooks/useModulePermissions';
 import type { UsuarioDto, GuardarUsuarioDto, CamionDto } from '@/types';
 
 export const UsuariosPage: React.FC = () => {
@@ -14,11 +17,20 @@ export const UsuariosPage: React.FC = () => {
   const isSuperAdmin = useAuthStore((state) => state.isSuperAdmin());
   const esHijo = useAuthStore((state) => state.isAppHijo());
   const currentUser = useAuthStore((state) => state.user);
+  const { canCreate, canEdit, canDelete } = useModulePermissions('USUARIOS_SEGURIDAD');
+
+  const { data: rolesSistema = [] } = useQuery({
+    queryKey: ['roles-sistema-activos'],
+    queryFn: () => sistemaApi.getRoles(true),
+    staleTime: 1000 * 60 * 5,
+  });
 
   const [modalAbierto, setModalAbierto] = useState(false);
   const [modoEdicionId, setModoEdicionId] = useState<number | null>(null);
   const [modalPassword, setModalPassword] = useState(false);
   const [usuarioSeleccionado, setUsuarioSeleccionado] = useState<UsuarioDto | null>(null);
+  const [filtroEstado, setFiltroEstado] = useState<'TODOS' | 'ACTIVOS' | 'INACTIVOS'>('TODOS');
+  const [filtroRol, setFiltroRol] = useState<string>('');
 
   // Modal de Vinculación Móvil (Código Seguro para Chofer / Usuario)
   const [modalVinculacion, setModalVinculacion] = useState(false);
@@ -78,6 +90,21 @@ export const UsuariosPage: React.FC = () => {
     permisoCrearViaje: false,
   };
   const [form, setForm] = useState<GuardarUsuarioDto>(initialForm);
+  const opcionesRoles = React.useMemo(() => {
+    const filtered = rolesSistema.filter((r) => {
+      const cod = String(r.codigo || '').toUpperCase();
+      if (cod === 'SUPERADMIN' && (esHijo || !isSuperAdmin)) return false;
+      return true;
+    });
+    const opts = filtered.map((r) => ({
+      value: String(r.codigo || '').toUpperCase(),
+      label: r.nombre ? `${String(r.codigo || '').toUpperCase()} (${r.nombre})` : String(r.codigo || '').toUpperCase(),
+    }));
+    if (form.rol && !opts.some((o) => o.value === String(form.rol).toUpperCase())) {
+      opts.push({ value: String(form.rol).toUpperCase(), label: String(form.rol).toUpperCase() });
+    }
+    return opts;
+  }, [rolesSistema, esHijo, isSuperAdmin, form.rol]);
   const [passwordConfirm, setPasswordConfirm] = useState('');
   const [showPass1, setShowPass1] = useState(false);
   const [showPass2, setShowPass2] = useState(false);
@@ -97,6 +124,56 @@ export const UsuariosPage: React.FC = () => {
     queryKey: ['camiones'],
     queryFn: () => catalogosApi.getCamiones(false),
   });
+
+  const { data: bancosCatalogo = [] } = useQuery({
+    queryKey: ['bancos-catalogo-usuarios'],
+    queryFn: () => catalogosApi.getBancos(),
+    staleTime: 1000 * 60 * 10,
+  });
+
+  const opcionesBancos = useMemo(() => {
+    const opts = bancosCatalogo.map((b) => {
+      const label = b.codigo ? `${b.codigo} - ${b.nombre}` : b.nombre;
+      return { value: label, label };
+    });
+    if (form.bancoNombre && !opts.some((o) => o.value === form.bancoNombre)) {
+      opts.unshift({ value: form.bancoNombre, label: form.bancoNombre });
+    }
+    return [{ value: '', label: '-- Sin Banco Asignado --' }, ...opts];
+  }, [bancosCatalogo, form.bancoNombre]);
+
+  const activosCount = useMemo(() => usuarios.filter((u) => u.activo !== false).length, [usuarios]);
+  const inactivosCount = usuarios.length - activosCount;
+
+  const opcionesFiltroRol = useMemo(() => {
+    const setRoles = new Set<string>();
+    usuarios.forEach((u) => {
+      let r = String(u.rol || '').toUpperCase();
+      if (esHijo && r === 'SUPERADMIN') r = 'ADMIN';
+      if (r) setRoles.add(r);
+    });
+    return [
+      { value: '', label: 'Todos los Roles' },
+      ...Array.from(setRoles)
+        .sort()
+        .map((r) => ({ value: r, label: r })),
+    ];
+  }, [usuarios, esHijo]);
+
+  const usuariosFiltrados = useMemo(() => {
+    return usuarios.filter((u) => {
+      if (filtroEstado === 'ACTIVOS' && u.activo === false) return false;
+      if (filtroEstado === 'INACTIVOS' && u.activo !== false) return false;
+      if (filtroRol) {
+        let r = String(u.rol || '').toUpperCase();
+        if (esHijo && r === 'SUPERADMIN') r = 'ADMIN';
+        if (r !== filtroRol) return false;
+      }
+      return true;
+    });
+  }, [usuarios, filtroEstado, filtroRol, esHijo]);
+
+  const hayFiltrosActivos = filtroEstado !== 'TODOS' || filtroRol !== '';
 
   const guardarMutation = useMutation({
     mutationFn: (dto: GuardarUsuarioDto) => {
@@ -145,18 +222,6 @@ export const UsuariosPage: React.FC = () => {
     },
     onError: (err: any) => {
       toast.error(err.response?.data?.message || 'Error al desactivar usuario');
-    },
-  });
-
-  const togglePermisoMutation = useMutation({
-    mutationFn: ({ id, habilitar }: { id: number; habilitar: boolean }) =>
-      sistemaApi.actualizarPermisoCrearViaje(id, habilitar),
-    onSuccess: (data: any) => {
-      toast.success(data.message || 'Permiso actualizado correctamente.');
-      queryClient.invalidateQueries({ queryKey: ['usuarios'] });
-    },
-    onError: (err: any) => {
-      toast.error(err.response?.data?.message || 'Error al actualizar permiso.');
     },
   });
 
@@ -440,48 +505,61 @@ export const UsuariosPage: React.FC = () => {
 
         return (
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '6px' }}>
-            <button
-              type="button"
-              onClick={() => abrirModalVinculacion(row)}
-              className="btn btn-sm btn-outline"
-              style={{
-                height: '30px',
-                padding: '0 8px',
-                color: '#059669',
-                borderColor: '#a7f3d0',
-                background: '#ecfdf5',
-              }}
-              title="Vincular Dispositivo Móvil (Generar Código de Acceso Chofer)"
-            >
-              <i className="fa-solid fa-mobile-screen-button"></i>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setUsuarioSeleccionado(row);
-                setNuevaPassModal('');
-                setConfirmarPassModal('');
-                setShowEyePass1(false);
-                setShowEyePass2(false);
-                setModalPassword(true);
-              }}
-              className="btn btn-sm btn-outline"
-              style={{ height: '30px', padding: '0 8px', color: '#f59e0b', borderColor: '#fde68a' }}
-              title="Cambiar Contraseña"
-            >
-              <i className="fa-solid fa-key"></i>
-            </button>
-            <button
-              type="button"
-              onClick={() => abrirModalEditar(row)}
-              className="btn btn-sm btn-outline"
-              style={{ height: '30px', padding: '0 8px', color: '#2563eb', borderColor: '#bfdbfe' }}
-              title="Editar Usuario"
-            >
-              <i className="fa-solid fa-pen-to-square"></i>
-            </button>
+            {canEdit && (
+              <button
+                type="button"
+                disabled={cargandoVinculacion && usuarioSeleccionado?.id === row.id}
+                onClick={() => abrirModalVinculacion(row)}
+                className="btn btn-sm btn-outline"
+                style={{
+                  height: '30px',
+                  padding: '0 8px',
+                  color: '#059669',
+                  borderColor: '#a7f3d0',
+                  background: '#ecfdf5',
+                }}
+                title="Vincular Dispositivo Móvil (Generar Código de Acceso Chofer)"
+              >
+                <i
+                  className={`fa-solid ${
+                    cargandoVinculacion && usuarioSeleccionado?.id === row.id
+                      ? 'fa-spinner fa-spin'
+                      : 'fa-mobile-screen-button'
+                  }`}
+                ></i>
+              </button>
+            )}
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => {
+                  setUsuarioSeleccionado(row);
+                  setNuevaPassModal('');
+                  setConfirmarPassModal('');
+                  setShowEyePass1(false);
+                  setShowEyePass2(false);
+                  setModalPassword(true);
+                }}
+                className="btn btn-sm btn-outline"
+                style={{ height: '30px', padding: '0 8px', color: '#f59e0b', borderColor: '#fde68a' }}
+                title="Cambiar Contraseña"
+              >
+                <i className="fa-solid fa-key"></i>
+              </button>
+            )}
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => abrirModalEditar(row)}
+                className="btn btn-sm btn-outline"
+                style={{ height: '30px', padding: '0 8px', color: '#2563eb', borderColor: '#bfdbfe' }}
+                title="Editar Usuario"
+              >
+                <i className="fa-solid fa-pen-to-square"></i>
+              </button>
+            )}
             {/* El usuario SuperAdmin nunca puede ser desactivado ni eliminado */}
-            {!esRowSuperAdmin && (
+            {canDelete && !esRowSuperAdmin && (
               <button
                 type="button"
                 onClick={async () => {
@@ -515,31 +593,156 @@ export const UsuariosPage: React.FC = () => {
             Administración de credenciales, roles y asignación operativa del personal
           </p>
         </div>
-        <button
-          type="button"
-          onClick={abrirModalCrear}
-          className="btn btn-primary"
-          style={{
-            background: 'linear-gradient(135deg, #0284c7, #2563eb)',
-            border: 'none',
-            color: '#ffffff',
-            fontWeight: 800,
-            padding: '8px 18px',
-            borderRadius: '8px',
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '8px',
-            boxShadow: '0 4px 6px -1px rgba(37, 99, 235, 0.2)',
-          }}
-        >
-          <i className="fa-solid fa-user-plus"></i>
-          Nuevo Usuario
-        </button>
+        {canCreate && (
+          <button
+            type="button"
+            onClick={abrirModalCrear}
+            className="btn btn-primary"
+            style={{
+              background: 'linear-gradient(135deg, #0284c7, #2563eb)',
+              border: 'none',
+              color: '#ffffff',
+              fontWeight: 800,
+              padding: '8px 18px',
+              borderRadius: '8px',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+              boxShadow: '0 4px 6px -1px rgba(37, 99, 235, 0.2)',
+            }}
+          >
+            <i className="fa-solid fa-user-plus"></i>
+            Nuevo Usuario
+          </button>
+        )}
+      </div>
+
+      {/* Franja compacta de KPIs clicables + Filtro de Rol */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white p-3.5 rounded-2xl border border-slate-200 shadow-xs">
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => setFiltroEstado('TODOS')}
+            style={{
+              padding: '7px 14px',
+              borderRadius: '10px',
+              border: filtroEstado === 'TODOS' ? '1.5px solid #0f172a' : '1px solid #e2e8f0',
+              background: filtroEstado === 'TODOS' ? '#0f172a' : '#f8fafc',
+              color: filtroEstado === 'TODOS' ? '#ffffff' : '#334155',
+              fontSize: '12.5px',
+              fontWeight: 800,
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '7px',
+            }}
+          >
+            <span>Total</span>
+            <span
+              style={{
+                background: filtroEstado === 'TODOS' ? 'rgba(255,255,255,0.2)' : '#e2e8f0',
+                color: filtroEstado === 'TODOS' ? '#ffffff' : '#0f172a',
+                padding: '1px 7px',
+                borderRadius: '999px',
+                fontSize: '11.5px',
+              }}
+            >
+              {usuarios.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setFiltroEstado(filtroEstado === 'ACTIVOS' ? 'TODOS' : 'ACTIVOS')}
+            style={{
+              padding: '7px 14px',
+              borderRadius: '10px',
+              border: filtroEstado === 'ACTIVOS' ? '1.5px solid #059669' : '1px solid #a7f3d0',
+              background: filtroEstado === 'ACTIVOS' ? '#059669' : '#ecfdf5',
+              color: filtroEstado === 'ACTIVOS' ? '#ffffff' : '#047857',
+              fontSize: '12.5px',
+              fontWeight: 800,
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '7px',
+            }}
+          >
+            <span>Activos</span>
+            <span
+              style={{
+                background: filtroEstado === 'ACTIVOS' ? 'rgba(255,255,255,0.22)' : '#d1fae5',
+                color: filtroEstado === 'ACTIVOS' ? '#ffffff' : '#065f46',
+                padding: '1px 7px',
+                borderRadius: '999px',
+                fontSize: '11.5px',
+              }}
+            >
+              {activosCount}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setFiltroEstado(filtroEstado === 'INACTIVOS' ? 'TODOS' : 'INACTIVOS')}
+            style={{
+              padding: '7px 14px',
+              borderRadius: '10px',
+              border: filtroEstado === 'INACTIVOS' ? '1.5px solid #dc2626' : '1px solid #fecaca',
+              background: filtroEstado === 'INACTIVOS' ? '#dc2626' : '#fef2f2',
+              color: filtroEstado === 'INACTIVOS' ? '#ffffff' : '#b91c1c',
+              fontSize: '12.5px',
+              fontWeight: 800,
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '7px',
+            }}
+          >
+            <span>Inactivos</span>
+            <span
+              style={{
+                background: filtroEstado === 'INACTIVOS' ? 'rgba(255,255,255,0.22)' : '#fee2e2',
+                color: filtroEstado === 'INACTIVOS' ? '#ffffff' : '#991b1b',
+                padding: '1px 7px',
+                borderRadius: '999px',
+                fontSize: '11.5px',
+              }}
+            >
+              {inactivosCount}
+            </span>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap">
+          <div style={{ minWidth: '210px' }}>
+            <SearchableSelect
+              value={filtroRol}
+              onChange={(val) => setFiltroRol(String(val || ''))}
+              options={opcionesFiltroRol}
+              placeholder="Filtrar por Rol..."
+            />
+          </div>
+          {hayFiltrosActivos && (
+            <button
+              type="button"
+              onClick={() => {
+                setFiltroEstado('TODOS');
+                setFiltroRol('');
+              }}
+              className="btn btn-sm btn-outline"
+              style={{ height: '38px', padding: '0 12px', fontSize: '12px', fontWeight: 700, borderRadius: '8px' }}
+            >
+              <i className="fa-solid fa-rotate-left" style={{ marginRight: '5px' }}></i>
+              Limpiar
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Tabla Principal */}
       <DataTable
-        data={usuarios}
+        data={usuariosFiltrados}
         columns={columns}
         isLoading={isLoading}
         searchPlaceholder="Buscar por usuario, nombre, rol o cédula..."
@@ -554,8 +757,9 @@ export const UsuariosPage: React.FC = () => {
         }
       />
 
-      {/* MODAL USUARIO Y ROLES (CREAR / EDITAR) - PARIDAD EXACTA 1:1 CON V2_3_11_26 #modalUsuarioCustom */}
-      {modalAbierto && (
+      {/* MODAL USUARIO Y ROLES (CREAR / EDITAR) - PORTAL UNIFICADO */}
+      {modalAbierto &&
+        createPortal(
         <div
           style={{
             position: 'fixed',
@@ -573,9 +777,8 @@ export const UsuariosPage: React.FC = () => {
             className="content-card"
             style={{
               width: '100%',
-              maxWidth: '640px',
+              maxWidth: '660px',
               padding: '0',
-              overflow: 'hidden',
               borderRadius: '16px',
               background: '#ffffff',
               boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.35)',
@@ -584,11 +787,12 @@ export const UsuariosPage: React.FC = () => {
               maxHeight: '92vh',
             }}
           >
-            {/* CABECERA OSCURA 1:1 CON V2_3_11_26 */}
+            {/* CABECERA OSCURA UNIFICADA */}
             <div
               style={{
                 background: 'linear-gradient(135deg, #1e293b 0%, #0f172a 100%)',
                 padding: '18px 24px',
+                borderRadius: '16px 16px 0 0',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
@@ -626,21 +830,25 @@ export const UsuariosPage: React.FC = () => {
                 onClick={cerrarModal}
                 title="Cerrar"
                 style={{
-                  background: 'transparent',
-                  border: 'none',
-                  color: '#94a3b8',
-                  fontSize: '26px',
+                  width: '34px',
+                  height: '34px',
+                  borderRadius: '10px',
+                  background: 'rgba(255, 255, 255, 0.12)',
+                  border: '1px solid rgba(255, 255, 255, 0.22)',
+                  color: '#ffffff',
+                  fontSize: '18px',
                   cursor: 'pointer',
-                  lineHeight: 1,
-                  padding: '4px 8px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
                 }}
               >
-                &times;
+                <i className="fa-solid fa-xmark"></i>
               </button>
             </div>
 
             {/* FORMULARIO BODY CON FONDO #f8fafc Y SCROLL */}
-            <form onSubmit={handleSubmitUsuario} style={{ display: 'flex', flexDirection: 'column', flex: 1, overflow: 'hidden' }}>
+            <form onSubmit={handleSubmitUsuario} style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
               <div
                 style={{
                   padding: '22px 24px',
@@ -837,33 +1045,12 @@ export const UsuariosPage: React.FC = () => {
                     <label style={{ fontSize: '13px', fontWeight: 700, color: '#1e293b', marginBottom: '6px', display: 'block' }}>
                       Rol / Nivel en Sistema <span style={{ color: '#e11d48' }}>*</span>
                     </label>
-                    <select
-                      value={form.rol}
-                      onChange={(e) => setForm({ ...form, rol: e.target.value })}
-                      required
-                      style={{
-                        height: '42px',
-                        fontSize: '13.5px',
-                        fontWeight: 700,
-                        color: '#1e293b',
-                        borderRadius: '8px',
-                        border: '1.5px solid #cbd5e1',
-                        background: '#ffffff',
-                        width: '100%',
-                        padding: '0 12px',
-                      }}
-                    >
-                      {!esHijo && isSuperAdmin && (
-                        <option value="SUPERADMIN">SUPERADMIN (Super Administrador / Propietario)</option>
-                      )}
-                      <option value="ADMIN">ADMIN (Administrador)</option>
-                      <option value="SUPERVISOR">SUPERVISOR (Supervisor)</option>
-                      <option value="OPERADOR">OPERADOR (Operador)</option>
-                      <option value="FINANZAS">FINANZAS (Finanzas)</option>
-                      <option value="CHOFER">CONDUCTOR / CHOFER</option>
-                      <option value="RECEPTOR">RECEPTOR (Operador Planta)</option>
-                      <option value="MATERA">MATERA (Matera / Encargado Finca)</option>
-                    </select>
+                    <SearchableSelect
+                      value={form.rol || ''}
+                      onChange={(val) => setForm({ ...form, rol: String(val || '') })}
+                      options={opcionesRoles}
+                      placeholder="-- Seleccionar Rol --"
+                    />
                   </div>
 
                   <div>
@@ -959,20 +1146,11 @@ export const UsuariosPage: React.FC = () => {
                       <label style={{ fontSize: '12px', fontWeight: 700, color: '#14532d', display: 'block', marginBottom: '4px' }}>
                         Banco
                       </label>
-                      <input
-                        type="text"
+                      <SearchableSelect
                         value={form.bancoNombre || ''}
-                        onChange={(e) => setForm({ ...form, bancoNombre: e.target.value })}
-                        placeholder="Ej: Banesco, Venezuela"
-                        style={{
-                          height: '38px',
-                          fontSize: '13px',
-                          border: '1.5px solid #86efac',
-                          borderRadius: '8px',
-                          background: '#ffffff',
-                          width: '100%',
-                          padding: '0 10px',
-                        }}
+                        onChange={(val) => setForm({ ...form, bancoNombre: String(val || '') })}
+                        options={opcionesBancos}
+                        placeholder="-- Seleccionar Banco --"
                       />
                     </div>
                     <div>
@@ -1066,27 +1244,18 @@ export const UsuariosPage: React.FC = () => {
                         <label style={{ fontSize: '12px', fontWeight: 700, color: '#1e40af', display: 'block', marginBottom: '4px' }}>
                           Camión / Cisterna Asignada
                         </label>
-                        <select
-                          value={form.camionId || ''}
-                          onChange={(e) => setForm({ ...form, camionId: e.target.value ? Number(e.target.value) : undefined })}
-                          style={{
-                            height: '38px',
-                            fontSize: '13px',
-                            fontWeight: 600,
-                            border: '1.5px solid #93c5fd',
-                            borderRadius: '8px',
-                            background: '#ffffff',
-                            width: '100%',
-                            padding: '0 10px',
-                          }}
-                        >
-                          <option value="">-- Sin Camión Asignado --</option>
-                          {camiones.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.placa} ({c.marca || ''} {c.modelo || ''}) - {c.capacidadLitros?.toLocaleString()} L
-                            </option>
-                          ))}
-                        </select>
+                        <SearchableSelect
+                          value={form.camionId ? String(form.camionId) : ''}
+                          onChange={(val) => setForm({ ...form, camionId: val ? Number(val) : undefined })}
+                          options={[
+                            { value: '', label: '-- Sin Camión Asignado --' },
+                            ...camiones.map((c) => ({
+                              value: String(c.id),
+                              label: `${c.placa} (${c.marca || ''} ${c.modelo || ''}) - ${c.capacidadLitros?.toLocaleString()} L`,
+                            })),
+                          ]}
+                          placeholder="-- Sin Camión Asignado --"
+                        />
                       </div>
 
                       <div>
@@ -1142,24 +1311,16 @@ export const UsuariosPage: React.FC = () => {
                         <label style={{ fontSize: '12px', fontWeight: 700, color: '#1e40af', display: 'block', marginBottom: '4px' }}>
                           Frecuencia de Pago
                         </label>
-                        <select
+                        <SearchableSelect
                           value={form.frecuenciaPago || 'Semanal'}
-                          onChange={(e) => setForm({ ...form, frecuenciaPago: e.target.value })}
-                          style={{
-                            height: '38px',
-                            fontSize: '13px',
-                            fontWeight: 600,
-                            border: '1.5px solid #93c5fd',
-                            borderRadius: '8px',
-                            background: '#ffffff',
-                            width: '100%',
-                            padding: '0 10px',
-                          }}
-                        >
-                          <option value="Semanal">Semanal</option>
-                          <option value="Quincenal">Quincenal</option>
-                          <option value="Mensual">Mensual</option>
-                        </select>
+                          onChange={(val) => setForm({ ...form, frecuenciaPago: String(val || 'Semanal') })}
+                          options={[
+                            { value: 'Semanal', label: 'Semanal' },
+                            { value: 'Quincenal', label: 'Quincenal' },
+                            { value: 'Mensual', label: 'Mensual' },
+                          ]}
+                          placeholder="Semanal"
+                        />
                       </div>
                     </div>
                   </div>
@@ -1194,12 +1355,13 @@ export const UsuariosPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* FOOTER 1:1 CON V2_3_11_26 */}
+              {/* FOOTER */}
               <div
                 style={{
                   padding: '16px 24px',
                   background: '#ffffff',
                   borderTop: '1px solid #e2e8f0',
+                  borderRadius: '0 0 16px 16px',
                   display: 'flex',
                   justifyContent: 'flex-end',
                   gap: '12px',
@@ -1235,11 +1397,13 @@ export const UsuariosPage: React.FC = () => {
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
-      {/* MODAL CAMBIAR CONTRASEÑA - RÉPLICA EXACTA 1:1 CON V2_3_11_26 */}
-      {modalPassword && usuarioSeleccionado && (
+      {/* MODAL CAMBIAR CONTRASEÑA - PORTAL UNIFICADO */}
+      {modalPassword && usuarioSeleccionado &&
+        createPortal(
         <div
           style={{
             position: 'fixed',
@@ -1259,17 +1423,17 @@ export const UsuariosPage: React.FC = () => {
               width: '100%',
               maxWidth: '480px',
               padding: '0',
-              overflow: 'hidden',
               borderRadius: '16px',
               background: '#ffffff',
               boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.35)',
             }}
           >
-            {/* Header Oscuro con degradado 1:1 */}
+            {/* Header Oscuro */}
             <div
               style={{
                 background: 'linear-gradient(135deg, #1e293b 0%, #0f172a 100%)',
                 padding: '18px 24px',
+                borderRadius: '16px 16px 0 0',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
@@ -1307,13 +1471,17 @@ export const UsuariosPage: React.FC = () => {
                 onClick={() => setModalPassword(false)}
                 title="Cerrar"
                 style={{
-                  background: 'transparent',
-                  border: 'none',
-                  color: '#94a3b8',
-                  fontSize: '22px',
+                  width: '34px',
+                  height: '34px',
+                  borderRadius: '10px',
+                  background: 'rgba(255, 255, 255, 0.12)',
+                  border: '1px solid rgba(255, 255, 255, 0.22)',
+                  color: '#ffffff',
+                  fontSize: '18px',
                   cursor: 'pointer',
-                  lineHeight: 1,
-                  padding: '4px 8px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
                 }}
               >
                 <i className="fa-solid fa-xmark"></i>
@@ -1323,8 +1491,8 @@ export const UsuariosPage: React.FC = () => {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!nuevaPassModal || nuevaPassModal.length < 6) {
-                  toast.error('La nueva contraseña debe contener al menos 6 caracteres.');
+                if (!nuevaPassModal || nuevaPassModal.trim().length < 4) {
+                  toast.error('La nueva contraseña debe contener al menos 4 caracteres.');
                   return;
                 }
                 if (nuevaPassModal !== confirmarPassModal) {
@@ -1365,7 +1533,7 @@ export const UsuariosPage: React.FC = () => {
                         color: '#1d4ed8',
                       }}
                     >
-                      @{usuarioSeleccionado.nombreUsuario}
+                      @{usuarioSeleccionado.username || usuarioSeleccionado.nombreUsuario}
                     </span>
                   </div>
                   <div
@@ -1376,7 +1544,7 @@ export const UsuariosPage: React.FC = () => {
                       marginTop: '3px',
                     }}
                   >
-                    {usuarioSeleccionado.nombreCompleto || usuarioSeleccionado.nombreUsuario}
+                    {usuarioSeleccionado.nombreCompleto || usuarioSeleccionado.username || usuarioSeleccionado.nombreUsuario}
                   </div>
                 </div>
 
@@ -1399,7 +1567,7 @@ export const UsuariosPage: React.FC = () => {
                       value={nuevaPassModal}
                       onChange={(e) => setNuevaPassModal(e.target.value)}
                       required
-                      placeholder="Mínimo 6 caracteres"
+                      placeholder="Mínimo 4 caracteres"
                       style={{
                         width: '100%',
                         height: '42px',
@@ -1530,6 +1698,7 @@ export const UsuariosPage: React.FC = () => {
                   padding: '16px 24px',
                   background: '#f8fafc',
                   borderTop: '1px solid #e2e8f0',
+                  borderRadius: '0 0 16px 16px',
                   display: 'flex',
                   justifyContent: 'flex-end',
                   gap: '12px',
@@ -1576,11 +1745,13 @@ export const UsuariosPage: React.FC = () => {
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
-      {/* MODAL VINCULACIÓN MÓVIL SEGURA (CÓDIGO DE DISPOSITIVO) */}
-      {modalVinculacion && datosVinculacion && (
+      {/* MODAL VINCULACIÓN MÓVIL SEGURA (CÓDIGO DE DISPOSITIVO) - PORTAL UNIFICADO */}
+      {modalVinculacion && datosVinculacion &&
+        createPortal(
         <div
           style={{
             position: 'fixed',
@@ -1600,11 +1771,13 @@ export const UsuariosPage: React.FC = () => {
               width: '100%',
               maxWidth: '520px',
               padding: '0',
-              overflow: 'hidden',
               borderRadius: '20px',
               background: '#ffffff',
               boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.4)',
               border: '1px solid rgba(226, 232, 240, 0.8)',
+              maxHeight: '92vh',
+              display: 'flex',
+              flexDirection: 'column',
             }}
           >
             {/* Header Oscuro Profesional */}
@@ -1612,6 +1785,7 @@ export const UsuariosPage: React.FC = () => {
               style={{
                 background: 'linear-gradient(135deg, #0f172a 0%, #1e293b 100%)',
                 padding: '18px 22px',
+                borderRadius: '20px 20px 0 0',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
@@ -1647,21 +1821,27 @@ export const UsuariosPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setModalVinculacion(false)}
+                title="Cerrar"
                 style={{
-                  background: 'transparent',
-                  border: 'none',
-                  color: '#94a3b8',
+                  width: '34px',
+                  height: '34px',
+                  borderRadius: '10px',
+                  background: 'rgba(255, 255, 255, 0.12)',
+                  border: '1px solid rgba(255, 255, 255, 0.22)',
+                  color: '#ffffff',
                   cursor: 'pointer',
-                  fontSize: '26px',
-                  lineHeight: '1',
+                  fontSize: '18px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
                 }}
               >
-                &times;
+                <i className="fa-solid fa-xmark"></i>
               </button>
             </div>
 
             {/* Contenido */}
-            <div style={{ padding: '22px', background: '#f8fafc' }}>
+            <div style={{ padding: '22px', background: '#f8fafc', borderRadius: '0 0 20px 20px', overflowY: 'auto' }}>
               {/* Tarjeta de Destinatario */}
               <div
                 style={{
@@ -1862,7 +2042,8 @@ export const UsuariosPage: React.FC = () => {
               </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

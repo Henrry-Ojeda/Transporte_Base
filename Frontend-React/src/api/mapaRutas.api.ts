@@ -6,7 +6,7 @@ export interface RegistrarPuntoGpsDto {
   latitud: number;
   longitud: number;
   precisionMetros?: number | null;
-  evento: 'ENTRADA_APP' | 'REGISTRO_LITROS' | 'INICIO_VIAJE';
+  evento: 'ENTRADA_APP' | 'REGISTRO_LITROS' | 'INICIO_VIAJE' | 'INICIO_RUTA' | 'SEGUIMIENTO_GPS' | 'SEGUIMIENTO_BG';
   fechaHoraDispositivo?: string;
 }
 
@@ -78,6 +78,51 @@ export interface AnalisisRutasMapaDto {
   cruces: CruceRutasDto[];
 }
 
+export interface ParadaEnVivoDto {
+  fincaId: number;
+  fincaNombre: string;
+  latitud?: number | null;
+  longitud?: number | null;
+  litros: number;
+  recolectada: boolean;
+  fechaHora?: string | null;
+}
+
+export interface CamionEnVivoDto {
+  controlRutaId: number;
+  fecha: string;
+  usuarioId: number;
+  choferNombre: string;
+  camionId?: number | null;
+  camionPlaca?: string | null;
+  camionModelo?: string | null;
+  capacidadLitros: number;
+  rutaLogisticaId?: number | null;
+  rutaNombre?: string | null;
+  colorHex: string;
+  estado: string;
+  totalLitrosFinca: number;
+  paradasRecolectadas: number;
+  paradasTotalesRuta: number;
+  ultimaLatitud?: number | null;
+  ultimaLongitud?: number | null;
+  ultimaPrecisionMetros?: number | null;
+  ultimaFechaHora?: string | null;
+  segundosDesdeUltimaSenal?: number | null;
+  estadoSenal: 'EN_VIVO' | 'SENAL_DEBIL' | 'SIN_SENAL' | 'POR_INICIAR' | 'SIN_GPS';
+  distanciaEstimadaKm: number;
+  duracionMinutos: number;
+  puntos: PuntoGpsViajeDto[];
+  paradas: ParadaEnVivoDto[];
+}
+
+export interface FlotaEnVivoResponseDto {
+  servidorFechaHora: string;
+  totalActivos: number;
+  totalConGpsEnVivo: number;
+  camiones: CamionEnVivoDto[];
+}
+
 export const mapaRutasApi = {
   registrarPuntoGps: async (dto: RegistrarPuntoGpsDto): Promise<{ guardado: boolean }> => {
     const res = await apiClient.post<{ guardado: boolean }>('/mapa-rutas/gps/punto', dto);
@@ -100,6 +145,15 @@ export const mapaRutasApi = {
     choferId?: number;
   }): Promise<AnalisisRutasMapaDto> => {
     const res = await apiClient.get<AnalisisRutasMapaDto>('/mapa-rutas/analisis', { params });
+    return res.data;
+  },
+
+  obtenerFlotaEnVivo: async (params?: {
+    rutaId?: number;
+    camionId?: number;
+    choferId?: number;
+  }): Promise<FlotaEnVivoResponseDto> => {
+    const res = await apiClient.get<FlotaEnVivoResponseDto>('/mapa-rutas/en-vivo', { params });
     return res.data;
   },
 };

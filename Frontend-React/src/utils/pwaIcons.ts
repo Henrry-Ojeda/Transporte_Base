@@ -1,18 +1,22 @@
 /**
  * Utilidad para sincronizar el logo de la empresa como icono de la aplicación (PWA, Favicon y Apple Touch Icon)
  */
-export const updateAppIcon = (logoUrl?: string, appTitle: string = 'Rutas de Leche') => {
+export const updateAppIcon = (logoUrl?: string, appTitle: string = 'TrazaLac') => {
   if (typeof document === 'undefined') return;
 
-  // Si la empresa no tiene logo propio en BD, forzamos /favicon.svg con cache-buster por tenant
+  // Si la empresa no tiene logo propio en BD, forzamos /icon-192.png (TrazaLac 3C) con cache-buster por tenant
   // para evitar que el navegador conserve el favicon cacheado de otro cliente en el mismo host (ej. localhost)
   const cleanLogoUrl =
     logoUrl && logoUrl.trim()
       ? logoUrl.trim()
-      : `/favicon.svg?t=${encodeURIComponent(appTitle || 'default')}`;
+      : `/icon-192.png?t=${encodeURIComponent(appTitle || 'default')}`;
 
   if (appTitle && appTitle.trim()) {
-    document.title = `${appTitle.trim()} — Sistema de Transporte`;
+    const titleClean = appTitle.trim();
+    document.title =
+      titleClean.toLowerCase() === 'trazalac'
+        ? 'TrazaLac — Gestión y Trazabilidad Láctea'
+        : `${titleClean} — TrazaLac`;
   }
 
   try {
@@ -29,43 +33,47 @@ export const updateAppIcon = (logoUrl?: string, appTitle: string = 'Rutas de Lec
       document.head.appendChild(link);
     }
 
-    // 2. Apple Touch Icon para iOS Safari ("Agregar a Pantalla de Inicio")
+    // 2. Apple Touch Icon para iOS Safari ("Agregar a Pantalla de Inicio"):
+    //    Siempre conserva el ícono oficial TrazaLac 3C (idéntico al APK de Expo) para que la PWA en iPhone luzca 1:1.
     let appleIcon = document.querySelector<HTMLLinkElement>("link[rel='apple-touch-icon']");
     if (!appleIcon) {
       appleIcon = document.createElement('link');
       appleIcon.rel = 'apple-touch-icon';
       document.head.appendChild(appleIcon);
     }
-    appleIcon.href = cleanLogoUrl;
+    appleIcon.href = '/apple-touch-icon.png';
 
-    // 3. Manifest Dinámico PWA para teléfonos Android / Chrome ("Instalar Aplicación")
-    // Usar URLs absolutas en start_url y scope porque un manifest servido desde blob: rechaza rutas relativas
+    // 3. Manifest Dinámico PWA para iOS / Android ("Instalar Aplicación"):
+    //    Mantiene identidad oficial TrazaLac + ícono 3C Carbono/Esmeralda/Dorado + paleta Carbono Fleet Pro (#090d16).
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
-    const absIconUrl = cleanLogoUrl.startsWith('http') || cleanLogoUrl.startsWith('data:')
-      ? cleanLogoUrl
-      : `${origin}${cleanLogoUrl.startsWith('/') ? '' : '/'}${cleanLogoUrl}`;
+    const icon192 = `${origin}/icon-192.png`;
+    const icon512 = `${origin}/icon-512.png`;
 
     const dynamicManifest = {
       id: '/movil',
-      name: appTitle,
-      short_name: appTitle,
-      description: 'Sistema de Gestión y Liquidación de Leche',
+      name: 'TrazaLac',
+      short_name: 'TrazaLac',
+      description: 'Sistema de Gestión y Trazabilidad Láctea',
       start_url: `${origin}/movil`,
       scope: `${origin}/`,
       display: 'standalone',
-      background_color: '#0f172a',
-      theme_color: '#0f172a',
+      background_color: '#090d16',
+      theme_color: '#090d16',
       orientation: 'portrait',
       icons: [
         {
-          src: absIconUrl,
-          sizes: '192x192 512x512',
-          type: cleanLogoUrl.startsWith('data:image/svg') || cleanLogoUrl.endsWith('.svg')
-            ? 'image/svg+xml'
-            : 'image/png',
-          purpose: 'any maskable'
-        }
-      ]
+          src: icon192,
+          sizes: '192x192',
+          type: 'image/png',
+          purpose: 'any maskable',
+        },
+        {
+          src: icon512,
+          sizes: '512x512',
+          type: 'image/png',
+          purpose: 'any maskable',
+        },
+      ],
     };
 
     const blob = new Blob([JSON.stringify(dynamicManifest)], { type: 'application/manifest+json' });

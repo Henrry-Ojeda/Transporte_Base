@@ -1,4 +1,6 @@
+import { getHoyLocalYMD, formatFechaLocalYMD } from '@/utils/fechaLocal';
 import React, { useState, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import Swal from 'sweetalert2';
 import { confirmDeleteOrDeactivate } from '@/lib/sweetalert';
@@ -8,6 +10,15 @@ import { DataTable, type ColumnDef } from '@/components/common/DataTable';
 import { operacionesApi } from '@/api/operaciones.api';
 import { catalogosApi } from '@/api/catalogos.api';
 import { useAuthStore } from '@/stores/authStore';
+import { useModulePermissions } from '@/hooks/useModulePermissions';
+
+const escapeHtml = (value: unknown): string =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 import type {
   PlanificacionRutaChoferDto,
   GuardarPlanificacionRutaChoferDto,
@@ -49,16 +60,18 @@ export const PlanificacionRutasChoferesPage: React.FC<PlanificacionRutasChoferes
   onVerTicket,
   esIntegrado = false,
 }) => {
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { user, isAdmin, isSupervisor } = useAuthStore();
-  const puedePlanificarFuturo = isAdmin() || isSupervisor() || (user?.rol || '').toUpperCase() === 'SUPERVISOR';
-  const hoyStr = new Date().toISOString().split('T')[0];
+  const { isAdmin, isSupervisor } = useAuthStore();
+  const { canCreate, canEdit } = useModulePermissions('RUTAS-PLANIFICACION');
+  const puedePlanificarFuturo = canCreate || canEdit || isAdmin() || isSupervisor();
+  const hoyStr = getHoyLocalYMD();
 
   // Fecha operativa (por defecto hoy en YYYY-MM-DD o fecha inicial provista)
   const [fechaOperativa, setFechaOperativa] = useState<string>(() => {
     if (fechaInicial) return fechaInicial;
     const d = new Date();
-    return d.toISOString().split('T')[0];
+    return formatFechaLocalYMD(d);
   });
 
   // Sincronizar con fecha externa si cambia
@@ -89,7 +102,7 @@ export const PlanificacionRutasChoferesPage: React.FC<PlanificacionRutasChoferes
   const cambiarFecha = (dias: number) => {
     const [y, m, d] = fechaOperativa.split('-').map(Number);
     const date = new Date(Date.UTC(y, m - 1, d + dias, 12, 0, 0));
-    const nextStr = date.toISOString().split('T')[0];
+    const nextStr = formatFechaLocalYMD(date);
     if (!puedePlanificarFuturo && nextStr > hoyStr) {
       return; // Chofer o usuario no autorizado no puede avanzar más allá de hoy
     }
@@ -406,7 +419,7 @@ export const PlanificacionRutasChoferesPage: React.FC<PlanificacionRutasChoferes
           const fObj = fincasPromedios.find((f) => getFincaId(f) === fId);
           const asig = fincasAsignadasEnFecha.get(fId)!;
           const nom = fObj?.fincaNombre || (fObj as any)?.FincaNombre || `Finca #${fId}`;
-          return `<li><strong>${nom}</strong>: ya está asignada a <em>${asig.camionPlaca} (${asig.choferNombre})</em></li>`;
+          return `<li><strong>${escapeHtml(nom)}</strong>: ya está asignada a <em>${escapeHtml(asig.camionPlaca)} (${escapeHtml(asig.choferNombre)})</em></li>`;
         })
         .join('');
 
@@ -511,9 +524,31 @@ export const PlanificacionRutasChoferesPage: React.FC<PlanificacionRutasChoferes
     }
   };
 
+  // Helper unificado de estado real del ticket (sincronizado con /rutas)
+  const esTicketEnReceptoria = (estado?: string) => {
+    const s = (estado || '').toUpperCase();
+    return s.includes('RECEPTORIA') || s.includes('RECEPCIONADO') || s.includes('EN VIA') || s.includes('CAMINO') || s.includes('VERIFIC');
+  };
+
+  const getOcupacionRealPct = (p: PlanificacionRutaChoferDto) => {
+    const cap = p.capacidadCamionLitros || 0;
+    const base = (p.litrosRecolectadosReal || 0) > 0 ? (p.litrosRecolectadosReal || 0) : (p.litrosEstimados || 0);
+    if (cap <= 0) return p.porcentajeOcupacion || 0;
+    return Math.round((base / cap) * 100);
+  };
+
   // KPIs de la fecha (Solo de Tickets / Asignaciones Activas)
-  const kpiTotalCamiones = planificacionesActivas.length;
+  const kpiTotalCamiones = useMemo(() => {
+    const uniqueTrucks = new Set<string>();
+    planificacionesActivas.forEach((p) => {
+      const key = p.camionId && p.camionId > 0 ? `id:${p.camionId}` : `placa:${p.camionPlaca || p.id}`;
+      uniqueTrucks.add(key);
+    });
+    return uniqueTrucks.size;
+  }, [planificacionesActivas]);
+  const kpiTotalViajes = planificacionesActivas.length;
   const kpiTotalLitrosEstimados = planificacionesActivas.reduce((acc, p) => acc + (p.litrosEstimados || 0), 0);
+  const kpiTotalLitrosReales = planificacionesActivas.reduce((acc, p) => acc + (p.litrosRecolectadosReal || 0), 0);
   const kpiTotalFincas = useMemo(() => {
     const set = new Set<number>();
     planificacionesActivas.forEach((p) => (p.listaFincasIds || []).forEach((id) => set.add(id)));
@@ -522,7 +557,7 @@ export const PlanificacionRutasChoferesPage: React.FC<PlanificacionRutasChoferes
 
   const kpiCapacidadPromedio = useMemo(() => {
     if (planificacionesActivas.length === 0) return 0;
-    const sumPcts = planificacionesActivas.reduce((acc, p) => acc + (p.porcentajeOcupacion || 0), 0);
+    const sumPcts = planificacionesActivas.reduce((acc, p) => acc + getOcupacionRealPct(p), 0);
     return Math.round(sumPcts / planificacionesActivas.length);
   }, [planificacionesActivas]);
 
@@ -594,17 +629,19 @@ export const PlanificacionRutasChoferesPage: React.FC<PlanificacionRutasChoferes
       ),
     },
     {
-      header: 'Carga Estimada (15 Días)',
+      header: 'Carga Real / Proyectada',
       accessorKey: 'litrosEstimados',
       sortable: true,
       cell: (row) => {
-        const pct = row.porcentajeOcupacion || 0;
+        const tieneReal = (row.litrosRecolectadosReal || 0) > 0;
+        const litrosMostrar = tieneReal ? (row.litrosRecolectadosReal || 0) : (row.litrosEstimados || 0);
+        const pct = getOcupacionRealPct(row);
         const color = pct > 100 ? '#ef4444' : pct >= 90 ? '#f59e0b' : '#10b981';
         return (
-          <div className="min-w-[130px]">
+          <div className="min-w-[140px]">
             <div className="flex items-center justify-between text-xs mb-1">
               <span className="font-extrabold text-slate-800">
-                {(row.litrosEstimados || 0).toLocaleString()} Lts
+                {litrosMostrar.toLocaleString()} Lts
               </span>
               <span className="font-extrabold" style={{ color }}>{pct}%</span>
             </div>
@@ -614,6 +651,11 @@ export const PlanificacionRutasChoferesPage: React.FC<PlanificacionRutasChoferes
                 style={{ width: `${Math.min(pct, 100)}%`, backgroundColor: color }}
               />
             </div>
+            {tieneReal && (
+              <div className="text-[10px] text-slate-400 mt-0.5">
+                Proy. 15D: {(row.litrosEstimados || 0).toLocaleString()} Lts
+              </div>
+            )}
           </div>
         );
       },
@@ -630,34 +672,47 @@ export const PlanificacionRutasChoferesPage: React.FC<PlanificacionRutasChoferes
     {
       header: 'Acciones',
       className: 'text-right',
-      cell: (row) => (
-        <div className="flex items-center justify-end gap-1.5">
-          <button
-            type="button"
-            onClick={() => abrirModalEditar(row)}
-            className="p-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-md transition-colors"
-            title="Editar Planificación"
-          >
-            <Edit2 className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={async () => {
-              const res = await confirmDeleteOrDeactivate(
-                'Eliminar Asignación',
-                `¿Desea eliminar la planificación del camión ${row.camionPlaca} con ${row.conductorNombre}?`
-              );
-              if (res) {
-                eliminarMutation.mutate(row.id);
-              }
-            }}
-            className="p-1.5 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-md transition-colors"
-            title="Eliminar Planificación"
-          >
-            <Trash2 className="w-4 h-4" />
-          </button>
-        </div>
-      ),
+      cell: (row) => {
+        const bloqueado = esTicketEnReceptoria(row.estadoTicket) || !esTicketActivo(row.estadoTicket);
+        const tieneLeche = (row.litrosRecolectadosReal || 0) > 0;
+        if (bloqueado) {
+          return (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-purple-50 text-purple-700 border border-purple-200">
+              🏭 En Receptoría
+            </span>
+          );
+        }
+        return (
+          <div className="flex items-center justify-end gap-1.5">
+            <button
+              type="button"
+              onClick={() => abrirModalEditar(row)}
+              className="p-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-md transition-colors"
+              title="Editar Planificación"
+            >
+              <Edit2 className="w-4 h-4" />
+            </button>
+            {!tieneLeche && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await confirmDeleteOrDeactivate(
+                    'Eliminar Asignación',
+                    `¿Desea eliminar la planificación del camión ${row.camionPlaca} con ${row.conductorNombre}?`
+                  );
+                  if (res) {
+                    eliminarMutation.mutate(row.id);
+                  }
+                }}
+                className="p-1.5 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-md transition-colors"
+                title="Eliminar Planificación"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        );
+      },
     },
   ];
 
@@ -743,9 +798,11 @@ export const PlanificacionRutasChoferesPage: React.FC<PlanificacionRutasChoferes
         {/* KPI 1 */}
         <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
           <div>
-            <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">Camiones Planificados</div>
+            <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">Camiones Activos</div>
             <div className="text-2xl font-black text-slate-900 mt-1">{kpiTotalCamiones}</div>
-            <div className="text-[11px] text-slate-500 mt-0.5">Asignados para {fechaOperativa}</div>
+            <div className="text-[11px] text-slate-500 mt-0.5">
+              {kpiTotalViajes} {kpiTotalViajes === 1 ? 'viaje' : 'viajes'} el {fechaOperativa}
+            </div>
           </div>
           <div className="w-12 h-12 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
             <Truck className="w-6 h-6" />
@@ -755,9 +812,17 @@ export const PlanificacionRutasChoferesPage: React.FC<PlanificacionRutasChoferes
         {/* KPI 2 */}
         <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
           <div>
-            <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">Litros Proyectados (15D)</div>
-            <div className="text-2xl font-black text-blue-700 mt-1">{kpiTotalLitrosEstimados.toLocaleString()} Lts</div>
-            <div className="text-[11px] text-slate-500 mt-0.5">Basado en promedio histórico</div>
+            <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">
+              {kpiTotalLitrosReales > 0 ? 'Litros Recolectados' : 'Litros Proyectados (15D)'}
+            </div>
+            <div className="text-2xl font-black text-blue-700 mt-1">
+              {(kpiTotalLitrosReales > 0 ? kpiTotalLitrosReales : kpiTotalLitrosEstimados).toLocaleString()} Lts
+            </div>
+            <div className="text-[11px] text-slate-500 mt-0.5">
+              {kpiTotalLitrosReales > 0
+                ? `Proyectado (15D): ${kpiTotalLitrosEstimados.toLocaleString()} Lts`
+                : 'Basado en promedio histórico'}
+            </div>
           </div>
           <div className="w-12 h-12 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
             <Droplet className="w-6 h-6" />
@@ -846,9 +911,13 @@ export const PlanificacionRutasChoferesPage: React.FC<PlanificacionRutasChoferes
         /* VISTA DE TARJETAS DE CAMIÓN (SOLO TICKETS ACTIVOS) */
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
           {planificacionesActivas.map((plan) => {
-            const pct = plan.porcentajeOcupacion || 0;
+            const tieneReal = (plan.litrosRecolectadosReal || 0) > 0;
+            const litrosParaBarra = tieneReal ? (plan.litrosRecolectadosReal || 0) : (plan.litrosEstimados || 0);
+            const pct = getOcupacionRealPct(plan);
             const color = pct > 100 ? '#ef4444' : pct >= 90 ? '#f59e0b' : '#10b981';
             const fincasIds = plan.listaFincasIds || [];
+            const enReceptoria = esTicketEnReceptoria(plan.estadoTicket);
+            const esBloqueado = enReceptoria || plan.estadoTicket === 'FINALIZADO';
 
             return (
               <div
@@ -874,14 +943,18 @@ export const PlanificacionRutasChoferesPage: React.FC<PlanificacionRutasChoferes
                             className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase ${
                               plan.estadoTicket === 'FINALIZADO'
                                 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                : (plan.litrosRecolectadosReal || 0) > 0
+                                : enReceptoria
+                                ? 'bg-purple-50 text-purple-700 border border-purple-200'
+                                : tieneReal
                                 ? 'bg-amber-50 text-amber-700 border border-amber-200'
                                 : 'bg-slate-100 text-slate-700 border border-slate-200'
                             }`}
                           >
                             {plan.estadoTicket === 'FINALIZADO'
                               ? '✅ Finalizado'
-                              : (plan.litrosRecolectadosReal || 0) > 0
+                              : enReceptoria
+                              ? '🏭 En Receptoría'
+                              : tieneReal
                               ? '🚛 En Ruta'
                               : '📋 Planificado'}
                           </span>
@@ -892,30 +965,34 @@ export const PlanificacionRutasChoferesPage: React.FC<PlanificacionRutasChoferes
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => abrirModalEditar(plan)}
-                        className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
-                        title="Modificar Fincas / Ruta (En Caliente)"
-                      >
-                        <Edit2 className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const res = await confirmDeleteOrDeactivate(
-                            'Eliminar Asignación',
-                            `¿Desea eliminar la planificación del camión ${plan.camionPlaca}?`
-                          );
-                          if (res) eliminarMutation.mutate(plan.id);
-                        }}
-                        className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
-                        title="Eliminar Asignación"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
+                    {!esBloqueado && (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => abrirModalEditar(plan)}
+                          className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
+                          title="Modificar Fincas / Ruta (En Caliente)"
+                        >
+                          <Edit2 className="w-4 h-4" />
+                        </button>
+                        {!tieneReal && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const res = await confirmDeleteOrDeactivate(
+                                'Eliminar Asignación',
+                                `¿Desea eliminar la planificación del camión ${plan.camionPlaca}?`
+                              );
+                              if (res) eliminarMutation.mutate(plan.id);
+                            }}
+                            className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+                            title="Eliminar Asignación"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* Chofer y Ruta */}
@@ -948,13 +1025,15 @@ export const PlanificacionRutasChoferesPage: React.FC<PlanificacionRutasChoferes
                     </div>
                   </div>
 
-                  {/* Barra de progreso de capacidad */}
+                  {/* Barra de progreso de capacidad (Real si ya hay leche, Proyectada 15D si está planificado) */}
                   <div className="mb-4">
                     <div className="flex items-center justify-between text-xs mb-1.5">
-                      <span className="font-bold text-slate-700">Carga Proyectada (15D):</span>
+                      <span className="font-bold text-slate-700">
+                        {tieneReal ? 'Carga Real en Cisterna:' : 'Carga Proyectada (15D):'}
+                      </span>
                       <div className="flex items-center gap-1">
                         <span className="font-extrabold text-slate-900">
-                          {(plan.litrosEstimados || 0).toLocaleString()} Lts
+                          {litrosParaBarra.toLocaleString()} Lts
                         </span>
                         <span className="text-slate-400">/</span>
                         <span className="text-slate-500">{(plan.capacidadCamionLitros || 0).toLocaleString()} L</span>
@@ -972,18 +1051,23 @@ export const PlanificacionRutasChoferesPage: React.FC<PlanificacionRutasChoferes
                     {pct > 100 && (
                       <div className="mt-1 flex items-center gap-1 text-[11px] font-bold text-red-600">
                         <AlertTriangle className="w-3.5 h-3.5" />
-                        Sobrecupo: Excede en {((plan.litrosEstimados || 0) - (plan.capacidadCamionLitros || 0)).toLocaleString()} Lts
+                        Sobrecupo {tieneReal ? 'real' : 'proyectado'}: Excede en {(litrosParaBarra - (plan.capacidadCamionLitros || 0)).toLocaleString()} Lts
                       </div>
                     )}
 
-                    {(plan.litrosRecolectadosReal || 0) > 0 && (
+                    {tieneReal && (
                       <div className="mt-2.5 bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 flex items-center justify-between text-xs">
                         <span className="font-bold text-emerald-800 flex items-center gap-1.5">
-                          <Droplet className="w-3.5 h-3.5 text-emerald-600" /> Leche Recolectada en Ruta:
+                          <Droplet className="w-3.5 h-3.5 text-emerald-600" /> {enReceptoria ? 'Enviado a Receptoría:' : 'Leche Recolectada:'}
                         </span>
-                        <span className="font-black text-emerald-900 text-sm">
-                          {(plan.litrosRecolectadosReal || 0).toLocaleString()} Lts
-                        </span>
+                        <div className="text-right">
+                          <span className="font-black text-emerald-900 text-sm block">
+                            {(plan.litrosRecolectadosReal || 0).toLocaleString()} Lts
+                          </span>
+                          <span className="text-[10px] text-emerald-700 font-semibold">
+                            Proy. 15D: {(plan.litrosEstimados || 0).toLocaleString()} Lts
+                          </span>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -1048,7 +1132,7 @@ export const PlanificacionRutasChoferesPage: React.FC<PlanificacionRutasChoferes
                       if (onVerTicket && tId) {
                         onVerTicket(tId, fechaOperativa);
                       } else {
-                        window.location.href = `/recoleccion-rutas?fecha=${fechaOperativa}&ticket=${tId}`;
+                        navigate(`/rutas?fecha=${encodeURIComponent(fechaOperativa)}&ticket=${encodeURIComponent(String(tId || ''))}`);
                       }
                     }}
                     className="w-full mt-2 py-2 px-3 rounded-xl bg-slate-100 hover:bg-blue-50 hover:text-blue-700 text-slate-700 font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer border border-slate-200"
@@ -1447,7 +1531,7 @@ export const PlanificacionRutasChoferesPage: React.FC<PlanificacionRutasChoferes
                 <textarea
                   value={formObservacion}
                   onChange={(e) => setFormObservacion(e.target.value)}
-                  placeholder="Ej: Comenzar por el sector norte, recoger canecas adicionales en finca Guasimales..."
+                  placeholder="Ej: Comenzar por el sector norte, recoger canecas adicionales..."
                   rows={2}
                   className="w-full p-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:border-blue-500 outline-none"
                 />

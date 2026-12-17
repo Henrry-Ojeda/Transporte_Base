@@ -1,3 +1,4 @@
+import { getHoyLocalYMD } from '@/utils/fechaLocal';
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -6,6 +7,9 @@ import { DataTable, type ColumnDef } from '@/components/common/DataTable';
 import { SearchableSelect } from '@/components/common/SearchableSelect';
 import { confirmDeleteOrDeactivate } from '@/lib/sweetalert';
 import { CamionSelect } from '@/components/selectors';
+import { ExpedienteCamionModal } from '@/components/common/ExpedienteCamionModal';
+import { ImagenLightboxModal } from '@/modules/operaciones/components/ImagenLightboxModal';
+import { useModulePermissions } from '@/hooks/useModulePermissions';
 import type {
   CombustibleHistorialDto,
   RegistrarDespachoCombustibleDto,
@@ -15,6 +19,7 @@ import type {
 
 export const CombustiblePage: React.FC = () => {
   const queryClient = useQueryClient();
+  const { canCreate, canEdit, canDelete } = useModulePermissions('COMBUSTIBLE');
 
   const [filtroTipo, setFiltroTipo] = useState<string>('');
   const [filtroCombustible, setFiltroCombustible] = useState<string>('');
@@ -24,14 +29,20 @@ export const CombustiblePage: React.FC = () => {
   const [modalDespacho, setModalDespacho] = useState(false);
   const [modalCompra, setModalCompra] = useState(false);
   const [modalAjuste, setModalAjuste] = useState(false);
+  const [expedienteCamionId, setExpedienteCamionId] = useState<number | null>(null);
+  const [lightbox, setLightbox] = useState<{ src: string; title: string } | null>(null);
 
   // Formularios
   const [formDespacho, setFormDespacho] = useState<RegistrarDespachoCombustibleDto>({
     camionId: 0,
     tipoCombustible: 'GASOIL',
+    origenCombustible: 'TANQUE_INTERNO',
     litros: 0,
     odometroKm: undefined,
-    fecha: new Date().toISOString().split('T')[0],
+    costoTotalUSD: undefined,
+    estacion: '',
+    fotoUrl: '',
+    fecha: getHoyLocalYMD(),
     observaciones: '',
   });
 
@@ -40,7 +51,7 @@ export const CombustiblePage: React.FC = () => {
     litros: 0,
     costoPorLitroUSD: 0.5,
     proveedor: '',
-    fecha: new Date().toISOString().split('T')[0],
+    fecha: getHoyLocalYMD(),
     observaciones: '',
   });
 
@@ -79,9 +90,13 @@ export const CombustiblePage: React.FC = () => {
       setFormDespacho({
         camionId: 0,
         tipoCombustible: 'GASOIL',
+        origenCombustible: 'TANQUE_INTERNO',
         litros: 0,
         odometroKm: undefined,
-        fecha: new Date().toISOString().split('T')[0],
+        costoTotalUSD: undefined,
+        estacion: '',
+        fotoUrl: '',
+        fecha: getHoyLocalYMD(),
         observaciones: '',
       });
     },
@@ -102,7 +117,7 @@ export const CombustiblePage: React.FC = () => {
         litros: 0,
         costoPorLitroUSD: 0.5,
         proveedor: '',
-        fecha: new Date().toISOString().split('T')[0],
+        fecha: getHoyLocalYMD(),
         observaciones: '',
       });
     },
@@ -272,28 +287,63 @@ export const CombustiblePage: React.FC = () => {
     },
     {
       header: 'DESTINO / VEHÍCULO / PROV',
-      cell: (row) => (
-        <div>
-          {row.camionPlaca ? (
-            <div style={{ fontWeight: 700, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <i className="fa-solid fa-truck" style={{ color: '#0284c7' }}></i>
-              {row.camionPlaca}
-            </div>
-          ) : row.proveedor ? (
-            <div style={{ fontWeight: 700, color: '#059669', display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <i className="fa-solid fa-building"></i>
-              {row.proveedor}
-            </div>
-          ) : (
-            <span style={{ color: '#94a3b8', fontSize: '12px' }}>Ajuste de inventario</span>
-          )}
-          {row.choferNombre && (
-            <span style={{ fontSize: '11.5px', color: '#64748b', display: 'block', marginTop: '2px' }}>
-              Chofer: {row.choferNombre}
-            </span>
-          )}
-        </div>
-      ),
+      cell: (row) => {
+        const esExterna = String(row.origenCombustible || '').toUpperCase() === 'BOMBA_EXTERNA';
+        return (
+          <div>
+            {row.camionPlaca ? (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => row.camionId && setExpedienteCamionId(row.camionId)}
+                  style={{ fontWeight: 800, color: '#0284c7', display: 'inline-flex', alignItems: 'center', gap: '6px', background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}
+                  title="Ver expediente integral del camión"
+                >
+                  <i className="fa-solid fa-truck"></i>
+                  {row.camionPlaca}
+                </button>
+                {row.tipoMovimiento === 'DESPACHO_CAMION' && (
+                  <span style={{ fontSize: '10px', fontWeight: 800, padding: '1px 6px', borderRadius: '999px', background: esExterna ? '#fff1f2' : '#f0f9ff', color: esExterna ? '#be123c' : '#0369a1', border: `1px solid ${esExterna ? '#fecdd3' : '#bae6fd'}` }}>
+                    {esExterna ? '⛽ Bomba Ext.' : '🏭 Tanque Int.'}
+                  </span>
+                )}
+              </div>
+            ) : row.proveedor ? (
+              <div style={{ fontWeight: 700, color: '#059669', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <i className="fa-solid fa-building"></i>
+                {row.proveedor}
+              </div>
+            ) : (
+              <span style={{ color: '#94a3b8', fontSize: '12px' }}>Ajuste de inventario</span>
+            )}
+            {(row.choferNombre || row.estacion || (row.costoTotalUSD && row.costoTotalUSD > 0)) && (
+              <span style={{ fontSize: '11.5px', color: '#64748b', display: 'block', marginTop: '2px' }}>
+                {row.choferNombre ? `Chofer: ${row.choferNombre}` : ''}
+                {row.estacion ? `${row.choferNombre ? ' • ' : ''}${row.estacion}` : ''}
+                {row.costoTotalUSD && row.costoTotalUSD > 0 ? ` • $${Number(row.costoTotalUSD).toFixed(2)}` : ''}
+              </span>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      header: 'RECIBO',
+      className: 'text-center',
+      width: '78px',
+      cell: (row) =>
+        row.fotoUrl ? (
+          <button
+            type="button"
+            onClick={() => setLightbox({ src: row.fotoUrl!, title: `Recibo Combustible — ${row.camionPlaca || ''} (${row.litros} L)` })}
+            className="px-2 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 text-xs font-bold cursor-pointer"
+            title="Ver foto del comprobante"
+          >
+            <i className="fa-solid fa-image"></i>
+          </button>
+        ) : (
+          <span style={{ color: '#cbd5e1', fontSize: '11px' }}>—</span>
+        ),
     },
     {
       header: 'ODÓMETRO',
@@ -316,19 +366,21 @@ export const CombustiblePage: React.FC = () => {
       width: '80px',
       cell: (row) => (
         <div style={{ display: 'flex', justifyContent: 'center' }}>
-          <button
-            type="button"
-            className="btn btn-sm btn-outline"
-            onClick={async () => {
-              if (await confirmDeleteOrDeactivate('Revertir y eliminar movimiento', `${row.tipoCombustible} (${row.litros} L)`)) {
-                mutationEliminarMovimiento.mutate(row.id);
-              }
-            }}
-            title="Revertir y eliminar movimiento"
-            style={{ height: '30px', width: '30px', padding: 0, borderRadius: '6px', color: '#ef4444', borderColor: '#fca5a5' }}
-          >
-            <i className="fa-solid fa-trash-can" style={{ fontSize: '11px' }}></i>
-          </button>
+          {canDelete && (
+            <button
+              type="button"
+              className="btn btn-sm btn-outline"
+              onClick={async () => {
+                if (await confirmDeleteOrDeactivate('Revertir y eliminar movimiento', `${row.tipoCombustible} (${row.litros} L)`)) {
+                  mutationEliminarMovimiento.mutate(row.id);
+                }
+              }}
+              title="Revertir y eliminar movimiento"
+              style={{ height: '30px', width: '30px', padding: 0, borderRadius: '6px', color: '#ef4444', borderColor: '#fca5a5' }}
+            >
+              <i className="fa-solid fa-trash-can" style={{ fontSize: '11px' }}></i>
+            </button>
+          )}
         </div>
       ),
     },
@@ -336,86 +388,81 @@ export const CombustiblePage: React.FC = () => {
 
   return (
     <section id="tab-combustible" className="tab-content active" style={{ display: 'block' }}>
-      {/* CABECERA VISTA */}
-      <div className="view-header" style={{ marginBottom: '20px' }}>
+      {/* CABECERA COMPACTA */}
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-            <span style={{ fontSize: '12px', fontWeight: 700, color: '#0284c7', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-              Flota &amp; Logística / Gestión de Combustible
-            </span>
-          </div>
-          <h1 className="view-title" style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <i className="fa-solid fa-gas-pump" style={{ color: '#0284c7' }}></i>
+          <h1 className="text-lg font-extrabold text-slate-900 flex items-center gap-2 m-0">
+            <i className="fa-solid fa-gas-pump text-sky-600"></i>
             Gestión y Control de Combustible
           </h1>
-          <p className="view-subtitle">
-            Control de niveles en tanques de almacenamiento, registro de compras y suministros a la flota cisterna
+          <p className="text-xs text-slate-500 mt-0.5 mb-0">
+            Niveles de tanques, compras y despachos a la flota cisterna. Haz clic en un tanque para filtrar el historial.
           </p>
         </div>
-        <div className="view-actions" style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+
+        <div className="flex items-center gap-2 flex-wrap">
           <button
             type="button"
-            className="btn btn-outline"
-            onClick={() => abrirModalAjuste('GASOIL')}
-            style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 700 }}
-          >
-            <i className="fa-solid fa-sliders"></i> Ajustar Tanque
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => setModalCompra(true)}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              background: '#059669',
-              borderColor: '#059669',
-              fontWeight: 700,
+            onClick={() => {
+              recargarInventario();
+              recargarHistorial();
+              toast.success('Datos de combustible sincronizados');
             }}
+            className="h-9 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            title="Refrescar datos"
           >
-            <i className="fa-solid fa-cart-plus"></i> Registrar Compra / Ingreso
+            <i className={`fa-solid fa-arrows-rotate ${cargandoHistorial || cargandoInventario ? 'fa-spin' : ''}`}></i>
+            Actualizar
           </button>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => setModalDespacho(true)}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              background: '#0284c7',
-              borderColor: '#0284c7',
-              fontWeight: 700,
-            }}
-          >
-            <i className="fa-solid fa-truck-droplet"></i> Despachar a Camión
-          </button>
+          {canCreate && (
+            <button
+              type="button"
+              onClick={() => setModalCompra(true)}
+              className="h-9 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-xs inline-flex items-center gap-1.5 cursor-pointer border-0"
+            >
+              <i className="fa-solid fa-cart-plus"></i> Registrar Compra
+            </button>
+          )}
+          {canCreate && (
+            <button
+              type="button"
+              onClick={() => setModalDespacho(true)}
+              className="h-9 px-4 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-extrabold shadow-xs inline-flex items-center gap-1.5 cursor-pointer border-0"
+            >
+              <i className="fa-solid fa-truck-droplet"></i> Despachar a Camión
+            </button>
+          )}
         </div>
       </div>
 
-      {/* TARJETAS DE NIVELES DE TANQUE (REDiseñadas sin conflicto de flexbox) */}
+      {/* TARJETAS DE NIVELES DE TANQUE (CLICABLES PARA FILTRAR) */}
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))',
-          gap: '20px',
-          marginBottom: '26px',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))',
+          gap: '18px',
+          marginBottom: '22px',
         }}
       >
         {/* TANQUE GASOIL */}
         <div
+          onClick={() => setFiltroCombustible((prev) => (prev === 'GASOIL' ? '' : 'GASOIL'))}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => e.key === 'Enter' && setFiltroCombustible((prev) => (prev === 'GASOIL' ? '' : 'GASOIL'))}
           style={{
             background: '#ffffff',
             borderRadius: '16px',
-            border: '1px solid #bfdbfe',
-            boxShadow: '0 4px 14px rgba(2, 132, 199, 0.08)',
-            padding: '22px 24px',
+            border: filtroCombustible === 'GASOIL' ? '2px solid #0284c7' : '1px solid #bfdbfe',
+            boxShadow: filtroCombustible === 'GASOIL' ? '0 0 0 4px rgba(2,132,199,0.12)' : '0 4px 14px rgba(2, 132, 199, 0.08)',
+            padding: '20px 22px',
             display: 'flex',
             flexDirection: 'column',
-            gap: '14px',
+            gap: '12px',
             position: 'relative',
             overflow: 'hidden',
+            cursor: 'pointer',
+            transition: 'all 0.15s ease',
           }}
         >
           {/* Barra decorativa superior */}
@@ -466,21 +513,26 @@ export const CombustiblePage: React.FC = () => {
               >
                 <i className="fa-solid fa-database"></i> Cap: {capGasoil.toLocaleString()} L
               </span>
-              <button
-                type="button"
-                onClick={() => abrirModalAjuste('GASOIL')}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  color: '#0284c7',
-                  fontSize: '11px',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  padding: 0,
-                }}
-              >
-                <i className="fa-solid fa-pen-to-square"></i> Calibrar Tanque
-              </button>
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    abrirModalAjuste('GASOIL');
+                  }}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: '#0284c7',
+                    fontSize: '11px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    padding: 0,
+                  }}
+                >
+                  <i className="fa-solid fa-pen-to-square"></i> Calibrar Tanque
+                </button>
+              )}
             </div>
           </div>
 
@@ -554,17 +606,23 @@ export const CombustiblePage: React.FC = () => {
 
         {/* TANQUE GASOLINA */}
         <div
+          onClick={() => setFiltroCombustible((prev) => (prev === 'GASOLINA' ? '' : 'GASOLINA'))}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => e.key === 'Enter' && setFiltroCombustible((prev) => (prev === 'GASOLINA' ? '' : 'GASOLINA'))}
           style={{
             background: '#ffffff',
             borderRadius: '16px',
-            border: '1px solid #fde68a',
-            boxShadow: '0 4px 14px rgba(217, 119, 6, 0.08)',
-            padding: '22px 24px',
+            border: filtroCombustible === 'GASOLINA' ? '2px solid #d97706' : '1px solid #fde68a',
+            boxShadow: filtroCombustible === 'GASOLINA' ? '0 0 0 4px rgba(217,119,6,0.12)' : '0 4px 14px rgba(217, 119, 6, 0.08)',
+            padding: '20px 22px',
             display: 'flex',
             flexDirection: 'column',
-            gap: '14px',
+            gap: '12px',
             position: 'relative',
             overflow: 'hidden',
+            cursor: 'pointer',
+            transition: 'all 0.15s ease',
           }}
         >
           {/* Barra decorativa superior */}
@@ -615,21 +673,26 @@ export const CombustiblePage: React.FC = () => {
               >
                 <i className="fa-solid fa-database"></i> Cap: {capGasolina.toLocaleString()} L
               </span>
-              <button
-                type="button"
-                onClick={() => abrirModalAjuste('GASOLINA')}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  color: '#d97706',
-                  fontSize: '11px',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  padding: 0,
-                }}
-              >
-                <i className="fa-solid fa-pen-to-square"></i> Calibrar Tanque
-              </button>
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    abrirModalAjuste('GASOLINA');
+                  }}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: '#d97706',
+                    fontSize: '11px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    padding: 0,
+                  }}
+                >
+                  <i className="fa-solid fa-pen-to-square"></i> Calibrar Tanque
+                </button>
+              )}
             </div>
           </div>
 
@@ -742,60 +805,62 @@ export const CombustiblePage: React.FC = () => {
             </div>
           </div>
 
-          <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
-            <div style={{ minWidth: '200px' }}>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="min-w-[190px]">
               <SearchableSelect
                 options={[
-                  { value: '', label: '-- Todos los Movimientos --' },
+                  { value: '', label: 'Todos los Movimientos' },
                   { value: 'DESPACHO_CAMION', label: 'Despachos a Camión' },
                   { value: 'COMPRA_INGRESO', label: 'Compras / Ingresos' },
                   { value: 'AJUSTE', label: 'Ajustes de Inventario' },
                 ]}
                 value={filtroTipo}
                 onChange={(val) => setFiltroTipo(String(val || ''))}
-                placeholder="-- Todos los Movimientos --"
+                placeholder="Todos los Movimientos"
                 allowClear={true}
               />
             </div>
 
-            <div style={{ minWidth: '170px' }}>
+            <div className="min-w-[160px]">
               <SearchableSelect
                 options={[
-                  { value: '', label: '-- Combustible --' },
+                  { value: '', label: 'Todos los Tanques' },
                   { value: 'GASOIL', label: 'GASOIL (Diésel)' },
                   { value: 'GASOLINA', label: 'GASOLINA' },
                 ]}
                 value={filtroCombustible}
                 onChange={(val) => setFiltroCombustible(String(val || ''))}
-                placeholder="-- Combustible --"
+                placeholder="Todos los Tanques"
                 allowClear={true}
               />
             </div>
 
-            <button
-              type="button"
-              className="btn btn-outline"
-              onClick={() => {
-                recargarInventario();
-                recargarHistorial();
-                toast.success('Datos de combustible sincronizados');
-              }}
-              title="Refrescar datos"
-              style={{ height: '38px', padding: '0 14px', display: 'flex', alignItems: 'center', gap: '6px' }}
-            >
-              <i className={`fa-solid fa-arrows-rotate ${cargandoHistorial || cargandoInventario ? 'fa-spin' : ''}`}></i>
-              <span style={{ fontSize: '12px', fontWeight: 600 }}>Actualizar</span>
-            </button>
+            <div className="min-w-[200px]">
+              <CamionSelect
+                value={filtroCamion ? Number(filtroCamion) : undefined}
+                onChange={(val) => setFiltroCamion(val ? String(val) : '')}
+                placeholder="Filtrar por camión..."
+              />
+            </div>
+
+            {(filtroTipo || filtroCombustible || filtroCamion) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFiltroTipo('');
+                  setFiltroCombustible('');
+                  setFiltroCamion('');
+                }}
+                className="h-9 px-3 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-600 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <i className="fa-solid fa-filter-circle-xmark"></i> Limpiar
+              </button>
+            )}
           </div>
         </div>
 
         <DataTable
-          data={historial.filter((h) => {
-            if (filtroCombustible && !h.tipoCombustible.toUpperCase().includes(filtroCombustible.toUpperCase())) {
-              return false;
-            }
-            return true;
-          })}
+          data={historial}
           columns={columns}
           isLoading={cargandoHistorial}
           searchPlaceholder="Buscar por camión, chofer, proveedor u observación..."
@@ -818,50 +883,18 @@ export const CombustiblePage: React.FC = () => {
             padding: '16px',
           }}
         >
-          <div
-            style={{
-              width: '100%',
-              maxWidth: '520px',
-              background: '#ffffff',
-              borderRadius: '20px',
-              overflow: 'hidden',
-              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
-              border: '1px solid #e2e8f0',
-            }}
-          >
-            {/* Cabecera Modal Premium */}
-            <div
-              style={{
-                background: 'linear-gradient(135deg, #0f172a 0%, #1e293b 100%)',
-                padding: '20px 24px',
-                color: '#ffffff',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                <div
-                  style={{
-                    width: '42px',
-                    height: '42px',
-                    borderRadius: '12px',
-                    background: 'rgba(2, 132, 199, 0.25)',
-                    border: '1px solid rgba(56, 189, 248, 0.4)',
-                    color: '#38bdf8',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: '18px',
-                  }}
-                >
+          <div className="w-full max-w-[520px] bg-white rounded-2xl shadow-2xl border border-slate-200 max-h-[90vh] flex flex-col">
+            {/* Cabecera Modal */}
+            <div className="bg-gradient-to-r from-slate-900 to-slate-800 px-5 py-4 text-white flex items-center justify-between rounded-t-2xl shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-sky-500/20 border border-sky-400/40 text-sky-400 flex items-center justify-center text-base shrink-0">
                   <i className="fa-solid fa-truck-droplet"></i>
                 </div>
                 <div>
-                  <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 800, color: '#f8fafc' }}>
+                  <h3 className="m-0 text-base font-extrabold text-white">
                     Despachar Combustible a Vehículo
                   </h3>
-                  <p style={{ margin: '2px 0 0', fontSize: '12px', color: '#94a3b8' }}>
+                  <p className="m-0 text-xs text-slate-300">
                     Suministro directo desde el tanque de almacenamiento
                   </p>
                 </div>
@@ -869,7 +902,8 @@ export const CombustiblePage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setModalDespacho(false)}
-                style={{ background: 'none', border: 'none', fontSize: '20px', color: '#94a3b8', cursor: 'pointer' }}
+                className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white border-0 flex items-center justify-center text-base cursor-pointer"
+                aria-label="Cerrar"
               >
                 <i className="fa-solid fa-xmark"></i>
               </button>
@@ -882,16 +916,19 @@ export const CombustiblePage: React.FC = () => {
                   toast.error('Selecciona un vehículo cisterna y una cantidad de litros válida');
                   return;
                 }
-                const tanqueSel = formDespacho.tipoCombustible === 'GASOIL' ? gasoil : gasolina;
-                if (formDespacho.litros > (tanqueSel.stockActualLitros || 0)) {
-                  toast.error(`Stock insuficiente en tanque ${formDespacho.tipoCombustible} (${(tanqueSel.stockActualLitros || 0).toLocaleString()} L disponibles)`);
-                  return;
+                const esBombaExterna = formDespacho.origenCombustible === 'BOMBA_EXTERNA';
+                if (!esBombaExterna) {
+                  const tanqueSel = formDespacho.tipoCombustible === 'GASOIL' ? gasoil : gasolina;
+                  if (formDespacho.litros > (tanqueSel.stockActualLitros || 0)) {
+                    toast.error(`Stock insuficiente en tanque ${formDespacho.tipoCombustible} (${(tanqueSel.stockActualLitros || 0).toLocaleString()} L disponibles). Si cargó en bomba comercial, seleccione "Bomba Externa".`);
+                    return;
+                  }
                 }
                 mutationDespacho.mutate(formDespacho);
               }}
-              style={{ padding: '24px' }}
+              className="flex flex-col flex-1 min-h-0"
             >
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              <div className="p-5 overflow-y-auto space-y-4">
                 <div>
                   <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
                     Vehículo / Camión Cisterna *
@@ -943,12 +980,106 @@ export const CombustiblePage: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Info de stock disponible */}
-                <div style={{ background: '#f8fafc', padding: '10px 14px', borderRadius: '10px', border: '1px solid #e2e8f0', fontSize: '12px', color: '#475569', display: 'flex', justifyContent: 'space-between' }}>
-                  <span>Stock disponible en tanque {formDespacho.tipoCombustible}:</span>
-                  <strong style={{ color: '#0284c7' }}>
-                    {((formDespacho.tipoCombustible === 'GASOIL' ? gasoil.stockActualLitros : gasolina.stockActualLitros) || 0).toLocaleString()} L
-                  </strong>
+                {/* Origen: Tanque Interno vs Bomba Externa */}
+                <div>
+                  <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
+                    Origen del Combustible *
+                  </label>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                    <button
+                      type="button"
+                      onClick={() => setFormDespacho({ ...formDespacho, origenCombustible: 'TANQUE_INTERNO' })}
+                      className={`py-2 px-3 rounded-xl border text-xs font-extrabold cursor-pointer ${
+                        formDespacho.origenCombustible !== 'BOMBA_EXTERNA'
+                          ? 'bg-sky-600 text-white border-sky-600'
+                          : 'bg-slate-50 text-slate-600 border-slate-200'
+                      }`}
+                    >
+                      🏭 Tanque Interno (Descuenta stock)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFormDespacho({ ...formDespacho, origenCombustible: 'BOMBA_EXTERNA' })}
+                      className={`py-2 px-3 rounded-xl border text-xs font-extrabold cursor-pointer ${
+                        formDespacho.origenCombustible === 'BOMBA_EXTERNA'
+                          ? 'bg-rose-600 text-white border-rose-600'
+                          : 'bg-slate-50 text-slate-600 border-slate-200'
+                      }`}
+                    >
+                      ⛽ Bomba Comercial / Externa
+                    </button>
+                  </div>
+                </div>
+
+                {/* Info de stock disponible (solo Tanque Interno) */}
+                {formDespacho.origenCombustible !== 'BOMBA_EXTERNA' ? (
+                  <div style={{ background: '#f8fafc', padding: '10px 14px', borderRadius: '10px', border: '1px solid #e2e8f0', fontSize: '12px', color: '#475569', display: 'flex', justifyContent: 'space-between' }}>
+                    <span>Stock disponible en tanque {formDespacho.tipoCombustible}:</span>
+                    <strong style={{ color: '#0284c7' }}>
+                      {((formDespacho.tipoCombustible === 'GASOIL' ? gasoil.stockActualLitros : gasolina.stockActualLitros) || 0).toLocaleString()} L
+                    </strong>
+                  </div>
+                ) : (
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
+                        Estación / Bomba
+                      </label>
+                      <input
+                        type="text"
+                        value={formDespacho.estacion || ''}
+                        onChange={(e) => setFormDespacho({ ...formDespacho, estacion: e.target.value })}
+                        className="form-input"
+                        placeholder="Ej: E/S PDVSA La Encrucijada"
+                        style={{ width: '100%', height: '42px' }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
+                        Costo Total (USD)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={formDespacho.costoTotalUSD ?? ''}
+                        onChange={(e) => setFormDespacho({ ...formDespacho, costoTotalUSD: e.target.value ? Number(e.target.value) : undefined })}
+                        className="form-input"
+                        placeholder="Ej: 45.00"
+                        style={{ width: '100%', height: '42px', fontFamily: 'monospace' }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
+                    Foto del Comprobante / Surtidor (Opcional)
+                  </label>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (!f) return;
+                      const reader = new FileReader();
+                      reader.onload = () => setFormDespacho((prev) => ({ ...prev, fotoUrl: String(reader.result || '') }));
+                      reader.readAsDataURL(f);
+                    }}
+                    className="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100"
+                  />
+                  {formDespacho.fotoUrl && (
+                    <div className="mt-2 flex items-center gap-3">
+                      <img src={formDespacho.fotoUrl} alt="Preview" className="h-16 w-24 object-cover rounded-lg border border-slate-200" />
+                      <button
+                        type="button"
+                        onClick={() => setFormDespacho((prev) => ({ ...prev, fotoUrl: '' }))}
+                        className="text-xs font-bold text-rose-600 bg-rose-50 border border-rose-200 px-2.5 py-1 rounded-lg cursor-pointer"
+                      >
+                        Quitar foto
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
@@ -996,20 +1127,18 @@ export const CombustiblePage: React.FC = () => {
                 </div>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', marginTop: '24px', paddingTop: '16px', borderTop: '1px solid #f1f5f9' }}>
+              <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 rounded-b-2xl flex justify-end gap-2.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => setModalDespacho(false)}
-                  className="btn btn-outline"
-                  style={{ height: '40px', padding: '0 18px', fontWeight: 600 }}
+                  className="h-9 px-4 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={mutationDespacho.isPending}
-                  className="btn btn-primary"
-                  style={{ height: '40px', padding: '0 22px', background: '#0284c7', borderColor: '#0284c7', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '8px' }}
+                  className="h-9 px-5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 border-0 cursor-pointer disabled:opacity-60"
                 >
                   {mutationDespacho.isPending ? (
                     <>
@@ -1042,58 +1171,27 @@ export const CombustiblePage: React.FC = () => {
             padding: '16px',
           }}
         >
-          <div
-            style={{
-              width: '100%',
-              maxWidth: '520px',
-              background: '#ffffff',
-              borderRadius: '20px',
-              overflow: 'hidden',
-              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
-              border: '1px solid #e2e8f0',
-            }}
-          >
-            {/* Cabecera Modal Premium */}
-            <div
-              style={{
-                background: 'linear-gradient(135deg, #064e3b 0%, #0f172a 100%)',
-                padding: '20px 24px',
-                color: '#ffffff',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                <div
-                  style={{
-                    width: '42px',
-                    height: '42px',
-                    borderRadius: '12px',
-                    background: 'rgba(16, 185, 129, 0.25)',
-                    border: '1px solid rgba(52, 211, 153, 0.4)',
-                    color: '#34d399',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: '18px',
-                  }}
-                >
+          <div className="w-full max-w-[520px] bg-white rounded-2xl shadow-2xl border border-slate-200 max-h-[90vh] flex flex-col">
+            {/* Cabecera Modal */}
+            <div className="bg-gradient-to-r from-emerald-950 to-slate-900 px-5 py-4 text-white flex items-center justify-between rounded-t-2xl shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 flex items-center justify-center text-base shrink-0">
                   <i className="fa-solid fa-cart-plus"></i>
                 </div>
                 <div>
-                  <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 800, color: '#f8fafc' }}>
-                    Registrar Compra / Ingreso de Combustible
+                  <h3 className="m-0 text-base font-extrabold text-white">
+                    Registrar Compra / Ingreso
                   </h3>
-                  <p style={{ margin: '2px 0 0', fontSize: '12px', color: '#a7f3d0' }}>
-                    Ingreso a tanques de almacenamiento y actualización de costo promedio
+                  <p className="m-0 text-xs text-emerald-200/90">
+                    Ingreso a tanques y actualización automática de costo promedio
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setModalCompra(false)}
-                style={{ background: 'none', border: 'none', fontSize: '20px', color: '#94a3b8', cursor: 'pointer' }}
+                className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white border-0 flex items-center justify-center text-base cursor-pointer"
+                aria-label="Cerrar"
               >
                 <i className="fa-solid fa-xmark"></i>
               </button>
@@ -1108,9 +1206,9 @@ export const CombustiblePage: React.FC = () => {
                 }
                 mutationCompra.mutate(formCompra);
               }}
-              style={{ padding: '24px' }}
+              className="flex flex-col flex-1 min-h-0"
             >
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              <div className="p-5 overflow-y-auto space-y-4">
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
                   <div>
                     <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
@@ -1182,7 +1280,7 @@ export const CombustiblePage: React.FC = () => {
                       value={formCompra.proveedor || ''}
                       onChange={(e) => setFormCompra({ ...formCompra, proveedor: e.target.value })}
                       className="form-input"
-                      placeholder="PDVSA / Cisterna Mayorista"
+                      placeholder="Ej: Proveedor / Cisterna Mayorista"
                       style={{ width: '100%', height: '42px' }}
                     />
                   </div>
@@ -1227,20 +1325,18 @@ export const CombustiblePage: React.FC = () => {
                 </div>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', marginTop: '24px', paddingTop: '16px', borderTop: '1px solid #f1f5f9' }}>
+              <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 rounded-b-2xl flex justify-end gap-2.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => setModalCompra(false)}
-                  className="btn btn-outline"
-                  style={{ height: '40px', padding: '0 18px', fontWeight: 600 }}
+                  className="h-9 px-4 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={mutationCompra.isPending}
-                  className="btn btn-primary"
-                  style={{ height: '40px', padding: '0 22px', background: '#059669', borderColor: '#059669', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '8px' }}
+                  className="h-9 px-5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 border-0 cursor-pointer disabled:opacity-60"
                 >
                   {mutationCompra.isPending ? (
                     <>
@@ -1273,58 +1369,27 @@ export const CombustiblePage: React.FC = () => {
             padding: '16px',
           }}
         >
-          <div
-            style={{
-              width: '100%',
-              maxWidth: '480px',
-              background: '#ffffff',
-              borderRadius: '20px',
-              overflow: 'hidden',
-              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
-              border: '1px solid #e2e8f0',
-            }}
-          >
-            {/* Cabecera Modal Premium */}
-            <div
-              style={{
-                background: 'linear-gradient(135deg, #1e293b 0%, #334155 100%)',
-                padding: '20px 24px',
-                color: '#ffffff',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                <div
-                  style={{
-                    width: '42px',
-                    height: '42px',
-                    borderRadius: '12px',
-                    background: 'rgba(56, 189, 248, 0.2)',
-                    border: '1px solid rgba(56, 189, 248, 0.4)',
-                    color: '#38bdf8',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: '18px',
-                  }}
-                >
+          <div className="w-full max-w-[480px] bg-white rounded-2xl shadow-2xl border border-slate-200 max-h-[90vh] flex flex-col">
+            {/* Cabecera Modal */}
+            <div className="bg-gradient-to-r from-slate-900 to-slate-800 px-5 py-4 text-white flex items-center justify-between rounded-t-2xl shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-sky-500/20 border border-sky-400/40 text-sky-400 flex items-center justify-center text-base shrink-0">
                   <i className="fa-solid fa-sliders"></i>
                 </div>
                 <div>
-                  <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 800, color: '#f8fafc' }}>
+                  <h3 className="m-0 text-base font-extrabold text-white">
                     Calibrar / Ajustar Tanque
                   </h3>
-                  <p style={{ margin: '2px 0 0', fontSize: '12px', color: '#94a3b8' }}>
-                    Ajuste de inventario físico y capacidad en Base de Datos
+                  <p className="m-0 text-xs text-slate-300">
+                    Ajuste de inventario físico y capacidad del tanque
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setModalAjuste(false)}
-                style={{ background: 'none', border: 'none', fontSize: '20px', color: '#94a3b8', cursor: 'pointer' }}
+                className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white border-0 flex items-center justify-center text-base cursor-pointer"
+                aria-label="Cerrar"
               >
                 <i className="fa-solid fa-xmark"></i>
               </button>
@@ -1343,9 +1408,9 @@ export const CombustiblePage: React.FC = () => {
                 }
                 mutationAjuste.mutate(formAjuste);
               }}
-              style={{ padding: '24px' }}
+              className="flex flex-col flex-1 min-h-0"
             >
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              <div className="p-5 overflow-y-auto space-y-4">
                 <div>
                   <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
                     Tanque a Calibrar *
@@ -1378,7 +1443,7 @@ export const CombustiblePage: React.FC = () => {
                       style={{ width: '100%', height: '42px', fontWeight: 700, color: '#0284c7' }}
                     />
                     <small style={{ fontSize: '11px', color: '#64748b', display: 'block', marginTop: '3px' }}>
-                      Capacidad máxima en BD
+                      Capacidad total del tanque
                     </small>
                   </div>
 
@@ -1419,20 +1484,18 @@ export const CombustiblePage: React.FC = () => {
                 </div>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', marginTop: '24px', paddingTop: '16px', borderTop: '1px solid #f1f5f9' }}>
+              <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 rounded-b-2xl flex justify-end gap-2.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => setModalAjuste(false)}
-                  className="btn btn-outline"
-                  style={{ height: '40px', padding: '0 18px', fontWeight: 600 }}
+                  className="h-9 px-4 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={mutationAjuste.isPending}
-                  className="btn btn-primary"
-                  style={{ height: '40px', padding: '0 22px', background: '#0284c7', borderColor: '#0284c7', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '8px' }}
+                  className="h-9 px-5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 border-0 cursor-pointer disabled:opacity-60"
                 >
                   {mutationAjuste.isPending ? (
                     <>
@@ -1448,6 +1511,18 @@ export const CombustiblePage: React.FC = () => {
             </form>
           </div>
         </div>
+      )}
+
+      <ExpedienteCamionModal
+        camionId={expedienteCamionId}
+        onClose={() => setExpedienteCamionId(null)}
+      />
+      {lightbox && (
+        <ImagenLightboxModal
+          src={lightbox.src}
+          title={lightbox.title}
+          onClose={() => setLightbox(null)}
+        />
       )}
     </section>
   );

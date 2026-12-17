@@ -1,3 +1,4 @@
+import { getHoyLocalYMD } from '@/utils/fechaLocal';
 import React, { useState, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -17,13 +18,13 @@ import {
   Search,
 } from 'lucide-react';
 import { finanzasApi } from '@/api/finanzas.api';
-import { DataTable } from '@/components/common/DataTable';
+import { DataTable, type ColumnDef } from '@/components/common/DataTable';
+import { SearchableSelect } from '@/components/common/SearchableSelect';
 import type { PreliquidacionFincaDto, CicloSemanalDto } from '@/types';
 
 export const HistorialPagosPage: React.FC = () => {
   const [selectedCicloId, setSelectedCicloId] = useState<number | undefined>(undefined);
   const [filtroEstado, setFiltroEstado] = useState<'TODOS' | 'PAGADOS' | 'PENDIENTES'>('TODOS');
-  const [busqueda, setBusqueda] = useState('');
 
   // 1. Obtener Ciclos / Semanas
   const { data: ciclos = [] } = useQuery<CicloSemanalDto[]>({
@@ -46,17 +47,9 @@ export const HistorialPagosPage: React.FC = () => {
     return liquidaciones.filter((item) => {
       if (filtroEstado === 'PAGADOS' && !item.pagado) return false;
       if (filtroEstado === 'PENDIENTES' && item.pagado) return false;
-      if (busqueda.trim()) {
-        const query = busqueda.toLowerCase();
-        const matchesNombre = item.fincaNombre?.toLowerCase().includes(query);
-        const matchesProp = item.propietarioNombre?.toLowerCase().includes(query);
-        const matchesRef = item.referenciaPago?.toLowerCase().includes(query);
-        const matchesBanco = item.bancoNombre?.toLowerCase().includes(query);
-        if (!matchesNombre && !matchesProp && !matchesRef && !matchesBanco) return false;
-      }
       return true;
     });
-  }, [liquidaciones, filtroEstado, busqueda]);
+  }, [liquidaciones, filtroEstado]);
 
   // 4. Totales KPIs
   const kpis = useMemo(() => {
@@ -154,14 +147,15 @@ export const HistorialPagosPage: React.FC = () => {
     const ws = XLSX.utils.json_to_sheet(dataRows);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Historial_Pagos');
-    XLSX.writeFile(wb, `Historial_Pagos_Liquidacion_${new Date().toISOString().split('T')[0]}.xlsx`);
+    XLSX.writeFile(wb, `Historial_Pagos_Liquidacion_${getHoyLocalYMD()}.xlsx`);
     toast.success('Historial de pagos exportado a Excel');
   };
 
-  const columns = [
+  const columns: ColumnDef<PreliquidacionFincaDto>[] = [
     {
-      key: 'fincaNombre',
+      accessorKey: 'fincaNombre',
       header: 'Finca / Productor',
+      sortable: true,
       cell: (row: PreliquidacionFincaDto) => (
         <div>
           <span className="font-bold text-slate-800 text-xs block">{row.fincaNombre}</span>
@@ -170,8 +164,9 @@ export const HistorialPagosPage: React.FC = () => {
       ),
     },
     {
-      key: 'totalLitros',
+      accessorKey: 'totalLitros',
       header: 'Litros',
+      sortable: true,
       className: 'text-right',
       cell: (row: PreliquidacionFincaDto) => (
         <span className="font-mono text-xs font-semibold">
@@ -180,8 +175,9 @@ export const HistorialPagosPage: React.FC = () => {
       ),
     },
     {
-      key: 'totalBrutoUSD',
+      accessorKey: 'totalBrutoUSD',
       header: 'Bruto USD',
+      sortable: true,
       className: 'text-right',
       cell: (row: PreliquidacionFincaDto) => (
         <span className="font-mono text-xs text-slate-600">
@@ -190,8 +186,9 @@ export const HistorialPagosPage: React.FC = () => {
       ),
     },
     {
-      key: 'totalAdelantosUSD',
+      accessorKey: 'totalAdelantosUSD',
       header: 'Adelantos',
+      sortable: true,
       className: 'text-right',
       cell: (row: PreliquidacionFincaDto) => (
         <span className="font-mono text-xs text-amber-700 font-semibold">
@@ -200,8 +197,9 @@ export const HistorialPagosPage: React.FC = () => {
       ),
     },
     {
-      key: 'totalNetoUSD',
+      accessorKey: 'totalNetoUSD',
       header: 'Neto USD',
+      sortable: true,
       className: 'text-right',
       cell: (row: PreliquidacionFincaDto) => (
         <span className="font-mono text-xs font-black text-blue-900">
@@ -210,8 +208,9 @@ export const HistorialPagosPage: React.FC = () => {
       ),
     },
     {
-      key: 'totalNetoBs',
+      accessorKey: 'totalNetoBs',
       header: 'Neto Bs',
+      sortable: true,
       className: 'text-right',
       cell: (row: PreliquidacionFincaDto) => (
         <span className="font-mono text-[11px] font-bold text-emerald-700">
@@ -220,8 +219,9 @@ export const HistorialPagosPage: React.FC = () => {
       ),
     },
     {
-      key: 'pagado',
+      accessorKey: 'pagado',
       header: 'Estado',
+      sortable: true,
       className: 'text-center',
       cell: (row: PreliquidacionFincaDto) => (
         row.pagado ? (
@@ -236,7 +236,7 @@ export const HistorialPagosPage: React.FC = () => {
       ),
     },
     {
-      key: 'referenciaPago',
+      accessorKey: 'referenciaPago',
       header: 'Banco / Ref',
       cell: (row: PreliquidacionFincaDto) => (
         <div className="text-[11px]">
@@ -246,7 +246,6 @@ export const HistorialPagosPage: React.FC = () => {
       ),
     },
     {
-      key: 'acciones',
       header: 'Comprobante',
       className: 'text-center',
       cell: (row: PreliquidacionFincaDto) => (
@@ -303,7 +302,14 @@ export const HistorialPagosPage: React.FC = () => {
           </span>
         </div>
 
-        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => setFiltroEstado((prev) => (prev === 'PAGADOS' ? 'TODOS' : 'PAGADOS'))}
+          className={`bg-white p-4 rounded-xl border shadow-xs cursor-pointer transition-all ${
+            filtroEstado === 'PAGADOS' ? 'border-emerald-500 ring-2 ring-emerald-500/20' : 'border-slate-200'
+          }`}
+        >
           <span className="text-xs text-gray-500 block font-medium">Pagos Realizados</span>
           <div className="flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 text-emerald-600" />
@@ -312,7 +318,14 @@ export const HistorialPagosPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => setFiltroEstado((prev) => (prev === 'PENDIENTES' ? 'TODOS' : 'PENDIENTES'))}
+          className={`bg-white p-4 rounded-xl border shadow-xs cursor-pointer transition-all ${
+            filtroEstado === 'PENDIENTES' ? 'border-amber-500 ring-2 ring-amber-500/20' : 'border-slate-200'
+          }`}
+        >
           <span className="text-xs text-gray-500 block font-medium">Pagos Pendientes</span>
           <div className="flex items-center gap-2">
             <AlertCircle className="w-4 h-4 text-amber-600" />
@@ -322,48 +335,55 @@ export const HistorialPagosPage: React.FC = () => {
         </div>
       </div>
 
-      {/* BARRA DE FILTROS */}
+      {/* BARRA DE FILTROS (SIN BUSCADOR DUPLICADO) */}
       <div className="p-4 bg-white rounded-xl shadow-xs border border-gray-200 flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2">
-            <label className="text-xs font-bold text-gray-700">Semana Operativa:</label>
-            <select
-              value={selectedCicloId || ''}
-              onChange={(e) => setSelectedCicloId(e.target.value ? Number(e.target.value) : undefined)}
-              className="form-input text-xs h-9 rounded-lg border border-slate-300 font-medium"
-            >
-              <option value="">TODAS LAS SEMANAS</option>
-              {ciclos.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.codigo || `Semana #${c.numeroSemana} (${c.año})`}
-                </option>
-              ))}
-            </select>
+          <div className="flex items-center gap-2 min-w-[230px]">
+            <label className="text-xs font-bold text-gray-700 whitespace-nowrap">Semana Operativa:</label>
+            <div className="flex-1">
+              <SearchableSelect
+                value={selectedCicloId ? String(selectedCicloId) : ''}
+                onChange={(val) => setSelectedCicloId(val ? Number(val) : undefined)}
+                options={[
+                  { value: '', label: 'TODAS LAS SEMANAS' },
+                  ...ciclos.map((c) => ({
+                    value: String(c.id),
+                    label: c.codigo || `Semana #${c.numeroSemana} (${c.año})`,
+                  })),
+                ]}
+                placeholder="TODAS LAS SEMANAS"
+              />
+            </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <label className="text-xs font-bold text-gray-700">Estado:</label>
-            <select
-              value={filtroEstado}
-              onChange={(e) => setFiltroEstado(e.target.value as any)}
-              className="form-input text-xs h-9 rounded-lg border border-slate-300 font-medium"
-            >
-              <option value="TODOS">TODOS LOS REGISTROS</option>
-              <option value="PAGADOS">SOLO PAGADOS</option>
-              <option value="PENDIENTES">SOLO PENDIENTES</option>
-            </select>
+          <div className="flex items-center gap-2 min-w-[200px]">
+            <label className="text-xs font-bold text-gray-700 whitespace-nowrap">Estado:</label>
+            <div className="flex-1">
+              <SearchableSelect
+                value={filtroEstado}
+                onChange={(val) => setFiltroEstado((String(val || 'TODOS')) as any)}
+                options={[
+                  { value: 'TODOS', label: 'TODOS LOS REGISTROS' },
+                  { value: 'PAGADOS', label: 'SOLO PAGADOS' },
+                  { value: 'PENDIENTES', label: 'SOLO PENDIENTES' },
+                ]}
+                placeholder="TODOS LOS REGISTROS"
+              />
+            </div>
           </div>
-        </div>
 
-        <div className="relative w-64">
-          <Search className="w-4 h-4 text-gray-400 absolute left-2.5 top-2.5" />
-          <input
-            type="text"
-            value={busqueda}
-            onChange={(e) => setBusqueda(e.target.value)}
-            placeholder="Buscar por finca, productor o ref..."
-            className="w-full text-xs pl-8 pr-3 h-9 rounded-lg border border-slate-300 outline-none focus:border-blue-500"
-          />
+          {(selectedCicloId || filtroEstado !== 'TODOS') && (
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedCicloId(undefined);
+                setFiltroEstado('TODOS');
+              }}
+              className="h-9 px-3 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-600 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              Limpiar
+            </button>
+          )}
         </div>
       </div>
 
@@ -374,6 +394,7 @@ export const HistorialPagosPage: React.FC = () => {
           data={filtrados}
           isLoading={isLoading}
           pageSizeDefault={15}
+          searchPlaceholder="Buscar por finca, productor, banco o referencia..."
           emptyMessage="No hay registros de liquidaciones o pagos para los filtros seleccionados."
         />
       </div>

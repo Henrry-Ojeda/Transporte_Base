@@ -1,19 +1,22 @@
 import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { TabuladorNominaPage } from './TabuladorNominaPage';
 import { PagosPersonalPage } from './PagosPersonalPage';
 import { HistorialPagosPage } from './HistorialPagosPage';
 
-type TabPagos = 'nomina' | 'historial';
+type TabPagos = 'tabulador' | 'nomina' | 'historial';
 
 export const PagosNominaPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
-  const [activeTab, setActiveTab] = useState<TabPagos>(() =>
-    searchParams.get('tab') === 'historial' ? 'historial' : 'nomina'
-  );
+  const [activeTab, setActiveTab] = useState<TabPagos>(() => {
+    const t = searchParams.get('tab');
+    if (t === 'nomina' || t === 'historial' || t === 'tabulador') return t;
+    return 'tabulador';
+  });
 
   useEffect(() => {
     const t = searchParams.get('tab');
-    if (t === 'nomina' || t === 'historial') setActiveTab(t);
+    if (t === 'nomina' || t === 'historial' || t === 'tabulador') setActiveTab(t);
   }, [searchParams]);
 
   const handleTab = (tab: TabPagos) => {
@@ -37,6 +40,23 @@ export const PagosNominaPage: React.FC = () => {
       >
         <button
           type="button"
+          onClick={() => handleTab('tabulador')}
+          className="btn btn-sm"
+          style={{
+            borderRadius: '10px',
+            fontWeight: 800,
+            padding: '7px 14px',
+            background: activeTab === 'tabulador' ? '#059669' : '#f8fafc',
+            color: activeTab === 'tabulador' ? '#ffffff' : '#475569',
+            border: activeTab === 'tabulador' ? '1.5px solid #059669' : '1px solid #cbd5e1',
+          }}
+        >
+          <i className="fa-solid fa-table-list" style={{ marginRight: '6px' }}></i>
+          1. Sueldos y Tabulador
+        </button>
+
+        <button
+          type="button"
           onClick={() => handleTab('nomina')}
           className="btn btn-sm"
           style={{
@@ -49,7 +69,7 @@ export const PagosNominaPage: React.FC = () => {
           }}
         >
           <i className="fa-solid fa-money-check-dollar" style={{ marginRight: '6px' }}></i>
-          1. Pagos Choferes & Personal
+          2. Pagos Registrados
         </button>
 
         <button
@@ -66,10 +86,11 @@ export const PagosNominaPage: React.FC = () => {
           }}
         >
           <i className="fa-solid fa-receipt" style={{ marginRight: '6px' }}></i>
-          2. Historial de Pagos
+          3. Historial de Liquidaciones
         </button>
       </div>
 
+      {activeTab === 'tabulador' && <TabuladorNominaPage />}
       {activeTab === 'nomina' && <PagosPersonalPage />}
       {activeTab === 'historial' && <HistorialPagosPage />}
     </div>

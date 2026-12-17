@@ -62,6 +62,10 @@ const emptyParametro = (): GuardarParametroCalidadLecheDto => ({
 export const CalidadLechePage: React.FC = () => {
   const queryClient = useQueryClient();
   const hasBufala = useAuthStore((s) => s.hasTenantModule('MOD_LECHE_BUFALA'));
+  const hasActionPermission = useAuthStore((s) => s.hasActionPermission);
+  const canCreate = hasActionPermission('CALIDAD_LECHE', 'CREAR');
+  const canEdit = hasActionPermission('CALIDAD_LECHE', 'EDITAR');
+  const canDelete = hasActionPermission('CALIDAD_LECHE', 'ELIMINAR');
 
   const [activeTab, setActiveTab] = useState<'examenes' | 'parametros'>('examenes');
 
@@ -185,10 +189,10 @@ export const CalidadLechePage: React.FC = () => {
     const ev = evaluarValorContraParametro(val, parametroPrincipal, minKey, maxKey);
     const cls =
       ev.estado === 'alerta'
-        ? 'bg-rose-100 text-rose-700 dark:bg-rose-900/50 dark:text-rose-200 font-extrabold'
+        ? 'bg-rose-100 text-rose-800 font-extrabold'
         : ev.estado === 'ok'
-          ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300 font-semibold'
-          : 'font-medium';
+          ? 'bg-emerald-100 text-emerald-800 font-semibold'
+          : 'font-medium text-slate-700';
     return (
       <span
         className={`px-1.5 py-0.5 rounded text-xs ${cls}`}
@@ -219,8 +223,8 @@ export const CalidadLechePage: React.FC = () => {
           <span
             className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
               r.nivelPrueba === 'FINCA'
-                ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200'
-                : 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-200'
+                ? 'bg-amber-100 text-amber-800'
+                : 'bg-indigo-100 text-indigo-800'
             }`}
           >
             {r.nivelPrueba === 'FINCA' ? 'FINCA' : 'TICKET'}
@@ -288,17 +292,17 @@ export const CalidadLechePage: React.FC = () => {
       cell: (r) => {
         const badge =
           r.resultado === 'APROBADA'
-            ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+            ? 'bg-emerald-100 text-emerald-800'
             : r.resultado === 'OBSERVADA'
-              ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200'
-              : 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-200';
+              ? 'bg-amber-100 text-amber-800'
+              : 'bg-rose-100 text-rose-800';
         return (
           <div className="flex flex-col gap-0.5">
             <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold text-center ${badge}`}>
               {r.resultado}
             </span>
             {r.fueraDeRango && (
-              <span className="text-[10px] font-bold text-rose-600 dark:text-rose-400 text-center">
+              <span className="text-[10px] font-bold text-rose-700 text-center">
                 <i className="fa-solid fa-triangle-exclamation mr-0.5"></i>Fuera rango
               </span>
             )}
@@ -315,7 +319,7 @@ export const CalidadLechePage: React.FC = () => {
             <button
               type="button"
               onClick={() => setLightbox({ src: r.imagenExamen!, title: `Examen #${r.id} (${r.fincaNombre || `Ticket #${r.controlRutaId || ''}`})` })}
-              className="px-2 py-1 rounded-lg text-[11px] font-bold bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-200 hover:opacity-80"
+              className="px-2 py-1 rounded-lg text-[11px] font-bold bg-indigo-100 text-indigo-800 hover:bg-indigo-200"
               title="Ver foto del examen Lactoscan"
             >
               <i className="fa-solid fa-flask mr-1"></i>Examen
@@ -325,7 +329,7 @@ export const CalidadLechePage: React.FC = () => {
             <button
               type="button"
               onClick={() => setLightbox({ src: r.imagenRecibo!, title: `Recibo #${r.id}` })}
-              className="px-2 py-1 rounded-lg text-[11px] font-bold bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-200 hover:opacity-80"
+              className="px-2 py-1 rounded-lg text-[11px] font-bold bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
               title="Ver foto del recibo de leche"
             >
               <i className="fa-solid fa-receipt mr-1"></i>Recibo
@@ -340,31 +344,35 @@ export const CalidadLechePage: React.FC = () => {
       accessorKey: 'id',
       cell: (r) => (
         <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => {
-              setExamenEditar(r);
-              setModalExamenOpen(true);
-            }}
-            className="p-1.5 rounded-lg text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/50"
-            title="Editar examen"
-          >
-            <i className="fa-solid fa-pen-to-square"></i>
-          </button>
-          <button
-            type="button"
-            onClick={async () => {
-              const ok = await confirmDeleteOrDeactivate(
-                `¿Eliminar el examen #${r.id}?`,
-                'Esta acción anulará el registro del historial.'
-              );
-              if (ok) eliminarExamenMutation.mutate(r.id);
-            }}
-            className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50"
-            title="Eliminar examen"
-          >
-            <i className="fa-solid fa-trash"></i>
-          </button>
+          {canEdit && (
+            <button
+              type="button"
+              onClick={() => {
+                setExamenEditar(r);
+                setModalExamenOpen(true);
+              }}
+              className="p-1.5 rounded-lg text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/50"
+              title="Editar examen"
+            >
+              <i className="fa-solid fa-pen-to-square"></i>
+            </button>
+          )}
+          {canDelete && (
+            <button
+              type="button"
+              onClick={async () => {
+                const ok = await confirmDeleteOrDeactivate(
+                  `¿Eliminar el examen #${r.id}?`,
+                  'Esta acción anulará el registro del historial.'
+                );
+                if (ok) eliminarExamenMutation.mutate(r.id);
+              }}
+              className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50"
+              title="Eliminar examen"
+            >
+              <i className="fa-solid fa-trash"></i>
+            </button>
+          )}
         </div>
       ),
     },
@@ -422,23 +430,25 @@ export const CalidadLechePage: React.FC = () => {
       header: 'Parámetro Principal',
       accessorKey: 'esPrincipal',
       cell: (p) => (
-        <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+        <label className={`inline-flex items-center gap-2 select-none ${canEdit ? 'cursor-pointer' : 'cursor-not-allowed opacity-70'}`}>
           <input
             type="checkbox"
             checked={p.esPrincipal}
+            disabled={!canEdit}
             onChange={() => {
+              if (!canEdit) return;
               if (!p.esPrincipal) {
                 marcarPrincipalMutation.mutate(p.id);
               }
             }}
-            className="w-4 h-4 accent-indigo-600 rounded cursor-pointer"
+            className="w-4 h-4 accent-indigo-600 rounded cursor-pointer disabled:cursor-not-allowed"
           />
           {p.esPrincipal ? (
-            <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-300">
               PRINCIPAL ACTIVO
             </span>
           ) : (
-            <span className="text-[11px] opacity-60">Activar</span>
+            <span className="text-[11px] text-slate-500 font-medium">Activar</span>
           )}
         </label>
       ),
@@ -465,58 +475,75 @@ export const CalidadLechePage: React.FC = () => {
       accessorKey: 'id',
       cell: (p) => (
         <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => abrirEditarParam(p)}
-            className="p-1.5 rounded-lg text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/50"
-            title="Editar parámetros"
-          >
-            <i className="fa-solid fa-pen-to-square"></i>
-          </button>
-          <button
-            type="button"
-            onClick={async () => {
-              const ok = await confirmDeleteOrDeactivate(
-                `¿Eliminar el perfil "${p.nombre}"?`,
-                'No afectará exámenes históricos ya guardados.'
-              );
-              if (ok) eliminarParamMutation.mutate(p.id);
-            }}
-            className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50"
-            title="Eliminar perfil"
-          >
-            <i className="fa-solid fa-trash"></i>
-          </button>
+          {canEdit && (
+            <button
+              type="button"
+              onClick={() => abrirEditarParam(p)}
+              className="p-1.5 rounded-lg text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/50"
+              title="Editar parámetros"
+            >
+              <i className="fa-solid fa-pen-to-square"></i>
+            </button>
+          )}
+          {canDelete && (
+            <button
+              type="button"
+              onClick={async () => {
+                const ok = await confirmDeleteOrDeactivate(
+                  `¿Eliminar el perfil "${p.nombre}"?`,
+                  'No afectará exámenes históricos ya guardados.'
+                );
+                if (ok) eliminarParamMutation.mutate(p.id);
+              }}
+              className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50"
+              title="Eliminar perfil"
+            >
+              <i className="fa-solid fa-trash"></i>
+            </button>
+          )}
         </div>
       ),
     },
   ];
 
+  const hayFiltrosActivos =
+    nivelPrueba !== 'TODOS' || !!fincaId || !!choferId || resultado !== 'TODOS' || soloFueraDeRango;
+
+  const limpiarFiltros = () => {
+    setFechaInicio(getFirstDayOfMonth());
+    setFechaFin(getTodayIso());
+    setNivelPrueba('TODOS');
+    setFincaId('');
+    setChoferId('');
+    setResultado('TODOS');
+    setSoloFueraDeRango(false);
+  };
+
   return (
-    <div className="space-y-5">
-      {/* Header */}
+    <div className="space-y-4">
+      {/* Header compacto */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-extrabold flex items-center gap-2.5">
-            <span className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-600 to-cyan-500 text-white flex items-center justify-center shadow-lg">
+          <h1 className="text-lg font-extrabold text-slate-800 flex items-center gap-2">
+            <span className="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-600 to-cyan-600 text-white flex items-center justify-center shadow-sm text-sm">
               <i className="fa-solid fa-flask-vial"></i>
             </span>
             Calidad de Leche &amp; Parámetros (Lactoscan S50)
           </h1>
-          <p className="text-xs opacity-70 mt-1">
+          <p className="text-xs text-slate-500 mt-0.5">
             Historial de exámenes por Ticket y por Finca, recibos de receptoría y límites Mín/Máx configurables.
           </p>
         </div>
 
         <div className="flex items-center gap-2">
-          {activeTab === 'examenes' ? (
+          {canCreate && (activeTab === 'examenes' ? (
             <button
               type="button"
               onClick={() => {
                 setExamenEditar(null);
                 setModalExamenOpen(true);
               }}
-              className="px-4 py-2 rounded-xl text-sm font-extrabold bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg flex items-center gap-2"
+              className="h-9 px-4 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm flex items-center gap-1.5"
             >
               <i className="fa-solid fa-plus"></i> Nuevo Examen
             </button>
@@ -524,23 +551,23 @@ export const CalidadLechePage: React.FC = () => {
             <button
               type="button"
               onClick={abrirCrearParam}
-              className="px-4 py-2 rounded-xl text-sm font-extrabold bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg flex items-center gap-2"
+              className="h-9 px-4 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm flex items-center gap-1.5"
             >
               <i className="fa-solid fa-plus"></i> Nuevo Perfil de Parámetros
             </button>
-          )}
+          ))}
         </div>
       </div>
 
-      {/* Tabs */}
-      <div className="flex gap-2 border-b pb-2" style={{ borderColor: 'var(--t-border)' }}>
+      {/* Tabs con alto contraste */}
+      <div className="flex flex-wrap items-center gap-2 border-b pb-2.5 border-slate-200">
         <button
           type="button"
           onClick={() => setActiveTab('examenes')}
-          className={`px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2 transition ${
+          className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition ${
             activeTab === 'examenes'
-              ? 'bg-indigo-600 text-white shadow'
-              : 'opacity-75 hover:opacity-100'
+              ? 'bg-indigo-600 text-white shadow-sm'
+              : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
           }`}
         >
           <i className="fa-solid fa-vials"></i>
@@ -549,16 +576,22 @@ export const CalidadLechePage: React.FC = () => {
         <button
           type="button"
           onClick={() => setActiveTab('parametros')}
-          className={`px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2 transition ${
+          className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition ${
             activeTab === 'parametros'
-              ? 'bg-indigo-600 text-white shadow'
-              : 'opacity-75 hover:opacity-100'
+              ? 'bg-indigo-600 text-white shadow-sm'
+              : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
           }`}
         >
           <i className="fa-solid fa-sliders"></i>
           Parámetros de Leche ({parametros.length})
           {parametroPrincipal && (
-            <span className="px-2 py-0.5 rounded-full text-[10px] bg-emerald-500/20 text-emerald-200 border border-emerald-400/30">
+            <span
+              className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                activeTab === 'parametros'
+                  ? 'bg-white/20 text-white border-white/30'
+                  : 'bg-emerald-100 text-emerald-900 border-emerald-300'
+              }`}
+            >
               Principal: {parametroPrincipal.nombre}
             </span>
           )}
@@ -567,103 +600,137 @@ export const CalidadLechePage: React.FC = () => {
 
       {activeTab === 'examenes' ? (
         <>
-          {/* KPIs */}
+          {/* KPIs con alto contraste y filtro rápido en Fuera de Rango */}
           <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-            <div className="p-3.5 rounded-xl border" style={{ background: 'var(--t-card)', borderColor: 'var(--t-border)' }}>
-              <div className="text-[11px] font-bold opacity-65 uppercase">Total Exámenes</div>
-              <div className="text-2xl font-extrabold mt-1">{kpis.total}</div>
+            <div className="p-3.5 rounded-xl border bg-white border-slate-200 shadow-xs">
+              <div className="text-[11px] font-bold text-slate-500 uppercase">Total Exámenes</div>
+              <div className="text-2xl font-black text-slate-900 mt-0.5">{kpis.total}</div>
             </div>
-            <div className="p-3.5 rounded-xl border" style={{ background: 'var(--t-card)', borderColor: 'var(--t-border)' }}>
-              <div className="text-[11px] font-bold opacity-65 uppercase">Prom. Grasa %</div>
-              <div className="text-2xl font-extrabold mt-1 text-indigo-600 dark:text-indigo-400">{kpis.promGrasa}%</div>
+            <div className="p-3.5 rounded-xl border bg-white border-slate-200 shadow-xs">
+              <div className="text-[11px] font-bold text-slate-500 uppercase">Prom. Grasa %</div>
+              <div className="text-2xl font-black mt-0.5 text-indigo-700">
+                {kpis.promGrasa === '—' ? '—' : `${kpis.promGrasa}%`}
+              </div>
             </div>
-            <div className="p-3.5 rounded-xl border" style={{ background: 'var(--t-card)', borderColor: 'var(--t-border)' }}>
-              <div className="text-[11px] font-bold opacity-65 uppercase">Prom. SNG %</div>
-              <div className="text-2xl font-extrabold mt-1 text-cyan-600 dark:text-cyan-400">{kpis.promSng}%</div>
+            <div className="p-3.5 rounded-xl border bg-white border-slate-200 shadow-xs">
+              <div className="text-[11px] font-bold text-slate-500 uppercase">Prom. SNG %</div>
+              <div className="text-2xl font-black mt-0.5 text-cyan-700">
+                {kpis.promSng === '—' ? '—' : `${kpis.promSng}%`}
+              </div>
             </div>
-            <div className="p-3.5 rounded-xl border" style={{ background: 'var(--t-card)', borderColor: 'var(--t-border)' }}>
-              <div className="text-[11px] font-bold opacity-65 uppercase">Fuera de Rango</div>
-              <div className="text-2xl font-extrabold mt-1 text-rose-600 dark:text-rose-400">{kpis.fuera}</div>
-            </div>
-            <div className="p-3.5 rounded-xl border" style={{ background: 'var(--t-card)', borderColor: 'var(--t-border)' }}>
-              <div className="text-[11px] font-bold opacity-65 uppercase">Con Agua (&gt;0%)</div>
-              <div className="text-2xl font-extrabold mt-1 text-amber-600 dark:text-amber-400">{kpis.conAgua}</div>
+            <button
+              type="button"
+              onClick={() => setSoloFueraDeRango((v) => !v)}
+              title="Clic para filtrar solo exámenes fuera de rango"
+              className={`text-left p-3.5 rounded-xl border shadow-xs transition ${
+                soloFueraDeRango
+                  ? 'bg-rose-50 border-rose-400 ring-2 ring-rose-200'
+                  : 'bg-white border-slate-200 hover:border-rose-300'
+              }`}
+            >
+              <div className="text-[11px] font-bold text-slate-500 uppercase flex items-center justify-between">
+                <span>Fuera de Rango</span>
+                {soloFueraDeRango && (
+                  <span className="text-[10px] font-extrabold text-rose-700 bg-rose-100 px-1.5 py-0.2 rounded">FILTRO</span>
+                )}
+              </div>
+              <div className="text-2xl font-black mt-0.5 text-rose-700">{kpis.fuera}</div>
+            </button>
+            <div className="p-3.5 rounded-xl border bg-white border-slate-200 shadow-xs">
+              <div className="text-[11px] font-bold text-slate-500 uppercase">Con Agua (&gt;0%)</div>
+              <div className="text-2xl font-black mt-0.5 text-amber-700">{kpis.conAgua}</div>
             </div>
           </div>
 
-          {/* Filtros */}
-          <div
-            className="p-4 rounded-2xl border grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end"
-            style={{ background: 'var(--t-card)', borderColor: 'var(--t-border)' }}
-          >
-            <div>
-              <label className="block text-xs font-bold mb-1 opacity-75">Desde</label>
-              <input
-                type="date"
-                value={fechaInicio}
-                onChange={(e) => setFechaInicio(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border text-xs"
-                style={{ background: 'var(--t-input-bg)', borderColor: 'var(--t-border)', color: 'var(--t-text)' }}
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-bold mb-1 opacity-75">Hasta</label>
-              <input
-                type="date"
-                value={fechaFin}
-                onChange={(e) => setFechaFin(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border text-xs"
-                style={{ background: 'var(--t-input-bg)', borderColor: 'var(--t-border)', color: 'var(--t-text)' }}
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-bold mb-1 opacity-75">Nivel</label>
-              <SearchableSelect
-                value={nivelPrueba}
-                onChange={(v) => setNivelPrueba(String(v || 'TODOS'))}
-                options={[
-                  { value: 'TODOS', label: 'Todos (Ticket + Finca)' },
-                  { value: 'TICKET', label: 'Solo Ticket / Camión' },
-                  { value: 'FINCA', label: 'Solo Fincas' },
-                ]}
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-bold mb-1 opacity-75">Finca</label>
-              <SearchableSelect
-                value={fincaId}
-                onChange={(v) => setFincaId(String(v || ''))}
-                options={[
-                  { value: '', label: 'Todas las fincas' },
-                  ...fincas.map((f: any) => ({ value: String(f.id), label: f.nombre })),
-                ]}
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-bold mb-1 opacity-75">Chofer</label>
-              <ChoferSelect value={choferId} onChange={(v) => setChoferId(String(v || ''))} placeholder="Todos" />
-            </div>
-            <div className="space-y-2">
-              <SearchableSelect
-                value={resultado}
-                onChange={(v) => setResultado(String(v || 'TODOS'))}
-                options={[
-                  { value: 'TODOS', label: 'Resultado: Todos' },
-                  { value: 'APROBADA', label: 'APROBADA' },
-                  { value: 'OBSERVADA', label: 'OBSERVADA' },
-                  { value: 'ACIDA', label: 'ÁCIDA' },
-                  { value: 'RECHAZADA', label: 'RECHAZADA' },
-                ]}
-              />
-              <label className="flex items-center gap-2 text-xs font-bold cursor-pointer">
+          {/* Filtros: todos alineados en UNA SOLA LÍNEA en desktop */}
+          <div className="p-3.5 rounded-2xl border bg-white border-slate-200 shadow-xs">
+            <div className="flex flex-wrap xl:flex-nowrap items-end gap-2.5">
+              <div className="w-[140px] shrink-0">
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Desde</label>
                 <input
-                  type="checkbox"
-                  checked={soloFueraDeRango}
-                  onChange={(e) => setSoloFueraDeRango(e.target.checked)}
-                  className="accent-rose-600"
+                  type="date"
+                  value={fechaInicio}
+                  onChange={(e) => setFechaInicio(e.target.value)}
+                  className="w-full h-[38px] px-2.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-800 bg-white"
                 />
-                Solo fuera de rango
-              </label>
+              </div>
+              <div className="w-[140px] shrink-0">
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Hasta</label>
+                <input
+                  type="date"
+                  value={fechaFin}
+                  onChange={(e) => setFechaFin(e.target.value)}
+                  className="w-full h-[38px] px-2.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-800 bg-white"
+                />
+              </div>
+              <div className="flex-1 min-w-[155px]">
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Nivel</label>
+                <SearchableSelect
+                  value={nivelPrueba}
+                  onChange={(v) => setNivelPrueba(String(v || 'TODOS'))}
+                  options={[
+                    { value: 'TODOS', label: 'Todos (Ticket + Finca)' },
+                    { value: 'TICKET', label: 'Solo Ticket / Camión' },
+                    { value: 'FINCA', label: 'Solo Fincas' },
+                  ]}
+                />
+              </div>
+              <div className="flex-1 min-w-[165px]">
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Finca</label>
+                <SearchableSelect
+                  value={fincaId}
+                  onChange={(v) => setFincaId(String(v || ''))}
+                  options={[
+                    { value: '', label: 'Todas las fincas' },
+                    ...fincas.map((f: any) => ({ value: String(f.id), label: f.nombre })),
+                  ]}
+                />
+              </div>
+              <div className="flex-1 min-w-[155px]">
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Chofer</label>
+                <ChoferSelect value={choferId} onChange={(v) => setChoferId(String(v || ''))} placeholder="Todos" />
+              </div>
+              <div className="w-[165px] shrink-0">
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Resultado</label>
+                <SearchableSelect
+                  value={resultado}
+                  onChange={(v) => setResultado(String(v || 'TODOS'))}
+                  options={[
+                    { value: 'TODOS', label: 'Todos' },
+                    { value: 'APROBADA', label: 'APROBADA' },
+                    { value: 'OBSERVADA', label: 'OBSERVADA' },
+                    { value: 'ACIDA', label: 'ÁCIDA' },
+                    { value: 'RECHAZADA', label: 'RECHAZADA' },
+                  ]}
+                />
+              </div>
+              <div className="shrink-0">
+                <label
+                  className={`h-[38px] px-3 rounded-lg border flex items-center gap-2 text-xs font-bold cursor-pointer select-none whitespace-nowrap transition ${
+                    soloFueraDeRango
+                      ? 'bg-rose-50 border-rose-400 text-rose-800'
+                      : 'bg-slate-50 border-slate-300 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={soloFueraDeRango}
+                    onChange={(e) => setSoloFueraDeRango(e.target.checked)}
+                    className="w-3.5 h-3.5 accent-rose-600 rounded"
+                  />
+                  Fuera de rango
+                </label>
+              </div>
+              {hayFiltrosActivos && (
+                <button
+                  type="button"
+                  onClick={limpiarFiltros}
+                  className="h-[38px] px-3 rounded-lg border border-slate-300 bg-white hover:bg-rose-50 text-rose-700 text-xs font-bold shrink-0 whitespace-nowrap"
+                  title="Restablecer filtros"
+                >
+                  <i className="fa-solid fa-filter-circle-xmark mr-1"></i>Limpiar
+                </button>
+              )}
             </div>
           </div>
 
@@ -680,7 +747,7 @@ export const CalidadLechePage: React.FC = () => {
       ) : (
         /* TAB 2: PARÁMETROS DE LECHE CRUD */
         <div className="space-y-4">
-          <div className="p-3.5 rounded-xl border text-xs flex items-center gap-2.5 bg-emerald-50/60 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800">
+          <div className="p-3.5 rounded-xl border text-xs flex items-center gap-2.5 bg-emerald-50 border-emerald-200 text-emerald-950">
             <i className="fa-solid fa-circle-info text-emerald-600 text-base"></i>
             <span>
               <strong>Regla de Parámetro Principal:</strong> Solo <strong>un perfil</strong> puede estar marcado como{' '}
@@ -746,7 +813,7 @@ export const CalidadLechePage: React.FC = () => {
                   <input
                     type="text"
                     required
-                    placeholder="Ej. Estándar Leche Vaca 2026"
+                    placeholder={`Ej. Estándar Leche Vaca ${new Date().getFullYear()}`}
                     value={paramForm.nombre}
                     onChange={(e) => setParamForm((p) => ({ ...p, nombre: e.target.value }))}
                     className="w-full px-3 py-2 rounded-lg border text-sm"
@@ -770,7 +837,7 @@ export const CalidadLechePage: React.FC = () => {
                   />
                 </div>
                 <div className="pb-1.5">
-                  <label className="inline-flex items-center gap-2.5 px-3 py-2 rounded-xl border cursor-pointer font-bold text-xs bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-700 w-full">
+                  <label className="inline-flex items-center gap-2.5 px-3 py-2 rounded-xl border cursor-pointer font-bold text-xs bg-emerald-50 border-emerald-300 text-emerald-900 w-full">
                     <input
                       type="checkbox"
                       checked={paramForm.esPrincipal}

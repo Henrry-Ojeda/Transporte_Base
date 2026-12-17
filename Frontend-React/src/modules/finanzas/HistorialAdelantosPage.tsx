@@ -1,3 +1,4 @@
+import { getHoyLocalYMD } from '@/utils/fechaLocal';
 import React, { useState, useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -5,6 +6,7 @@ import * as XLSX from 'xlsx';
 import { finanzasApi } from '@/api/finanzas.api';
 import { bcvApi } from '@/api/bcv.api';
 import { DataTable, type ColumnDef } from '@/components/common/DataTable';
+import { SearchableSelect } from '@/components/common/SearchableSelect';
 import {
   ModalEditarCuota,
   ModalDividirCuota,
@@ -140,7 +142,7 @@ export const HistorialAdelantosPage: React.FC = () => {
     const ws = XLSX.utils.json_to_sheet(dataExcel);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Historial_Adelantos');
-    XLSX.writeFile(wb, `Historial_Adelantos_${new Date().toISOString().split('T')[0]}.xlsx`);
+    XLSX.writeFile(wb, `Historial_Adelantos_${getHoyLocalYMD()}.xlsx`);
   };
 
   const columns = useMemo<ColumnDef<any>[]>(() => [
@@ -421,31 +423,32 @@ export const HistorialAdelantosPage: React.FC = () => {
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-            <div>
-              <select
+            <div style={{ minWidth: '200px' }}>
+              <SearchableSelect
                 value={filtroTipoEntidad}
-                onChange={(e) => setFiltroTipoEntidad(e.target.value)}
-                className="form-input"
-                style={{ height: '38px', fontSize: '13px', fontWeight: 600, padding: '0 10px' }}
-              >
-                <option value="">TODAS LAS ENTIDADES</option>
-                <option value="FINCA">SOLO FINCAS</option>
-                <option value="RECEPTORIA">SOLO RECEPTORÍA</option>
-                <option value="COMPANIA">SOLO COMPAÑÍAS</option>
-              </select>
+                onChange={(val) => setFiltroTipoEntidad(String(val ?? ''))}
+                options={[
+                  { value: '', label: 'TODAS LAS ENTIDADES' },
+                  { value: 'FINCA', label: 'SOLO FINCAS' },
+                  { value: 'RECEPTORIA', label: 'SOLO RECEPTORÍA' },
+                  { value: 'COMPANIA', label: 'SOLO COMPAÑÍAS' },
+                  { value: 'PERSONAL', label: 'SOLO PERSONAL' },
+                ]}
+                placeholder="TODAS LAS ENTIDADES"
+              />
             </div>
 
-            <div>
-              <select
+            <div style={{ minWidth: '185px' }}>
+              <SearchableSelect
                 value={filtroEstado}
-                onChange={(e) => setFiltroEstado(e.target.value)}
-                className="form-input"
-                style={{ height: '38px', fontSize: '13px', fontWeight: 600, padding: '0 10px' }}
-              >
-                <option value="">TODOS LOS ESTADOS</option>
-                <option value="ACTIVO">ACTIVOS</option>
-                <option value="PAGADO">PAGADOS</option>
-              </select>
+                onChange={(val) => setFiltroEstado(String(val ?? ''))}
+                options={[
+                  { value: '', label: 'TODOS LOS ESTADOS' },
+                  { value: 'ACTIVO', label: 'ACTIVOS' },
+                  { value: 'PAGADO', label: 'PAGADOS' },
+                ]}
+                placeholder="TODOS LOS ESTADOS"
+              />
             </div>
           </div>
 

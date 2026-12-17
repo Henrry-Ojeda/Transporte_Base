@@ -1,0 +1,1090 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using Dapper;
+using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Configuration;
+using TrazaLac.Core.DTOs;
+using TrazaLac.Core.Services;
+
+namespace TrazaLac.Infrastructure.Repositories
+{
+    public interface IBalanceVolumetricoRepository
+    {
+        Task<BalanceVolumetricoDto> ObtenerBalanceVolumetricoAsync(int? cicloId = null, DateTime? fechaInicio = null, DateTime? fechaFin = null);
+        Task<ControlTanquesDiarioDto?> ObtenerControlTanquesDiarioAsync(DateTime fecha, string rol);
+        Task<int> GuardarControlTanquesDiarioAsync(ControlTanquesDiarioDto dto, int userId, string userName, string rol);
+        Task<bool> ConfirmarAperturaTanquesAsync(DateTime fecha, int userId, string userName, string rol);
+        Task<bool> ConfirmarCierreTanquesAsync(DateTime fecha, int userId, string userName, string rol);
+        Task<IEnumerable<TanqueReceptoriaDto>> ListarTanquesReceptoriaAsync(bool soloActivos = false);
+        Task<int> CrearTanqueReceptoriaAsync(GuardarTanqueReceptoriaDto dto);
+        Task<bool> ActualizarTanqueReceptoriaAsync(int id, GuardarTanqueReceptoriaDto dto);
+        Task<bool> EliminarTanqueReceptoriaAsync(int id);
+    }
+
+    /// <summary>
+    /// Módulo profundo único para Balance Volumétrico, Silos y Control Diario de Tanques (TB_CONTROL_TANQUES_DIARIO).
+    /// Delega las reglas puras de clasificación y saldo acumulado a <see cref="BalanceVolumetricoCalculator"/>.
+    /// </summary>
+    public class BalanceVolumetricoRepository : IBalanceVolumetricoRepository
+    {
+        private readonly string _connectionString;
+
+        public BalanceVolumetricoRepository(IConfiguration configuration, TrazaLac.Core.Interfaces.ITenantService? tenantService = null)
+        {
+            _connectionString = tenantService?.GetConnectionString()
+                ?? configuration.GetConnectionString("DefaultConnection")
+                ?? configuration.GetConnectionString("BD_TRANSPORTE")
+                ?? "Server=localhost;Database=BD_TRANSPORTE;Trusted_Connection=True;TrustServerCertificate=True;";
+        }
+
+        public async Task<BalanceVolumetricoDto> ObtenerBalanceVolumetricoAsync(int? cicloId = null, DateTime? fechaInicio = null, DateTime? fechaFin = null)
+        {
+            using var connection = new SqlConnection(_connectionString);
+
+            // 1. Resolver el Ciclo o Rango de Fechas
+            int cId = 0;
+            string codigoCiclo = "General";
+            DateTime fInicio = fechaInicio?.Date ?? DateTime.Today;
+            DateTime fFin = fechaFin?.Date.AddDays(1).AddTicks(-1) ?? DateTime.Today.AddDays(1).AddTicks(-1);
+            decimal stockInicial = 0m;
+
+            if (cicloId.HasValue && cicloId.Value > 0)
+            {
+                var ciclo = await connection.QueryFirstOrDefaultAsync<(int Id, string Codigo, DateTime FechaInicio, DateTime FechaFin, decimal StockInicialTanques)>(
+                    "SELECT TOP 1 Id, Codigo, FechaInicio, FechaFin, ISNULL(StockInicialTanques, 0) AS StockInicialTanques FROM TB_CICLOS_OPERATIVOS WHERE Id = @cicloId",
+                    new { cicloId = cicloId.Value });
+
+                if (ciclo.Id > 0)
+                {
+                    cId = ciclo.Id;
+                    codigoCiclo = ciclo.Codigo;
+                    fInicio = ciclo.FechaInicio;
+                    fFin = ciclo.FechaFin;
+                    stockInicial = ciclo.StockInicialTanques;
+                }
+            }
+            else if (fechaInicio.HasValue && fechaFin.HasValue)
+            {
+                fInicio = fechaInicio.Value.Date;
+                fFin = fechaFin.Value.Date.AddDays(1).AddTicks(-1);
+                codigoCiclo = $"{fInicio:yyyy-MM-dd} al {fFin:yyyy-MM-dd}";
+
+                var cicloMatch = await connection.QueryFirstOrDefaultAsync<(int Id, decimal StockInicialTanques)?>(
+                    "SELECT TOP 1 Id, ISNULL(StockInicialTanques, 0) AS StockInicialTanques FROM TB_CICLOS_OPERATIVOS WHERE @fInicio >= FechaInicio AND @fInicio <= FechaFin",
+                    new { fInicio });
+                if (cicloMatch.HasValue)
+                {
+                    cId = cicloMatch.Value.Id;
+                    stockInicial = cicloMatch.Value.StockInicialTanques;
+                }
+            }
+
+            // Reflejar apertura verificada de TB_CONTROL_TANQUES_DIARIO si existe
+            var tanqueDiarioInicial = await connection.ExecuteScalarAsync<int?>(
+                "SELECT TOP 1 TotalInicialLitros FROM TB_CONTROL_TANQUES_DIARIO WHERE Fecha = CAST(@fInicio AS DATE) AND (AperturaConfirmada = 1 OR CierreConfirmado = 1)",
+                new { fInicio });
+            if (tanqueDiarioInicial.HasValue && tanqueDiarioInicial.Value > 0)
+            {
+                stockInicial = tanqueDiarioInicial.Value;
+            }
+            else if (cId == 0)
+            {
+                var ciclo = await connection.QueryFirstOrDefaultAsync<(int Id, string Codigo, DateTime FechaInicio, DateTime FechaFin, decimal StockInicialTanques)>(
+                    @"SELECT TOP 1 c.Id, c.Codigo, c.FechaInicio, c.FechaFin, ISNULL(c.StockInicialTanques, 0) AS StockInicialTanques 
+                      FROM TB_CICLOS_OPERATIVOS c 
+                      WHERE c.Estado IN ('ABIERTO', 'ACTIVO', 'ACTIVA')
+                      ORDER BY c.Id DESC");
+
+                if (ciclo.Id == 0)
+                {
+                    ciclo = await connection.QueryFirstOrDefaultAsync<(int Id, string Codigo, DateTime FechaInicio, DateTime FechaFin, decimal StockInicialTanques)>(
+                        @"SELECT TOP 1 c.Id, c.Codigo, c.FechaInicio, c.FechaFin, ISNULL(c.StockInicialTanques, 0) AS StockInicialTanques 
+                          FROM TB_CICLOS_OPERATIVOS c 
+                          WHERE EXISTS (SELECT 1 FROM TB_RUTAS_RECOLECCION r WHERE r.CicloId = c.Id)
+                          ORDER BY c.Id DESC");
+                }
+
+                if (ciclo.Id > 0)
+                {
+                    cId = ciclo.Id;
+                    codigoCiclo = ciclo.Codigo;
+                    fInicio = ciclo.FechaInicio;
+                    fFin = ciclo.FechaFin;
+                    stockInicial = ciclo.StockInicialTanques;
+                }
+            }
+
+            // Leer parámetro opcional BALANCE_INCLUIR_DIFERIDOS (por defecto true para mantener compatibilidad operativa)
+            bool incluirDiferidos = true;
+            try
+            {
+                var paramVal = await connection.ExecuteScalarAsync<string?>(
+                    "SELECT TOP 1 Valor FROM TB_CONFIGURACION_SISTEMA WHERE Clave = 'BALANCE_INCLUIR_DIFERIDOS'");
+                if (!string.IsNullOrWhiteSpace(paramVal) &&
+                    (paramVal.Equals("false", StringComparison.OrdinalIgnoreCase) || paramVal == "0"))
+                {
+                    incluirDiferidos = false;
+                }
+            }
+            catch { /* Tolerante si la clave no existe */ }
+
+            var result = new BalanceVolumetricoDto
+            {
+                CicloId = cId > 0 ? cId : null,
+                CodigoCiclo = codigoCiclo,
+                FechaInicio = fInicio != DateTime.MinValue ? fInicio : null,
+                FechaFin = fFin != DateTime.MaxValue ? fFin : null,
+                StockInicialTanque = stockInicial
+            };
+
+            // 2. Recolección en Fincas
+            bool filtrarPorCiclo = (cicloId.HasValue && cicloId.Value > 0) || (!fechaInicio.HasValue && !fechaFin.HasValue && cId > 0);
+            string whereFincas = filtrarPorCiclo
+                ? "r.CicloId = @cId"
+                : "CAST(r.Fecha AS DATE) >= CAST(@fInicio AS DATE) AND CAST(r.Fecha AS DATE) <= CAST(@fFin AS DATE)";
+            result.TotalRecolectadoFincas = await connection.ExecuteScalarAsync<decimal>(
+                $"SELECT ISNULL(SUM(r.Litros), 0) FROM TB_RUTAS_RECOLECCION r WHERE {whereFincas}",
+                new { cId, fInicio, fFin });
+
+            // 3. Merma en Rutas (estrictamente sobre viajes CONFIRMADOS / FINALIZADOS)
+            string whereRutas = filtrarPorCiclo
+                ? "cr.CicloId = @cId"
+                : "CAST(cr.Fecha AS DATE) >= CAST(@fInicio AS DATE) AND CAST(cr.Fecha AS DATE) <= CAST(@fFin AS DATE)";
+            result.TotalMermaRuta = await connection.ExecuteScalarAsync<decimal>(
+                $@"SELECT ISNULL(SUM(
+                    CASE 
+                        WHEN (cr.ProcesoActualId = 4 OR UPPER(ISNULL(cr.Estado, '')) IN ('FINALIZADO', 'CUADRADO', 'CERRADO'))
+                             AND (ISNULL(cr.LitrosRecibidosReceptoria, 0) > 0 OR ISNULL(cr.TotalLitrosReceptoria, 0) > 0 OR ISNULL(cr.LitrosEntregadosCompania, 0) > 0)
+                            THEN cr.TotalLitrosFinca - (
+                                CASE 
+                                    WHEN ISNULL(cr.LitrosRecibidosReceptoria, 0) > 0 OR ISNULL(cr.TotalLitrosReceptoria, 0) > 0
+                                        THEN ISNULL(NULLIF(cr.LitrosRecibidosReceptoria, 0), ISNULL(NULLIF(cr.TotalLitrosReceptoria, 0), cr.TotalLitrosFinca))
+                                    WHEN cr.TipoDestino = 'COMPANIA_DIRECTA'
+                                        THEN ISNULL(NULLIF(cr.LitrosEntregadosCompania, 0), cr.TotalLitrosFinca)
+                                    ELSE cr.TotalLitrosFinca
+                                END
+                            )
+                        ELSE 0 
+                    END
+                ), 0) FROM TB_CONTROL_RUTAS cr WHERE {whereRutas}",
+                new { cId, fInicio, fFin });
+
+            // 4. Consultar movimientos unificados
+            string whereEntregas = filtrarPorCiclo
+                ? "e.CicloId = @cId"
+                : "CAST(e.Fecha AS DATE) >= CAST(@fInicio AS DATE) AND CAST(e.Fecha AS DATE) <= CAST(@fFin AS DATE)";
+            var rawEntregasSql = $@"
+                SELECT 
+                    e.Id,
+                    e.Fecha,
+                    e.CompaniaId,
+                    c.Nombre AS CompaniaNombre,
+                    ISNULL(c.EsPrincipal, 0) AS CompaniaEsPrincipal,
+                    e.UsuarioId,
+                    u.NombreCompleto AS ConductorNombre,
+                    ISNULL(cam.Placa, u.VehiculoPlaca) AS CamionPlaca,
+                    e.Litros,
+                    e.ControlRutaId,
+                    e.ControlCompaniaId,
+                    e.Observacion,
+                    cr.TipoDestino AS RutaTipoDestino,
+                    cr.TotalLitrosFinca AS RutaTotalLitrosFinca,
+                    cr.LitrosRecibidosReceptoria AS RutaLitrosRecibidosReceptoria,
+                    cr.LitrosEntregadosCompania AS RutaLitrosEntregadosCompania,
+                    cr.Estado AS RutaEstado,
+                    cc.Estado AS ControlCompaniaEstado,
+                    cc.LitrosDespachados AS ControlCompaniaLitrosDespachados,
+                    cc.LitrosRecibidosCompania AS ControlCompaniaLitrosRecibidos,
+                    cc.DiferenciaLitros AS ControlCompaniaDiferencia
+                FROM TB_ENTREGAS_COMPANIA e
+                INNER JOIN TB_COMPANIAS c ON e.CompaniaId = c.Id
+                INNER JOIN TB_USUARIOS u ON e.UsuarioId = u.Id
+                LEFT JOIN TB_CAMIONES cam ON cam.UsuarioId = u.Id AND cam.Activo = 1
+                LEFT JOIN TB_CONTROL_RUTAS cr ON e.ControlRutaId = cr.Id
+                LEFT JOIN TB_CONTROL_COMPANIAS cc ON e.ControlCompaniaId = cc.Id
+                WHERE {whereEntregas}
+                ORDER BY e.Fecha ASC, e.Id ASC";
+
+            var entregasRaw = (await connection.QueryAsync<dynamic>(rawEntregasSql, new { cId, fInicio, fFin })).ToList();
+
+            var movimientosDto = new List<MovimientoLecheDto>();
+            var itemsCalculo = new List<MovimientoVolumetricoItem>();
+            var dtoPorItemId = new Dictionary<int, MovimientoLecheDto>();
+
+            if (stockInicial > 0)
+            {
+                var fechaApertura = fInicio != DateTime.MinValue
+                    ? fInicio
+                    : (entregasRaw.Count > 0 ? (DateTime)entregasRaw[0].Fecha : DateTime.Now.Date);
+
+                var movApertura = new MovimientoLecheDto
+                {
+                    Id = 0,
+                    Fecha = fechaApertura,
+                    TipoProceso = 0,
+                    TipoProcesoNombre = "Stock Inicial Tanques",
+                    TicketReferencia = "Apertura Ciclo",
+                    Conductor = "Inventario Físico",
+                    CamionPlaca = "Tanques Receptoría",
+                    Origen = "Cierre Ciclo Anterior / Medición",
+                    Destino = "Tanques Receptoría",
+                    LitrosEntradaTanque = stockInicial,
+                    LitrosSalidaTanque = 0m,
+                    LitrosEntregaDirecta = 0m,
+                    SaldoTanque = stockInicial,
+                    Estado = "APERTURA",
+                    Observacion = "Stock físico de apertura presente en tanques al iniciar el ciclo operativo"
+                };
+                itemsCalculo.Add(new MovimientoVolumetricoItem(0, fechaApertura, TipoMovimientoSilo.StockInicial, "Apertura Ciclo", stockInicial, 0m, 1));
+                dtoPorItemId[0] = movApertura;
+            }
+
+            int p1Count = 0; decimal p1Litros = 0m;
+            int p2Count = 0; decimal p2Litros = 0m;
+            int p3Count = 0; decimal p3Litros = 0m;
+            int p4Count = 0; decimal p4Litros = 0m;
+
+            int seqItem = 1;
+            foreach (var item in entregasRaw)
+            {
+                long id = (long)item.Id;
+                DateTime fecha = (DateTime)item.Fecha;
+                int compId = (int)item.CompaniaId;
+                string compNombre = (string)item.CompaniaNombre ?? "";
+                string conductor = (string)item.ConductorNombre ?? "";
+                string? placa = (string?)item.CamionPlaca;
+                decimal litros = Convert.ToDecimal(item.Litros ?? 0);
+                long? cRutaId = item.ControlRutaId != null ? (long?)Convert.ToInt64(item.ControlRutaId) : null;
+                long? cCompId = item.ControlCompaniaId != null ? (long?)Convert.ToInt64(item.ControlCompaniaId) : null;
+                string? obs = (string?)item.Observacion;
+                int tipoServicioId = 1;
+                string estado = (string?)item.RutaEstado ?? (string?)item.ControlCompaniaEstado ?? "FINALIZADO";
+
+                bool compEsPrincipal = item.CompaniaEsPrincipal != null && Convert.ToBoolean(item.CompaniaEsPrincipal);
+                bool esReceptoria = BalanceVolumetricoCalculator.EsCompaniaReceptoria(compEsPrincipal, compNombre);
+
+                int tipoProceso = 1;
+                string tipoProcesoNombre = "Finca ➔ Receptoría";
+                string origen = "Fincas de Ruta";
+                string destino = "Tanques Receptoría";
+                string ticketRef = "";
+                decimal? litrosVerificados = null;
+                decimal? difVerificacion = null;
+                string? infoVerif = null;
+
+                TipoMovimientoSilo tipoMov;
+                decimal litrosBrutos = litros;
+
+                if (esReceptoria)
+                {
+                    bool tieneEntregaCompMismaRuta = cRutaId.HasValue && entregasRaw.Any(x =>
+                        (x.ControlRutaId != null ? (long?)Convert.ToInt64(x.ControlRutaId) : null) == cRutaId
+                        && (int)x.CompaniaId != compId
+                        && !BalanceVolumetricoCalculator.EsCompaniaReceptoria(
+                            x.CompaniaEsPrincipal != null && Convert.ToBoolean(x.CompaniaEsPrincipal),
+                            (string?)x.CompaniaNombre));
+
+                    if (tieneEntregaCompMismaRuta)
+                    {
+                        tipoProceso = 2;
+                        tipoProcesoNombre = "Finca ➔ Receptoría ➔ Compañía";
+                        ticketRef = $"Ruta/Paso #{cRutaId}";
+                        destino = "Receptoría (Tránsito a Cía)";
+                        p2Count++;
+                        p2Litros += litros;
+                    }
+                    else
+                    {
+                        tipoProceso = 1;
+                        tipoProcesoNombre = "Finca ➔ Receptoría";
+                        ticketRef = cRutaId.HasValue ? $"Ruta Recolección #{cRutaId}" : $"Descarga #{id}";
+                        p1Count++;
+                        p1Litros += litros;
+                    }
+
+                    tipoMov = TipoMovimientoSilo.EntradaSilo;
+
+                    if (cRutaId.HasValue && item.RutaTotalLitrosFinca != null)
+                    {
+                        litrosVerificados = Convert.ToDecimal(item.RutaTotalLitrosFinca);
+                        difVerificacion = litros - litrosVerificados.Value;
+                        infoVerif = $"Recolectado Campo: {litrosVerificados.Value:N0} Lts";
+                    }
+                }
+                else
+                {
+                    destino = compNombre;
+
+                    decimal ltsSilosMismaRuta = cRutaId.HasValue
+                        ? entregasRaw
+                            .Where(x =>
+                                (x.ControlRutaId != null ? (long?)Convert.ToInt64(x.ControlRutaId) : null) == cRutaId
+                                && BalanceVolumetricoCalculator.EsCompaniaReceptoria(
+                                    x.CompaniaEsPrincipal != null && Convert.ToBoolean(x.CompaniaEsPrincipal),
+                                    (string?)x.CompaniaNombre))
+                            .Sum((Func<dynamic, decimal>)(x => x.Litros != null ? Convert.ToDecimal((object)x.Litros) : 0m))
+                        : 0m;
+                    decimal ltsFincaMismaRuta = item.RutaTotalLitrosFinca != null ? Convert.ToDecimal(item.RutaTotalLitrosFinca) : 0m;
+
+                    bool esSalidaDeSilo = BalanceVolumetricoCalculator.EsSalidaDesdeSilo(cRutaId, obs, ltsSilosMismaRuta, ltsFincaMismaRuta);
+
+                    if (esSalidaDeSilo)
+                    {
+                        decimal salidaTanque = (cCompId.HasValue && item.ControlCompaniaLitrosDespachados != null && Convert.ToDecimal(item.ControlCompaniaLitrosDespachados) > 0)
+                            ? Convert.ToDecimal(item.ControlCompaniaLitrosDespachados)
+                            : litros;
+                        litrosBrutos = salidaTanque;
+                        tipoMov = TipoMovimientoSilo.SalidaPlanta;
+                        result.TotalComercializadoCompanias += salidaTanque;
+
+                        if (cRutaId.HasValue)
+                        {
+                            tipoProceso = 2;
+                            tipoProcesoNombre = "Finca ➔ Receptoría ➔ Compañía";
+                            ticketRef = $"Entrega en Ruta (Vía Receptoría) #{cRutaId}";
+                            origen = "Tanques Receptoría (Paso/Recarga)";
+                        }
+                        else
+                        {
+                            tipoProceso = 4;
+                            tipoProcesoNombre = "Receptoría ➔ Compañía";
+                            ticketRef = cCompId.HasValue ? $"Despacho Tanque #{cCompId}" : $"Despacho #{id}";
+                            origen = "Tanques Receptoría";
+                            p4Count++;
+                            p4Litros += salidaTanque;
+
+                            if (cCompId.HasValue && item.ControlCompaniaLitrosRecibidos != null)
+                            {
+                                litrosVerificados = Convert.ToDecimal(item.ControlCompaniaLitrosRecibidos);
+                                difVerificacion = Convert.ToDecimal(item.ControlCompaniaDiferencia ?? (salidaTanque - litrosVerificados.Value));
+                                decimal varLts = litrosVerificados.Value - salidaTanque;
+                                string sign = varLts >= 0 ? "+" : "";
+                                infoVerif = $"Verif. en {destino}: {litrosVerificados.Value:N0} Lts ({sign}{varLts:N0} Lts)";
+                            }
+                        }
+                    }
+                    else
+                    {
+                        tipoProceso = 3;
+                        tipoProcesoNombre = "Finca ➔ Compañía";
+                        ticketRef = $"Entrega Directa #{cRutaId}";
+                        origen = "Fincas de Ruta";
+                        tipoMov = TipoMovimientoSilo.EntregaDirecta;
+                        result.TotalComercializadoCompanias += litros;
+                        p3Count++;
+                        p3Litros += litros;
+                    }
+                }
+
+                int itemKey = seqItem++;
+                itemsCalculo.Add(new MovimientoVolumetricoItem(itemKey, fecha, tipoMov, ticketRef, litrosBrutos, 0m, tipoServicioId));
+                dtoPorItemId[itemKey] = new MovimientoLecheDto
+                {
+                    Id = id,
+                    Fecha = fecha,
+                    TipoProceso = tipoProceso,
+                    TipoProcesoNombre = tipoProcesoNombre,
+                    TicketReferencia = ticketRef,
+                    Conductor = conductor,
+                    CamionPlaca = placa,
+                    Origen = origen,
+                    Destino = destino,
+                    LitrosVerificados = litrosVerificados,
+                    DiferenciaVerificacion = difVerificacion,
+                    InfoVerificacion = infoVerif,
+                    Estado = estado,
+                    Observacion = obs
+                };
+            }
+
+            // 5. Delegar el cálculo de saldos y totales al motor puro BalanceVolumetricoCalculator
+            var resumen = BalanceVolumetricoCalculator.Calcular(stockInicial, itemsCalculo, incluirDiferidos);
+
+            foreach (var mCalc in resumen.Movimientos)
+            {
+                if (!dtoPorItemId.TryGetValue(mCalc.Id, out var dto)) continue;
+                if (mCalc.Tipo != TipoMovimientoSilo.StockInicial)
+                {
+                    dto.LitrosEntradaTanque = mCalc.EntradaNeta;
+                    dto.LitrosSalidaTanque = mCalc.Salida;
+                    dto.LitrosEntregaDirecta = mCalc.Directa;
+                }
+                dto.SaldoTanque = mCalc.SaldoTanque;
+                movimientosDto.Add(dto);
+            }
+
+            // 5.1 Leer Ajuste Final / Merma de Silo del ciclo (si existe en TB_CICLOS_OPERATIVOS)
+            decimal ajusteFinalSilo = 0m;
+            string? motivoAjusteFinal = null;
+            DateTime? fechaAjusteFinal = null;
+            if (cId > 0)
+            {
+                try
+                {
+                    var aj = await connection.QueryFirstOrDefaultAsync<dynamic>(
+                        @"SELECT ISNULL(AjusteFinalSiloLitros, 0) AS Ajuste, MotivoAjusteFinalSilo AS Motivo, AjusteFinalSiloFecha AS Fecha
+                          FROM TB_CICLOS_OPERATIVOS WHERE Id = @cId",
+                        new { cId });
+                    if (aj != null)
+                    {
+                        ajusteFinalSilo = Convert.ToDecimal(aj.Ajuste ?? 0m);
+                        motivoAjusteFinal = aj.Motivo != null ? (string)aj.Motivo : null;
+                        fechaAjusteFinal = aj.Fecha != null ? (DateTime?)Convert.ToDateTime(aj.Fecha) : null;
+                    }
+                }
+                catch { /* Tolerante si la BD aún no tiene la columna */ }
+            }
+
+            result.TotalEntradasTanque = resumen.TotalEntradasNetas;
+            result.TotalSalidasTanque = resumen.TotalSalidas;
+            result.TotalEntregasDirectas = resumen.TotalDirectas;
+            result.AjusteFinalSiloLitros = ajusteFinalSilo;
+            result.MotivoAjusteFinalSilo = motivoAjusteFinal;
+            result.AjusteFinalSiloFecha = fechaAjusteFinal;
+            result.StockActualTanque = resumen.StockFinal + ajusteFinalSilo;
+
+            // Calcular merma oficial unificada de los 3 tramos: Ruta + Queseras + Silo
+            decimal mermaQueseras = 0m;
+            var ccProcesados = new HashSet<long>();
+            foreach (var item in entregasRaw)
+            {
+                if (item.ControlCompaniaId != null && item.ControlCompaniaLitrosDespachados != null && item.ControlCompaniaLitrosRecibidos != null)
+                {
+                    long ccId = Convert.ToInt64(item.ControlCompaniaId);
+                    bool esPrincipal = item.CompaniaEsPrincipal != null && Convert.ToBoolean(item.CompaniaEsPrincipal);
+                    if (!esPrincipal && ccProcesados.Add(ccId))
+                    {
+                        decimal desp = Convert.ToDecimal(item.ControlCompaniaLitrosDespachados);
+                        decimal rec = Convert.ToDecimal(item.ControlCompaniaLitrosRecibidos);
+                        if (desp > rec) mermaQueseras += (desp - rec);
+                    }
+                }
+            }
+            decimal mermaSilo = ajusteFinalSilo < 0m ? Math.Abs(ajusteFinalSilo) : 0m;
+            decimal mermaConsolidada = result.TotalMermaRuta + mermaQueseras + mermaSilo;
+            decimal baseMermaPct = result.TotalRecolectadoFincas > 0m ? result.TotalRecolectadoFincas : result.TotalEntradasTanque;
+            result.TotalMermaQueseras = mermaQueseras;
+            result.TotalMermaSilo = mermaSilo;
+            result.TotalMermaConsolidada = mermaConsolidada;
+            result.PorcentajeMermaConsolidada = baseMermaPct > 0m ? Math.Round((mermaConsolidada / baseMermaPct) * 100m, 2) : 0m;
+
+            if (ajusteFinalSilo != 0m)
+            {
+                movimientosDto.Add(new MovimientoLecheDto
+                {
+                    Id = -1,
+                    Fecha = fechaAjusteFinal ?? (fFin != DateTime.MaxValue ? fFin : DateTime.Today),
+                    TipoProceso = 5,
+                    TipoProcesoNombre = ajusteFinalSilo < 0 ? "Ajuste Final / Merma en Silo" : "Ajuste Final / Sobrante en Silo",
+                    TicketReferencia = "Ajuste Final Silo",
+                    Conductor = "Cierre Físico Silos",
+                    CamionPlaca = "Tanques Receptoría",
+                    Origen = "Tanques Receptoría",
+                    Destino = ajusteFinalSilo < 0 ? "Merma / Pérdida en Silo" : "Ajuste Positivo Silo",
+                    LitrosEntradaTanque = ajusteFinalSilo > 0 ? ajusteFinalSilo : 0m,
+                    LitrosSalidaTanque = ajusteFinalSilo < 0 ? Math.Abs(ajusteFinalSilo) : 0m,
+                    LitrosEntregaDirecta = 0m,
+                    SaldoTanque = result.StockActualTanque,
+                    Estado = "AJUSTE",
+                    Observacion = motivoAjusteFinal ?? "Ajuste final físico de inventario en silos"
+                });
+            }
+
+            result.Movimientos = movimientosDto;
+
+            decimal totalIngresoCircuito = result.StockInicialTanque + result.TotalRecolectadoFincas;
+            decimal totalExplicado = result.TotalComercializadoCompanias + result.StockActualTanque + result.TotalMermaRuta - ajusteFinalSilo;
+            result.DiferenciaDescuadre = Math.Abs(totalIngresoCircuito - totalExplicado);
+
+            decimal totalOperado = result.TotalRecolectadoFincas > 0 ? result.TotalRecolectadoFincas : (p1Litros + p2Litros + p3Litros + p4Litros);
+            if (totalOperado <= 0) totalOperado = 1m;
+
+            result.Proceso1_FincaReceptoria = new ResumenProcesoDto
+            {
+                TipoProceso = 1,
+                Nombre = "Finca ➔ Receptoría",
+                Descripcion = "Leche recolectada descargada y almacenada físicamente en tanques",
+                TotalLitros = p1Litros,
+                CantidadMovimientos = p1Count,
+                PorcentajeDelTotal = Math.Round((p1Litros / totalOperado) * 100m, 2),
+                ImpactoTanque = "SUMA (+)"
+            };
+
+            result.Proceso2_FincaReceptoriaCompania = new ResumenProcesoDto
+            {
+                TipoProceso = 2,
+                Nombre = "Finca ➔ Receptoría ➔ Compañía",
+                Descripcion = "Leche en tránsito que pasa por receptoría y se despacha a la compañía",
+                TotalLitros = p2Litros,
+                CantidadMovimientos = p2Count,
+                PorcentajeDelTotal = Math.Round((p2Litros / totalOperado) * 100m, 2),
+                ImpactoTanque = "TRÁNSITO (Entra/Sale)"
+            };
+
+            result.Proceso3_FincaCompania = new ResumenProcesoDto
+            {
+                TipoProceso = 3,
+                Nombre = "Finca ➔ Compañía",
+                Descripcion = "Entregas directas en ruta desde fincas a plantas/queseras",
+                TotalLitros = p3Litros,
+                CantidadMovimientos = p3Count,
+                PorcentajeDelTotal = Math.Round((p3Litros / totalOperado) * 100m, 2),
+                ImpactoTanque = "NEUTRO (0 Lts en Tanque)"
+            };
+
+            result.Proceso4_ReceptoriaCompania = new ResumenProcesoDto
+            {
+                TipoProceso = 4,
+                Nombre = "Receptoría ➔ Compañía",
+                Descripcion = "Despachos y venta de leche almacenada en tanques hacia plantas compradoras",
+                TotalLitros = p4Litros,
+                CantidadMovimientos = p4Count,
+                PorcentajeDelTotal = Math.Round((p4Litros / totalOperado) * 100m, 2),
+                ImpactoTanque = "RESTA (-)"
+            };
+
+            return result;
+        }
+
+        public async Task<ControlTanquesDiarioDto?> ObtenerControlTanquesDiarioAsync(DateTime fecha, string rol)
+        {
+            using var connection = new SqlConnection(_connectionString);
+            var sql = @"
+                SELECT 
+                    Id, Fecha,
+                    Tanque1Inicial, Tanque2Inicial, Tanque3Inicial, Tanque4Inicial, Tanque5Inicial, TotalInicialLitros,
+                    AperturaConfirmada, AperturaConfirmadaPorId, AperturaConfirmadaPorNombre, AperturaConfirmadaAt,
+                    TotalEntradasRutasLitros, TotalSalidasPlantasLitros,
+                    Tanque1Final, Tanque2Final, Tanque3Final, Tanque4Final, Tanque5Final, TotalFinalFisicoLitros,
+                    TotalFinalTeoricoLitros AS TotalTeoricoLitros,
+                    DiferenciaLitros AS DiferenciaMermaLitros,
+                    CierreConfirmado, CierreConfirmadoPorId, CierreConfirmadoPorNombre, CierreConfirmadoAt,
+                    Estado, FilasRecepcionJson, LecturasTanquesJson, Observaciones
+                FROM TB_CONTROL_TANQUES_DIARIO 
+                WHERE Fecha = @fecha";
+
+            var record = await connection.QueryFirstOrDefaultAsync<ControlTanquesDiarioDto>(sql, new { fecha = fecha.Date });
+            bool esAdmin = rol.Equals("ADMIN", StringComparison.OrdinalIgnoreCase) || rol.Equals("ADMINISTRADOR", StringComparison.OrdinalIgnoreCase) || rol.Equals("SUPERADMIN", StringComparison.OrdinalIgnoreCase);
+
+            var sqlPrev = @"SELECT TOP 1 Tanque1Final, Tanque2Final, Tanque3Final, Tanque4Final, Tanque5Final, TotalFinalFisicoLitros, LecturasTanquesJson 
+                            FROM TB_CONTROL_TANQUES_DIARIO WHERE Fecha < @fecha ORDER BY Fecha DESC";
+            var prevDia = await connection.QueryFirstOrDefaultAsync<dynamic>(sqlPrev, new { fecha = fecha.Date });
+
+            int t1Ini = prevDia?.Tanque1Final ?? 0;
+            int t2Ini = prevDia?.Tanque2Final ?? 0;
+            int t3Ini = prevDia?.Tanque3Final ?? 0;
+            int t4Ini = prevDia?.Tanque4Final ?? 0;
+            int t5Ini = prevDia?.Tanque5Final ?? 0;
+            int totalIni = prevDia?.TotalFinalFisicoLitros ?? (t1Ini + t2Ini + t3Ini + t4Ini + t5Ini);
+            string? prevLecturasJson = prevDia?.LecturasTanquesJson as string;
+            string? lecturasInicialesAuto = null;
+            if (!string.IsNullOrWhiteSpace(prevLecturasJson))
+            {
+                try
+                {
+                    var prevDict = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, int>>>(prevLecturasJson);
+                    if (prevDict != null && prevDict.Count > 0)
+                    {
+                        var autoDict = new Dictionary<string, Dictionary<string, int>>();
+                        foreach (var kv in prevDict)
+                        {
+                            int finVal = kv.Value != null && kv.Value.TryGetValue("final", out var f) ? f : 0;
+                            autoDict[kv.Key] = new Dictionary<string, int> { ["inicial"] = finVal, ["final"] = 0 };
+                        }
+                        lecturasInicialesAuto = System.Text.Json.JsonSerializer.Serialize(autoDict);
+                    }
+                }
+                catch { }
+            }
+
+            // Si no hay saldo arrastrado del día anterior (ej. inicio de semana), tomar el Ajuste Inicial (StockInicialTanques) del ciclo en TB_CICLOS_OPERATIVOS
+            if (totalIni <= 0)
+            {
+                var stockInicialCiclo = await connection.ExecuteScalarAsync<decimal?>(@"
+                    SELECT TOP 1 ISNULL(StockInicialTanques, 0)
+                    FROM TB_CICLOS_OPERATIVOS
+                    WHERE CAST(FechaInicio AS DATE) = @fecha
+                      AND ISNULL(StockInicialTanques, 0) > 0
+                    ORDER BY Id DESC;",
+                    new { fecha = fecha.Date });
+
+                if (stockInicialCiclo.HasValue && stockInicialCiclo.Value > 0)
+                {
+                    totalIni = Convert.ToInt32(Math.Round(stockInicialCiclo.Value));
+                    t5Ini = totalIni;
+
+                    try
+                    {
+                        var tanquesActivos = (await connection.QueryAsync<(int Id, string Nombre, int CapacidadLitros)>(@"
+                            SELECT Id, ISNULL(Nombre, '') AS Nombre, ISNULL(CapacidadLitros, 0) AS CapacidadLitros
+                            FROM TB_TANQUES_RECEPTORIA
+                            WHERE Activo = 1
+                            ORDER BY Orden ASC, Id ASC")).ToList();
+
+                        if (tanquesActivos.Count > 0)
+                        {
+                            var siloDestino = tanquesActivos.FirstOrDefault(t => t.Nombre.Contains("SILO", StringComparison.OrdinalIgnoreCase));
+                            if (siloDestino.Id == 0)
+                            {
+                                siloDestino = tanquesActivos.OrderByDescending(t => t.CapacidadLitros).First();
+                            }
+
+                            var autoDict = new Dictionary<string, Dictionary<string, int>>();
+                            foreach (var tq in tanquesActivos)
+                            {
+                                autoDict[tq.Id.ToString()] = new Dictionary<string, int>
+                                {
+                                    ["inicial"] = tq.Id == siloDestino.Id ? totalIni : 0,
+                                    ["final"] = 0
+                                };
+                            }
+                            lecturasInicialesAuto = System.Text.Json.JsonSerializer.Serialize(autoDict);
+                        }
+                    }
+                    catch { }
+                }
+            }
+
+            var (jsonAuto, sumEntradas, sumSalidas, countAuto) = await ConstruirMovimientosDiariosAsync(connection, fecha);
+
+            if (record != null)
+            {
+                bool esPasadoOConfirmado = record.CierreConfirmado;
+                record.PuedeModificar = esAdmin || !esPasadoOConfirmado;
+
+                if (!record.AperturaConfirmada && record.TotalInicialLitros == 0 && record.Tanque1Inicial == 0 && record.Tanque2Inicial == 0 && record.Tanque3Inicial == 0 && record.Tanque4Inicial == 0 && record.Tanque5Inicial == 0 && totalIni > 0)
+                {
+                    record.Tanque1Inicial = t1Ini;
+                    record.Tanque2Inicial = t2Ini;
+                    record.Tanque3Inicial = t3Ini;
+                    record.Tanque4Inicial = t4Ini;
+                    record.Tanque5Inicial = t5Ini;
+                    record.TotalInicialLitros = totalIni;
+                    if (!string.IsNullOrWhiteSpace(lecturasInicialesAuto))
+                    {
+                        record.LecturasTanquesJson = lecturasInicialesAuto;
+                    }
+                }
+
+                // Sincronizar SIEMPRE en vivo con TB_ENTREGAS_COMPANIA (Entradas a Silos y Salidas a Plantas)
+                // para que cualquier ticket verificado o despacho posterior aparezca de inmediato sin quedar congelado.
+                if (countAuto > 0 || !record.CierreConfirmado)
+                {
+                    record.FilasRecepcionJson = jsonAuto;
+                    record.TotalEntradasRutasLitros = sumEntradas;
+                    record.TotalSalidasPlantasLitros = sumSalidas;
+                    record.TotalTeoricoLitros = record.TotalInicialLitros + sumEntradas - sumSalidas;
+                    record.DiferenciaMermaLitros = record.TotalFinalFisicoLitros - record.TotalTeoricoLitros;
+                }
+
+                return record;
+            }
+
+            return new ControlTanquesDiarioDto
+            {
+                Fecha = fecha.Date,
+                Tanque1Inicial = t1Ini,
+                Tanque2Inicial = t2Ini,
+                Tanque3Inicial = t3Ini,
+                Tanque4Inicial = t4Ini,
+                Tanque5Inicial = t5Ini,
+                TotalInicialLitros = totalIni,
+                FilasRecepcionJson = jsonAuto,
+                LecturasTanquesJson = lecturasInicialesAuto,
+                TotalEntradasRutasLitros = sumEntradas,
+                TotalSalidasPlantasLitros = sumSalidas,
+                TotalTeoricoLitros = totalIni + sumEntradas - sumSalidas,
+                PuedeModificar = true,
+                Estado = "BORRADOR"
+            };
+        }
+
+        private async Task<(string JsonAuto, int SumEntradas, int SumSalidas, int Count)> ConstruirMovimientosDiariosAsync(SqlConnection connection, DateTime fecha)
+        {
+            var sqlMovimientos = @"
+                SELECT 
+                    e.Id,
+                    CONVERT(varchar(10), e.Fecha, 120) AS FechaStr,
+                    COALESCE(u.NombreCompleto, u.Username, uc.NombreCompleto, uc.Username, 'Chofer') AS Chofer,
+                    e.Litros AS Litros,
+                    'ENTRADA' AS TipoMovimiento,
+                    ISNULL(e.TipoLeche, 'VACA') AS TipoLeche,
+                    ISNULL(cr.DiferenciaLitros, 0) AS Diferencias,
+                    'GENERAL' AS PorTipoLeche,
+                    ISNULL(cr.Observacion, 'Descarga Silos') AS Detalle
+                FROM TB_ENTREGAS_COMPANIA e
+                INNER JOIN TB_COMPANIAS c ON e.CompaniaId = c.Id
+                LEFT JOIN TB_USUARIOS u ON e.UsuarioId = u.Id
+                LEFT JOIN TB_CONTROL_RUTAS cr ON e.ControlRutaId = cr.Id
+                LEFT JOIN TB_USUARIOS uc ON cr.UsuarioId = uc.Id
+                WHERE CAST(e.Fecha AS DATE) = @fecha 
+                  AND (ISNULL(c.EsPrincipal, 0) = 1 OR UPPER(c.Nombre) LIKE '%RECEPTORIA%')
+
+                UNION ALL
+
+                SELECT 
+                    e.Id,
+                    CONVERT(varchar(10), e.Fecha, 120) AS FechaStr,
+                    'Despacho: ' + ISNULL(c.Nombre, 'Planta') AS Chofer,
+                    e.Litros AS Litros,
+                    'SALIDA' AS TipoMovimiento,
+                    ISNULL(e.TipoLeche, 'VACA') AS TipoLeche,
+                    ISNULL(cc.DiferenciaLitros, 0) AS Diferencias,
+                    'GENERAL' AS PorTipoLeche,
+                    'Salida Cisterna a ' + ISNULL(c.Nombre, 'Cliente') AS Detalle
+                FROM TB_ENTREGAS_COMPANIA e
+                INNER JOIN TB_COMPANIAS c ON e.CompaniaId = c.Id
+                LEFT JOIN TB_CONTROL_COMPANIAS cc ON e.ControlCompaniaId = cc.Id
+                WHERE CAST(e.Fecha AS DATE) = @fecha 
+                  AND ISNULL(c.EsPrincipal, 0) = 0
+                  AND UPPER(c.Nombre) NOT LIKE '%RECEPTORIA%'
+                  AND e.ControlRutaId IS NULL
+
+                ORDER BY TipoMovimiento DESC, Id ASC";
+
+            var movimientos = (await connection.QueryAsync<dynamic>(sqlMovimientos, new { fecha = fecha.Date })).ToList();
+            var filasAuto = new List<object>();
+            int sumEntradas = 0;
+            int sumSalidas = 0;
+
+            int filaId = 1;
+            foreach (var m in movimientos)
+            {
+                string mov = Convert.ToString(m.TipoMovimiento) ?? "ENTRADA";
+                int lts = Convert.ToInt32(m.Litros ?? 0);
+                if (mov == "ENTRADA") sumEntradas += lts;
+                else sumSalidas += lts;
+
+                filasAuto.Add(new
+                {
+                    id = filaId++,
+                    fecha = Convert.ToString(m.FechaStr) ?? "",
+                    chofer = Convert.ToString(m.Chofer) ?? "",
+                    litros = lts,
+                    tipoMovimiento = mov,
+                    tipoLeche = Convert.ToString(m.TipoLeche) ?? "VACA",
+                    diferencias = Convert.ToInt32(m.Diferencias ?? 0),
+                    porTipoLeche = Convert.ToString(m.PorTipoLeche) ?? "GENERAL",
+                    detalle = Convert.ToString(m.Detalle) ?? ""
+                });
+            }
+
+            if (filasAuto.Count == 0)
+            {
+                var sqlRutasFallback = @"
+                    SELECT 
+                        cr.Id,
+                        CONVERT(varchar(10), cr.Fecha, 120) AS FechaStr,
+                        ISNULL(u.NombreCompleto, u.Username) AS Chofer,
+                        ISNULL(cr.LitrosRecibidosReceptoria, ISNULL(cr.TotalLitrosReceptoria, cr.TotalLitrosFinca)) AS Litros,
+                        'ENTRADA' AS TipoMovimiento,
+                        'VACA' AS TipoLeche,
+                        ISNULL(cr.DiferenciaLitros, 0) AS Diferencias,
+                        'GENERAL' AS PorTipoLeche,
+                        ISNULL(rl.Nombre, 'Ruta') AS Detalle
+                    FROM TB_CONTROL_RUTAS cr
+                    LEFT JOIN TB_USUARIOS u ON cr.UsuarioId = u.Id
+                    LEFT JOIN TB_RUTAS_LOGISTICA rl ON cr.RutaLogisticaId = rl.Id
+                    WHERE CAST(cr.Fecha AS DATE) = @fecha
+                    ORDER BY cr.Id ASC";
+
+                var fallback = (await connection.QueryAsync<dynamic>(sqlRutasFallback, new { fecha = fecha.Date })).ToList();
+                foreach (var fb in fallback)
+                {
+                    int lts = Convert.ToInt32(fb.Litros ?? 0);
+                    sumEntradas += lts;
+                    filasAuto.Add(new
+                    {
+                        id = filaId++,
+                        fecha = Convert.ToString(fb.FechaStr) ?? "",
+                        chofer = Convert.ToString(fb.Chofer) ?? "",
+                        litros = lts,
+                        tipoMovimiento = "ENTRADA",
+                        tipoLeche = Convert.ToString(fb.TipoLeche) ?? "VACA",
+                        diferencias = Convert.ToInt32(fb.Diferencias ?? 0),
+                        porTipoLeche = Convert.ToString(fb.PorTipoLeche) ?? "GENERAL",
+                        detalle = Convert.ToString(fb.Detalle) ?? ""
+                    });
+                }
+            }
+
+            string jsonAuto = System.Text.Json.JsonSerializer.Serialize(filasAuto);
+            return (jsonAuto, sumEntradas, sumSalidas, filasAuto.Count);
+        }
+
+        public async Task<int> GuardarControlTanquesDiarioAsync(ControlTanquesDiarioDto dto, int userId, string userName, string rol)
+        {
+            using var connection = new SqlConnection(_connectionString);
+            bool esAdmin = rol.Equals("ADMIN", StringComparison.OrdinalIgnoreCase) || rol.Equals("ADMINISTRADOR", StringComparison.OrdinalIgnoreCase) || rol.Equals("SUPERADMIN", StringComparison.OrdinalIgnoreCase);
+
+            var existente = await connection.QueryFirstOrDefaultAsync<ControlTanquesDiarioDto>(
+                "SELECT * FROM TB_CONTROL_TANQUES_DIARIO WHERE Fecha = @fecha", new { fecha = dto.Fecha.Date });
+
+            if (existente != null && (existente.CierreConfirmado || existente.Fecha.Date < DateTime.UtcNow.Date))
+            {
+                if (!esAdmin)
+                {
+                    throw new UnauthorizedAccessException("Este control diario ya está confirmado y cerrado. De allí para atrás solo el Administrador puede modificar datos.");
+                }
+            }
+
+            int sumIni = dto.Tanque1Inicial + dto.Tanque2Inicial + dto.Tanque3Inicial + dto.Tanque4Inicial + dto.Tanque5Inicial;
+            int sumFin = dto.Tanque1Final + dto.Tanque2Final + dto.Tanque3Final + dto.Tanque4Final + dto.Tanque5Final;
+
+            if (!string.IsNullOrWhiteSpace(dto.LecturasTanquesJson))
+            {
+                try
+                {
+                    var dict = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, int>>>(dto.LecturasTanquesJson);
+                    if (dict != null && dict.Count > 0)
+                    {
+                        sumIni = dict.Values.Sum(v => v != null && v.TryGetValue("inicial", out var iv) ? iv : 0);
+                        sumFin = dict.Values.Sum(v => v != null && v.TryGetValue("final", out var fv) ? fv : 0);
+                    }
+                }
+                catch { }
+            }
+
+            // Sincronizar movimientos y totales reales desde TB_ENTREGAS_COMPANIA al guardar
+            var (jsonAutoSave, sumEntSave, sumSalSave, countSave) = await ConstruirMovimientosDiariosAsync(connection, dto.Fecha);
+            if (countSave > 0 || !dto.CierreConfirmado)
+            {
+                dto.FilasRecepcionJson = jsonAutoSave;
+                dto.TotalEntradasRutasLitros = sumEntSave;
+                dto.TotalSalidasPlantasLitros = sumSalSave;
+            }
+
+            dto.TotalInicialLitros = sumIni;
+            dto.TotalFinalFisicoLitros = sumFin;
+            dto.TotalTeoricoLitros = dto.TotalInicialLitros + dto.TotalEntradasRutasLitros - dto.TotalSalidasPlantasLitros;
+            dto.DiferenciaMermaLitros = dto.TotalFinalFisicoLitros - dto.TotalTeoricoLitros;
+
+            if (existente == null)
+            {
+                var sqlInsert = @"
+                    INSERT INTO TB_CONTROL_TANQUES_DIARIO (
+                        Fecha, Tanque1Inicial, Tanque2Inicial, Tanque3Inicial, Tanque4Inicial, Tanque5Inicial, TotalInicialLitros,
+                        AperturaConfirmada, AperturaConfirmadaPorId, AperturaConfirmadaPorNombre, AperturaConfirmadaAt,
+                        TotalEntradasRutasLitros, TotalSalidasPlantasLitros,
+                        Tanque1Final, Tanque2Final, Tanque3Final, Tanque4Final, Tanque5Final, TotalFinalFisicoLitros,
+                        TotalFinalTeoricoLitros, DiferenciaLitros, CierreConfirmado, Estado, FilasRecepcionJson, LecturasTanquesJson, Observaciones,
+                        CreatedBy, CreatedAt
+                    )
+                    VALUES (
+                        @Fecha, @Tanque1Inicial, @Tanque2Inicial, @Tanque3Inicial, @Tanque4Inicial, @Tanque5Inicial, @TotalInicialLitros,
+                        @AperturaConfirmada, @AperturaConfirmadaPorId, @AperturaConfirmadaPorNombre, @AperturaConfirmadaAt,
+                        @TotalEntradasRutasLitros, @TotalSalidasPlantasLitros,
+                        @Tanque1Final, @Tanque2Final, @Tanque3Final, @Tanque4Final, @Tanque5Final, @TotalFinalFisicoLitros,
+                        @TotalTeoricoLitros, @DiferenciaMermaLitros, @CierreConfirmado, @Estado, @FilasRecepcionJson, @LecturasTanquesJson, @Observaciones,
+                        @CreatedBy, GETDATE()
+                    );
+                    SELECT CAST(SCOPE_IDENTITY() AS INT);";
+
+                return await connection.ExecuteScalarAsync<int>(sqlInsert, new
+                {
+                    dto.Fecha,
+                    dto.Tanque1Inicial,
+                    dto.Tanque2Inicial,
+                    dto.Tanque3Inicial,
+                    dto.Tanque4Inicial,
+                    dto.Tanque5Inicial,
+                    dto.TotalInicialLitros,
+                    dto.AperturaConfirmada,
+                    dto.AperturaConfirmadaPorId,
+                    dto.AperturaConfirmadaPorNombre,
+                    dto.AperturaConfirmadaAt,
+                    dto.TotalEntradasRutasLitros,
+                    dto.TotalSalidasPlantasLitros,
+                    dto.Tanque1Final,
+                    dto.Tanque2Final,
+                    dto.Tanque3Final,
+                    dto.Tanque4Final,
+                    dto.Tanque5Final,
+                    dto.TotalFinalFisicoLitros,
+                    dto.TotalTeoricoLitros,
+                    dto.DiferenciaMermaLitros,
+                    dto.CierreConfirmado,
+                    dto.Estado,
+                    dto.FilasRecepcionJson,
+                    dto.LecturasTanquesJson,
+                    dto.Observaciones,
+                    CreatedBy = userId
+                });
+            }
+            else
+            {
+                var sqlUpdate = @"
+                    UPDATE TB_CONTROL_TANQUES_DIARIO
+                    SET Tanque1Inicial = @Tanque1Inicial,
+                        Tanque2Inicial = @Tanque2Inicial,
+                        Tanque3Inicial = @Tanque3Inicial,
+                        Tanque4Inicial = @Tanque4Inicial,
+                        Tanque5Inicial = @Tanque5Inicial,
+                        TotalInicialLitros = @TotalInicialLitros,
+                        TotalEntradasRutasLitros = @TotalEntradasRutasLitros,
+                        TotalSalidasPlantasLitros = @TotalSalidasPlantasLitros,
+                        Tanque1Final = @Tanque1Final,
+                        Tanque2Final = @Tanque2Final,
+                        Tanque3Final = @Tanque3Final,
+                        Tanque4Final = @Tanque4Final,
+                        Tanque5Final = @Tanque5Final,
+                        TotalFinalFisicoLitros = @TotalFinalFisicoLitros,
+                        TotalFinalTeoricoLitros = @TotalTeoricoLitros,
+                        DiferenciaLitros = @DiferenciaMermaLitros,
+                        FilasRecepcionJson = @FilasRecepcionJson,
+                        LecturasTanquesJson = @LecturasTanquesJson,
+                        Observaciones = @Observaciones,
+                        ModifiedBy = @ModifiedBy,
+                        ModifiedAt = GETDATE()
+                    WHERE Fecha = @Fecha";
+
+                await connection.ExecuteAsync(sqlUpdate, new
+                {
+                    dto.Fecha,
+                    dto.Tanque1Inicial,
+                    dto.Tanque2Inicial,
+                    dto.Tanque3Inicial,
+                    dto.Tanque4Inicial,
+                    dto.Tanque5Inicial,
+                    dto.TotalInicialLitros,
+                    dto.TotalEntradasRutasLitros,
+                    dto.TotalSalidasPlantasLitros,
+                    dto.Tanque1Final,
+                    dto.Tanque2Final,
+                    dto.Tanque3Final,
+                    dto.Tanque4Final,
+                    dto.Tanque5Final,
+                    dto.TotalFinalFisicoLitros,
+                    dto.TotalTeoricoLitros,
+                    dto.DiferenciaMermaLitros,
+                    dto.FilasRecepcionJson,
+                    dto.LecturasTanquesJson,
+                    dto.Observaciones,
+                    ModifiedBy = userId
+                });
+
+                return existente.Id;
+            }
+        }
+
+        public async Task<bool> ConfirmarAperturaTanquesAsync(DateTime fecha, int userId, string userName, string rol)
+        {
+            using var connection = new SqlConnection(_connectionString);
+            bool esAdminOSup = rol.Contains("ADMIN", StringComparison.OrdinalIgnoreCase) || rol.Contains("SUPERVISOR", StringComparison.OrdinalIgnoreCase);
+            if (!esAdminOSup) throw new UnauthorizedAccessException("Solo un Supervisor o Administrador puede confirmar la apertura del día.");
+
+            var sql = @"
+                UPDATE TB_CONTROL_TANQUES_DIARIO
+                SET AperturaConfirmada = 1,
+                    AperturaConfirmadaPorId = @userId,
+                    AperturaConfirmadaPorNombre = @userName,
+                    AperturaConfirmadaAt = GETDATE(),
+                    ModifiedBy = @userId,
+                    ModifiedAt = GETDATE()
+                WHERE Fecha = @fecha";
+
+            var rows = await connection.ExecuteAsync(sql, new { fecha = fecha.Date, userId, userName });
+            return rows > 0;
+        }
+
+        public async Task<bool> ConfirmarCierreTanquesAsync(DateTime fecha, int userId, string userName, string rol)
+        {
+            using var connection = new SqlConnection(_connectionString);
+            bool esAdminOSup = rol.Contains("ADMIN", StringComparison.OrdinalIgnoreCase) || rol.Contains("SUPERVISOR", StringComparison.OrdinalIgnoreCase);
+            if (!esAdminOSup) throw new UnauthorizedAccessException("Solo un Supervisor o Administrador puede confirmar el cierre del día.");
+
+            var sql = @"
+                UPDATE TB_CONTROL_TANQUES_DIARIO
+                SET CierreConfirmado = 1,
+                    Estado = 'CONFIRMADO',
+                    CierreConfirmadoPorId = @userId,
+                    CierreConfirmadoPorNombre = @userName,
+                    CierreConfirmadoAt = GETDATE(),
+                    ModifiedBy = @userId,
+                    ModifiedAt = GETDATE()
+                WHERE Fecha = @fecha";
+
+            var rows = await connection.ExecuteAsync(sql, new { fecha = fecha.Date, userId, userName });
+            return rows > 0;
+        }
+
+        public async Task<IEnumerable<TanqueReceptoriaDto>> ListarTanquesReceptoriaAsync(bool soloActivos = false)
+        {
+            using var connection = new SqlConnection(_connectionString);
+            var sql = soloActivos
+                ? @"SELECT Id, Nombre, CapacidadLitros, TipoLeche, Orden, Activo, Observaciones
+                    FROM TB_TANQUES_RECEPTORIA
+                    WHERE Activo = 1
+                    ORDER BY Orden ASC, Id ASC"
+                : @"SELECT Id, Nombre, CapacidadLitros, TipoLeche, Orden, Activo, Observaciones
+                    FROM TB_TANQUES_RECEPTORIA
+                    ORDER BY Orden ASC, Id ASC";
+            return await connection.QueryAsync<TanqueReceptoriaDto>(sql);
+        }
+
+        public async Task<int> CrearTanqueReceptoriaAsync(GuardarTanqueReceptoriaDto dto)
+        {
+            if (string.IsNullOrWhiteSpace(dto.Nombre))
+                throw new ArgumentException("El nombre del tanque es obligatorio.");
+            if (dto.CapacidadLitros <= 0)
+                throw new ArgumentException("La capacidad en litros debe ser mayor a 0.");
+
+            using var connection = new SqlConnection(_connectionString);
+            var sql = @"
+                INSERT INTO TB_TANQUES_RECEPTORIA (Nombre, CapacidadLitros, TipoLeche, Orden, Activo, Observaciones, CreatedAt)
+                VALUES (@Nombre, @CapacidadLitros, @TipoLeche, @Orden, @Activo, @Observaciones, GETDATE());
+                SELECT CAST(SCOPE_IDENTITY() AS INT);";
+
+            return await connection.ExecuteScalarAsync<int>(sql, new
+            {
+                Nombre = dto.Nombre.Trim(),
+                dto.CapacidadLitros,
+                TipoLeche = string.IsNullOrWhiteSpace(dto.TipoLeche) ? "VACA" : dto.TipoLeche.Trim().ToUpper(),
+                Orden = dto.Orden <= 0 ? 1 : dto.Orden,
+                dto.Activo,
+                Observaciones = string.IsNullOrWhiteSpace(dto.Observaciones) ? null : dto.Observaciones.Trim()
+            });
+        }
+
+        public async Task<bool> ActualizarTanqueReceptoriaAsync(int id, GuardarTanqueReceptoriaDto dto)
+        {
+            if (string.IsNullOrWhiteSpace(dto.Nombre))
+                throw new ArgumentException("El nombre del tanque es obligatorio.");
+            if (dto.CapacidadLitros <= 0)
+                throw new ArgumentException("La capacidad en litros debe ser mayor a 0.");
+
+            using var connection = new SqlConnection(_connectionString);
+            var sql = @"
+                UPDATE TB_TANQUES_RECEPTORIA
+                SET Nombre = @Nombre,
+                    CapacidadLitros = @CapacidadLitros,
+                    TipoLeche = @TipoLeche,
+                    Orden = @Orden,
+                    Activo = @Activo,
+                    Observaciones = @Observaciones,
+                    UpdatedAt = GETDATE()
+                WHERE Id = @Id";
+
+            var rows = await connection.ExecuteAsync(sql, new
+            {
+                Id = id,
+                Nombre = dto.Nombre.Trim(),
+                dto.CapacidadLitros,
+                TipoLeche = string.IsNullOrWhiteSpace(dto.TipoLeche) ? "VACA" : dto.TipoLeche.Trim().ToUpper(),
+                Orden = dto.Orden <= 0 ? 1 : dto.Orden,
+                dto.Activo,
+                Observaciones = string.IsNullOrWhiteSpace(dto.Observaciones) ? null : dto.Observaciones.Trim()
+            });
+            return rows > 0;
+        }
+
+        public async Task<bool> EliminarTanqueReceptoriaAsync(int id)
+        {
+            using var connection = new SqlConnection(_connectionString);
+            var rows = await connection.ExecuteAsync("DELETE FROM TB_TANQUES_RECEPTORIA WHERE Id = @Id", new { Id = id });
+            return rows > 0;
+        }
+    }
+}

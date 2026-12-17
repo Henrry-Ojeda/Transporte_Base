@@ -6,20 +6,39 @@
       if (window.location.hostname === 'campoverde-omega.vercel.app') {
         window.location.replace('https://lacteos-campoverde.vercel.app' + window.location.pathname + window.location.search + window.location.hash);
       }
+      try {
+        var savedTheme = localStorage.getItem('transporte_theme_mode');
+        if (savedTheme === 'dark' || savedTheme === 'light') {
+          document.documentElement.setAttribute('data-theme', savedTheme);
+        }
+      } catch (e) {}
     </script>
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-    <meta name="theme-color" content="#0284c7" />
+    <meta name="theme-color" content="#090d16" />
+    <meta name="description" content="TrazaLac — Gestión Inteligente de Rutas, Receptoría, Calidad Lactoscan, Silos, Flota y Liquidaciones Lácteas." />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="TrazaLac" />
+    <meta property="og:title" content="TrazaLac — Gestión y Trazabilidad Láctea" />
+    <meta property="og:description" content="Gestión Inteligente de Rutas, Receptoría, Calidad Lactoscan, Silos, Flota y Liquidaciones Lácteas." />
+    <meta property="og:image" content="https://transporte-base.vercel.app/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="TrazaLac — Gestión y Trazabilidad Láctea" />
+    <meta name="twitter:description" content="Gestión Inteligente de Rutas, Receptoría, Calidad Lactoscan, Silos, Flota y Liquidaciones Lácteas." />
+    <meta name="twitter:image" content="https://transporte-base.vercel.app/og-image.png" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-    <meta name="apple-mobile-web-app-title" content="Rutas de Leche" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="TrazaLac" />
     <link rel="manifest" href="/manifest.json" />
-    <link rel="apple-touch-icon" href="/favicon.svg" />
-    <title>Rutas de Leche — Sistema de Gestión y Liquidación</title>
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <title>TrazaLac — Gestión y Trazabilidad Láctea</title>
     
     <style>
-      /* Evita cualquier parpadeo y mantiene el tema corporativo claro */
+      /* Evita parpadeo respetando tema claro u oscuro desde el primer frame */
       html, body {
         margin: 0;
         padding: 0;
@@ -29,13 +48,106 @@
         min-height: 100%;
         overflow-x: hidden;
       }
-      @keyframes pwaPulse {
-        0%, 100% { transform: scale(1); opacity: 0.9; }
-        50% { transform: scale(1.05); opacity: 1; }
+      html[data-theme="dark"], html[data-theme="dark"] body {
+        background-color: #0b0f14;
+        color: #f8fafc;
       }
-      @keyframes pwaBar {
-        0% { transform: translateX(-100%); }
-        100% { transform: translateX(200%); }
+      @keyframes tzBootSpin { to { transform: rotate(360deg); } }
+      @keyframes tzBootBreath {
+        0%, 100% { transform: scale(0.95); opacity: 0.65; }
+        50% { transform: scale(1.08); opacity: 1; }
+      }
+      @keyframes tzBootBar {
+        0% { transform: translateX(-115%); }
+        100% { transform: translateX(265%); }
+      }
+      #pwa-splash {
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        text-align: center;
+        background: radial-gradient(circle at 50% 42%, rgba(16,185,129,0.10), #f8fafc 64%);
+      }
+      html[data-theme="dark"] #pwa-splash {
+        background: radial-gradient(circle at 50% 42%, rgba(16,185,129,0.16), #0b0f14 64%);
+      }
+      .tz-boot-stage {
+        position: relative;
+        width: 112px;
+        height: 112px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        margin-bottom: 20px;
+      }
+      .tz-boot-aura {
+        position: absolute;
+        inset: -8px;
+        border-radius: 50%;
+        background: radial-gradient(circle, rgba(16,185,129,0.32) 0%, rgba(245,158,11,0.14) 48%, transparent 72%);
+        animation: tzBootBreath 2.4s ease-in-out infinite;
+      }
+      .tz-boot-ring {
+        position: absolute;
+        inset: 0;
+        border-radius: 50%;
+        background: conic-gradient(from 0deg, transparent 10%, #10b981 48%, #34d399 75%, #f59e0b 100%);
+        -webkit-mask-image: radial-gradient(farthest-side, transparent calc(100% - 3.5px), #000 calc(100% - 3px));
+        mask-image: radial-gradient(farthest-side, transparent calc(100% - 3.5px), #000 calc(100% - 3px));
+        animation: tzBootSpin 1.25s linear infinite;
+      }
+      .tz-boot-icon {
+        position: relative;
+        width: 78px;
+        height: 78px;
+        border-radius: 20px;
+        display: block;
+        object-fit: cover;
+        box-shadow: 0 12px 28px rgba(11, 15, 20, 0.32);
+      }
+      .tz-boot-title {
+        font-size: 24px;
+        font-weight: 800;
+        margin: 0 0 6px 0;
+        color: #0f172a;
+        letter-spacing: -0.4px;
+      }
+      html[data-theme="dark"] .tz-boot-title {
+        color: #f8fafc;
+      }
+      .tz-boot-sub {
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 2px;
+        text-transform: uppercase;
+        color: #64748b;
+        margin: 0 0 18px 0;
+      }
+      html[data-theme="dark"] .tz-boot-sub {
+        color: #94a3b8;
+      }
+      .tz-boot-bar-track {
+        width: 156px;
+        height: 3.5px;
+        background: rgba(148,163,184,0.22);
+        border-radius: 999px;
+        overflow: hidden;
+        position: relative;
+      }
+      .tz-boot-bar-fill {
+        width: 62px;
+        height: 100%;
+        background: linear-gradient(90deg, #10b981, #34d399, #f59e0b);
+        border-radius: 999px;
+        animation: tzBootBar 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .tz-boot-ring { animation-duration: 6s; }
+        .tz-boot-aura { animation: none; opacity: 0.7; }
+        .tz-boot-bar-fill { animation-duration: 5s; }
       }
     </style>
 
@@ -51,18 +163,20 @@
   <body>
     <!-- App Shell Splash: Se muestra instantáneamente y React lo reemplaza al montar -->
     <div id="root">
-      <div id="pwa-splash" style="min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px; text-align: center; background: #f8fafc;">
-        <div style="width: 76px; height: 76px; border-radius: 22px; background: linear-gradient(135deg, #0284c7, #1d4ed8); display: flex; align-items: center; justify-content: center; margin-bottom: 16px; animation: pwaPulse 2s infinite ease-in-out; box-shadow: 0 8px 24px rgba(2, 132, 199, 0.25);">
-          <img src="/favicon.svg" alt="Rutas de Leche" style="width: 64px; height: 64px; display: block;" />
+      <div id="pwa-splash" role="status" aria-live="polite" aria-label="Iniciando TrazaLac">
+        <div class="tz-boot-stage">
+          <div class="tz-boot-aura"></div>
+          <div class="tz-boot-ring"></div>
+          <img class="tz-boot-icon" src="/icon-192.png" alt="TrazaLac" />
         </div>
-        <h2 style="font-size: 20px; font-weight: 800; margin: 0 0 6px 0; color: #0f172a; letter-spacing: -0.3px;">
-          Rutas de Transporte
+        <h2 class="tz-boot-title">
+          Traza<span style="background:linear-gradient(135deg,#10b981 0%,#34d399 65%,#f59e0b 100%);-webkit-background-clip:text;-webkit-text-fill-color:transparent;">Lac</span>
         </h2>
-        <p id="pwa-splash-text" style="font-size: 13px; color: #64748b; margin: 0 0 22px 0;">
+        <p id="pwa-splash-text" class="tz-boot-sub">
           Iniciando sistema...
         </p>
-        <div style="width: 140px; height: 4px; background: #e2e8f0; border-radius: 999px; overflow: hidden; position: relative;">
-          <div style="width: 60px; height: 100%; background: #0284c7; border-radius: 999px; position: absolute; animation: pwaBar 1.4s infinite ease-in-out;"></div>
+        <div class="tz-boot-bar-track">
+          <div class="tz-boot-bar-fill"></div>
         </div>
       </div>
     </div>

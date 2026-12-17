@@ -11,6 +11,8 @@ export interface ControlRutaDto {
   choferId?: number;
   choferNombre?: string;
   procesoActualId?: number;
+  devueltoReceptoria?: boolean;
+  motivoDevolucion?: string;
   rutaLogisticaId?: number;
   rutasLogisticasIds?: number[];
   rutasLogisticasNombres?: string;
@@ -38,6 +40,8 @@ export interface ControlRutaDto {
   observaciones?: string;
   fincasPlanificadasIds?: number[];
   createdAt: string;
+  createdBy?: number | null;
+  creadoPorChofer?: boolean;
   fincasDetalle?: ControlRutaFincaDto[];
   entregasDetalle?: ControlRutaEntregaDto[];
 }
@@ -96,6 +100,7 @@ export interface RutaLogisticaDto {
 export interface DespachoCompaniaDto {
   id: number;
   fecha: string;
+  cicloId?: number;
   usuarioId?: number;
   conductorId?: number;
   nombreConductor?: string;
@@ -118,6 +123,7 @@ export interface DespachoCompaniaDto {
   controlRutaId?: number;
   codigoTicket?: string;
   esPrincipal?: boolean;
+  esSalidaDeSilo?: boolean;
   fotoReciboUrl?: string;
   createdAt?: string;
 }
@@ -162,8 +168,28 @@ export interface ControlTanquesDiarioDto {
   cierreConfirmadoAt?: string;
   estado?: string;
   filasRecepcionJson?: string;
+  lecturasTanquesJson?: string;
   observaciones?: string;
   puedeModificar?: boolean;
+}
+
+export interface TanqueReceptoriaDto {
+  id: number;
+  nombre: string;
+  capacidadLitros: number;
+  tipoLeche: string;
+  orden: number;
+  activo: boolean;
+  observaciones?: string;
+}
+
+export interface GuardarTanqueReceptoriaDto {
+  nombre: string;
+  capacidadLitros: number;
+  tipoLeche: string;
+  orden: number;
+  activo: boolean;
+  observaciones?: string;
 }
 
 export interface PlanificacionRutaChoferDto {
@@ -252,6 +278,9 @@ export interface BalanceVolumetricoDto {
   fechaInicio?: string;
   fechaFin?: string;
   stockInicialTanque: number;
+  ajusteFinalSiloLitros?: number;
+  motivoAjusteFinalSilo?: string;
+  ajusteFinalSiloFecha?: string;
   totalRecolectadoFincas: number;
   totalEntradasTanque: number;
   totalSalidasTanque: number;
@@ -259,6 +288,10 @@ export interface BalanceVolumetricoDto {
   totalEntregasDirectas: number;
   totalComercializadoCompanias: number;
   totalMermaRuta: number;
+  totalMermaQueseras?: number;
+  totalMermaSilo?: number;
+  totalMermaConsolidada?: number;
+  porcentajeMermaConsolidada?: number;
   diferenciaDescuadre: number;
   proceso1_FincaReceptoria: ResumenProcesoDto;
   proceso2_FincaReceptoriaCompania: ResumenProcesoDto;

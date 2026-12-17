@@ -1,12 +1,45 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { User, Lock, Eye, EyeOff, LogIn, AlertTriangle, Loader2, Building2, Hash, Smartphone, KeyRound, QrCode } from 'lucide-react';
-import { QrDescargaAppModal, esTenantVergelCarrillo } from '@/components/common/QrDescargaAppModal';
+import { User, Lock, Eye, EyeOff, LogIn, AlertTriangle, Loader2, Hash, Smartphone, KeyRound, QrCode } from 'lucide-react';
+import { QrDescargaAppModal, tieneModuloAppMovil } from '@/components/common/QrDescargaAppModal';
 import { useAuthStore } from '@/stores/authStore';
 import { useThemeStore } from '@/stores/themeStore';
 import { authApi } from '@/api/auth.api';
 import { isTokenExpired, AUTH_TOKEN_KEY } from '@/api/client';
 import { updateAppIcon } from '@/utils/pwaIcons';
+
+function getTituloEmpresaLogin(nombreRaw?: string | null): {
+  eyebrow: string;
+  empresaDisplay: string | null;
+  tituloCompleto: string;
+} {
+  const raw = String(nombreRaw || '').trim();
+  const esGenerico =
+    !raw ||
+    /^sistema\s+(de\s+)?transporte(\s+v\d+)?(\s*\(.*\))?$/i.test(raw) ||
+    /^trazalac$/i.test(raw) ||
+    /producto\s+base|demo/i.test(raw);
+
+  if (esGenerico) {
+    return {
+      eyebrow: 'SISTEMA DE TRANSPORTE',
+      empresaDisplay: null,
+      tituloCompleto: 'Sistema de Transporte',
+    };
+  }
+
+  const limpio = raw
+    .replace(/^sistema\s+de\s+transporte\s+/i, '')
+    .replace(/^transporte\s+/i, '')
+    .trim();
+
+  const finalEmpresa = limpio || raw;
+  return {
+    eyebrow: 'SISTEMA DE TRANSPORTE',
+    empresaDisplay: finalEmpresa,
+    tituloCompleto: `Sistema de Transporte ${finalEmpresa}`,
+  };
+}
 
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
@@ -20,13 +53,15 @@ export const LoginPage: React.FC = () => {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [modalQrApp, setModalQrApp] = useState(false);
-  const mostrarQrVergel = esTenantVergelCarrillo();
+  const [mostrarQrApp, setMostrarQrApp] = useState<boolean>(() => tieneModuloAppMovil());
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [empresaNombre, setEmpresaNombre] = useState<string>(defaultNombre);
+  const [empresaLogo, setEmpresaLogo] = useState<string | null>(null);
   const [modoAcceso, setModoAcceso] = useState<'credenciales' | 'codigo'>('credenciales');
   const [codigoInput, setCodigoInput] = useState('');
   const [vinculando, setVinculando] = useState(false);
+  const isDark = theme === 'dark';
 
   // Resolución 100% dinámica de la empresa desde SaaS Master (cero datos duros)
   useEffect(() => {
@@ -43,10 +78,18 @@ export const LoginPage: React.FC = () => {
     }
 
     authApi.getTenantInfo()
-      .then((info) => {
-        if (mounted && info?.nombre) {
+      .then((info: any) => {
+        if (!mounted) return;
+        if (info?.nombre) {
           setEmpresaNombre(info.nombre);
           updateAppIcon(info.logoUrl, info.nombre);
+        }
+        if (info?.logoUrl) {
+          setEmpresaLogo(info.logoUrl);
+        }
+        const mods = info?.modulos ?? info?.modulosHabilitados ?? info?.ModulosHabilitados;
+        if (Array.isArray(mods)) {
+          setMostrarQrApp(tieneModuloAppMovil(mods));
         }
       })
       .catch(() => {
@@ -91,15 +134,22 @@ export const LoginPage: React.FC = () => {
         username: response.username,
         nombreCompleto: response.nombreCompleto,
         rol: response.rol,
+        esSuperAdmin: response.esSuperAdmin === true,
         permisos: Array.isArray(response.permisos) ? response.permisos : [],
         modulosHabilitados: response.modulosHabilitados,
         empresaCodigo: response.empresaCodigo,
         empresaNombre: response.empresaNombre,
       });
 
-      // Si el usuario es CHOFER (o entra desde terminal móvil), sincronizar movil_device_info
+      // Si el usuario tiene camión asignado o acceso móvil, sincronizar movil_device_info
       // para evitar que /movil vuelva a pedir credenciales al redirigir desde /login
-      if ((response.rol || '').toUpperCase() === 'CHOFER') {
+      const permisosArr = Array.isArray(response.permisos) ? response.permisos : [];
+      const esPerfilMovil =
+        Number((response as any).camionId || 0) > 0 ||
+        permisosArr.some((p: string) => String(p).toUpperCase().includes('MOVIL')) ||
+        (response.rol || '').toUpperCase().includes('CHOFER') ||
+        (response.rol || '').toUpperCase().includes('CONDUCTOR');
+      if (esPerfilMovil) {
         const dispData = {
           token: response.token,
           empresaCodigo: response.empresaCodigo,
@@ -108,7 +158,7 @@ export const LoginPage: React.FC = () => {
           username: response.username,
           nombreCompleto: response.nombreCompleto,
           rol: response.rol,
-          permisos: Array.isArray(response.permisos) ? response.permisos : [],
+          permisos: permisosArr,
           camionId: (response as any).camionId,
           placaCamion: (response as any).placaCamion,
           modulosHabilitados: response.modulosHabilitados || [],
@@ -121,7 +171,7 @@ export const LoginPage: React.FC = () => {
       navigate(from, { replace: true });
     } catch (err: any) {
       console.error('Error al iniciar sesión:', err);
-      setError(err.message || 'Usuario o contraseña incorrectos. Verifica tus credenciales.');
+      setError(err?.response?.data?.message || err?.message || 'Usuario o contraseña incorrectos. Verifica tus credenciales.');
     } finally {
       setLoading(false);
     }
@@ -169,6 +219,7 @@ export const LoginPage: React.FC = () => {
         username: res.username,
         nombreCompleto: res.nombreCompleto,
         rol: res.rol,
+        esSuperAdmin: (res as any).esSuperAdmin === true,
         permisos: Array.isArray(res.permisos) ? res.permisos : [],
         modulosHabilitados: res.modulosHabilitados,
         empresaCodigo: res.empresaCodigo,
@@ -184,412 +235,595 @@ export const LoginPage: React.FC = () => {
     }
   };
 
+  const { eyebrow, empresaDisplay, tituloCompleto } = getTituloEmpresaLogin(empresaNombre);
+
   return (
-    <div 
-      className="min-h-screen w-full flex flex-col items-center justify-center p-4 relative overflow-hidden select-none"
-      style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: 'var(--t-bg)', color: 'var(--t-text)' }}
+    <div
+      className="min-h-screen w-full flex flex-col items-center justify-center p-4 sm:p-6 relative overflow-hidden select-none"
+      style={{
+        minHeight: '100vh',
+        background: isDark ? '#0b0f14' : '#f1f5f9',
+        color: isDark ? '#f8fafc' : '#0f172a',
+      }}
     >
-      {/* Botón rápido Modo Claro / Oscuro en Login */}
+      {/* Fondo sutil con cuadrícula ligera y halos Esmeralda / Dorado */}
+      <div
+        className="fixed inset-0 pointer-events-none"
+        style={{
+          backgroundImage: isDark
+            ? 'linear-gradient(rgba(148,163,184,0.045) 1px, transparent 1px), linear-gradient(90deg, rgba(148,163,184,0.045) 1px, transparent 1px)'
+            : 'linear-gradient(rgba(15,23,42,0.035) 1px, transparent 1px), linear-gradient(90deg, rgba(15,23,42,0.035) 1px, transparent 1px)',
+          backgroundSize: '48px 48px',
+        }}
+      />
+      <div className="fixed inset-0 pointer-events-none overflow-hidden">
+        <div
+          className="absolute -top-36 -left-32 w-[26rem] h-[26rem] rounded-full blur-3xl"
+          style={{ background: isDark ? 'rgba(16, 185, 129, 0.14)' : 'rgba(16, 185, 129, 0.11)' }}
+        />
+        <div
+          className="absolute -bottom-36 -right-28 w-[22rem] h-[22rem] rounded-full blur-3xl"
+          style={{ background: isDark ? 'rgba(245, 158, 11, 0.10)' : 'rgba(245, 158, 11, 0.08)' }}
+        />
+      </div>
+
+      {/* Botón rápido Modo Claro / Oscuro */}
       <button
         type="button"
         onClick={toggleTheme}
+        aria-label={theme === 'light' ? 'Cambiar a modo oscuro' : 'Cambiar a modo claro'}
         style={{
           position: 'fixed',
           top: '16px',
           right: '16px',
           zIndex: 20,
-          background: 'var(--t-surface-solid)',
-          border: '1px solid var(--t-border)',
-          color: 'var(--t-text)',
+          background: isDark ? 'rgba(20, 27, 36, 0.92)' : 'rgba(255, 255, 255, 0.92)',
+          border: isDark ? '1px solid #22303c' : '1px solid #cbd5e1',
+          color: isDark ? '#f8fafc' : '#0f172a',
           borderRadius: '999px',
           padding: '7px 14px',
           fontSize: '12px',
           fontWeight: 700,
           cursor: 'pointer',
-          boxShadow: 'var(--t-shadow)',
+          backdropFilter: 'blur(10px)',
+          boxShadow: '0 6px 18px rgba(0,0,0,0.10)',
         }}
       >
         {theme === 'light' ? '🌙 Modo Oscuro' : '☀️ Modo Claro'}
       </button>
 
-      {/* Fondo decorativo fijo */}
-      <div className="fixed inset-0 pointer-events-none overflow-hidden">
-        <div className="absolute -top-32 -left-32 w-96 h-96 bg-blue-600/15 rounded-full blur-3xl" />
-        <div className="absolute -bottom-32 -right-32 w-96 h-96 bg-indigo-600/15 rounded-full blur-3xl" />
-      </div>
-
-      <div 
-        className="w-full max-w-md rounded-3xl shadow-2xl relative z-10 glass-card"
-        style={{ maxWidth: '440px', padding: '2.5rem', margin: 'auto', background: 'var(--t-surface)', border: '1px solid var(--t-border)', backdropFilter: 'blur(14px)' }}
+      {/* Tarjeta Ejecutiva Minimalista (Split limpio en Escritorio / Compacta en Móvil) */}
+      <div
+        className="w-full max-w-[820px] rounded-3xl shadow-2xl relative z-10 overflow-hidden grid grid-cols-1 md:grid-cols-12"
+        style={{
+          background: isDark ? '#141b24' : '#ffffff',
+          border: isDark ? '1px solid #22303c' : '1px solid #e2e8f0',
+          boxShadow: isDark
+            ? '0 28px 64px -16px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(16,185,129,0.08)'
+            : '0 24px 56px -16px rgba(15, 23, 42, 0.14)',
+        }}
       >
-        {/* Cabecera / Logo */}
-        <div className="text-center mb-8" style={{ textAlign: 'center', marginBottom: '2rem' }}>
-          <div 
-            className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center mx-auto mb-4 text-3xl shadow-lg shadow-blue-500/30"
-            style={{ width: '4rem', height: '4rem', margin: '0 auto 1rem auto', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-          >
-            🥛
-          </div>
-          <h1 className="text-2xl font-black text-slate-900 tracking-tight" style={{ fontSize: '1.5rem', fontWeight: 900 }}>
-            Iniciar Sesión
-          </h1>
-          <div 
-            className="inline-flex items-center gap-1.5 px-3 py-1 mt-2 rounded-full bg-blue-50 border border-blue-200 text-blue-700 text-xs font-bold"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.375rem', padding: '0.25rem 0.75rem', marginTop: '0.5rem', borderRadius: '9999px' }}
-          >
-            <Building2 className="w-3.5 h-3.5" style={{ width: '0.875rem', height: '0.875rem' }} />
-            <span>{empresaNombre}</span>
-          </div>
-          <p className="text-xs sm:text-sm text-slate-500 mt-2 font-medium" style={{ marginTop: '0.5rem', color: '#64748b', fontSize: '0.875rem' }}>
-            Sistema de Transporte y Liquidación de Leche
-          </p>
-
-          {/* Alerta de sesión expirada */}
-          {sessionExpiredMessage && (
-            <div className="mt-4 p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-800 text-xs font-semibold flex items-center gap-2 text-left" style={{ marginTop: '1rem', padding: '0.75rem' }}>
-              <AlertTriangle className="w-4 h-4 flex-shrink-0 text-amber-600" />
-              <span>{sessionExpiredMessage}</span>
-            </div>
-          )}
-
-          {/* Alerta de error de autenticación */}
-          {error && (
-            <div className="mt-4 p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs font-semibold flex items-center gap-2 text-left" style={{ marginTop: '1rem', padding: '0.75rem' }}>
-              <AlertTriangle className="w-4 h-4 flex-shrink-0 text-rose-600" />
-              <span>{error}</span>
-            </div>
-          )}
-        </div>
-
-        {/* SELECTOR DE PESTAÑAS: USUARIO/CLAVE VS CÓDIGO 6 DÍGITOS */}
+        {/* Barra superior de identidad (Esmeralda ➔ Menta ➔ Dorado) */}
         <div
+          className="md:col-span-12 h-[3.5px] w-full"
+          style={{ background: 'linear-gradient(90deg, #10b981 0%, #34d399 58%, #f59e0b 100%)' }}
+        />
+
+        {/* PANEL IZQUIERDO DE MARCA — Limpio, aireado y centrado */}
+        <div
+          className="hidden md:flex md:col-span-5 flex-col items-center justify-center text-center px-8 py-12 relative overflow-hidden"
           style={{
-            display: 'grid',
-            gridTemplateColumns: '1fr 1fr',
-            gap: '6px',
-            background: '#f1f5f9',
-            padding: '4px',
-            borderRadius: '14px',
-            marginBottom: '1.25rem',
+            background: '#0b0f14',
+            borderRight: isDark ? '1px solid #22303c' : '1px solid rgba(15, 23, 42, 0.08)',
           }}
         >
-          <button
-            type="button"
-            onClick={() => { setModoAcceso('credenciales'); setError(null); }}
+          <div
+            className="absolute inset-0 pointer-events-none"
             style={{
-              padding: '9px 6px',
-              borderRadius: '10px',
-              border: 'none',
-              background: modoAcceso === 'credenciales' ? '#ffffff' : 'transparent',
-              color: modoAcceso === 'credenciales' ? '#2563eb' : '#64748b',
-              fontWeight: 800,
-              fontSize: '12.5px',
-              cursor: 'pointer',
-              boxShadow: modoAcceso === 'credenciales' ? '0 2px 6px rgba(0,0,0,0.08)' : 'none',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '6px',
-              transition: 'all 0.2s',
+              backgroundImage:
+                'linear-gradient(rgba(148,163,184,0.05) 1px, transparent 1px), linear-gradient(90deg, rgba(148,163,184,0.05) 1px, transparent 1px)',
+              backgroundSize: '32px 32px',
             }}
-          >
-            <User className="w-4 h-4" />
-            <span>Usuario y Clave</span>
-          </button>
+          />
+          <div
+            className="absolute top-1/3 left-1/2 -translate-x-1/2 -translate-y-1/2 w-56 h-56 rounded-full blur-3xl pointer-events-none"
+            style={{ background: 'rgba(16, 185, 129, 0.22)' }}
+          />
+          <div
+            className="absolute -bottom-16 right-0 w-44 h-44 rounded-full blur-3xl pointer-events-none"
+            style={{ background: 'rgba(245, 158, 11, 0.14)' }}
+          />
 
-          <button
-            type="button"
-            onClick={() => { setModoAcceso('codigo'); setError(null); }}
-            style={{
-              padding: '9px 6px',
-              borderRadius: '10px',
-              border: 'none',
-              background: modoAcceso === 'codigo' ? '#ffffff' : 'transparent',
-              color: modoAcceso === 'codigo' ? '#059669' : '#64748b',
-              fontWeight: 800,
-              fontSize: '12.5px',
-              cursor: 'pointer',
-              boxShadow: modoAcceso === 'codigo' ? '0 2px 6px rgba(0,0,0,0.08)' : 'none',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '6px',
-              transition: 'all 0.2s',
-            }}
-          >
-            <Hash className="w-4 h-4" />
-            <span>Código 6 Dígitos</span>
-          </button>
-        </div>
-
-        {modoAcceso === 'codigo' ? (
-          /* FORMULARIO DE ACCESO POR CÓDIGO DE 6 DÍGITOS */
-          <form onSubmit={handleVincularCodigo} style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-            <div style={{ textAlign: 'center', marginBottom: '0.25rem' }}>
-              <div style={{ fontSize: '11px', color: '#059669', textTransform: 'uppercase', fontWeight: 800, letterSpacing: '0.8px', marginBottom: '4px' }}>
-                Acceso Móvil / Terminal
-              </div>
-              <p style={{ fontSize: '13px', color: '#64748b', margin: 0 }}>
-                Ingresa el código numérico de 6 dígitos para acceder al sistema.
-              </p>
-            </div>
-
-            <div>
-              <label 
-                className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2"
-                style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: '#059669', textTransform: 'uppercase', marginBottom: '0.5rem', textAlign: 'center' }}
-              >
-                Código de Verificación
-              </label>
-              <input
-                type="text"
-                inputMode="numeric"
-                pattern="[0-9]*"
-                maxLength={7}
-                value={codigoInput}
-                onChange={(e) => setCodigoInput(e.target.value.replace(/\D/g, ''))}
-                placeholder="000 000"
-                autoFocus
-                disabled={vinculando}
-                required
+          <div className="relative z-10 flex flex-col items-center">
+            <div className="relative mb-5">
+              <img
+                src="/icon-192.png"
+                alt="TrazaLac"
+                className="w-[88px] h-[88px] rounded-[22px] shadow-2xl"
                 style={{
-                  width: '100%',
-                  height: '56px',
-                  borderRadius: '0.75rem',
-                  border: '2px solid #059669',
-                  backgroundColor: '#f0fdf4',
-                  fontSize: '1.75rem',
-                  fontWeight: 900,
-                  letterSpacing: '8px',
-                  textAlign: 'center',
-                  color: '#059669',
-                  outline: 'none',
-                  boxShadow: '0 4px 15px rgba(5, 150, 105, 0.15)',
+                  boxShadow: '0 16px 36px rgba(16, 185, 129, 0.30)',
+                  border: '1.5px solid rgba(16, 185, 129, 0.38)',
                 }}
               />
+              {empresaLogo && (
+                <div
+                  className="absolute -bottom-2 -right-2 w-9 h-9 rounded-xl bg-white p-1 shadow-lg border border-slate-200 flex items-center justify-center overflow-hidden"
+                  title={tituloCompleto}
+                >
+                  <img src={empresaLogo} alt={tituloCompleto} className="w-full h-full object-contain" />
+                </div>
+              )}
             </div>
 
-            <button
-              type="submit"
-              disabled={vinculando || codigoInput.trim().length < 6}
+            <div className="text-[30px] font-black tracking-tight text-white leading-none">
+              Traza<span className="tz-brand-lac">Lac</span>
+            </div>
+
+            {/* Separador de marca */}
+            <div
+              className="w-12 h-[2px] rounded-full my-5"
+              style={{ background: 'linear-gradient(90deg, #10b981, #f59e0b)' }}
+            />
+
+            {/* Identidad dinámica: SISTEMA DE TRANSPORTE + Nombre Empresa */}
+            <div className="space-y-1.5 max-w-[240px]">
+              <div
+                className="text-[10.5px] font-extrabold uppercase tracking-[0.2em]"
+                style={{ color: '#34d399' }}
+              >
+                {eyebrow}
+              </div>
+              {empresaDisplay && (
+                <div className="text-[17px] font-extrabold text-white leading-snug tracking-tight">
+                  {empresaDisplay}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* PANEL DERECHO DE ACCESO (Formulario enfocado y sin ruido) */}
+        <div className="md:col-span-7 p-6 sm:p-10 flex flex-col justify-center">
+          {/* Cabecera */}
+          <div className="text-center md:text-left mb-6">
+            {/* Identidad compacta visible solo en móvil */}
+            <div className="flex md:hidden flex-col items-center mb-5">
+              <div className="relative mb-3">
+                <img
+                  src="/icon-192.png"
+                  alt="TrazaLac"
+                  className="w-[70px] h-[70px] rounded-2xl shadow-xl"
+                  style={{
+                    boxShadow: '0 12px 28px rgba(16, 185, 129, 0.28)',
+                    border: '1.5px solid rgba(16, 185, 129, 0.35)',
+                  }}
+                />
+                {empresaLogo && (
+                  <div className="absolute -bottom-1.5 -right-1.5 w-8 h-8 rounded-lg bg-white p-1 shadow border border-slate-200 flex items-center justify-center overflow-hidden">
+                    <img src={empresaLogo} alt={tituloCompleto} className="w-full h-full object-contain" />
+                  </div>
+                )}
+              </div>
+              <div
+                className="text-[10px] font-extrabold uppercase tracking-[0.18em]"
+                style={{ color: isDark ? '#34d399' : '#059669' }}
+              >
+                {eyebrow}
+              </div>
+              {empresaDisplay && (
+                <div
+                  className="text-sm font-extrabold mt-0.5"
+                  style={{ color: isDark ? '#f8fafc' : '#0f172a' }}
+                >
+                  {empresaDisplay}
+                </div>
+              )}
+            </div>
+
+            <h1
               style={{
-                width: '100%',
-                marginTop: '0.5rem',
-                padding: '0.875rem 1rem',
-                borderRadius: '0.75rem',
+                fontSize: '1.6rem',
+                fontWeight: 900,
+                color: isDark ? '#f8fafc' : '#0f172a',
+                margin: 0,
+                letterSpacing: '-0.025em',
+              }}
+            >
+              Iniciar Sesión
+            </h1>
+            <p
+              style={{
+                marginTop: '0.3rem',
+                color: isDark ? '#94a3b8' : '#64748b',
+                fontSize: '0.84rem',
+                fontWeight: 500,
+              }}
+            >
+              Ingresa tus credenciales para continuar
+            </p>
+
+            {/* Alerta de sesión expirada */}
+            {sessionExpiredMessage && (
+              <div
+                className="mt-4 p-3 rounded-xl text-xs font-semibold flex items-center gap-2 text-left"
+                style={{
+                  background: isDark ? 'rgba(245, 158, 11, 0.14)' : '#fffbeb',
+                  border: isDark ? '1px solid rgba(245, 158, 11, 0.38)' : '1px solid #fde68a',
+                  color: isDark ? '#fcd34d' : '#92400e',
+                }}
+              >
+                <AlertTriangle className="w-4 h-4 flex-shrink-0 text-amber-500" />
+                <span>{sessionExpiredMessage}</span>
+              </div>
+            )}
+
+            {/* Alerta de error de autenticación */}
+            {error && (
+              <div
+                className="mt-4 p-3 rounded-xl text-xs font-semibold flex items-center gap-2 text-left"
+                style={{
+                  background: isDark ? 'rgba(244, 63, 94, 0.14)' : '#fff1f2',
+                  border: isDark ? '1px solid rgba(244, 63, 94, 0.38)' : '1px solid #fecdd3',
+                  color: isDark ? '#fda4af' : '#9f1239',
+                }}
+              >
+                <AlertTriangle className="w-4 h-4 flex-shrink-0 text-rose-500" />
+                <span>{error}</span>
+              </div>
+            )}
+          </div>
+
+          {/* SELECTOR DE PESTAÑAS: USUARIO/CLAVE VS CÓDIGO 6 DÍGITOS */}
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr',
+              gap: '6px',
+              background: isDark ? '#0b0f14' : '#f1f5f9',
+              border: isDark ? '1px solid #22303c' : '1px solid #e2e8f0',
+              padding: '4px',
+              borderRadius: '14px',
+              marginBottom: '1.25rem',
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => { setModoAcceso('credenciales'); setError(null); }}
+              style={{
+                padding: '9px 6px',
+                borderRadius: '10px',
                 border: 'none',
-                background: codigoInput.trim().length >= 6 ? 'linear-gradient(to right, #10b981, #059669)' : '#cbd5e1',
-                color: '#ffffff',
-                fontSize: '0.875rem',
-                fontWeight: 700,
+                background: modoAcceso === 'credenciales'
+                  ? (isDark ? 'rgba(16, 185, 129, 0.18)' : '#ffffff')
+                  : 'transparent',
+                color: modoAcceso === 'credenciales'
+                  ? (isDark ? '#34d399' : '#059669')
+                  : (isDark ? '#94a3b8' : '#64748b'),
+                fontWeight: 800,
+                fontSize: '12.5px',
+                cursor: 'pointer',
+                boxShadow: modoAcceso === 'credenciales' ? '0 2px 8px rgba(0,0,0,0.10)' : 'none',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                gap: '0.5rem',
-                cursor: codigoInput.trim().length >= 6 ? 'pointer' : 'not-allowed',
-                boxShadow: codigoInput.trim().length >= 6 ? '0 10px 15px -3px rgba(16, 185, 129, 0.3)' : 'none',
+                gap: '6px',
+                transition: 'all 0.2s',
               }}
             >
-              {vinculando ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Verificando código...</span>
-                </>
-              ) : (
-                <>
-                  <KeyRound className="w-5 h-5" />
-                  <span>Vincular y Entrar</span>
-                </>
-              )}
+              <User className="w-4 h-4" />
+              <span>Usuario y Clave</span>
             </button>
 
-            <div style={{ textAlign: 'center', marginTop: '0.25rem' }}>
+            <button
+              type="button"
+              onClick={() => { setModoAcceso('codigo'); setError(null); }}
+              style={{
+                padding: '9px 6px',
+                borderRadius: '10px',
+                border: 'none',
+                background: modoAcceso === 'codigo'
+                  ? (isDark ? 'rgba(245, 158, 11, 0.16)' : '#ffffff')
+                  : 'transparent',
+                color: modoAcceso === 'codigo'
+                  ? (isDark ? '#fbbf24' : '#b45309')
+                  : (isDark ? '#94a3b8' : '#64748b'),
+                fontWeight: 800,
+                fontSize: '12.5px',
+                cursor: 'pointer',
+                boxShadow: modoAcceso === 'codigo' ? '0 2px 8px rgba(0,0,0,0.10)' : 'none',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '6px',
+                transition: 'all 0.2s',
+              }}
+            >
+              <Hash className="w-4 h-4" />
+              <span>Código 6 Dígitos</span>
+            </button>
+          </div>
+
+          {modoAcceso === 'codigo' ? (
+            /* FORMULARIO DE ACCESO POR CÓDIGO DE 6 DÍGITOS */
+            <form onSubmit={handleVincularCodigo} style={{ display: 'flex', flexDirection: 'column', gap: '1.15rem' }}>
+              <div style={{ textAlign: 'center', marginBottom: '0.15rem' }}>
+                <div style={{ fontSize: '11px', color: isDark ? '#34d399' : '#059669', textTransform: 'uppercase', fontWeight: 800, letterSpacing: '0.8px', marginBottom: '4px' }}>
+                  Acceso Móvil / Terminal
+                </div>
+                <p style={{ fontSize: '13px', color: isDark ? '#94a3b8' : '#64748b', margin: 0 }}>
+                  Ingresa el código numérico de 6 dígitos para acceder al sistema.
+                </p>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="trazalac-codigo-6"
+                  style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: isDark ? '#34d399' : '#059669', textTransform: 'uppercase', marginBottom: '0.5rem', textAlign: 'center' }}
+                >
+                  Código de Verificación
+                </label>
+                <input
+                  id="trazalac-codigo-6"
+                  name="one-time-code"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  enterKeyHint="done"
+                  pattern="[0-9]*"
+                  maxLength={6}
+                  value={codigoInput}
+                  onChange={(e) => setCodigoInput(e.target.value.replace(/\D/g, ''))}
+                  placeholder="000 000"
+                  autoFocus
+                  disabled={vinculando}
+                  required
+                  style={{
+                    width: '100%',
+                    height: '56px',
+                    borderRadius: '0.75rem',
+                    border: '2px solid #10b981',
+                    backgroundColor: isDark ? '#0b0f14' : '#ecfdf5',
+                    fontSize: '1.75rem',
+                    fontWeight: 900,
+                    letterSpacing: '8px',
+                    textAlign: 'center',
+                    color: isDark ? '#34d399' : '#047857',
+                    outline: 'none',
+                    boxShadow: '0 4px 16px rgba(16, 185, 129, 0.16)',
+                  }}
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={vinculando || codigoInput.trim().length < 6}
+                style={{
+                  width: '100%',
+                  marginTop: '0.25rem',
+                  padding: '0.875rem 1rem',
+                  borderRadius: '0.75rem',
+                  border: 'none',
+                  background: codigoInput.trim().length >= 6
+                    ? 'linear-gradient(135deg, #10b981 0%, #059669 100%)'
+                    : (isDark ? '#1e293b' : '#cbd5e1'),
+                  color: '#ffffff',
+                  fontSize: '0.875rem',
+                  fontWeight: 800,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '0.5rem',
+                  cursor: codigoInput.trim().length >= 6 ? 'pointer' : 'not-allowed',
+                  boxShadow: codigoInput.trim().length >= 6 ? '0 10px 22px -4px rgba(16, 185, 129, 0.4)' : 'none',
+                }}
+              >
+                {vinculando ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Verificando código...</span>
+                  </>
+                ) : (
+                  <>
+                    <KeyRound className="w-5 h-5" />
+                    <span>Vincular y Entrar</span>
+                  </>
+                )}
+              </button>
+
+              <div style={{ textAlign: 'center', marginTop: '0.15rem' }}>
+                <button
+                  type="button"
+                  onClick={() => navigate('/movil')}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: isDark ? '#34d399' : '#059669',
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    textDecoration: 'underline',
+                  }}
+                >
+                  <Smartphone className="w-3.5 h-3.5" />
+                  <span>App Móvil PWA (En Uso Actual)</span>
+                </button>
+              </div>
+            </form>
+          ) : (
+            /* FORMULARIO DE ACCESO POR CREDENCIALES (USUARIO Y CONTRASEÑA) */
+            <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1.1rem' }}>
+              {/* Campo Usuario */}
+              <div>
+                <label
+                  htmlFor="trazalac-username"
+                  style={{ display: 'block', fontSize: '0.73rem', fontWeight: 800, color: isDark ? '#cbd5e1' : '#334155', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: '0.45rem' }}
+                >
+                  Usuario
+                </label>
+                <div className="relative flex items-center">
+                  <div className="absolute left-3.5 flex items-center pointer-events-none text-slate-400">
+                    <User className="w-4 h-4" />
+                  </div>
+                  <input
+                    id="trazalac-username"
+                    name="username"
+                    type="text"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder="Nombre de usuario"
+                    autoComplete="username"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    enterKeyHint="next"
+                    required
+                    disabled={loading}
+                    style={{
+                      width: '100%',
+                      paddingLeft: '2.75rem',
+                      paddingRight: '1rem',
+                      paddingTop: '0.8rem',
+                      paddingBottom: '0.8rem',
+                      borderRadius: '0.75rem',
+                      border: isDark ? '1px solid #22303c' : '1px solid #cbd5e1',
+                      backgroundColor: isDark ? '#0b0f14' : '#f8fafc',
+                      fontSize: '0.875rem',
+                      color: isDark ? '#f8fafc' : '#0f172a',
+                    }}
+                    className="w-full rounded-xl text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition disabled:opacity-60 font-medium"
+                  />
+                </div>
+              </div>
+
+              {/* Campo Contraseña */}
+              <div>
+                <label
+                  htmlFor="trazalac-password"
+                  style={{ display: 'block', fontSize: '0.73rem', fontWeight: 800, color: isDark ? '#cbd5e1' : '#334155', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: '0.45rem' }}
+                >
+                  Contraseña
+                </label>
+                <div className="relative flex items-center">
+                  <div className="absolute left-3.5 flex items-center pointer-events-none text-slate-400">
+                    <Lock className="w-4 h-4" />
+                  </div>
+                  <input
+                    id="trazalac-password"
+                    name="password"
+                    type={showPassword ? 'text' : 'password'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    autoComplete="current-password"
+                    enterKeyHint="done"
+                    required
+                    disabled={loading}
+                    style={{
+                      width: '100%',
+                      paddingLeft: '2.75rem',
+                      paddingRight: '2.75rem',
+                      paddingTop: '0.8rem',
+                      paddingBottom: '0.8rem',
+                      borderRadius: '0.75rem',
+                      border: isDark ? '1px solid #22303c' : '1px solid #cbd5e1',
+                      backgroundColor: isDark ? '#0b0f14' : '#f8fafc',
+                      fontSize: '0.875rem',
+                      color: isDark ? '#f8fafc' : '#0f172a',
+                    }}
+                    className="w-full rounded-xl text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition disabled:opacity-60 font-medium"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                    className="absolute right-3 flex items-center text-slate-400 hover:text-emerald-500 transition cursor-pointer p-1 bg-transparent border-0"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              {/* Botón de Acceso (Esmeralda Corporativo) */}
+              <button
+                type="submit"
+                disabled={loading}
+                style={{
+                  width: '100%',
+                  marginTop: '0.35rem',
+                  padding: '0.875rem 1rem',
+                  borderRadius: '0.75rem',
+                  border: 'none',
+                  background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+                  color: '#ffffff',
+                  fontSize: '0.875rem',
+                  fontWeight: 800,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '0.5rem',
+                  cursor: loading ? 'not-allowed' : 'pointer',
+                  boxShadow: '0 10px 24px -4px rgba(16, 185, 129, 0.38)',
+                }}
+                className="w-full hover:brightness-110 active:scale-[0.99] transition duration-150 disabled:opacity-70"
+              >
+                {loading ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Validando credenciales...</span>
+                  </>
+                ) : (
+                  <>
+                    <LogIn className="w-4 h-4" />
+                    <span>Entrar al Sistema</span>
+                  </>
+                )}
+              </button>
+            </form>
+          )}
+
+          {mostrarQrApp && (
+            <div
+              style={{
+                marginTop: '16px',
+                paddingTop: '14px',
+                borderTop: isDark ? '1px solid #22303c' : '1px solid #e2e8f0',
+                textAlign: 'center',
+              }}
+            >
               <button
                 type="button"
-                onClick={() => navigate('/movil')}
+                onClick={() => setModalQrApp(true)}
                 style={{
-                  background: 'none',
-                  border: 'none',
-                  color: '#0284c7',
-                  fontSize: '12px',
-                  fontWeight: 700,
+                  width: '100%',
+                  padding: '10px 14px',
+                  borderRadius: '12px',
+                  border: isDark ? '1px solid rgba(16, 185, 129, 0.35)' : '1px solid #a7f3d0',
+                  background: isDark ? 'rgba(16, 185, 129, 0.12)' : '#ecfdf5',
+                  color: isDark ? '#6ee7b7' : '#047857',
+                  fontSize: '12.5px',
+                  fontWeight: 800,
                   cursor: 'pointer',
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '6px',
-                  textDecoration: 'underline',
+                  justifyContent: 'center',
+                  gap: '8px',
                 }}
               >
-                <Smartphone className="w-3.5 h-3.5" />
-                <span>¿Estás en un teléfono? Ir a la App Móvil de Rutas</span>
+                <QrCode className="w-4 h-4" />
+                <span>Apps Móviles: PWA &amp; Expo APK (QR)</span>
               </button>
             </div>
-          </form>
-        ) : (
-          /* FORMULARIO DE ACCESO POR CREDENCIALES (USUARIO Y CONTRASEÑA) */
-          <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-            {/* Campo Usuario */}
-            <div>
-              <label 
-                className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2"
-                style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: '#334155', textTransform: 'uppercase', marginBottom: '0.5rem' }}
-              >
-                Usuario
-              </label>
-              <div className="relative flex items-center" style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                <div 
-                  className="absolute left-4 flex items-center pointer-events-none text-slate-400"
-                  style={{ position: 'absolute', left: '1rem', display: 'flex', alignItems: 'center', pointerEvents: 'none', color: '#94a3b8' }}
-                >
-                  <User className="w-5 h-5" style={{ width: '1.25rem', height: '1.25rem' }} />
-                </div>
-                <input
-                  type="text"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  placeholder="Nombre de usuario exacto (ej: alfredy.4)"
-                  autoComplete="username"
-                  required
-                  disabled={loading}
-                  style={{
-                    width: '100%',
-                    paddingLeft: '3.25rem',
-                    paddingRight: '1rem',
-                    paddingTop: '0.85rem',
-                    paddingBottom: '0.85rem',
-                    borderRadius: '0.75rem',
-                    border: '1px solid #cbd5e1',
-                    backgroundColor: '#f8fafc',
-                    fontSize: '0.875rem',
-                    color: '#1e293b',
-                    outline: 'none'
-                  }}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition disabled:opacity-60 font-medium"
-                />
-              </div>
-            </div>
-
-            {/* Campo Contraseña */}
-            <div>
-              <label 
-                className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2"
-                style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: '#334155', textTransform: 'uppercase', marginBottom: '0.5rem' }}
-              >
-                Contraseña
-              </label>
-              <div className="relative flex items-center" style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                <div 
-                  className="absolute left-4 flex items-center pointer-events-none text-slate-400"
-                  style={{ position: 'absolute', left: '1rem', display: 'flex', alignItems: 'center', pointerEvents: 'none', color: '#94a3b8' }}
-                >
-                  <Lock className="w-5 h-5" style={{ width: '1.25rem', height: '1.25rem' }} />
-                </div>
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  autoComplete="current-password"
-                  required
-                  disabled={loading}
-                  style={{
-                    width: '100%',
-                    paddingLeft: '3.25rem',
-                    paddingRight: '3rem',
-                    paddingTop: '0.85rem',
-                    paddingBottom: '0.85rem',
-                    borderRadius: '0.75rem',
-                    border: '1px solid #cbd5e1',
-                    backgroundColor: '#f8fafc',
-                    fontSize: '0.875rem',
-                    color: '#1e293b',
-                    outline: 'none'
-                  }}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition disabled:opacity-60 font-medium"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  tabIndex={-1}
-                  className="absolute right-4 flex items-center text-slate-400 hover:text-slate-600 transition cursor-pointer p-1"
-                  style={{ position: 'absolute', right: '1rem', display: 'flex', alignItems: 'center', cursor: 'pointer', background: 'none', border: 'none', color: '#94a3b8' }}
-                >
-                  {showPassword ? <EyeOff className="w-5 h-5" style={{ width: '1.25rem', height: '1.25rem' }} /> : <Eye className="w-5 h-5" style={{ width: '1.25rem', height: '1.25rem' }} />}
-                </button>
-              </div>
-            </div>
-
-            {/* Botón de Acceso */}
-            <button
-              type="submit"
-              disabled={loading}
-              style={{
-                width: '100%',
-                marginTop: '0.75rem',
-                padding: '0.875rem 1rem',
-                borderRadius: '0.75rem',
-                border: 'none',
-                background: 'linear-gradient(to right, #2563eb, #4f46e5)',
-                color: '#ffffff',
-                fontSize: '0.875rem',
-                fontWeight: 700,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '0.5rem',
-                cursor: 'pointer',
-                boxShadow: '0 10px 15px -3px rgba(37, 99, 235, 0.3)'
-              }}
-              className="w-full mt-2 py-3.5 px-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-sm font-bold rounded-xl shadow-lg shadow-blue-500/25 hover:shadow-blue-500/40 active:scale-[0.99] transition duration-150 flex items-center justify-center gap-2 disabled:opacity-70 disabled:cursor-not-allowed cursor-pointer"
-            >
-              {loading ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Validando credenciales...</span>
-                </>
-              ) : (
-                <>
-                  <LogIn className="w-5 h-5" style={{ width: '1.25rem', height: '1.25rem' }} />
-                  <span>Entrar al Sistema</span>
-                </>
-              )}
-            </button>
-          </form>
-        )}
-
-        {mostrarQrVergel && (
-          <div style={{ marginTop: '14px', paddingTop: '14px', borderTop: '1px solid #e2e8f0', textAlign: 'center' }}>
-            <button
-              type="button"
-              onClick={() => setModalQrApp(true)}
-              style={{
-                width: '100%',
-                padding: '10px 14px',
-                borderRadius: '12px',
-                border: '1.5px solid #bfdbfe',
-                background: '#eff6ff',
-                color: '#1d4ed8',
-                fontSize: '13px',
-                fontWeight: 800,
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '8px',
-              }}
-            >
-              <QrCode className="w-4 h-4" />
-              <span>Descargar App Móvil (QR)</span>
-            </button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       <QrDescargaAppModal open={modalQrApp} onClose={() => setModalQrApp(false)} />
 
-      <div className="relative z-10 mt-6 text-center" style={{ marginTop: '1.5rem', textAlign: 'center' }}>
-        <p className="text-xs text-slate-500 font-medium" style={{ fontSize: '0.75rem', color: '#64748b' }}>
-          &copy; {new Date().getFullYear()} Sistema de Transporte &bull; Plataforma Multiempresa SaaS
+      <div className="relative z-10 mt-6 text-center">
+        <p className="text-xs font-medium" style={{ color: '#64748b' }}>
+          &copy; {new Date().getFullYear()} {tituloCompleto} &bull; TrazaLac
         </p>
       </div>
     </div>

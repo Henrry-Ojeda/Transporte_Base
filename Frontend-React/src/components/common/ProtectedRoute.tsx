@@ -1,6 +1,7 @@
 import React from 'react';
 import { Navigate, useLocation, Link } from 'react-router-dom';
 import { useAuthStore } from '@/stores/authStore';
+import { AUTH_TOKEN_KEY, SESSION_LAST_ACTIVITY_KEY, checkWebSessionExpired } from '@/api/client';
 
 interface ProtectedRouteProps {
   children?: React.ReactNode;
@@ -15,10 +16,30 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   requiredTenantModule,
   requiredTabId,
 }) => {
-  const { isAuthenticated, hasPermission, hasTenantModule, canAccessTab } = useAuthStore();
+  const { isAuthenticated, token, hasPermission, hasTenantModule, canAccessTab } = useAuthStore();
   const location = useLocation();
 
   if (!isAuthenticated) {
+    return <Navigate to="/login" state={{ from: location }} replace />;
+  }
+
+  // Validación síncrona antes de renderizar la vista protegida:
+  // si el JWT venció o excedió el tiempo de inactividad configurado en Web,
+  // impedir que se monte la página (ej. /fincas) y redirigir inmediatamente a /login.
+  const activeToken =
+    token ||
+    (typeof window !== 'undefined' ? (localStorage.getItem(AUTH_TOKEN_KEY) || localStorage.getItem('token')) : null);
+  const sessionCheck = checkWebSessionExpired(activeToken);
+  if (sessionCheck.expired) {
+    try {
+      localStorage.removeItem(AUTH_TOKEN_KEY);
+      localStorage.removeItem('token');
+      localStorage.removeItem('transporte_auth_store');
+      localStorage.removeItem(SESSION_LAST_ACTIVITY_KEY);
+    } catch {}
+    queueMicrotask(() => {
+      useAuthStore.getState().logout(sessionCheck.reason || 'Tu sesión ha expirado. Inicia sesión nuevamente.');
+    });
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 

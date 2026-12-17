@@ -35,6 +35,7 @@ export const NAV_GROUPS: NavGroupDef[] = [
       { name: 'Recolección en Ruta', href: '/rutas', tabId: 'rutas', icon: 'fa-solid fa-route' },
       { name: 'Entregas Receptoría', href: '/receptoria', tabId: 'receptoria', icon: 'fa-solid fa-truck-ramp-box', requiredTenantModule: 'MOD_RECEPTORIA' },
       { name: 'Calidad de Leche', href: '/calidad-leche', tabId: 'calidad-leche', icon: 'fa-solid fa-flask-vial', color: '#06b6d4', requiredTenantModule: 'MOD_CALIDAD_LECHE' },
+      { name: 'Seguimiento Fincas', href: '/seguimiento-fincas', tabId: 'seguimiento-fincas', icon: 'fa-solid fa-clipboard-list', color: '#f59e0b' },
       { name: 'Control de Viajes', href: '/viajes', tabId: 'viajes', icon: 'fa-solid fa-clipboard-check' },
       { name: 'Balance & Silos', href: '/balance', tabId: 'balance', icon: 'fa-solid fa-cubes-stacked', color: '#2563eb' },
       { name: 'Trazabilidad Búfala', href: '/bufala', tabId: 'bufala', icon: 'fa-solid fa-gem', color: '#0d9488', requiredTenantModule: 'MOD_LECHE_BUFALA' },
@@ -106,6 +107,7 @@ export const NAV_GROUPS: NavGroupDef[] = [
     items: [
       { name: 'Reportes Generales', href: '/reportes', tabId: 'reportes', icon: 'fa-solid fa-square-poll-vertical' },
       { name: 'Administración General', href: '/administracion', tabId: 'administracion', icon: 'fa-solid fa-scale-balanced', color: '#10b981' },
+      { name: 'Gastos WhatsApp', href: '/gastos-operativos', tabId: 'gastos-operativos', icon: 'fa-brands fa-whatsapp', color: '#16a34a', requiredTenantModule: 'MOD_CONTROL_GASTOS' },
       { name: 'Evolución Fincas & Flota', href: '/evolucion-fincas', tabId: 'evolucion-fincas', icon: 'fa-solid fa-arrow-trend-up', color: '#10b981' },
     ],
   },
@@ -117,6 +119,7 @@ export const NAV_GROUPS: NavGroupDef[] = [
     groupIconClass: 'icon-sis',
     color: '#64748b',
     items: [
+      { name: 'Mi Perfil & Sesión', href: '/mi-cuenta', tabId: 'perfil', icon: 'fa-solid fa-circle-user', color: '#0284c7' },
       { name: 'Usuarios & Roles', href: '/usuarios', tabId: 'usuarios', icon: 'fa-solid fa-user-gear' },
       { name: 'Módulos & Permisos', href: '/permisos', tabId: 'permisos', icon: 'fa-solid fa-shield-halved', color: '#38bdf8' },
       { name: 'Datos de Empresa', href: '/empresa', tabId: 'empresa', icon: 'fa-solid fa-building-flag', color: '#38bdf8' },

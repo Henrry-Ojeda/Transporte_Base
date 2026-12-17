@@ -1,16 +1,19 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { catalogosApi } from '@/api/catalogos.api';
 import { DataTable, type ColumnDef } from '@/components/common/DataTable';
+import { useModulePermissions } from '@/hooks/useModulePermissions';
 import type { ChoferDto, CamionDto } from '@/types';
 
 export const ConductoresPage: React.FC = () => {
   const navigate = useNavigate();
+  const { canCreate, canEdit } = useModulePermissions('CONDUCTORES');
 
   // Modal informativo para Ficha Detallada
   const [modalFicha, setModalFicha] = useState(false);
   const [choferSeleccionado, setChoferSeleccionado] = useState<ChoferDto | null>(null);
+  const [filtroKpi, setFiltroKpi] = useState<'TODOS' | 'ACTIVOS' | 'CON_CAMION' | 'SIN_CAMION'>('ACTIVOS');
 
   // Queries
   const { data: choferes = [], isLoading } = useQuery<ChoferDto[]>({
@@ -23,11 +26,22 @@ export const ConductoresPage: React.FC = () => {
     queryFn: () => catalogosApi.getCamiones(false),
   });
 
-  // Métricas informativas de la flota
+  // Métricas informativas de la flota y filtro rápido por KPI
+  const tieneCamion = (c: ChoferDto) =>
+    Boolean(c.camionPlaca || c.vehiculoPlaca || camiones.some((cam) => cam.usuarioId === c.id));
   const totalChoferes = choferes.length;
-  const activosCount = choferes.filter(c => c.activo !== false).length;
-  const conCamionCount = choferes.filter(c => c.camionPlaca || c.vehiculoPlaca || camiones.some(cam => cam.usuarioId === c.id)).length;
+  const activosCount = choferes.filter((c) => c.activo !== false).length;
+  const conCamionCount = choferes.filter((c) => tieneCamion(c)).length;
   const sinCamionCount = totalChoferes - conCamionCount;
+
+  const choferesFiltrados = useMemo(() => {
+    return choferes.filter((c) => {
+      if (filtroKpi === 'ACTIVOS') return c.activo !== false;
+      if (filtroKpi === 'CON_CAMION') return tieneCamion(c);
+      if (filtroKpi === 'SIN_CAMION') return !tieneCamion(c);
+      return true;
+    });
+  }, [choferes, camiones, filtroKpi]);
 
   const verFicha = (item: ChoferDto) => {
     setChoferSeleccionado(item);
@@ -127,7 +141,10 @@ export const ConductoresPage: React.FC = () => {
       cell: (row) => {
         const camionAsignado = camiones.find((c) => c.usuarioId === row.id);
         const placa = row.camionPlaca || row.vehiculoPlaca || camionAsignado?.placa;
-        const modelo = row.camionModelo || camionAsignado?.modelo || camionAsignado?.marca;
+        const modelo =
+          (camionAsignado as any)?.marcaModelo ||
+          row.camionModelo ||
+          [camionAsignado?.marca, camionAsignado?.modelo].filter(Boolean).join(' ').trim();
         const capacidad = row.capacidadLitros || camionAsignado?.capacidadLitros;
 
         return placa ? (
@@ -302,76 +319,66 @@ export const ConductoresPage: React.FC = () => {
           >
             <i className="fa-solid fa-id-badge"></i> Ver Ficha
           </button>
-          <button
-            type="button"
-            onClick={() => navigate('/usuarios')}
-            className="btn btn-sm btn-outline"
-            style={{
-              height: '32px',
-              padding: '0 10px',
-              fontSize: '12px',
-              fontWeight: 600,
-              borderRadius: '6px',
-              color: '#475569',
-            }}
-            title="Ir a Usuarios para editar credenciales o datos"
-          >
-            <i className="fa-solid fa-user-pen"></i>
-          </button>
+          {canEdit && (
+            <button
+              type="button"
+              onClick={() => navigate('/usuarios')}
+              className="btn btn-sm btn-outline"
+              style={{
+                height: '32px',
+                padding: '0 10px',
+                fontSize: '12px',
+                fontWeight: 600,
+                borderRadius: '6px',
+                color: '#475569',
+              }}
+              title="Ir a Usuarios para editar credenciales o datos"
+            >
+              <i className="fa-solid fa-user-pen"></i>
+            </button>
+          )}
         </div>
       ),
     },
   ];
 
   return (
-    <div>
-      {/* HEADER DE LA VISTA */}
-      <div className="view-header">
+    <div className="space-y-4">
+      {/* HEADER COMPACTO */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="view-title">
-            <i className="fa-solid fa-id-card" style={{ color: '#2563eb', marginRight: '10px' }}></i>
-            Conductores & Choferes
+          <h1 className="text-lg font-extrabold text-slate-900 flex items-center gap-2 m-0">
+            <i className="fa-solid fa-id-card text-blue-600"></i>
+            Conductores &amp; Choferes
           </h1>
-          <p className="view-subtitle">
-            Directorio operativo e informativo de la flota de choferes, unidades cisternas y condiciones de liquidación.
+          <p className="text-xs text-slate-500 mt-0.5 mb-0">
+            Directorio de choferes, cisterna habitual y condiciones de pago. Las cuentas y accesos se gestionan en{' '}
+            <button
+              type="button"
+              onClick={() => navigate('/usuarios')}
+              className="text-blue-600 hover:underline font-bold cursor-pointer bg-transparent border-none p-0"
+            >
+              Usuarios
+            </button>
+            .
           </p>
         </div>
 
-        <div className="view-actions" style={{ display: 'flex', gap: '10px' }}>
-          <button
-            type="button"
-            onClick={() => navigate('/usuarios')}
-            className="btn btn-outline"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '8px',
-              fontWeight: 700,
-              padding: '9px 16px',
-              borderRadius: '8px',
-              background: '#ffffff',
-              border: '1.5px solid #cbd5e1',
-              color: '#1e293b',
-            }}
-          >
-            <i className="fa-solid fa-users-gear" style={{ color: '#2563eb' }}></i>
-            Gestión de Usuarios
-          </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {(canCreate || canEdit) && (
+            <button
+              type="button"
+              onClick={() => navigate('/usuarios')}
+              className="h-9 px-3.5 rounded-lg text-xs font-bold border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <i className="fa-solid fa-users-gear text-blue-600"></i>
+              Gestión de Usuarios
+            </button>
+          )}
           <button
             type="button"
             onClick={() => navigate('/camiones')}
-            className="btn btn-primary"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '8px',
-              fontWeight: 700,
-              padding: '9px 18px',
-              borderRadius: '8px',
-              background: 'linear-gradient(135deg, #0284c7, #2563eb)',
-              border: 'none',
-              boxShadow: '0 4px 12px rgba(37,99,235,0.25)',
-            }}
+            className="h-9 px-3.5 rounded-lg text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-xs inline-flex items-center gap-1.5 cursor-pointer"
           >
             <i className="fa-solid fa-truck-front"></i>
             Parque de Camiones
@@ -379,241 +386,78 @@ export const ConductoresPage: React.FC = () => {
         </div>
       </div>
 
-      {/* BANNER INFORMATIVO CLAVE (Explica la regla de negocio) */}
-      <div
-        style={{
-          background: 'linear-gradient(135deg, #f0f9ff 0%, #e0f2fe 100%)',
-          border: '1.5px solid #bae6fd',
-          borderRadius: '12px',
-          padding: '14px 18px',
-          marginBottom: '20px',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: '16px',
-          flexWrap: 'wrap',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <div
-            style={{
-              width: '36px',
-              height: '36px',
-              borderRadius: '8px',
-              background: '#0284c7',
-              color: '#ffffff',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: '16px',
-              flexShrink: 0,
-            }}
-          >
-            <i className="fa-solid fa-circle-info"></i>
-          </div>
+      {/* 4 KPIs COMPACTOS Y CLICABLES */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <button
+          type="button"
+          onClick={() => setFiltroKpi('TODOS')}
+          className={`text-left px-4 py-3 rounded-xl border bg-white shadow-xs flex items-center justify-between cursor-pointer transition ${
+            filtroKpi === 'TODOS' ? 'border-blue-400 ring-2 ring-blue-100' : 'border-slate-200 hover:border-blue-300'
+          }`}
+        >
           <div>
-            <div style={{ fontWeight: 800, color: '#0369a1', fontSize: '13.5px' }}>
-              Gestión Centralizada de Personal
-            </div>
-            <div style={{ fontSize: '12px', color: '#0c4a6e', marginTop: '1px' }}>
-              Los choferes son usuarios del sistema con credenciales de acceso creados en{' '}
-              <strong style={{ cursor: 'pointer', textDecoration: 'underline' }} onClick={() => navigate('/usuarios')}>
-                Configuración ➔ Usuarios
-              </strong>{' '}
-              con el rol <strong>CONDUCTOR / CHOFER</strong>. Esta vista consolida su información operativa y de despacho.
-            </div>
+            <div className="text-[11px] font-bold text-slate-500 uppercase">Total Conductores</div>
+            <div className="text-xl font-black text-slate-900 mt-0.5">{totalChoferes}</div>
           </div>
-        </div>
+          <div className="w-9 h-9 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
+            <i className="fa-solid fa-id-card"></i>
+          </div>
+        </button>
 
         <button
           type="button"
-          onClick={() => navigate('/usuarios')}
-          style={{
-            background: '#ffffff',
-            border: '1.5px solid #0284c7',
-            color: '#0284c7',
-            padding: '6px 14px',
-            borderRadius: '6px',
-            fontSize: '12px',
-            fontWeight: 800,
-            cursor: 'pointer',
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '6px',
-          }}
-        >
-          <i className="fa-solid fa-user-plus"></i> Registrar Usuario Chofer
-        </button>
-      </div>
-
-      {/* METRICAS DE FLOTA (KPI CARDS) */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
-          gap: '16px',
-          marginBottom: '20px',
-        }}
-      >
-        <div
-          className="content-card"
-          style={{
-            padding: '16px 20px',
-            borderLeft: '4px solid #2563eb',
-            borderRadius: '10px',
-            background: '#ffffff',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-          }}
+          onClick={() => setFiltroKpi('ACTIVOS')}
+          className={`text-left px-4 py-3 rounded-xl border bg-white shadow-xs flex items-center justify-between cursor-pointer transition ${
+            filtroKpi === 'ACTIVOS' ? 'border-emerald-400 ring-2 ring-emerald-100' : 'border-slate-200 hover:border-emerald-300'
+          }`}
         >
           <div>
-            <div style={{ fontSize: '12px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>
-              Total Conductores
-            </div>
-            <div style={{ fontSize: '26px', fontWeight: 900, color: '#0f172a', marginTop: '4px' }}>
-              {totalChoferes}
-            </div>
+            <div className="text-[11px] font-bold text-slate-500 uppercase">Activos</div>
+            <div className="text-xl font-black text-emerald-700 mt-0.5">{activosCount}</div>
           </div>
-          <div
-            style={{
-              width: '42px',
-              height: '42px',
-              borderRadius: '10px',
-              background: '#eff6ff',
-              color: '#2563eb',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: '18px',
-            }}
-          >
-            <i className="fa-solid fa-id-card"></i>
-          </div>
-        </div>
-
-        <div
-          className="content-card"
-          style={{
-            padding: '16px 20px',
-            borderLeft: '4px solid #16a34a',
-            borderRadius: '10px',
-            background: '#ffffff',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-          }}
-        >
-          <div>
-            <div style={{ fontSize: '12px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>
-              Conductores Activos
-            </div>
-            <div style={{ fontSize: '26px', fontWeight: 900, color: '#16a34a', marginTop: '4px' }}>
-              {activosCount}
-            </div>
-          </div>
-          <div
-            style={{
-              width: '42px',
-              height: '42px',
-              borderRadius: '10px',
-              background: '#f0fdf4',
-              color: '#16a34a',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: '18px',
-            }}
-          >
+          <div className="w-9 h-9 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
             <i className="fa-solid fa-circle-check"></i>
           </div>
-        </div>
+        </button>
 
-        <div
-          className="content-card"
-          style={{
-            padding: '16px 20px',
-            borderLeft: '4px solid #0284c7',
-            borderRadius: '10px',
-            background: '#ffffff',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-          }}
+        <button
+          type="button"
+          onClick={() => setFiltroKpi((prev) => (prev === 'CON_CAMION' ? 'ACTIVOS' : 'CON_CAMION'))}
+          className={`text-left px-4 py-3 rounded-xl border bg-white shadow-xs flex items-center justify-between cursor-pointer transition ${
+            filtroKpi === 'CON_CAMION' ? 'border-sky-400 ring-2 ring-sky-100' : 'border-slate-200 hover:border-sky-300'
+          }`}
         >
           <div>
-            <div style={{ fontSize: '12px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>
-              Con Cisterna Asignada
-            </div>
-            <div style={{ fontSize: '26px', fontWeight: 900, color: '#0284c7', marginTop: '4px' }}>
-              {conCamionCount}
-            </div>
+            <div className="text-[11px] font-bold text-slate-500 uppercase">Con Cisterna</div>
+            <div className="text-xl font-black text-sky-700 mt-0.5">{conCamionCount}</div>
           </div>
-          <div
-            style={{
-              width: '42px',
-              height: '42px',
-              borderRadius: '10px',
-              background: '#e0f2fe',
-              color: '#0284c7',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: '18px',
-            }}
-          >
+          <div className="w-9 h-9 rounded-lg bg-sky-50 text-sky-600 flex items-center justify-center">
             <i className="fa-solid fa-truck-moving"></i>
           </div>
-        </div>
+        </button>
 
-        <div
-          className="content-card"
-          style={{
-            padding: '16px 20px',
-            borderLeft: `4px solid ${sinCamionCount > 0 ? '#f59e0b' : '#94a3b8'}`,
-            borderRadius: '10px',
-            background: '#ffffff',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-          }}
+        <button
+          type="button"
+          onClick={() => setFiltroKpi((prev) => (prev === 'SIN_CAMION' ? 'ACTIVOS' : 'SIN_CAMION'))}
+          className={`text-left px-4 py-3 rounded-xl border bg-white shadow-xs flex items-center justify-between cursor-pointer transition ${
+            filtroKpi === 'SIN_CAMION' ? 'border-amber-400 ring-2 ring-amber-100' : 'border-slate-200 hover:border-amber-300'
+          }`}
         >
           <div>
-            <div style={{ fontSize: '12px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>
-              Sin Cisterna Asignada
-            </div>
-            <div
-              style={{
-                fontSize: '26px',
-                fontWeight: 900,
-                color: sinCamionCount > 0 ? '#d97706' : '#64748b',
-                marginTop: '4px',
-              }}
-            >
+            <div className="text-[11px] font-bold text-slate-500 uppercase">Sin Cisterna</div>
+            <div className={`text-xl font-black mt-0.5 ${sinCamionCount > 0 ? 'text-amber-600' : 'text-slate-500'}`}>
               {sinCamionCount}
             </div>
           </div>
-          <div
-            style={{
-              width: '42px',
-              height: '42px',
-              borderRadius: '10px',
-              background: sinCamionCount > 0 ? '#fef3c7' : '#f1f5f9',
-              color: sinCamionCount > 0 ? '#d97706' : '#94a3b8',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: '18px',
-            }}
-          >
+          <div className={`w-9 h-9 rounded-lg flex items-center justify-center ${sinCamionCount > 0 ? 'bg-amber-50 text-amber-600' : 'bg-slate-100 text-slate-400'}`}>
             <i className="fa-solid fa-triangle-exclamation"></i>
           </div>
-        </div>
+        </button>
       </div>
 
       {/* TABLA PRINCIPAL DE CONDUCTORES */}
       <DataTable
-        data={choferes}
+        data={choferesFiltrados}
         columns={columns}
         isLoading={isLoading}
         searchPlaceholder="Buscar por nombre, cédula, usuario o placa..."
@@ -647,64 +491,28 @@ export const ConductoresPage: React.FC = () => {
           }}
         >
           <div
-            className="content-card"
-            style={{
-              width: '100%',
-              maxWidth: '680px',
-              maxHeight: '90vh',
-              overflowY: 'auto',
-              padding: '0',
-              borderRadius: '16px',
-              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.3)',
-              background: '#ffffff',
-            }}
+            className="bg-white w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl shadow-2xl border border-slate-200"
           >
-            {/* CABECERA DE LA FICHA */}
-            <div
-              style={{
-                padding: '20px 24px',
-                background: 'linear-gradient(135deg, #0f172a 0%, #1e293b 100%)',
-                color: '#ffffff',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-                <div
-                  style={{
-                    width: '46px',
-                    height: '46px',
-                    borderRadius: '50%',
-                    background: 'linear-gradient(135deg, #0284c7, #2563eb)',
-                    color: '#ffffff',
-                    border: '2px solid rgba(255,255,255,0.2)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontWeight: 900,
-                    fontSize: '18px',
-                  }}
-                >
+            {/* CABECERA DE LA FICHA (ALTO CONTRASTE) */}
+            <div className="px-6 py-4 bg-gradient-to-r from-slate-900 to-slate-800 text-white flex items-center justify-between rounded-t-2xl">
+              <div className="flex items-center gap-3.5">
+                <div className="w-11 h-11 rounded-full bg-gradient-to-br from-sky-500 to-blue-600 text-white border-2 border-white/25 flex items-center justify-center font-black text-lg shrink-0">
                   {choferSeleccionado.nombreCompleto?.charAt(0).toUpperCase()}
                 </div>
                 <div>
-                  <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#ffffff' }}>
+                  <h3 className="m-0 text-base font-extrabold text-white leading-tight">
                     {choferSeleccionado.nombreCompleto}
                   </h3>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginTop: '3px' }}>
-                    <span style={{ fontSize: '12px', color: '#94a3b8', fontFamily: 'monospace' }}>
+                  <div className="flex items-center gap-2.5 mt-1">
+                    <span className="text-xs text-slate-200 font-mono font-semibold">
                       C.I: {choferSeleccionado.cedula || 'Sin Cédula'}
                     </span>
                     <span
-                      style={{
-                        fontSize: '11px',
-                        padding: '2px 8px',
-                        borderRadius: '4px',
-                        fontWeight: 700,
-                        background: choferSeleccionado.activo !== false ? '#065f46' : '#991b1b',
-                        color: choferSeleccionado.activo !== false ? '#6ee7b7' : '#fca5a5',
-                      }}
+                      className={`text-[10.5px] px-2 py-0.5 rounded-full font-extrabold ${
+                        choferSeleccionado.activo !== false
+                          ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/40'
+                          : 'bg-rose-500/25 text-rose-200 border border-rose-400/40'
+                      }`}
                     >
                       {choferSeleccionado.activo !== false ? 'ACTIVO' : 'INACTIVO'}
                     </span>
@@ -715,123 +523,99 @@ export const ConductoresPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setModalFicha(false)}
-                style={{
-                  background: 'transparent',
-                  border: 'none',
-                  color: '#94a3b8',
-                  fontSize: '24px',
-                  cursor: 'pointer',
-                }}
+                className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white flex items-center justify-center text-lg cursor-pointer transition"
+                title="Cerrar"
               >
                 &times;
               </button>
             </div>
 
             {/* CUERPO DE LA FICHA */}
-            <div style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '20px' }}>
-              {/* SECCIÓN 1: DATOS PERSONALES Y USUARIO */}
+            <div className="p-5 space-y-4">
+              {/* SECCIÓN 1: DATOS PERSONALES Y USUARIO (GRID 2x2 BALANCEADO) */}
               <div>
-                <h4
-                  style={{
-                    fontSize: '13px',
-                    fontWeight: 800,
-                    color: '#2563eb',
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.05em',
-                    marginBottom: '10px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                  }}
-                >
-                  <i className="fa-solid fa-user"></i> Datos Personales & Acceso al Sistema
+                <h4 className="text-xs font-extrabold text-blue-700 uppercase tracking-wide mb-2 flex items-center gap-1.5">
+                  <i className="fa-solid fa-user"></i> Datos Personales &amp; Acceso
                 </h4>
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-                    gap: '12px',
-                    background: '#f8fafc',
-                    padding: '14px',
-                    borderRadius: '8px',
-                    border: '1px solid #e2e8f0',
-                  }}
-                >
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
                   <div>
-                    <span style={{ fontSize: '11px', color: '#64748b', display: 'block' }}>Usuario de Acceso</span>
-                    <strong style={{ fontSize: '13px', color: '#0f172a' }}>
-                      @{choferSeleccionado.username || 'Sin usuario'}
+                    <span className="text-[11px] text-slate-500 block">Usuario</span>
+                    <strong className="text-xs text-slate-900 font-mono">
+                      @{choferSeleccionado.username || 'sin_usuario'}
                     </strong>
                   </div>
                   <div>
-                    <span style={{ fontSize: '11px', color: '#64748b', display: 'block' }}>Teléfono Móvil</span>
-                    <strong style={{ fontSize: '13px', color: '#0f172a' }}>
-                      {choferSeleccionado.telefono || 'No registrado'}
-                    </strong>
+                    <span className="text-[11px] text-slate-500 block">Teléfono Móvil</span>
+                    {choferSeleccionado.telefono ? (
+                      <strong className="text-xs text-slate-900 font-mono">{choferSeleccionado.telefono}</strong>
+                    ) : (
+                      <span className="text-xs text-slate-400 italic">No registrado</span>
+                    )}
                   </div>
                   <div>
-                    <span style={{ fontSize: '11px', color: '#64748b', display: 'block' }}>Correo Electrónico</span>
-                    <strong style={{ fontSize: '13px', color: '#0f172a' }}>
-                      {choferSeleccionado.email || 'No registrado'}
-                    </strong>
+                    <span className="text-[11px] text-slate-500 block">Correo Electrónico</span>
+                    {choferSeleccionado.email ? (
+                      <strong className="text-xs text-slate-900 break-all">{choferSeleccionado.email}</strong>
+                    ) : (
+                      <span className="text-xs text-slate-400 italic">No registrado</span>
+                    )}
                   </div>
                   <div>
-                    <span style={{ fontSize: '11px', color: '#64748b', display: 'block' }}>Rol en Sistema</span>
-                    <strong style={{ fontSize: '13px', color: '#2563eb' }}>CONDUCTOR / CHOFER</strong>
+                    <span className="text-[11px] text-slate-500 block">Rol en Sistema</span>
+                    <strong className="text-xs text-blue-700">
+                      {(choferSeleccionado as any).rolNombre || (choferSeleccionado as any).rol || 'Conductor'}
+                    </strong>
                   </div>
                 </div>
               </div>
 
               {/* SECCIÓN 2: CISTERNA / CAMIÓN ASIGNADO */}
               <div>
-                <h4
-                  style={{
-                    fontSize: '13px',
-                    fontWeight: 800,
-                    color: '#059669',
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.05em',
-                    marginBottom: '10px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                  }}
-                >
+                <h4 className="text-xs font-extrabold text-emerald-700 uppercase tracking-wide mb-2 flex items-center gap-1.5">
                   <i className="fa-solid fa-truck"></i> Unidad Cisterna Asignada
                 </h4>
                 {(() => {
                   const camAsig = camiones.find((c) => c.usuarioId === choferSeleccionado.id);
                   const placa = choferSeleccionado.camionPlaca || choferSeleccionado.vehiculoPlaca || camAsig?.placa;
-                  const modelo = choferSeleccionado.camionModelo || camAsig?.modelo || camAsig?.marca;
+                  const rawModelo =
+                    (camAsig as any)?.marcaModelo ||
+                    choferSeleccionado.camionModelo ||
+                    [camAsig?.marca, camAsig?.modelo].filter(Boolean).join(' ').trim();
+                  // Evitar marca duplicada (ej. "Mack Mack R-600")
+                  const modeloLimpio = rawModelo
+                    ? rawModelo.replace(/^(\S+)\s+\1\b/i, '$1').trim()
+                    : '';
                   const capacidad = choferSeleccionado.capacidadLitros || camAsig?.capacidadLitros;
 
                   return (
                     <div
-                      style={{
-                        display: 'grid',
-                        gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-                        gap: '12px',
-                        background: placa ? '#f0fdf4' : '#f8fafc',
-                        padding: '14px',
-                        borderRadius: '8px',
-                        border: placa ? '1px solid #bbf7d0' : '1px solid #e2e8f0',
-                      }}
+                      className={`grid grid-cols-1 sm:grid-cols-3 gap-3 p-3.5 rounded-xl border ${
+                        placa ? 'bg-emerald-50/70 border-emerald-200' : 'bg-slate-50 border-slate-200'
+                      }`}
                     >
                       <div>
-                        <span style={{ fontSize: '11px', color: '#64748b', display: 'block' }}>Placa de la Unidad</span>
-                        <strong style={{ fontSize: '14px', color: placa ? '#15803d' : '#94a3b8' }}>
-                          {placa || 'Sin Asignar'}
-                        </strong>
+                        <span className="text-[11px] text-slate-500 block">Placa de la Unidad</span>
+                        {placa ? (
+                          <strong className="text-sm font-black font-mono text-emerald-800">{placa}</strong>
+                        ) : (
+                          <span className="text-xs text-slate-400 italic">Sin asignar</span>
+                        )}
                       </div>
                       <div>
-                        <span style={{ fontSize: '11px', color: '#64748b', display: 'block' }}>Modelo / Marca</span>
-                        <strong style={{ fontSize: '13px', color: '#0f172a' }}>{modelo || 'N/A'}</strong>
+                        <span className="text-[11px] text-slate-500 block">Vehículo / Modelo</span>
+                        {modeloLimpio ? (
+                          <strong className="text-xs text-slate-900">{modeloLimpio}</strong>
+                        ) : (
+                          <span className="text-xs text-slate-400 italic">No especificado</span>
+                        )}
                       </div>
                       <div>
-                        <span style={{ fontSize: '11px', color: '#64748b', display: 'block' }}>Capacidad de Carga</span>
-                        <strong style={{ fontSize: '13px', color: '#0f172a' }}>
-                          {capacidad ? `${capacidad.toLocaleString()} Litros` : 'N/A'}
-                        </strong>
+                        <span className="text-[11px] text-slate-500 block">Capacidad de Carga</span>
+                        {capacidad ? (
+                          <strong className="text-xs font-mono text-slate-900">{capacidad.toLocaleString('es-VE')} Litros</strong>
+                        ) : (
+                          <span className="text-xs text-slate-400 italic">No registrada</span>
+                        )}
                       </div>
                     </div>
                   );
@@ -840,49 +624,29 @@ export const ConductoresPage: React.FC = () => {
 
               {/* SECCIÓN 3: ESQUEMA DE PAGO Y CONDICIONES */}
               <div>
-                <h4
-                  style={{
-                    fontSize: '13px',
-                    fontWeight: 800,
-                    color: '#d97706',
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.05em',
-                    marginBottom: '10px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                  }}
-                >
-                  <i className="fa-solid fa-file-invoice-dollar"></i> Condiciones Económicas & Liquidación
+                <h4 className="text-xs font-extrabold text-amber-700 uppercase tracking-wide mb-2 flex items-center gap-1.5">
+                  <i className="fa-solid fa-file-invoice-dollar"></i> Condiciones Económicas &amp; Liquidación
                 </h4>
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-                    gap: '12px',
-                    background: '#fffbeb',
-                    padding: '14px',
-                    borderRadius: '8px',
-                    border: '1px solid #fde68a',
-                  }}
-                >
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-amber-50/70 p-3.5 rounded-xl border border-amber-200">
                   <div>
-                    <span style={{ fontSize: '11px', color: '#78350f', display: 'block' }}>Tarifa por Litro</span>
-                    <strong style={{ fontSize: '14px', color: '#b45309' }}>
-                      {choferSeleccionado.tarifaPorLitro !== undefined && choferSeleccionado.tarifaPorLitro > 0
-                        ? `$${Number(choferSeleccionado.tarifaPorLitro).toFixed(4)} $/Lt`
-                        : 'No fijada'}
+                    <span className="text-[11px] text-amber-900/75 block">Tarifa por Litro</span>
+                    {choferSeleccionado.tarifaPorLitro !== undefined && choferSeleccionado.tarifaPorLitro > 0 ? (
+                      <strong className="text-sm font-black font-mono text-amber-800">
+                        ${Number(choferSeleccionado.tarifaPorLitro).toFixed(4)} /Lt
+                      </strong>
+                    ) : (
+                      <span className="text-xs text-amber-700/60 italic">No fijada</span>
+                    )}
+                  </div>
+                  <div>
+                    <span className="text-[11px] text-amber-900/75 block">Sueldo Base (USD)</span>
+                    <strong className="text-sm font-black font-mono text-amber-950">
+                      ${Number(choferSeleccionado.sueldoBase || 0).toFixed(2)}
                     </strong>
                   </div>
                   <div>
-                    <span style={{ fontSize: '11px', color: '#78350f', display: 'block' }}>Sueldo Base ($ USD)</span>
-                    <strong style={{ fontSize: '13px', color: '#78350f' }}>
-                      {choferSeleccionado.sueldoBase ? `$${Number(choferSeleccionado.sueldoBase).toFixed(2)}` : '$0.00'}
-                    </strong>
-                  </div>
-                  <div>
-                    <span style={{ fontSize: '11px', color: '#78350f', display: 'block' }}>Frecuencia de Pago</span>
-                    <strong style={{ fontSize: '13px', color: '#78350f' }}>
+                    <span className="text-[11px] text-amber-900/75 block">Frecuencia de Pago</span>
+                    <strong className="text-xs font-bold text-amber-950">
                       {choferSeleccionado.frecuenciaPago || 'Semanal'}
                     </strong>
                   </div>
@@ -891,103 +655,71 @@ export const ConductoresPage: React.FC = () => {
 
               {/* SECCIÓN 4: INFORMACIÓN BANCARIA Y PAGO MÓVIL */}
               <div>
-                <h4
-                  style={{
-                    fontSize: '13px',
-                    fontWeight: 800,
-                    color: '#475569',
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.05em',
-                    marginBottom: '10px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                  }}
-                >
-                  <i className="fa-solid fa-building-columns"></i> Cuentas Bancarias & Pago Móvil
+                <h4 className="text-xs font-extrabold text-slate-600 uppercase tracking-wide mb-2 flex items-center gap-1.5">
+                  <i className="fa-solid fa-building-columns"></i> Cuentas Bancarias &amp; Pago Móvil
                 </h4>
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-                    gap: '12px',
-                    background: '#f8fafc',
-                    padding: '14px',
-                    borderRadius: '8px',
-                    border: '1px solid #e2e8f0',
-                  }}
-                >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
                   <div>
-                    <span style={{ fontSize: '11px', color: '#64748b', display: 'block' }}>Banco Receptor</span>
-                    <strong style={{ fontSize: '13px', color: '#0f172a' }}>
-                      {choferSeleccionado.bancoNombre || 'No especificado'}
-                    </strong>
+                    <span className="text-[11px] text-slate-500 block">Banco Receptor</span>
+                    {choferSeleccionado.bancoNombre ? (
+                      <strong className="text-xs text-slate-900">{choferSeleccionado.bancoNombre}</strong>
+                    ) : (
+                      <span className="text-xs text-slate-400 italic">No especificado</span>
+                    )}
                   </div>
                   <div>
-                    <span style={{ fontSize: '11px', color: '#64748b', display: 'block' }}>Número de Cuenta</span>
-                    <strong style={{ fontSize: '12.5px', fontFamily: 'monospace', color: '#0f172a' }}>
-                      {choferSeleccionado.numeroCuenta || 'No especificada'}
-                    </strong>
+                    <span className="text-[11px] text-slate-500 block">Número de Cuenta</span>
+                    {choferSeleccionado.numeroCuenta ? (
+                      <strong className="text-xs font-mono text-slate-900">{choferSeleccionado.numeroCuenta}</strong>
+                    ) : (
+                      <span className="text-xs text-slate-400 italic">No especificada</span>
+                    )}
                   </div>
                   <div>
-                    <span style={{ fontSize: '11px', color: '#64748b', display: 'block' }}>Cédula Pago Móvil</span>
-                    <strong style={{ fontSize: '13px', color: '#0f172a' }}>
-                      {choferSeleccionado.cedulaPagoMovil || choferSeleccionado.cedula || 'No especificada'}
-                    </strong>
+                    <span className="text-[11px] text-slate-500 block">Cédula Pago Móvil</span>
+                    {choferSeleccionado.cedulaPagoMovil || choferSeleccionado.cedula ? (
+                      <strong className="text-xs font-mono text-slate-900">
+                        {choferSeleccionado.cedulaPagoMovil || choferSeleccionado.cedula}
+                      </strong>
+                    ) : (
+                      <span className="text-xs text-slate-400 italic">No especificada</span>
+                    )}
                   </div>
                   <div>
-                    <span style={{ fontSize: '11px', color: '#64748b', display: 'block' }}>Teléfono Pago Móvil</span>
-                    <strong style={{ fontSize: '13px', color: '#0f172a' }}>
-                      {choferSeleccionado.telefonoPagoMovil || choferSeleccionado.telefono || 'No especificado'}
-                    </strong>
+                    <span className="text-[11px] text-slate-500 block">Teléfono Pago Móvil</span>
+                    {choferSeleccionado.telefonoPagoMovil || choferSeleccionado.telefono ? (
+                      <strong className="text-xs font-mono text-slate-900">
+                        {choferSeleccionado.telefonoPagoMovil || choferSeleccionado.telefono}
+                      </strong>
+                    ) : (
+                      <span className="text-xs text-slate-400 italic">No especificado</span>
+                    )}
                   </div>
                 </div>
               </div>
             </div>
 
             {/* FOOTER DE LA FICHA */}
-            <div
-              style={{
-                padding: '16px 24px',
-                background: '#f8fafc',
-                borderTop: '1px solid #e2e8f0',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-              }}
-            >
-              <button
-                type="button"
-                onClick={() => {
-                  setModalFicha(false);
-                  navigate('/usuarios');
-                }}
-                className="btn btn-outline"
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  fontWeight: 700,
-                  fontSize: '13px',
-                  color: '#2563eb',
-                  borderColor: '#bfdbfe',
-                }}
-              >
-                <i className="fa-solid fa-user-pen"></i> Editar en Módulo de Usuarios
-              </button>
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between rounded-b-2xl">
+              {canEdit ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModalFicha(false);
+                    navigate('/usuarios');
+                  }}
+                  className="h-9 px-3.5 rounded-lg border border-blue-200 bg-white hover:bg-blue-50 text-blue-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <i className="fa-solid fa-user-pen"></i> Editar en Usuarios
+                </button>
+              ) : (
+                <div />
+              )}
 
               <button
                 type="button"
                 onClick={() => setModalFicha(false)}
-                className="btn btn-primary"
-                style={{
-                  height: '38px',
-                  padding: '0 20px',
-                  borderRadius: '8px',
-                  fontWeight: 700,
-                  background: '#0f172a',
-                  border: 'none',
-                }}
+                className="h-9 px-5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
               >
                 Cerrar Ficha
               </button>

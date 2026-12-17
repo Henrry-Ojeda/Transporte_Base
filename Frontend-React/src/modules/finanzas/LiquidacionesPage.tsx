@@ -2,22 +2,43 @@ import React, { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import Swal from 'sweetalert2';
+import {
+  descargarElementoComoPng,
+  descargarElementoComoPdf,
+  compartirReciboPorWhatsApp,
+} from '@/lib/reciboExport';
 import { finanzasApi } from '@/api/finanzas.api';
+import { catalogosApi } from '@/api/catalogos.api';
 import { sistemaApi } from '@/api/sistema.api';
 import { useAuthStore } from '@/stores/authStore';
+import { useModulePermissions } from '@/hooks/useModulePermissions';
 import { DataTable, type ColumnDef } from '@/components/common/DataTable';
 import { SearchableSelect } from '@/components/common/SearchableSelect';
-import type { PreliquidacionFincaDto, CicloSemanalDto } from '@/types';
+import { ReciboLiquidacionVisual, parseReciboConfig } from '@/components/common/ReciboLiquidacionVisual';
+import type { PreliquidacionFincaDto, CicloSemanalDto, DetalleDiarioLiquidacionDto } from '@/types';
 
 export const LiquidacionesPage: React.FC = () => {
   const queryClient = useQueryClient();
   const { user } = useAuthStore();
-  const empresaNombre = user?.empresaNombre || 'Sistema de Transporte';
+  const { canEdit } = useModulePermissions('LIQUIDACIONES');
+  const { data: empresaConfig } = useQuery({
+    queryKey: ['empresa-config'],
+    queryFn: () => catalogosApi.getEmpresaConfig(),
+    staleTime: 1000 * 60 * 10,
+  });
+  const empresaNombre = empresaConfig?.nombreEmpresa || (empresaConfig as any)?.nombre || user?.empresaNombre || 'Sistema de Transporte';
+  const empresaRif = empresaConfig?.rif || (empresaConfig as any)?.Rif || '';
+  const reciboConfig = useMemo(
+    () => parseReciboConfig((empresaConfig as any)?.reciboConfigJson || (empresaConfig as any)?.ReciboConfigJson),
+    [empresaConfig]
+  );
 
   const [cicloSeleccionadoId, setCicloSeleccionadoId] = useState<number | undefined>(undefined);
   const [modalPagar, setModalPagar] = useState(false);
   const [fincaPago, setFincaPago] = useState<PreliquidacionFincaDto | null>(null);
   const [referenciaPago, setReferenciaPago] = useState('');
+  const [pagarVacaChecked, setPagarVacaChecked] = useState(true);
+  const [pagarBufalaChecked, setPagarBufalaChecked] = useState(true);
   const [filtroEstado, setFiltroEstado] = useState<string>('TODOS');
   const [filtroBanco, setFiltroBanco] = useState<string>('TODOS');
   const [modoAgrupacion, setModoAgrupacion] = useState<'FINCA' | 'PROPIETARIO'>('FINCA');
@@ -26,6 +47,121 @@ export const LiquidacionesPage: React.FC = () => {
   const [modalRecibo, setModalRecibo] = useState(false);
   const [fincaRecibo, setFincaRecibo] = useState<PreliquidacionFincaDto | null>(null);
   const [tabRecibo, setTabRecibo] = useState<'voucher' | 'whatsapp'>('voucher');
+  const [exportandoRecibo, setExportandoRecibo] = useState<null | 'png' | 'pdf' | 'wa'>(null);
+
+  const fincasIdsRecibo = useMemo(() => {
+    if (!fincaRecibo) return [] as number[];
+    const consolidadas = (fincaRecibo as any).fincasConsolidadas as PreliquidacionFincaDto[] | undefined;
+    if (Array.isArray(consolidadas) && consolidadas.length > 0) {
+      return consolidadas.map((f) => f.fincaId).filter(Boolean);
+    }
+    return fincaRecibo.fincaId ? [fincaRecibo.fincaId] : [];
+  }, [fincaRecibo]);
+
+  const { data: detalleDiarioRecibo = [], isFetching: cargandoDetalleRecibo } = useQuery<DetalleDiarioLiquidacionDto[]>({
+    queryKey: ['detalle-diario-recibo', fincasIdsRecibo.join(','), cicloSeleccionadoId],
+    enabled: modalRecibo && fincasIdsRecibo.length > 0,
+    queryFn: async () => {
+      if (fincasIdsRecibo.length === 1) {
+        return finanzasApi.getDetalleDiarioPreliquidacion(fincasIdsRecibo[0], cicloSeleccionadoId);
+      }
+      const listas = await Promise.all(
+        fincasIdsRecibo.map((id) => finanzasApi.getDetalleDiarioPreliquidacion(id, cicloSeleccionadoId))
+      );
+      const porFecha = new Map<string, DetalleDiarioLiquidacionDto>();
+      listas.flat().forEach((item) => {
+        const key = (item.fecha || '').split('T')[0];
+        const prev = porFecha.get(key);
+        if (!prev) {
+          porFecha.set(key, { ...item });
+        } else {
+          prev.litrosVaca += item.litrosVaca;
+          prev.litrosBufala += item.litrosBufala;
+          prev.litrosAcida += item.litrosAcida;
+          prev.subtotalVacaUSD = Number((prev.subtotalVacaUSD + item.subtotalVacaUSD).toFixed(2));
+          prev.subtotalBufalaUSD = Number((prev.subtotalBufalaUSD + item.subtotalBufalaUSD).toFixed(2));
+          prev.subtotalAcidaUSD = Number((prev.subtotalAcidaUSD + item.subtotalAcidaUSD).toFixed(2));
+          prev.totalDiaUSD = Number((prev.totalDiaUSD + item.totalDiaUSD).toFixed(2));
+        }
+      });
+      return Array.from(porFecha.values()).sort((a, b) => a.fecha.localeCompare(b.fecha));
+    },
+    staleTime: 60000,
+  });
+
+  const getNombreArchivoRecibo = () => {
+    const nombreLimpio = (fincaRecibo?.fincaNombre || 'Recibo').replace(/[^a-zA-Z0-9_-]/g, '_');
+    return `Recibo_${nombreLimpio}_Sem${cicloActivo?.numeroSemana || cicloActivo?.id || ''}`;
+  };
+
+  const descargarReciboPng = async () => {
+    if (!fincaRecibo) return;
+    try {
+      setExportandoRecibo('png');
+      await descargarElementoComoPng('areaImpresionReciboPago', getNombreArchivoRecibo());
+      toast.success('Recibo guardado como imagen PNG.');
+    } catch (err) {
+      console.error('Error generando PNG del recibo:', err);
+      toast.error('No se pudo generar la imagen del recibo.');
+    } finally {
+      setExportandoRecibo(null);
+    }
+  };
+
+  const descargarReciboPdf = async () => {
+    if (!fincaRecibo) return;
+    try {
+      setExportandoRecibo('pdf');
+      await descargarElementoComoPdf(
+        'areaImpresionReciboPago',
+        getNombreArchivoRecibo(),
+        reciboConfig.orientacion === 'horizontal'
+      );
+      toast.success('Recibo guardado como PDF.');
+    } catch (err) {
+      console.error('Error generando PDF del recibo:', err);
+      toast.error('No se pudo generar el PDF del recibo.');
+    } finally {
+      setExportandoRecibo(null);
+    }
+  };
+
+  const enviarReciboVisualWhatsApp = async () => {
+    if (!fincaRecibo) return;
+    if (tabRecibo !== 'voucher') {
+      enviarWhatsAppDirecto(fincaRecibo);
+      return;
+    }
+    try {
+      setExportandoRecibo('wa');
+      const texto = generarTextoWhatsApp(fincaRecibo);
+      const rawPhone = (fincaRecibo.pagoMovil || '').replace(/\D/g, '');
+      const phone = rawPhone.length === 11 && rawPhone.startsWith('0') ? `58${rawPhone.slice(1)}` : rawPhone;
+      const whatsappUrl = phone
+        ? `https://api.whatsapp.com/send?phone=${phone}&text=${encodeURIComponent(texto)}`
+        : `https://api.whatsapp.com/send?text=${encodeURIComponent(texto)}`;
+
+      const result = await compartirReciboPorWhatsApp({
+        elementId: 'areaImpresionReciboPago',
+        filenameBase: getNombreArchivoRecibo(),
+        whatsappUrl,
+        textoResumen: texto,
+      });
+
+      if (result === 'clipboard_and_whatsapp') {
+        toast.success('Imagen del recibo copiada al portapapeles. En WhatsApp solo presiona Ctrl+V para enviarla.', {
+          duration: 6000,
+        });
+      } else if (result === 'downloaded_and_whatsapp') {
+        toast.success('Recibo descargado en PNG y WhatsApp abierto para adjuntarlo.', { duration: 5000 });
+      }
+    } catch (err) {
+      console.error('Error compartiendo recibo por WhatsApp:', err);
+      enviarWhatsAppDirecto(fincaRecibo);
+    } finally {
+      setExportandoRecibo(null);
+    }
+  };
 
   // Modal Actualizar Tasa BCV (Pendientes)
   const [modalActualizarBcv, setModalActualizarBcv] = useState(false);
@@ -81,11 +217,12 @@ export const LiquidacionesPage: React.FC = () => {
 
   // Mutación Pago
   const pagarMutation = useMutation({
-    mutationFn: (dto: { fincaId: number; cicloId: number; referenciaPago: string; montoUSD: number; montoBs: number; tasaBCV: number }) =>
+    mutationFn: (dto: { fincaId: number; cicloId: number; referenciaPago: string; montoUSD: number; montoBs: number; tasaBCV: number; tipoLeche?: string }) =>
       finanzasApi.pagarPreliquidacion(dto),
     onSuccess: (data) => {
       toast.success(data.message || 'Pago registrado exitosamente');
       queryClient.invalidateQueries({ queryKey: ['preliquidacion'] });
+      queryClient.invalidateQueries({ queryKey: ['adelantos'] });
       setModalPagar(false);
       setReferenciaPago('');
     },
@@ -96,7 +233,7 @@ export const LiquidacionesPage: React.FC = () => {
 
   // Mutación Revertir Pago (1:1 V2_3_11_26)
   const revertirMutation = useMutation({
-    mutationFn: (dto: { fincaId: number; cicloId: number; observacion?: string }) =>
+    mutationFn: (dto: { fincaId: number; cicloId: number; observacion?: string; tipoLeche?: string }) =>
       finanzasApi.revertirPagoPreliquidacion(dto),
     onSuccess: (data) => {
       toast.success(data.mensaje || data.message || 'Pago revertido exitosamente');
@@ -108,22 +245,77 @@ export const LiquidacionesPage: React.FC = () => {
     },
   });
 
-  const handleRevertirPago = async (row: PreliquidacionFincaDto) => {
-    const confirm = await Swal.fire({
-      title: '¿Revertir Pago?',
-      html: `Se revertirá el pago de <strong>${row.fincaNombre}</strong> y la cuota de adelanto volverá a estar pendiente.`,
-      icon: 'warning',
-      showCancelButton: true,
-      confirmButtonText: 'Sí, Revertir Pago',
-      cancelButtonText: 'Cancelar',
-      confirmButtonColor: '#f59e0b',
-      cancelButtonColor: '#64748b',
-    });
-    if (!confirm.isConfirmed) return;
-    revertirMutation.mutate({
-      fincaId: row.fincaId,
-      cicloId: cicloSeleccionadoId || cicloActivo?.id || 0,
-    });
+  const handleRevertirPago = async (row: PreliquidacionFincaDto, tipoLecheForzado?: string) => {
+    if (!canEdit) return;
+    const fincasARevertir: PreliquidacionFincaDto[] =
+      Array.isArray((row as any)._fincasAgrupadas) && (row as any)._fincasAgrupadas.length > 0
+        ? (row as any)._fincasAgrupadas.filter((f: PreliquidacionFincaDto) => f.pagado || f.esPagadoParcial)
+        : [row];
+
+    const tieneDosLechesPagadas =
+      !tipoLecheForzado &&
+      fincasARevertir.length <= 1 &&
+      (row.totalLitrosVaca || 0) + (row.totalLitrosAcidos || 0) > 0 &&
+      (row.totalLitrosBufala || 0) > 0 &&
+      row.esPagadoVaca &&
+      row.esPagadoBufala;
+
+    let tipoARevertir: string | undefined = tipoLecheForzado;
+
+    if (tieneDosLechesPagadas) {
+      const choice = await Swal.fire({
+        title: '¿Qué pago deseas revertir?',
+        html: `<strong>${row.fincaNombre}</strong> tiene pagos de <b>Vaca</b> y <b>Búfala</b>.<br/><small>Si reviertes Vaca o Ambos, los adelantos descontados volverán a pendiente.</small>`,
+        icon: 'warning',
+        input: 'radio',
+        inputOptions: {
+          AMBOS: 'Revertir AMBOS (Vaca + Búfala)',
+          VACA: 'Revertir solo Leche de VACA',
+          BUFALA: 'Revertir solo Leche de BÚFALA',
+        },
+        inputValue: 'AMBOS',
+        showCancelButton: true,
+        confirmButtonText: 'Sí, Revertir',
+        cancelButtonText: 'Cancelar',
+        confirmButtonColor: '#f59e0b',
+        cancelButtonColor: '#64748b',
+      });
+      if (!choice.isConfirmed) return;
+      tipoARevertir = choice.value === 'AMBOS' ? undefined : choice.value;
+    } else {
+      const etiquetaTipo = tipoLecheForzado ? ` (${tipoLecheForzado})` : '';
+      const confirm = await Swal.fire({
+        title: '¿Revertir Pago?',
+        html: `Se revertirá el pago de <strong>${row.fincaNombre}${etiquetaTipo}</strong>${fincasARevertir.length > 1 ? ` (${fincasARevertir.length} fincas)` : ''}${tipoLecheForzado === 'BUFALA' ? '.' : ' y la cuota de adelanto volverá a estar pendiente.'}`,
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonText: 'Sí, Revertir Pago',
+        cancelButtonText: 'Cancelar',
+        confirmButtonColor: '#f59e0b',
+        cancelButtonColor: '#64748b',
+      });
+      if (!confirm.isConfirmed) return;
+    }
+
+    const cicloId = cicloSeleccionadoId || cicloActivo?.id || 0;
+    if (fincasARevertir.length <= 1) {
+      revertirMutation.mutate({
+        fincaId: (fincasARevertir[0] || row).fincaId,
+        cicloId,
+        tipoLeche: tipoARevertir,
+      });
+      return;
+    }
+    try {
+      for (const f of fincasARevertir) {
+        await finanzasApi.revertirPagoPreliquidacion({ fincaId: f.fincaId, cicloId, tipoLeche: tipoARevertir });
+      }
+      toast.success(`Se revirtieron ${fincasARevertir.length} pagos consolidados exitosamente`);
+      queryClient.invalidateQueries({ queryKey: ['preliquidacion'] });
+      queryClient.invalidateQueries({ queryKey: ['adelantos'] });
+    } catch (err: any) {
+      toast.error(err.response?.data?.mensaje || err.response?.data?.message || 'Error al revertir pagos consolidados');
+    }
   };
 
   // Bancos únicos para filtro
@@ -339,7 +531,7 @@ export const LiquidacionesPage: React.FC = () => {
     }
 
     // Agrupación Consolidada por Productor
-    const map = new Map<string, PreliquidacionFincaDto>();
+    const map = new Map<string, PreliquidacionFincaDto & { _fincasAgrupadas?: PreliquidacionFincaDto[] }>();
     filtrados.forEach((item) => {
       const key = item.propietarioNombre || 'Sin Productor';
       if (!map.has(key)) {
@@ -351,6 +543,7 @@ export const LiquidacionesPage: React.FC = () => {
           totalAdelantosUSD: item.totalAdelantosUSD,
           totalNetoUSD: item.totalNetoUSD,
           totalNetoBs: item.totalNetoBs,
+          _fincasAgrupadas: [item],
         });
       } else {
         const exist = map.get(key)!;
@@ -361,6 +554,7 @@ export const LiquidacionesPage: React.FC = () => {
         exist.totalNetoUSD += item.totalNetoUSD;
         exist.totalNetoBs += item.totalNetoBs;
         exist.pagado = exist.pagado && item.pagado;
+        exist._fincasAgrupadas = [...(exist._fincasAgrupadas || []), item];
       }
     });
 
@@ -565,7 +759,14 @@ export const LiquidacionesPage: React.FC = () => {
 
         return (
           <div>
-            <div style={{ fontWeight: 800, color: '#0f172a', fontSize: '13px' }}>{row.fincaNombre}</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+              <span style={{ fontWeight: 800, color: '#0f172a', fontSize: '13px' }}>{row.fincaNombre}</span>
+              {row.trabajaAmbosServicios && (
+                <span style={{ fontSize: '9.5px', fontWeight: 800, padding: '1px 6px', borderRadius: '999px', background: '#f3e8ff', color: '#7e22ce', border: '1px solid #d8b4fe' }}>
+                  RUTA + TRANSP.
+                </span>
+              )}
+            </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', marginTop: '1px' }}>
               <span style={{ fontSize: '11px', color: '#0284c7', fontFamily: 'monospace', fontWeight: 700 }}>
                 {row.fincaCodigo ? `#${row.fincaCodigo}` : `ID #${row.fincaId}`}
@@ -575,6 +776,11 @@ export const LiquidacionesPage: React.FC = () => {
                 {row.propietarioNombre}
               </span>
             </div>
+            {(row.totalLitrosVaca || 0) > 0 && (row.totalLitrosBufala || 0) > 0 && (
+              <div style={{ fontSize: '10.5px', color: '#475569', marginTop: '2px', fontFamily: 'monospace' }}>
+                Vaca: <strong>{(row.totalLitrosVaca || 0).toLocaleString()}L</strong> • Búfala: <strong>{(row.totalLitrosBufala || 0).toLocaleString()}L</strong>
+              </div>
+            )}
             {tieneVarias && (
               <button
                 type="button"
@@ -620,9 +826,21 @@ export const LiquidacionesPage: React.FC = () => {
       header: 'PRECIO ($/L)',
       accessorKey: 'precioLitroUSD',
       cell: (row) => (
-        <span style={{ fontWeight: 700, color: '#475569', fontFamily: 'monospace' }}>
-          ${(row.precioLitroUSD || 0).toFixed(4)}
-        </span>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', fontFamily: 'monospace' }}>
+          <span style={{ fontWeight: 700, color: '#475569', fontSize: '12.5px' }}>
+            {row.trabajaAmbosServicios ? 'Ruta: ' : ''}${(row.precioLitroUSD || 0).toFixed(4)}
+          </span>
+          {(row.totalLitrosBufala || 0) > 0 && (
+            <span style={{ fontSize: '10.5px', fontWeight: 700, color: '#0369a1' }}>
+              Búf: ${(row.precioLitroBufalaUSD || 0).toFixed(4)}
+            </span>
+          )}
+          {row.trabajaAmbosServicios && (row.precioTransporteLitroUSD || 0) > 0 && (
+            <span style={{ fontSize: '10.5px', fontWeight: 800, color: '#7e22ce' }}>
+              Transp: ${(row.precioTransporteLitroUSD || 0).toFixed(4)} (${(row.totalTransporteUSD || 0).toFixed(2)})
+            </span>
+          )}
+        </div>
       ),
     },
     {
@@ -669,24 +887,41 @@ export const LiquidacionesPage: React.FC = () => {
       header: 'ESTADO',
       accessorKey: 'pagado',
       sortable: true,
-      cell: (row) => (
-        <span
-          className="badge"
-          style={{
-            background: row.pagado ? '#ecfdf5' : '#fffbeb',
-            color: row.pagado ? '#047857' : '#b45309',
-            border: `1px solid ${row.pagado ? '#a7f3d0' : '#fde68a'}`,
-            fontWeight: 800,
-            fontSize: '11px',
-            padding: '3px 8px',
-            borderRadius: '6px',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          <i className={`fa-solid ${row.pagado ? 'fa-circle-check' : 'fa-clock'}`} style={{ marginRight: '4px' }}></i>
-          {row.pagado ? 'Pagado' : 'Pendiente'}
-        </span>
-      ),
+      cell: (row) => {
+        const esParcial = Boolean(row.esPagadoParcial);
+        const tieneDos = ((row.totalLitrosVaca || 0) + (row.totalLitrosAcidos || 0) > 0) && (row.totalLitrosBufala || 0) > 0;
+        return (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', alignItems: 'flex-start' }}>
+            <span
+              className="badge"
+              style={{
+                background: row.pagado ? '#ecfdf5' : esParcial ? '#eff6ff' : '#fffbeb',
+                color: row.pagado ? '#047857' : esParcial ? '#1d4ed8' : '#b45309',
+                border: `1px solid ${row.pagado ? '#a7f3d0' : esParcial ? '#93c5fd' : '#fde68a'}`,
+                fontWeight: 800,
+                fontSize: '11px',
+                padding: '3px 8px',
+                borderRadius: '6px',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <i className={`fa-solid ${row.pagado ? 'fa-circle-check' : esParcial ? 'fa-circle-half-stroke' : 'fa-clock'}`} style={{ marginRight: '4px' }}></i>
+              {row.pagado ? 'Pagado' : esParcial ? 'Parcial' : 'Pendiente'}
+            </span>
+            {tieneDos && (
+              <div style={{ display: 'flex', gap: '4px', fontSize: '9.5px', fontWeight: 800 }}>
+                <span style={{ color: row.esPagadoVaca ? '#047857' : '#b45309' }}>
+                  Vaca {row.esPagadoVaca ? '✓' : '⏳'}
+                </span>
+                <span style={{ color: '#cbd5e1' }}>|</span>
+                <span style={{ color: row.esPagadoBufala ? '#047857' : '#b45309' }}>
+                  Búf {row.esPagadoBufala ? '✓' : '⏳'}
+                </span>
+              </div>
+            )}
+          </div>
+        );
+      },
     },
     {
       header: 'ACCIONES',
@@ -748,32 +983,61 @@ export const LiquidacionesPage: React.FC = () => {
 
           {/* BOTÓN PAGAR / REVERTIR PAGO */}
           {!row.pagado ? (
-            <button
-              type="button"
-              onClick={() => {
-                setFincaPago(row);
-                setReferenciaPago('');
-                setModalPagar(true);
-              }}
-              className="btn btn-sm"
-              style={{
-                height: '32px',
-                padding: '0 10px',
-                fontSize: '11.5px',
-                fontWeight: 800,
-                background: 'linear-gradient(135deg, #059669, #047857)',
-                color: '#ffffff',
-                border: 'none',
-                borderRadius: '7px',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '4px',
-                cursor: 'pointer',
-              }}
-              title="Registrar pago bancario"
-            >
-              <i className="fa-solid fa-money-bill-wave"></i> Pagar
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setFincaPago(row);
+                  setReferenciaPago('');
+                  setPagarVacaChecked(!row.esPagadoVaca);
+                  setPagarBufalaChecked(!row.esPagadoBufala);
+                  setModalPagar(true);
+                }}
+                className="btn btn-sm"
+                style={{
+                  height: '32px',
+                  padding: '0 10px',
+                  fontSize: '11.5px',
+                  fontWeight: 800,
+                  background: 'linear-gradient(135deg, #059669, #047857)',
+                  color: '#ffffff',
+                  border: 'none',
+                  borderRadius: '7px',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  cursor: 'pointer',
+                }}
+                title={row.esPagadoParcial ? 'Pagar el tipo de leche restante' : 'Registrar pago bancario'}
+              >
+                <i className="fa-solid fa-money-bill-wave"></i> {row.esPagadoParcial ? 'Pagar Restante' : 'Pagar'}
+              </button>
+              {row.esPagadoParcial && (
+                <button
+                  type="button"
+                  disabled={revertirMutation.isPending}
+                  onClick={() => handleRevertirPago(row, row.esPagadoVaca ? 'VACA' : 'BUFALA')}
+                  className="btn btn-sm"
+                  style={{
+                    height: '32px',
+                    padding: '0 8px',
+                    fontSize: '11px',
+                    fontWeight: 800,
+                    background: '#fef3c7',
+                    color: '#b45309',
+                    border: '1px solid #fcd34d',
+                    borderRadius: '7px',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    cursor: 'pointer',
+                  }}
+                  title={`Revertir pago parcial (${row.esPagadoVaca ? 'Vaca' : 'Búfala'})`}
+                >
+                  <i className="fa-solid fa-rotate-left"></i>
+                </button>
+              )}
+            </>
           ) : (
             <button
               type="button"
@@ -868,27 +1132,6 @@ export const LiquidacionesPage: React.FC = () => {
               />
             </div>
           </div>
-
-          {/* Badge Ciclo Activo */}
-          <div
-            className="badge"
-            style={{
-              background: '#eff6ff',
-              color: '#1d4ed8',
-              border: '1.5px solid #93c5fd',
-              fontSize: '13px',
-              fontWeight: 800,
-              padding: '8px 14px',
-              borderRadius: '8px',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              boxShadow: '0 2px 8px rgba(37,99,235,0.12)',
-            }}
-          >
-            <i className="fa-solid fa-calendar-check" style={{ color: '#0284c7', fontSize: '15px' }}></i>
-            <span>{semanaTextoFormateada}</span>
-          </div>
         </div>
       </div>
 
@@ -905,45 +1148,27 @@ export const LiquidacionesPage: React.FC = () => {
             marginBottom: '16px',
           }}
         >
-          <div>
-            <h3 style={{ margin: '0 0 6px 0', fontSize: '16.5px', fontWeight: 900, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            <h3 style={{ margin: 0, fontSize: '16.5px', fontWeight: 900, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '8px' }}>
               <i className="fa-solid fa-calculator" style={{ color: '#0284c7' }}></i> Pre-Liquidación de la Semana
             </h3>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-              <span
-                style={{
-                  fontSize: '12px',
-                  color: '#0284c7',
-                  fontWeight: 700,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  background: '#f0f9ff',
-                  border: '1px solid #bae6fd',
-                  padding: '3px 10px',
-                  borderRadius: '6px',
-                }}
-              >
-                <i className="fa-solid fa-calendar-days"></i> {semanaTextoFormateada}
-              </span>
-              <span
-                style={{
-                  fontSize: '12px',
-                  fontWeight: 800,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  background: '#ecfdf5',
-                  border: '1.5px solid #6ee7b7',
-                  color: '#047857',
-                  padding: '3px 10px',
-                  borderRadius: '6px',
-                }}
-              >
-                <i className="fa-solid fa-circle-check"></i>
-                Fincas Pagadas: {totalPagados} / {preliquidacion.length}
-              </span>
-            </div>
+            <span
+              style={{
+                fontSize: '12px',
+                fontWeight: 800,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                background: '#ecfdf5',
+                border: '1.5px solid #6ee7b7',
+                color: '#047857',
+                padding: '3px 10px',
+                borderRadius: '6px',
+              }}
+            >
+              <i className="fa-solid fa-circle-check"></i>
+              Pagadas: {totalPagados} / {preliquidacion.length}
+            </span>
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
@@ -996,16 +1221,18 @@ export const LiquidacionesPage: React.FC = () => {
               <label style={{ whiteSpace: 'nowrap' }}>
                 <i className="fa-solid fa-filter" style={{ color: '#10b981', marginRight: '4px' }}></i> Estado:
               </label>
-              <select
-                value={filtroEstado}
-                onChange={(e) => setFiltroEstado(e.target.value)}
-                className="form-input"
-                style={{ height: '36px', padding: '0 8px', fontSize: '12.5px', fontWeight: 700, borderRadius: '6px', minWidth: '120px' }}
-              >
-                <option value="TODOS">Todos</option>
-                <option value="PENDIENTE">⏳ Pendientes</option>
-                <option value="PAGADO">✅ Pagados</option>
-              </select>
+              <div style={{ minWidth: '145px' }}>
+                <SearchableSelect
+                  value={filtroEstado}
+                  onChange={(val) => setFiltroEstado(String(val || 'TODOS'))}
+                  options={[
+                    { value: 'TODOS', label: 'Todos' },
+                    { value: 'PENDIENTE', label: '⏳ Pendientes' },
+                    { value: 'PAGADO', label: '✅ Pagados' },
+                  ]}
+                  placeholder="Todos"
+                />
+              </div>
             </div>
 
             {/* Filtro Banco */}
@@ -1014,20 +1241,32 @@ export const LiquidacionesPage: React.FC = () => {
                 <label style={{ whiteSpace: 'nowrap' }}>
                   <i className="fa-solid fa-building-columns" style={{ color: '#0284c7', marginRight: '4px' }}></i> Banco:
                 </label>
-                <select
-                  value={filtroBanco}
-                  onChange={(e) => setFiltroBanco(e.target.value)}
-                  className="form-input"
-                  style={{ height: '36px', padding: '0 8px', fontSize: '12.5px', fontWeight: 700, borderRadius: '6px', minWidth: '140px' }}
-                >
-                  <option value="TODOS">Todos los Bancos</option>
-                  {listaBancos.map((b) => (
-                    <option key={b} value={b}>
-                      {b}
-                    </option>
-                  ))}
-                </select>
+                <div style={{ minWidth: '170px' }}>
+                  <SearchableSelect
+                    value={filtroBanco}
+                    onChange={(val) => setFiltroBanco(String(val || 'TODOS'))}
+                    options={[
+                      { value: 'TODOS', label: 'Todos los Bancos' },
+                      ...listaBancos.map((b) => ({ value: b, label: b })),
+                    ]}
+                    placeholder="Todos los Bancos"
+                  />
+                </div>
               </div>
+            )}
+
+            {/* Botón Limpiar filtros */}
+            {(filtroEstado !== 'TODOS' || filtroBanco !== 'TODOS') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFiltroEstado('TODOS');
+                  setFiltroBanco('TODOS');
+                }}
+                className="h-9 px-3 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-600 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <i className="fa-solid fa-filter-circle-xmark"></i> Limpiar
+              </button>
             )}
 
             {/* Botón Actualizar BCV */}
@@ -1079,15 +1318,20 @@ export const LiquidacionesPage: React.FC = () => {
             </div>
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', flex: 1, justifyContent: 'flex-end' }}>
-              {/* TOTAL NÓMINA */}
+              {/* TOTAL NÓMINA (CLICABLE) */}
               <div
+                role="button"
+                tabIndex={0}
+                onClick={() => setFiltroEstado('TODOS')}
                 style={{
                   background: 'rgba(255,255,255,0.05)',
-                  border: '1px solid #334155',
+                  border: filtroEstado === 'TODOS' ? '2px solid #38bdf8' : '1px solid #334155',
                   borderRadius: '10px',
                   padding: '10px 16px',
                   minWidth: '150px',
                   textAlign: 'center',
+                  cursor: 'pointer',
+                  transition: 'all 0.15s ease',
                 }}
               >
                 <div style={{ fontSize: '10.5px', color: '#94a3b8', fontWeight: 800, textTransform: 'uppercase', marginBottom: '4px' }}>
@@ -1101,15 +1345,20 @@ export const LiquidacionesPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* YA PAGADO */}
+              {/* YA PAGADO (CLICABLE) */}
               <div
+                role="button"
+                tabIndex={0}
+                onClick={() => setFiltroEstado((prev) => (prev === 'PAGADO' ? 'TODOS' : 'PAGADO'))}
                 style={{
                   background: 'rgba(4,120,87,0.15)',
-                  border: '1.5px solid #065f46',
+                  border: filtroEstado === 'PAGADO' ? '2px solid #34d399' : '1.5px solid #065f46',
                   borderRadius: '10px',
                   padding: '10px 16px',
                   minWidth: '150px',
                   textAlign: 'center',
+                  cursor: 'pointer',
+                  transition: 'all 0.15s ease',
                 }}
               >
                 <div style={{ fontSize: '10.5px', color: '#6ee7b7', fontWeight: 800, textTransform: 'uppercase', marginBottom: '4px' }}>
@@ -1123,15 +1372,20 @@ export const LiquidacionesPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* POR PAGAR */}
+              {/* POR PAGAR (CLICABLE) */}
               <div
+                role="button"
+                tabIndex={0}
+                onClick={() => setFiltroEstado((prev) => (prev === 'PENDIENTE' ? 'TODOS' : 'PENDIENTE'))}
                 style={{
                   background: 'rgba(180,83,9,0.15)',
-                  border: '1.5px solid #92400e',
+                  border: filtroEstado === 'PENDIENTE' ? '2px solid #fbbf24' : '1.5px solid #92400e',
                   borderRadius: '10px',
                   padding: '10px 16px',
                   minWidth: '150px',
                   textAlign: 'center',
+                  cursor: 'pointer',
+                  transition: 'all 0.15s ease',
                 }}
               >
                 <div style={{ fontSize: '10.5px', color: '#fde68a', fontWeight: 800, textTransform: 'uppercase', marginBottom: '4px' }}>
@@ -1543,7 +1797,7 @@ export const LiquidacionesPage: React.FC = () => {
               className="content-card"
               style={{
                 width: '100%',
-                maxWidth: '680px',
+                maxWidth: reciboConfig.orientacion === 'horizontal' ? '1080px' : '680px',
                 padding: '0',
                 overflow: 'hidden',
                 borderRadius: '16px',
@@ -1660,112 +1914,45 @@ export const LiquidacionesPage: React.FC = () => {
               {/* Contenido del Modal con Scroll */}
               <div style={{ padding: '20px', overflowY: 'auto', flex: 1, background: '#f8fafc' }}>
                 {tabRecibo === 'voucher' ? (
-                  <div
-                    id="areaImpresionReciboPago"
-                    style={{
-                      border: '1.5px solid #cbd5e1',
-                      borderRadius: '12px',
-                      padding: '24px',
-                      background: '#ffffff',
-                      fontFamily: 'system-ui, -apple-system, sans-serif',
-                      boxShadow: '0 2px 8px rgba(0,0,0,0.04)',
+                  <ReciboLiquidacionVisual
+                    containerId="areaImpresionReciboPago"
+                    empresa={{
+                      nombreEmpresa: empresaNombre,
+                      rif: empresaRif,
+                      telefono: empresaConfig?.telefono || (empresaConfig as any)?.Telefono || '',
+                      email: empresaConfig?.email || (empresaConfig as any)?.Email || '',
+                      direccion: empresaConfig?.direccion || (empresaConfig as any)?.Direccion || '',
+                      logoUrl: empresaConfig?.logoUrl || (empresaConfig as any)?.LogoUrl || '',
                     }}
-                  >
-                    {/* Membrete Oficial Dinámico */}
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: '2.5px solid #0f172a', paddingBottom: '14px', marginBottom: '18px' }}>
-                      <div>
-                        <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 900, color: '#0f172a', textTransform: 'uppercase', letterSpacing: '-0.01em' }}>
-                          {empresaNombre}
-                        </h2>
-                        <div style={{ fontSize: '11px', color: '#64748b', fontWeight: 600, marginTop: '2px' }}>
-                          RIF: J-50000000-0 • Recolección &amp; Transporte de Leche
-                        </div>
-                      </div>
-                      <div style={{ textAlign: 'right' }}>
-                        <span style={{ background: '#0f172a', color: '#ffffff', fontWeight: 900, fontSize: '12px', padding: '4px 10px', borderRadius: '6px', display: 'inline-block' }}>
-                          RECIBO #{String(fincaRecibo.fincaId).padStart(5, '0')}
-                        </span>
-                        <div style={{ fontSize: '11px', color: '#475569', fontWeight: 700, marginTop: '4px' }}>{semanaTextoFormateada}</div>
-                      </div>
-                    </div>
-
-                    {/* Datos Productor & Finca */}
-                    <div style={{ background: '#f8fafc', border: '1.5px solid #e2e8f0', borderRadius: '10px', padding: '12px 16px', marginBottom: '16px' }}>
-                      <div style={{ fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
-                        <i className="fa-solid fa-wheat-awn" style={{ color: '#059669', marginRight: '6px' }}></i>
-                        {fincaRecibo.fincaNombre}
-                      </div>
-                      <div style={{ fontSize: '12.5px', color: '#334155', marginTop: '3px', fontWeight: 600 }}>
-                        <i className="fa-regular fa-user" style={{ color: '#2563eb', marginRight: '5px' }}></i>
-                        <strong>Productor:</strong> <span style={{ color: '#0f172a' }}>{productor}</span>
-                      </div>
-                      {(fincaRecibo.bancoNombre || fincaRecibo.numeroCuenta) && (
-                        <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '4px', fontFamily: 'monospace' }}>
-                          <i className="fa-solid fa-building-columns" style={{ color: '#64748b', marginRight: '5px' }}></i>
-                          <strong>Cuenta:</strong> {fincaRecibo.bancoNombre ? `${fincaRecibo.bancoNombre} - ` : ''}{fincaRecibo.numeroCuenta || 'Sin cuenta'}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Detalle Financiero */}
-                    <div style={{ border: '1.5px solid #e2e8f0', borderRadius: '10px', overflow: 'hidden', marginBottom: '16px' }}>
-                      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12.5px' }}>
-                        <tbody>
-                          <tr style={{ borderBottom: '1px solid #f1f5f9' }}>
-                            <td style={{ padding: '9px 14px', color: '#64748b', fontWeight: 600 }}>Total Litros Recolectados:</td>
-                            <td style={{ padding: '9px 14px', textAlign: 'right', fontWeight: 800, fontFamily: 'monospace', color: '#0284c7' }}>
-                              {(fincaRecibo.totalLitros || 0).toLocaleString()} Lts
-                            </td>
-                          </tr>
-                          <tr style={{ borderBottom: '1px solid #f1f5f9' }}>
-                            <td style={{ padding: '9px 14px', color: '#64748b', fontWeight: 600 }}>Precio por Litro:</td>
-                            <td style={{ padding: '9px 14px', textAlign: 'right', fontWeight: 700, fontFamily: 'monospace', color: '#334155' }}>
-                              ${(fincaRecibo.precioLitroUSD || 0).toFixed(4)} USD
-                            </td>
-                          </tr>
-                          <tr style={{ borderBottom: '1px solid #f1f5f9', background: '#fafafa' }}>
-                            <td style={{ padding: '9px 14px', color: '#475569', fontWeight: 700 }}>Total Bruto:</td>
-                            <td style={{ padding: '9px 14px', textAlign: 'right', fontWeight: 800, fontFamily: 'monospace', color: '#0f172a' }}>
-                              ${brutoUSD.toFixed(2)} USD
-                            </td>
-                          </tr>
-                          {adelantoUSD > 0 && (
-                            <tr style={{ borderBottom: '1px solid #f1f5f9', background: '#fff5f5' }}>
-                              <td style={{ padding: '9px 14px', color: '#dc2626', fontWeight: 700 }}>(-) Deducción Adelantos / Préstamos:</td>
-                              <td style={{ padding: '9px 14px', textAlign: 'right', color: '#dc2626', fontWeight: 800, fontFamily: 'monospace' }}>
-                                -${adelantoUSD.toFixed(2)} USD
-                              </td>
-                            </tr>
-                          )}
-                          <tr style={{ background: '#ecfdf5', fontWeight: 900, borderTop: '2px solid #a7f3d0' }}>
-                            <td style={{ padding: '11px 14px', color: '#065f46', fontSize: '13.5px' }}>NETO A PAGAR:</td>
-                            <td style={{ padding: '11px 14px', textAlign: 'right', color: '#059669', fontSize: '16px', fontFamily: 'monospace' }}>
-                              ${netoUSD.toFixed(2)} USD
-                            </td>
-                          </tr>
-                          <tr style={{ background: '#fffbeb', fontWeight: 800 }}>
-                            <td style={{ padding: '8px 14px 10px 14px', color: '#92400e', fontSize: '11.5px' }}>
-                              Tasa BCV: {tasa.toLocaleString('es-VE', { minimumFractionDigits: 2 })} Bs/$
-                            </td>
-                            <td style={{ padding: '8px 14px 10px 14px', textAlign: 'right', color: '#b45309', fontSize: '14.5px', fontFamily: 'monospace' }}>
-                              Bs. {netoBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                            </td>
-                          </tr>
-                        </tbody>
-                      </table>
-                    </div>
-
-                    {fincaRecibo.referenciaPago && (
-                      <div style={{ fontSize: '12px', color: '#047857', background: '#ecfdf5', border: '1px solid #a7f3d0', padding: '8px 12px', borderRadius: '8px', marginBottom: '14px', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <i className="fa-solid fa-receipt"></i>
-                        <span>Ref. de Pago Bancario: <strong>{fincaRecibo.referenciaPago}</strong></span>
-                      </div>
-                    )}
-
-                    <div style={{ textAlign: 'center', fontSize: '11px', color: '#94a3b8', fontStyle: 'italic', marginTop: '8px' }}>
-                      Documento informativo de liquidación generado por el Sistema de Rutas y Transporte.
-                    </div>
-                  </div>
+                    config={reciboConfig}
+                    datos={{
+                      numeroRecibo: String(fincaRecibo.fincaId).padStart(5, '0'),
+                      semanaTexto: semanaTextoFormateada,
+                      fechaEmision: new Date().toLocaleDateString('es-VE'),
+                      fincaNombre: fincaRecibo.fincaNombre,
+                      propietarioNombre: productor,
+                      cedulaRif: fincaRecibo.cedulaRif,
+                      bancoNombre: fincaRecibo.bancoNombre,
+                      numeroCuenta: fincaRecibo.numeroCuenta,
+                      pagoMovil: fincaRecibo.pagoMovil,
+                      totalLitros: fincaRecibo.totalLitros || 0,
+                      totalLitrosVaca: fincaRecibo.totalLitrosVaca || 0,
+                      totalLitrosBufala: fincaRecibo.totalLitrosBufala || 0,
+                      totalLitrosAcidos: fincaRecibo.totalLitrosAcidos || 0,
+                      precioLitroVacaUSD: fincaRecibo.precioLitroUSD || 0,
+                      precioLitroBufalaUSD: fincaRecibo.precioLitroBufalaUSD || 0,
+                      precioLitroAcidaUSD: fincaRecibo.precioLitroAcidaUSD || 0,
+                      totalBrutoUSD: brutoUSD,
+                      totalAdelantosUSD: adelantoUSD,
+                      totalNetoUSD: netoUSD,
+                      tasaBCV: tasa,
+                      totalNetoBs: netoBs,
+                      referenciaPago: fincaRecibo.referenciaPago,
+                      pagado: fincaRecibo.pagado,
+                      detalleDiario: detalleDiarioRecibo,
+                      cargandoDetalle: cargandoDetalleRecibo,
+                    }}
+                  />
                 ) : (
                   <div>
                     <label style={{ display: 'block', fontSize: '12px', fontWeight: 800, color: '#475569', marginBottom: '6px' }}>
@@ -1804,10 +1991,11 @@ export const LiquidacionesPage: React.FC = () => {
                   gap: '10px',
                 }}
               >
-                <div style={{ display: 'flex', gap: '8px' }}>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                   <button
                     type="button"
-                    onClick={() => enviarWhatsAppDirecto(fincaRecibo)}
+                    disabled={exportandoRecibo !== null || cargandoDetalleRecibo}
+                    onClick={enviarReciboVisualWhatsApp}
                     className="btn"
                     style={{
                       background: '#16a34a',
@@ -1822,9 +2010,11 @@ export const LiquidacionesPage: React.FC = () => {
                       gap: '6px',
                       cursor: 'pointer',
                       boxShadow: '0 2px 8px rgba(22,163,74,0.3)',
+                      opacity: exportandoRecibo !== null || cargandoDetalleRecibo ? 0.65 : 1,
                     }}
                   >
-                    <i className="fa-brands fa-whatsapp"></i> Enviar a WhatsApp
+                    <i className={`fa-brands ${exportandoRecibo === 'wa' ? 'fa-solid fa-spinner fa-spin' : 'fa-whatsapp'}`}></i>
+                    {exportandoRecibo === 'wa' ? 'Preparando...' : 'Enviar por WhatsApp'}
                   </button>
                   <button
                     type="button"
@@ -1844,7 +2034,57 @@ export const LiquidacionesPage: React.FC = () => {
                   </button>
                 </div>
 
-                <div style={{ display: 'flex', gap: '8px' }}>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  {tabRecibo === 'voucher' && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={exportandoRecibo !== null || cargandoDetalleRecibo}
+                        onClick={descargarReciboPdf}
+                        className="btn"
+                        style={{
+                          background: '#dc2626',
+                          color: '#ffffff',
+                          fontWeight: 800,
+                          fontSize: '12.5px',
+                          padding: '8px 14px',
+                          borderRadius: '8px',
+                          border: 'none',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          cursor: 'pointer',
+                          opacity: exportandoRecibo !== null || cargandoDetalleRecibo ? 0.65 : 1,
+                        }}
+                      >
+                        <i className={`fa-solid ${exportandoRecibo === 'pdf' ? 'fa-spinner fa-spin' : 'fa-file-pdf'}`}></i>
+                        {exportandoRecibo === 'pdf' ? 'Generando...' : 'Guardar PDF'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={exportandoRecibo !== null || cargandoDetalleRecibo}
+                        onClick={descargarReciboPng}
+                        className="btn"
+                        style={{
+                          background: '#0284c7',
+                          color: '#ffffff',
+                          fontWeight: 800,
+                          fontSize: '12.5px',
+                          padding: '8px 14px',
+                          borderRadius: '8px',
+                          border: 'none',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          cursor: 'pointer',
+                          opacity: exportandoRecibo !== null || cargandoDetalleRecibo ? 0.65 : 1,
+                        }}
+                      >
+                        <i className={`fa-solid ${exportandoRecibo === 'png' ? 'fa-spinner fa-spin' : 'fa-image'}`}></i>
+                        {exportandoRecibo === 'png' ? 'Generando...' : 'Guardar PNG'}
+                      </button>
+                    </>
+                  )}
                   <button
                     type="button"
                     onClick={() => window.print()}
@@ -1934,7 +2174,8 @@ export const LiquidacionesPage: React.FC = () => {
                 type="button"
                 disabled={actualizandoBcv}
                 onClick={() => setModalActualizarBcv(false)}
-                style={{ background: 'none', border: 'none', color: '#fef3c7', fontSize: '20px', cursor: 'pointer' }}
+                className="w-8 h-8 rounded-lg bg-white/15 hover:bg-white/25 text-white border-0 flex items-center justify-center text-base cursor-pointer"
+                aria-label="Cerrar"
               >
                 <i className="fa-solid fa-xmark"></i>
               </button>
@@ -2060,11 +2301,44 @@ export const LiquidacionesPage: React.FC = () => {
       {modalPagar && fincaPago && (() => {
         const productor = (fincaPago.propietarioNombre || (fincaPago as any).propietario || (fincaPago as any).Propietario || 'Sin asignar').trim();
         const totalLitros = Number(fincaPago.totalLitros || (fincaPago as any).TotalLitros || 0);
-        const brutoUSD = Number(fincaPago.totalBrutoUSD ?? (fincaPago as any).totalUSD ?? (fincaPago as any).TotalUSD ?? (totalLitros * (fincaPago.precioLitroUSD || 0)));
-        const adelantoUSD = Number(fincaPago.totalAdelantosUSD ?? (fincaPago as any).TotalAdelantosUSD ?? 0);
-        const netoUSD = Number(fincaPago.totalNetoUSD !== undefined && fincaPago.totalNetoUSD !== null ? fincaPago.totalNetoUSD : Math.max(0, brutoUSD - adelantoUSD));
-        const tasa = Number(fincaPago.tasaBCV || (fincaPago as any).tasaBcv || (fincaPago as any).TasaBcv || cicloActivo?.tasaBCVCierre || (brutoUSD > 0 && (fincaPago as any).totalBrutoBs ? ((fincaPago as any).totalBrutoBs / brutoUSD) : 1));
-        const netoBs = Number(fincaPago.totalNetoBs || (fincaPago as any).TotalNetoBs || (netoUSD * tasa));
+        const litrosVaca = Number(fincaPago.totalLitrosVaca || 0) + Number(fincaPago.totalLitrosAcidos || 0);
+        const litrosBufala = Number(fincaPago.totalLitrosBufala || 0);
+        const tieneDosLeches = litrosVaca > 0 && litrosBufala > 0;
+        const vacaYaPagada = Boolean(fincaPago.esPagadoVaca);
+        const bufalaYaPagada = Boolean(fincaPago.esPagadoBufala);
+        const esDualServicios = Boolean(fincaPago.trabajaAmbosServicios);
+        const precioRuta = Number(fincaPago.precioLitroUSD || 0);
+        const precioBufala = Number(fincaPago.precioLitroBufalaUSD || 0);
+        const precioTransp = Number(fincaPago.precioTransporteLitroUSD || 0);
+
+        const brutoVacaUSD = Number(fincaPago.totalVacaUSD || 0);
+        const brutoBufalaUSD = Number(fincaPago.totalBufalaUSD || 0);
+        const brutoTotalUSD = Number(fincaPago.totalBrutoUSD ?? (fincaPago as any).totalUSD ?? (fincaPago as any).TotalUSD ?? (totalLitros * precioRuta));
+        const adelantoTotalUSD = Number(fincaPago.totalAdelantosUSD ?? (fincaPago as any).TotalAdelantosUSD ?? 0);
+        const tasa = Number(fincaPago.tasaBCV || (fincaPago as any).tasaBcv || (fincaPago as any).TasaBcv || cicloActivo?.tasaBCVCierre || (brutoTotalUSD > 0 && (fincaPago as any).totalBrutoBs ? ((fincaPago as any).totalBrutoBs / brutoTotalUSD) : 1));
+        const totalTranspUSD = Number(fincaPago.totalTransporteUSD || (esDualServicios ? totalLitros * precioTransp : 0));
+        const totalTranspBs = Number(fincaPago.totalTransporteBs || (totalTranspUSD * tasa));
+
+        const incluirVaca = tieneDosLeches ? (pagarVacaChecked && !vacaYaPagada) : true;
+        const incluirBufala = tieneDosLeches ? (pagarBufalaChecked && !bufalaYaPagada) : false;
+
+        let brutoUSD = brutoTotalUSD;
+        let adelantoUSD = adelantoTotalUSD;
+        if (tieneDosLeches) {
+          brutoUSD = (incluirVaca ? brutoVacaUSD : 0) + (incluirBufala ? brutoBufalaUSD : 0);
+          // Regla de negocio: los abonos/adelantos aplican siempre a VACA
+          adelantoUSD = incluirVaca ? adelantoTotalUSD : 0;
+        }
+        const netoUSD = Math.max(0, brutoUSD - adelantoUSD);
+        const netoBs = tieneDosLeches
+          ? Math.round(netoUSD * tasa * 100) / 100
+          : Number(fincaPago.totalNetoBs || (fincaPago as any).TotalNetoBs || (netoUSD * tasa));
+
+        const tipoLecheEnviar: string | undefined = tieneDosLeches
+          ? (incluirVaca && incluirBufala ? 'AMBOS' : incluirVaca ? 'VACA' : incluirBufala ? 'BUFALA' : undefined)
+          : undefined;
+        const sinSeleccionLeche = tieneDosLeches && !incluirVaca && !incluirBufala;
+
         const bancoNom = (fincaPago as any).bancoNombre || (fincaPago as any).BancoNombre || '';
         const numCuenta = (fincaPago as any).numeroCuenta || (fincaPago as any).NumeroCuenta || '';
         const cedula = (fincaPago as any).cedulaRIF || (fincaPago as any).CedulaRIF || '';
@@ -2089,10 +2363,11 @@ export const LiquidacionesPage: React.FC = () => {
               onClick={(e) => e.stopPropagation()}
               style={{
                 width: '100%',
-                maxWidth: '520px',
+                maxWidth: '560px',
+                maxHeight: '92vh',
+                overflowY: 'auto',
                 padding: '0',
                 borderRadius: '18px',
-                overflow: 'hidden',
                 background: 'var(--t-card, #ffffff)',
                 color: 'var(--t-text, #0f172a)',
                 boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.35)',
@@ -2145,15 +2420,46 @@ export const LiquidacionesPage: React.FC = () => {
               </div>
 
               <form
-                onSubmit={(e) => {
+                onSubmit={async (e) => {
                   e.preventDefault();
+                  if (!canEdit || sinSeleccionLeche) return;
+                  const cicloId = cicloSeleccionadoId || cicloActivo?.id || 0;
+                  const agrupadas: PreliquidacionFincaDto[] =
+                    Array.isArray((fincaPago as any)._fincasAgrupadas) && (fincaPago as any)._fincasAgrupadas.length > 1
+                      ? (fincaPago as any)._fincasAgrupadas.filter((f: PreliquidacionFincaDto) => !f.pagado)
+                      : [];
+                  if (agrupadas.length > 0) {
+                    try {
+                      for (const f of agrupadas) {
+                        const fNetoUSD = Number(f.totalNetoUSD ?? 0);
+                        const fTasa = Number(f.tasaBCV || tasa || 0);
+                        const fNetoBs = Number(f.totalNetoBs || (fNetoUSD * fTasa));
+                        await finanzasApi.pagarPreliquidacion({
+                          fincaId: f.fincaId,
+                          cicloId,
+                          referenciaPago,
+                          montoUSD: fNetoUSD,
+                          montoBs: fNetoBs,
+                          tasaBCV: fTasa,
+                        });
+                      }
+                      toast.success(`Pago consolidado registrado para ${agrupadas.length} fincas`);
+                      queryClient.invalidateQueries({ queryKey: ['preliquidacion'] });
+                      setModalPagar(false);
+                      setReferenciaPago('');
+                    } catch (err: any) {
+                      toast.error(err.response?.data?.message || 'Error al registrar pago consolidado');
+                    }
+                    return;
+                  }
                   pagarMutation.mutate({
                     fincaId: fincaPago.fincaId,
-                    cicloId: cicloSeleccionadoId || cicloActivo?.id || 0,
+                    cicloId,
                     referenciaPago,
                     montoUSD: netoUSD,
                     montoBs: netoBs,
                     tasaBCV: tasa,
+                    tipoLeche: tipoLecheEnviar,
                   });
                 }}
               >
@@ -2169,8 +2475,13 @@ export const LiquidacionesPage: React.FC = () => {
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '10px' }}>
                       <div>
-                        <div style={{ fontWeight: 900, fontSize: '16px' }}>
-                          {fincaPago.fincaNombre}
+                        <div style={{ fontWeight: 900, fontSize: '16px', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                          <span>{fincaPago.fincaNombre}</span>
+                          {esDualServicios && (
+                            <span style={{ fontSize: '10px', fontWeight: 800, padding: '2px 7px', borderRadius: '999px', background: '#f3e8ff', color: '#7e22ce', border: '1px solid #d8b4fe' }}>
+                              DOBLE SERVICIO
+                            </span>
+                          )}
                         </div>
                         <div style={{ color: 'var(--t-text-muted, #64748b)', fontSize: '12.5px', marginTop: '2px' }}>
                           <i className="fa-solid fa-user-tie mr-1"></i> {productor} {cedula ? `• ${cedula}` : ''}
@@ -2202,6 +2513,154 @@ export const LiquidacionesPage: React.FC = () => {
                       </div>
                     )}
                   </div>
+
+                  {/* DESGLOSE SEPARADO POR SERVICIO PARA FINCA DUAL (RUTA + TRANSPORTE) */}
+                  {esDualServicios && (
+                    <div
+                      style={{
+                        borderRadius: '12px',
+                        border: '1px solid #d8b4fe',
+                        background: '#faf5ff',
+                        padding: '12px 14px',
+                      }}
+                    >
+                      <div style={{ fontSize: '11px', fontWeight: 800, textTransform: 'uppercase', color: '#7e22ce', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <i className="fa-solid fa-layer-group"></i> Precios y Montos por Servicio (Separados)
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                        <div style={{ background: '#ffffff', border: '1px solid #bae6fd', borderRadius: '9px', padding: '9px 11px' }}>
+                          <div style={{ fontSize: '10.5px', fontWeight: 800, color: '#0369a1' }}>SERVICIO RUTA</div>
+                          <div style={{ fontSize: '11.5px', color: '#475569', fontFamily: 'monospace', marginTop: '2px' }}>
+                            {totalLitros.toLocaleString()} L × ${precioRuta.toFixed(4)}
+                          </div>
+                          <div style={{ fontSize: '14px', fontWeight: 900, color: '#0f172a', fontFamily: 'monospace', marginTop: '2px' }}>
+                            ${brutoTotalUSD.toFixed(2)}
+                          </div>
+                        </div>
+                        <div style={{ background: '#ffffff', border: '1px solid #d8b4fe', borderRadius: '9px', padding: '9px 11px' }}>
+                          <div style={{ fontSize: '10.5px', fontWeight: 800, color: '#7e22ce' }}>SERVICIO TRANSPORTE</div>
+                          <div style={{ fontSize: '11.5px', color: '#475569', fontFamily: 'monospace', marginTop: '2px' }}>
+                            {totalLitros.toLocaleString()} L × ${precioTransp.toFixed(4)}
+                          </div>
+                          <div style={{ fontSize: '14px', fontWeight: 900, color: '#7e22ce', fontFamily: 'monospace', marginTop: '2px' }}>
+                            ${totalTranspUSD.toFixed(2)}
+                          </div>
+                          <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#6b21a8', fontFamily: 'monospace' }}>
+                            Bs. {totalTranspBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* SELECCIÓN INDEPENDIENTE DE TIPO DE LECHE (VACA / BÚFALA) */}
+                  {tieneDosLeches && (
+                    <div
+                      style={{
+                        borderRadius: '12px',
+                        border: '1px solid #bae6fd',
+                        background: '#f0f9ff',
+                        padding: '12px 14px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '8px',
+                      }}
+                    >
+                      <div style={{ fontSize: '11px', fontWeight: 800, textTransform: 'uppercase', color: '#0369a1', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <span><i className="fa-solid fa-cow mr-1"></i> Selecciona qué tipo(s) de leche pagar</span>
+                        <span style={{ fontSize: '10px', fontWeight: 700, color: '#64748b' }}>Puedes pagar 1 o ambos</span>
+                      </div>
+
+                      {/* Checkbox VACA */}
+                      <label
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '10px',
+                          padding: '9px 12px',
+                          borderRadius: '9px',
+                          background: vacaYaPagada ? '#ecfdf5' : '#ffffff',
+                          border: `1.5px solid ${vacaYaPagada ? '#a7f3d0' : incluirVaca ? '#0284c7' : '#cbd5e1'}`,
+                          cursor: vacaYaPagada ? 'not-allowed' : 'pointer',
+                          opacity: vacaYaPagada ? 0.85 : 1,
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '9px' }}>
+                          <input
+                            type="checkbox"
+                            checked={vacaYaPagada ? true : pagarVacaChecked}
+                            disabled={vacaYaPagada}
+                            onChange={(e) => setPagarVacaChecked(e.target.checked)}
+                            style={{ width: '17px', height: '17px', accentColor: '#0284c7' }}
+                          />
+                          <div>
+                            <div style={{ fontWeight: 800, fontSize: '13px', color: '#0f172a' }}>
+                              Leche de Vaca{' '}
+                              {vacaYaPagada && (
+                                <span style={{ fontSize: '10px', fontWeight: 800, padding: '1px 6px', borderRadius: '999px', background: '#059669', color: '#ffffff', marginLeft: '4px' }}>
+                                  PAGADA
+                                </span>
+                              )}
+                            </div>
+                            <div style={{ fontSize: '11px', color: '#475569', fontFamily: 'monospace' }}>
+                              {litrosVaca.toLocaleString()} Lts × ${precioRuta.toFixed(4)}
+                              {adelantoTotalUSD > 0 && !vacaYaPagada && (
+                                <span style={{ color: '#dc2626', fontWeight: 700, marginLeft: '6px' }}>
+                                  (Aplica adelanto -${adelantoTotalUSD.toFixed(2)})
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                        <div style={{ textAlign: 'right', fontFamily: 'monospace' }}>
+                          <div style={{ fontWeight: 900, fontSize: '13.5px', color: '#0f172a' }}>${brutoVacaUSD.toFixed(2)}</div>
+                        </div>
+                      </label>
+
+                      {/* Checkbox BÚFALA */}
+                      <label
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '10px',
+                          padding: '9px 12px',
+                          borderRadius: '9px',
+                          background: bufalaYaPagada ? '#ecfdf5' : '#ffffff',
+                          border: `1.5px solid ${bufalaYaPagada ? '#a7f3d0' : incluirBufala ? '#0284c7' : '#cbd5e1'}`,
+                          cursor: bufalaYaPagada ? 'not-allowed' : 'pointer',
+                          opacity: bufalaYaPagada ? 0.85 : 1,
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '9px' }}>
+                          <input
+                            type="checkbox"
+                            checked={bufalaYaPagada ? true : pagarBufalaChecked}
+                            disabled={bufalaYaPagada}
+                            onChange={(e) => setPagarBufalaChecked(e.target.checked)}
+                            style={{ width: '17px', height: '17px', accentColor: '#0284c7' }}
+                          />
+                          <div>
+                            <div style={{ fontWeight: 800, fontSize: '13px', color: '#0f172a' }}>
+                              Leche de Búfala{' '}
+                              {bufalaYaPagada && (
+                                <span style={{ fontSize: '10px', fontWeight: 800, padding: '1px 6px', borderRadius: '999px', background: '#059669', color: '#ffffff', marginLeft: '4px' }}>
+                                  PAGADA
+                                </span>
+                              )}
+                            </div>
+                            <div style={{ fontSize: '11px', color: '#475569', fontFamily: 'monospace' }}>
+                              {litrosBufala.toLocaleString()} Lts × ${precioBufala.toFixed(4)}
+                            </div>
+                          </div>
+                        </div>
+                        <div style={{ textAlign: 'right', fontFamily: 'monospace' }}>
+                          <div style={{ fontWeight: 900, fontSize: '13.5px', color: '#0f172a' }}>${brutoBufalaUSD.toFixed(2)}</div>
+                        </div>
+                      </label>
+                    </div>
+                  )}
 
                   {/* Desglose Bruto / Adelanto / Neto */}
                   <div style={{ display: 'grid', gridTemplateColumns: adelantoUSD > 0 ? 'repeat(3, 1fr)' : 'repeat(2, 1fr)', gap: '10px' }}>
@@ -2254,13 +2713,13 @@ export const LiquidacionesPage: React.FC = () => {
                   </button>
                   <button
                     type="submit"
-                    disabled={pagarMutation.isPending}
+                    disabled={pagarMutation.isPending || sinSeleccionLeche}
                     className="btn btn-primary"
                     style={{
                       height: '40px',
                       padding: '0 22px',
-                      background: '#047857',
-                      borderColor: '#047857',
+                      background: sinSeleccionLeche ? '#94a3b8' : '#047857',
+                      borderColor: sinSeleccionLeche ? '#94a3b8' : '#047857',
                       fontWeight: 800,
                       borderRadius: '10px',
                       display: 'inline-flex',
@@ -2268,6 +2727,7 @@ export const LiquidacionesPage: React.FC = () => {
                       gap: '6px',
                       border: 'none',
                       color: '#ffffff',
+                      cursor: sinSeleccionLeche ? 'not-allowed' : 'pointer',
                     }}
                   >
                     {pagarMutation.isPending ? 'Guardando...' : 'Confirmar Pago'}

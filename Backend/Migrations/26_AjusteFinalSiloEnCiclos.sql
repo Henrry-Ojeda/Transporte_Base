@@ -1,0 +1,27 @@
+-- Migración 26: Ajuste Final / Merma en Silo por Ciclo Operativo (100% idempotente)
+SET QUOTED_IDENTIFIER ON;
+SET ANSI_NULLS ON;
+
+IF COL_LENGTH('dbo.TB_CICLOS_OPERATIVOS', 'AjusteFinalSiloLitros') IS NULL
+BEGIN
+    ALTER TABLE dbo.TB_CICLOS_OPERATIVOS
+        ADD AjusteFinalSiloLitros DECIMAL(18, 2) NOT NULL CONSTRAINT DF_TB_CICLOS_AjusteFinalSiloLitros DEFAULT (0);
+END
+
+IF COL_LENGTH('dbo.TB_CICLOS_OPERATIVOS', 'MotivoAjusteFinalSilo') IS NULL
+BEGIN
+    ALTER TABLE dbo.TB_CICLOS_OPERATIVOS
+        ADD MotivoAjusteFinalSilo NVARCHAR(500) NULL;
+END
+
+IF COL_LENGTH('dbo.TB_CICLOS_OPERATIVOS', 'AjusteFinalSiloFecha') IS NULL
+BEGIN
+    ALTER TABLE dbo.TB_CICLOS_OPERATIVOS
+        ADD AjusteFinalSiloFecha DATETIME NULL;
+END
+
+IF COL_LENGTH('dbo.TB_CICLOS_OPERATIVOS', 'AjusteFinalSiloUsuarioId') IS NULL
+BEGIN
+    ALTER TABLE dbo.TB_CICLOS_OPERATIVOS
+        ADD AjusteFinalSiloUsuarioId INT NULL;
+END

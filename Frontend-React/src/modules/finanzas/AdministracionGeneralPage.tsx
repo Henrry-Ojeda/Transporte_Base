@@ -21,9 +21,10 @@ import {
   Eye,
   X,
   Save,
+  Layers,
 } from 'lucide-react';
 import { finanzasApi } from '@/api/finanzas.api';
-import { SearchableSelect } from '@/components/common/SearchableSelect';
+import { MultiSemanaSelect, getCicloMonthMeta } from '@/components/common/MultiSemanaSelect';
 import { DataTable, type ColumnDef } from '@/components/common/DataTable';
 import apiClient from '@/api/client';
 import { useAuthStore } from '@/stores/authStore';
@@ -34,6 +35,8 @@ type TabAdmin = 'resumen' | 'volumen' | 'fincas' | 'companias' | 'gastos';
 
 interface RadiografiaData {
   cicloId?: number;
+  cicloIds?: number[];
+  cantidadSemanas?: number;
   codigoCiclo: string;
   fechaInicio: string;
   fechaFin: string;
@@ -281,7 +284,7 @@ export const AdministracionGeneralPage: React.FC = () => {
   } = useEmpresaNombreCorto();
 
   const [tab, setTab] = useState<TabAdmin>('resumen');
-  const [cicloSeleccionado, setCicloSeleccionado] = useState<string>('');
+  const [ciclosSeleccionados, setCiclosSeleccionados] = useState<number[]>([]);
   const [fechaDesde, setFechaDesde] = useState<string>('');
   const [fechaHasta, setFechaHasta] = useState<string>('');
   const [tipoServicio, setTipoServicio] = useState<number>(0); // 0=Todos, 1=Ruta, 2=Transporte
@@ -311,24 +314,41 @@ export const AdministracionGeneralPage: React.FC = () => {
     queryFn: () => finanzasApi.getCiclos(),
   });
 
+  // Ciclos ordenados del más reciente al más antiguo
+  const ciclosOrdenados = useMemo(() => {
+    return [...ciclos].sort((a, b) => {
+      const da = String(a.fechaInicio || '').split('T')[0];
+      const db = String(b.fechaInicio || '').split('T')[0];
+      if (da !== db) return db.localeCompare(da);
+      return Number(b.id) - Number(a.id);
+    });
+  }, [ciclos]);
+
   // Preseleccionar la semana abierta/activa la primera vez
   useEffect(() => {
-    if (!cicloSeleccionado && !fechaDesde && ciclos.length > 0) {
-      const activa = ciclos.find((c: any) => String(c.estado || '').toUpperCase() === 'ABIERTO') || ciclos[0];
+    if (ciclosSeleccionados.length === 0 && !fechaDesde && ciclosOrdenados.length > 0) {
+      const activa = ciclosOrdenados.find((c: any) => String(c.estado || '').toUpperCase() === 'ABIERTO') || ciclosOrdenados[0];
       if (activa) {
-        setCicloSeleccionado(String(activa.id));
+        setCiclosSeleccionados([activa.id]);
         if (activa.fechaInicio) setFechaDesde(String(activa.fechaInicio).split('T')[0]);
         if (activa.fechaFin) setFechaHasta(String(activa.fechaFin).split('T')[0]);
       }
     }
-  }, [ciclos, cicloSeleccionado, fechaDesde]);
+  }, [ciclosOrdenados, ciclosSeleccionados.length, fechaDesde]);
+
+  const ciclosKey = useMemo(
+    () => [...ciclosSeleccionados].sort((a, b) => a - b).join(','),
+    [ciclosSeleccionados]
+  );
 
   const { data: rad, isLoading, isError, error, refetch } = useQuery<RadiografiaData>({
-    queryKey: ['admin-radiografia', cicloSeleccionado, fechaDesde, fechaHasta, tipoServicio],
+    queryKey: ['admin-radiografia', ciclosKey, fechaDesde, fechaHasta, tipoServicio],
     queryFn: async () => {
       const params: Record<string, any> = { tipoServicio };
-      if (cicloSeleccionado) {
-        params.cicloId = Number(cicloSeleccionado);
+      if (ciclosSeleccionados.length === 1) {
+        params.cicloId = ciclosSeleccionados[0];
+      } else if (ciclosSeleccionados.length > 1) {
+        params.cicloIds = ciclosKey;
       } else {
         if (fechaDesde) params.fechaInicio = fechaDesde;
         if (fechaHasta) params.fechaFin = fechaHasta;
@@ -336,18 +356,77 @@ export const AdministracionGeneralPage: React.FC = () => {
       const res = await apiClient.get<RadiografiaData>('/administracion/radiografia', { params });
       return res.data;
     },
-    enabled: Boolean(cicloSeleccionado || (fechaDesde && fechaHasta)),
+    enabled: Boolean(ciclosSeleccionados.length > 0 || (fechaDesde && fechaHasta)),
   });
 
-  const handleSeleccionarSemana = (val: string) => {
-    setCicloSeleccionado(val);
-    if (!val) return;
-    const c = ciclos.find((x) => String(x.id) === val);
-    if (c?.fechaInicio && c?.fechaFin) {
-      setFechaDesde(String(c.fechaInicio).split('T')[0]);
-      setFechaHasta(String(c.fechaFin).split('T')[0]);
+  const handleSeleccionarSemanas = (ids: number[]) => {
+    const uniqueIds = Array.from(new Set(ids.filter((id) => Number(id) > 0)));
+    setCiclosSeleccionados(uniqueIds);
+    if (uniqueIds.length === 0) return;
+    const matched = ciclos.filter((c) => uniqueIds.includes(c.id));
+    if (matched.length > 0) {
+      const inicios = matched
+        .map((c) => String(c.fechaInicio || '').split('T')[0])
+        .filter(Boolean)
+        .sort();
+      const fines = matched
+        .map((c) => String(c.fechaFin || '').split('T')[0])
+        .filter(Boolean)
+        .sort();
+      if (inicios.length > 0) setFechaDesde(inicios[0]);
+      if (fines.length > 0) setFechaHasta(fines[fines.length - 1]);
     }
   };
+
+  // Atajos rápidos de período (1 Sem., 2 Sem., 4 Sem., Este Mes, Mes Anterior) calculados dinámicamente desde los ciclos reales de BD
+  const periodosRapidos = useMemo(() => {
+    const activa = ciclosOrdenados.find((c: any) => String(c.estado || '').toUpperCase() === 'ABIERTO') || ciclosOrdenados[0];
+    if (!activa) return [];
+
+    const baseIdx = Math.max(0, ciclosOrdenados.findIndex((c) => c.id === activa.id));
+    const sliceN = (n: number) => ciclosOrdenados.slice(baseIdx, baseIdx + n).map((c) => c.id);
+
+    const metaActual = getCicloMonthMeta(activa);
+    const idsMesActual = ciclosOrdenados
+      .filter((c) => getCicloMonthMeta(c).key === metaActual.key)
+      .map((c) => c.id);
+
+    const prevDate = new Date(metaActual.year, metaActual.month - 1, 1);
+    const prevKey = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
+    const idsMesAnterior = ciclosOrdenados
+      .filter((c) => getCicloMonthMeta(c).key === prevKey)
+      .map((c) => c.id);
+
+    const lista: Array<{ key: string; label: string; ids: number[]; title: string }> = [
+      { key: '1s', label: '1 Sem.', ids: [activa.id], title: 'Semana activa actual' },
+    ];
+    const ult2 = sliceN(2);
+    if (ult2.length >= 2) {
+      lista.push({ key: '2s', label: '2 Sem.', ids: ult2, title: 'Últimas 2 semanas (quincena)' });
+    }
+    const ult4 = sliceN(4);
+    if (ult4.length >= 3) {
+      lista.push({ key: '4s', label: `${ult4.length} Sem.`, ids: ult4, title: `Últimas ${ult4.length} semanas` });
+    }
+    if (idsMesActual.length >= 2) {
+      lista.push({
+        key: 'mes-actual',
+        label: `Mes (${metaActual.label})`,
+        ids: idsMesActual,
+        title: `Todas las semanas de ${metaActual.label} (${idsMesActual.length} semanas)`,
+      });
+    }
+    if (idsMesAnterior.length >= 1) {
+      const prevLabel = getCicloMonthMeta(ciclosOrdenados.find((c) => c.id === idsMesAnterior[0])!).label;
+      lista.push({
+        key: 'mes-ant',
+        label: prevLabel,
+        ids: idsMesAnterior,
+        title: `Todas las semanas de ${prevLabel} (${idsMesAnterior.length} semanas)`,
+      });
+    }
+    return lista;
+  }, [ciclosOrdenados]);
 
   // Cálculo dinámico de Margen Neto según los switches de gastos activados por el usuario
   const calc = useMemo(() => {
@@ -511,7 +590,8 @@ export const AdministracionGeneralPage: React.FC = () => {
       '6_Gastos_Operativos'
     );
 
-    XLSX.writeFile(wb, `Radiografia_Administracion_${fechaDesde || 'ciclo'}_${fechaHasta || ''}.xlsx`);
+    const sufijoSemanas = ciclosSeleccionados.length > 1 ? `${ciclosSeleccionados.length}Sem_` : '';
+    XLSX.writeFile(wb, `Radiografia_Administracion_${sufijoSemanas}${fechaDesde || 'ciclo'}_${fechaHasta || ''}.xlsx`);
     toast.success('Excel multi-hoja exportado correctamente (6 hojas).');
   };
 
@@ -655,6 +735,10 @@ export const AdministracionGeneralPage: React.FC = () => {
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200">
             <CheckCircle2 className="w-3 h-3" /> PAGADO
           </span>
+        ) : r.estadoPago === 'PARCIAL' ? (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-sky-50 text-sky-700 border border-sky-200">
+            <Clock className="w-3 h-3" /> PARCIAL
+          </span>
         ) : (
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-50 text-amber-700 border border-amber-200">
             <Clock className="w-3 h-3" /> PENDIENTE
@@ -783,6 +867,7 @@ export const AdministracionGeneralPage: React.FC = () => {
       const { data: resp } = await apiClient.put(`/administracion/despachos/${despachoId}/precio`, {
         precioLitroUSD: parsed,
         aplicarATodosEnCiclo: aplicarEnCiclo,
+        cicloIds: aplicarEnCiclo && ciclosSeleccionados.length > 1 ? ciclosSeleccionados : undefined,
       });
       toast.success(
         resp?.afectados > 1
@@ -1047,6 +1132,12 @@ export const AdministracionGeneralPage: React.FC = () => {
   const pagosFincasFiltrados = useMemo(() => {
     const lista = rad?.pagosFincas || [];
     if (filtroEstadoFinca === 'TODOS') return lista;
+    if (filtroEstadoFinca === 'PENDIENTE') {
+      return lista.filter((f) => {
+        const est = (f.estadoPago || '').toUpperCase();
+        return est === 'PENDIENTE' || est === 'PARCIAL';
+      });
+    }
     return lista.filter((f) => (f.estadoPago || '').toUpperCase() === filtroEstadoFinca);
   }, [rad?.pagosFincas, filtroEstadoFinca]);
 
@@ -1063,13 +1154,13 @@ export const AdministracionGeneralPage: React.FC = () => {
   }, [rad?.gastosOperativos, filtroCatGasto]);
 
   const cicloActivoRef = useMemo(
-    () => ciclos.find((c: any) => String(c.estado || '').toUpperCase() === 'ABIERTO') || ciclos[0],
-    [ciclos]
+    () => ciclosOrdenados.find((c: any) => String(c.estado || '').toUpperCase() === 'ABIERTO') || ciclosOrdenados[0],
+    [ciclosOrdenados]
   );
 
   const hayFiltrosActivos =
     tipoServicio !== 0 ||
-    (cicloActivoRef && cicloSeleccionado !== String(cicloActivoRef.id));
+    (cicloActivoRef && (ciclosSeleccionados.length !== 1 || ciclosSeleccionados[0] !== cicloActivoRef.id));
 
   const limpiarFiltros = () => {
     setTipoServicio(0);
@@ -1077,7 +1168,7 @@ export const AdministracionGeneralPage: React.FC = () => {
     setSoloCompaniasConSaldo(false);
     setFiltroCatGasto('TODOS');
     if (cicloActivoRef) {
-      setCicloSeleccionado(String(cicloActivoRef.id));
+      setCiclosSeleccionados([cicloActivoRef.id]);
       if (cicloActivoRef.fechaInicio) setFechaDesde(String(cicloActivoRef.fechaInicio).split('T')[0]);
       if (cicloActivoRef.fechaFin) setFechaHasta(String(cicloActivoRef.fechaFin).split('T')[0]);
     }
@@ -1096,6 +1187,12 @@ export const AdministracionGeneralPage: React.FC = () => {
             {tasaBcv > 0 && (
               <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-extrabold font-mono">
                 BCV: Bs. {tasaBcv.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}
+              </span>
+            )}
+            {rad && ((rad.cantidadSemanas || 0) > 1 || ciclosSeleccionados.length > 1 || ciclosSeleccionados.length === 0) && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-blue-800 text-[11px] font-extrabold">
+                <Layers className="w-3 h-3 text-blue-600" />
+                {rad.codigoCiclo} · {fmtFecha(rad.fechaInicio)} al {fmtFecha(rad.fechaFin)}
               </span>
             )}
           </div>
@@ -1121,72 +1218,97 @@ export const AdministracionGeneralPage: React.FC = () => {
         </div>
       </div>
 
-      {/* 2. BARRA DE FILTROS + PRECIO TRANSPORTE (SOLO CUANDO APLICA) */}
-      <div className="p-3 bg-white rounded-xl shadow-xs border border-slate-200 flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="w-[240px]">
-            <SearchableSelect
-              value={cicloSeleccionado}
-              onChange={(val) => handleSeleccionarSemana(String(val ?? ''))}
-              placeholder="Semana operativa..."
-              options={[
-                { value: '', label: 'Rango Manual / Personalizado' },
-                ...ciclos.map((c: any) => ({
-                  value: String(c.id),
-                  label: `${c.codigo || `Semana #${c.numeroSemana}`}${String(c.estado || '').toUpperCase() === 'ABIERTO' ? ' ★' : ''}`,
-                })),
-              ]}
+      {/* 2. BARRA DE FILTROS + SELECTOR MULTI-SEMANA / MES */}
+      <div className="p-3 bg-white rounded-xl shadow-xs border border-slate-200 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="w-[265px]">
+              <MultiSemanaSelect
+                ciclos={ciclos}
+                selectedIds={ciclosSeleccionados}
+                onChange={handleSeleccionarSemanas}
+                fechaDesde={fechaDesde}
+                fechaHasta={fechaHasta}
+              />
+            </div>
+
+            <input
+              type="date"
+              value={fechaDesde}
+              onChange={(e) => {
+                setCiclosSeleccionados([]);
+                setFechaDesde(e.target.value);
+              }}
+              className="form-input text-xs h-9 rounded-lg border border-slate-300 font-semibold px-2 w-[132px]"
             />
-          </div>
+            <span className="text-xs text-slate-400 font-bold">a</span>
+            <input
+              type="date"
+              value={fechaHasta}
+              onChange={(e) => {
+                setCiclosSeleccionados([]);
+                setFechaHasta(e.target.value);
+              }}
+              className="form-input text-xs h-9 rounded-lg border border-slate-300 font-semibold px-2 w-[132px]"
+            />
 
-          <input
-            type="date"
-            value={fechaDesde}
-            onChange={(e) => {
-              setCicloSeleccionado('');
-              setFechaDesde(e.target.value);
-            }}
-            className="form-input text-xs h-9 rounded-lg border border-slate-300 font-semibold px-2 w-[132px]"
-          />
-          <span className="text-xs text-slate-400 font-bold">a</span>
-          <input
-            type="date"
-            value={fechaHasta}
-            onChange={(e) => {
-              setCicloSeleccionado('');
-              setFechaHasta(e.target.value);
-            }}
-            className="form-input text-xs h-9 rounded-lg border border-slate-300 font-semibold px-2 w-[132px]"
-          />
+            <div className="filter-pills-bar" style={{ padding: '2px', gap: '2px' }}>
+              {[
+                { id: 0, label: 'Todos' },
+                { id: 1, label: labelServicioPropio },
+                { id: 2, label: labelServicioTerceros },
+              ].map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  className={`filter-pill ${tipoServicio === s.id ? 'active' : ''}`}
+                  style={{ padding: '5px 10px', fontSize: '12px' }}
+                  onClick={() => setTipoServicio(s.id)}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
 
-          <div className="filter-pills-bar" style={{ padding: '2px', gap: '2px' }}>
-            {[
-              { id: 0, label: 'Todos' },
-              { id: 1, label: labelServicioPropio },
-              { id: 2, label: labelServicioTerceros },
-            ].map((s) => (
+            {hayFiltrosActivos && (
               <button
-                key={s.id}
                 type="button"
-                className={`filter-pill ${tipoServicio === s.id ? 'active' : ''}`}
-                style={{ padding: '5px 10px', fontSize: '12px' }}
-                onClick={() => setTipoServicio(s.id)}
+                onClick={limpiarFiltros}
+                className="h-9 px-3 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-600 text-xs font-bold cursor-pointer"
               >
-                {s.label}
+                Limpiar
               </button>
-            ))}
+            )}
           </div>
-
-          {hayFiltrosActivos && (
-            <button
-              type="button"
-              onClick={limpiarFiltros}
-              className="h-9 px-3 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-600 text-xs font-bold cursor-pointer"
-            >
-              Limpiar
-            </button>
-          )}
         </div>
+
+        {/* Atajos rápidos de período (1 clic: 1 Sem., 2 Sem., 4 Sem., Mes Actual, Mes Anterior) */}
+        {periodosRapidos.length > 1 && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
+            <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-400 mr-1">
+              Vista rápida:
+            </span>
+            {periodosRapidos.map((p) => {
+              const pKey = [...p.ids].sort((a, b) => a - b).join(',');
+              const activo = ciclosKey === pKey && p.ids.length > 0;
+              return (
+                <button
+                  key={p.key}
+                  type="button"
+                  title={p.title}
+                  onClick={() => handleSeleccionarSemanas(p.ids)}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors cursor-pointer ${
+                    activo
+                      ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-300'
+                  }`}
+                >
+                  {p.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* ERROR BANNER SI LA API FALLA */}

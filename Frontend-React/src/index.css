@@ -1500,33 +1500,43 @@ dialog.tzl-modal-dialog::backdrop {
   line-height: 1.5;
 }
 
-.tzl-notif-list {
+.tzl-notif-list,
+.custom-thin-scroll {
   --scrollbar-thumb: #94a3b8;
   --scrollbar-track: transparent;
-  max-height: min(440px, calc(100dvh - 190px));
-  overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
 
-[data-theme="dark"] .tzl-notif-list {
+.tzl-notif-list {
+  max-height: min(440px, calc(100dvh - 190px));
+  overflow-y: auto;
+}
+
+[data-theme="dark"] .tzl-notif-list,
+[data-theme="dark"] .custom-thin-scroll,
+.dark .custom-thin-scroll {
   --scrollbar-thumb: #475569;
   --scrollbar-track: #0d131d;
 }
 
 @supports not (scrollbar-color: auto) {
-  .tzl-notif-list {
+  .tzl-notif-list,
+  .custom-thin-scroll {
     scrollbar-width: auto;
   }
-  .tzl-notif-list::-webkit-scrollbar {
+  .tzl-notif-list::-webkit-scrollbar,
+  .custom-thin-scroll::-webkit-scrollbar {
     width: 6px;
   }
-  .tzl-notif-list::-webkit-scrollbar-thumb {
+  .tzl-notif-list::-webkit-scrollbar-thumb,
+  .custom-thin-scroll::-webkit-scrollbar-thumb {
     background: var(--scrollbar-thumb);
     border-radius: 999px;
   }
-  .tzl-notif-list::-webkit-scrollbar-track {
+  .tzl-notif-list::-webkit-scrollbar-track,
+  .custom-thin-scroll::-webkit-scrollbar-track {
     background: var(--scrollbar-track);
   }
 }

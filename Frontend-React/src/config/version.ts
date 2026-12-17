@@ -21,12 +21,12 @@ export interface VersionInfo {
 
 export const VERSION_DATA: VersionInfo = {
   major: 3,
-  minor: 102,
+  minor: 103,
   patch: 0,
-  tag: 'v3.102.0',
-  ultimaActualizacion: '2026-12-16',
+  tag: 'v3.103.0',
+  ultimaActualizacion: '2026-12-17',
   tipoUltimoCambio: 'DISEÑO_LOGICA',
-  descripcion: 'v3.102.0: Rediseño completo del panel de Notificaciones Web (NotificacionesPopover.tsx) con soporte Modo Claro/Oscuro, filtros por estado/categoría, agrupación Hoy/Ayer/Anteriores, filas compactas clicables, íconos semánticos y scrollbar moderno.',
+  descripcion: 'v3.103.0: Administración General multi-semana y mensual (MultiSemanaSelect con selección múltiple, atajos 1/2/4 sem. y meses completos en 1 clic, soporte cicloIds en Backend P&L/Balance/Liquidaciones/Gastos y estado PARCIAL).',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

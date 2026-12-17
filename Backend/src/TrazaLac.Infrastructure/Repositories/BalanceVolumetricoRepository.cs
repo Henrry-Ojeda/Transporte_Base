@@ -12,7 +12,7 @@ namespace TrazaLac.Infrastructure.Repositories
 {
     public interface IBalanceVolumetricoRepository
     {
-        Task<BalanceVolumetricoDto> ObtenerBalanceVolumetricoAsync(int? cicloId = null, DateTime? fechaInicio = null, DateTime? fechaFin = null);
+        Task<BalanceVolumetricoDto> ObtenerBalanceVolumetricoAsync(int? cicloId = null, DateTime? fechaInicio = null, DateTime? fechaFin = null, IReadOnlyList<int>? cicloIds = null);
         Task<ControlTanquesDiarioDto?> ObtenerControlTanquesDiarioAsync(DateTime fecha, string rol);
         Task<int> GuardarControlTanquesDiarioAsync(ControlTanquesDiarioDto dto, int userId, string userName, string rol);
         Task<bool> ConfirmarAperturaTanquesAsync(DateTime fecha, int userId, string userName, string rol);
@@ -39,22 +39,46 @@ namespace TrazaLac.Infrastructure.Repositories
                 ?? "Server=localhost;Database=BD_TRANSPORTE;Trusted_Connection=True;TrustServerCertificate=True;";
         }
 
-        public async Task<BalanceVolumetricoDto> ObtenerBalanceVolumetricoAsync(int? cicloId = null, DateTime? fechaInicio = null, DateTime? fechaFin = null)
+        public async Task<BalanceVolumetricoDto> ObtenerBalanceVolumetricoAsync(int? cicloId = null, DateTime? fechaInicio = null, DateTime? fechaFin = null, IReadOnlyList<int>? cicloIds = null)
         {
             using var connection = new SqlConnection(_connectionString);
 
-            // 1. Resolver el Ciclo o Rango de Fechas
+            // 1. Resolver el Ciclo (uno o varios) o Rango de Fechas
             int cId = 0;
+            var cIds = (cicloIds ?? Array.Empty<int>()).Where(id => id > 0).Distinct().ToList();
+            if (cIds.Count == 0 && cicloId.HasValue && cicloId.Value > 0)
+            {
+                cIds.Add(cicloId.Value);
+            }
+
             string codigoCiclo = "General";
             DateTime fInicio = fechaInicio?.Date ?? DateTime.Today;
             DateTime fFin = fechaFin?.Date.AddDays(1).AddTicks(-1) ?? DateTime.Today.AddDays(1).AddTicks(-1);
             decimal stockInicial = 0m;
 
-            if (cicloId.HasValue && cicloId.Value > 0)
+            if (cIds.Count > 1)
+            {
+                var ciclosFound = (await connection.QueryAsync<(int Id, string Codigo, DateTime FechaInicio, DateTime FechaFin, decimal StockInicialTanques)>(
+                    "SELECT Id, Codigo, FechaInicio, FechaFin, ISNULL(StockInicialTanques, 0) AS StockInicialTanques FROM TB_CICLOS_OPERATIVOS WHERE Id IN @cIds ORDER BY FechaInicio ASC, Id ASC",
+                    new { cIds })).ToList();
+
+                if (ciclosFound.Count > 0)
+                {
+                    cIds = ciclosFound.Select(x => x.Id).ToList();
+                    cId = ciclosFound[0].Id;
+                    fInicio = ciclosFound.Min(x => x.FechaInicio);
+                    fFin = ciclosFound.Max(x => x.FechaFin);
+                    stockInicial = ciclosFound[0].StockInicialTanques;
+                    codigoCiclo = ciclosFound.Count == 1
+                        ? ciclosFound[0].Codigo
+                        : $"{ciclosFound.Count} Semanas ({ciclosFound[0].Codigo} – {ciclosFound[ciclosFound.Count - 1].Codigo})";
+                }
+            }
+            else if (cIds.Count == 1)
             {
                 var ciclo = await connection.QueryFirstOrDefaultAsync<(int Id, string Codigo, DateTime FechaInicio, DateTime FechaFin, decimal StockInicialTanques)>(
                     "SELECT TOP 1 Id, Codigo, FechaInicio, FechaFin, ISNULL(StockInicialTanques, 0) AS StockInicialTanques FROM TB_CICLOS_OPERATIVOS WHERE Id = @cicloId",
-                    new { cicloId = cicloId.Value });
+                    new { cicloId = cIds[0] });
 
                 if (ciclo.Id > 0)
                 {
@@ -140,18 +164,23 @@ namespace TrazaLac.Infrastructure.Repositories
             };
 
             // 2. Recolección en Fincas
-            bool filtrarPorCiclo = (cicloId.HasValue && cicloId.Value > 0) || (!fechaInicio.HasValue && !fechaFin.HasValue && cId > 0);
-            string whereFincas = filtrarPorCiclo
-                ? "r.CicloId = @cId"
-                : "CAST(r.Fecha AS DATE) >= CAST(@fInicio AS DATE) AND CAST(r.Fecha AS DATE) <= CAST(@fFin AS DATE)";
+            bool filtrarPorMultiCiclo = cIds.Count > 1;
+            bool filtrarPorCiclo = cIds.Count == 1 || (!fechaInicio.HasValue && !fechaFin.HasValue && cId > 0);
+            string whereFincas = filtrarPorMultiCiclo
+                ? "r.CicloId IN @cIds"
+                : (filtrarPorCiclo
+                    ? "r.CicloId = @cId"
+                    : "CAST(r.Fecha AS DATE) >= CAST(@fInicio AS DATE) AND CAST(r.Fecha AS DATE) <= CAST(@fFin AS DATE)");
             result.TotalRecolectadoFincas = await connection.ExecuteScalarAsync<decimal>(
                 $"SELECT ISNULL(SUM(r.Litros), 0) FROM TB_RUTAS_RECOLECCION r WHERE {whereFincas}",
-                new { cId, fInicio, fFin });
+                new { cId, cIds, fInicio, fFin });
 
             // 3. Merma en Rutas (estrictamente sobre viajes CONFIRMADOS / FINALIZADOS)
-            string whereRutas = filtrarPorCiclo
-                ? "cr.CicloId = @cId"
-                : "CAST(cr.Fecha AS DATE) >= CAST(@fInicio AS DATE) AND CAST(cr.Fecha AS DATE) <= CAST(@fFin AS DATE)";
+            string whereRutas = filtrarPorMultiCiclo
+                ? "cr.CicloId IN @cIds"
+                : (filtrarPorCiclo
+                    ? "cr.CicloId = @cId"
+                    : "CAST(cr.Fecha AS DATE) >= CAST(@fInicio AS DATE) AND CAST(cr.Fecha AS DATE) <= CAST(@fFin AS DATE)");
             result.TotalMermaRuta = await connection.ExecuteScalarAsync<decimal>(
                 $@"SELECT ISNULL(SUM(
                     CASE 
@@ -169,12 +198,14 @@ namespace TrazaLac.Infrastructure.Repositories
                         ELSE 0 
                     END
                 ), 0) FROM TB_CONTROL_RUTAS cr WHERE {whereRutas}",
-                new { cId, fInicio, fFin });
+                new { cId, cIds, fInicio, fFin });
 
             // 4. Consultar movimientos unificados
-            string whereEntregas = filtrarPorCiclo
-                ? "e.CicloId = @cId"
-                : "CAST(e.Fecha AS DATE) >= CAST(@fInicio AS DATE) AND CAST(e.Fecha AS DATE) <= CAST(@fFin AS DATE)";
+            string whereEntregas = filtrarPorMultiCiclo
+                ? "e.CicloId IN @cIds"
+                : (filtrarPorCiclo
+                    ? "e.CicloId = @cId"
+                    : "CAST(e.Fecha AS DATE) >= CAST(@fInicio AS DATE) AND CAST(e.Fecha AS DATE) <= CAST(@fFin AS DATE)");
             var rawEntregasSql = $@"
                 SELECT 
                     e.Id,
@@ -207,7 +238,7 @@ namespace TrazaLac.Infrastructure.Repositories
                 WHERE {whereEntregas}
                 ORDER BY e.Fecha ASC, e.Id ASC";
 
-            var entregasRaw = (await connection.QueryAsync<dynamic>(rawEntregasSql, new { cId, fInicio, fFin })).ToList();
+            var entregasRaw = (await connection.QueryAsync<dynamic>(rawEntregasSql, new { cId, cIds, fInicio, fFin })).ToList();
 
             var movimientosDto = new List<MovimientoLecheDto>();
             var itemsCalculo = new List<MovimientoVolumetricoItem>();
@@ -419,7 +450,27 @@ namespace TrazaLac.Infrastructure.Repositories
             decimal ajusteFinalSilo = 0m;
             string? motivoAjusteFinal = null;
             DateTime? fechaAjusteFinal = null;
-            if (cId > 0)
+            if (filtrarPorMultiCiclo)
+            {
+                try
+                {
+                    var ajMulti = await connection.QueryFirstOrDefaultAsync<dynamic>(
+                        @"SELECT ISNULL(SUM(ISNULL(AjusteFinalSiloLitros, 0)), 0) AS Ajuste,
+                                 MAX(AjusteFinalSiloFecha) AS Fecha,
+                                 SUM(CASE WHEN ISNULL(AjusteFinalSiloLitros, 0) <> 0 THEN 1 ELSE 0 END) AS Cantidad
+                          FROM TB_CICLOS_OPERATIVOS WHERE Id IN @cIds",
+                        new { cIds });
+                    if (ajMulti != null)
+                    {
+                        ajusteFinalSilo = Convert.ToDecimal(ajMulti.Ajuste ?? 0m);
+                        int cant = Convert.ToInt32(ajMulti.Cantidad ?? 0);
+                        motivoAjusteFinal = cant > 0 ? $"Ajustes consolidados de {cant} semana(s) del período" : null;
+                        fechaAjusteFinal = ajMulti.Fecha != null ? (DateTime?)Convert.ToDateTime(ajMulti.Fecha) : null;
+                    }
+                }
+                catch { /* Tolerante si la BD aún no tiene la columna */ }
+            }
+            else if (filtrarPorCiclo && cId > 0)
             {
                 try
                 {
@@ -432,6 +483,27 @@ namespace TrazaLac.Infrastructure.Repositories
                         ajusteFinalSilo = Convert.ToDecimal(aj.Ajuste ?? 0m);
                         motivoAjusteFinal = aj.Motivo != null ? (string)aj.Motivo : null;
                         fechaAjusteFinal = aj.Fecha != null ? (DateTime?)Convert.ToDateTime(aj.Fecha) : null;
+                    }
+                }
+                catch { /* Tolerante si la BD aún no tiene la columna */ }
+            }
+            else if (fechaInicio.HasValue && fechaFin.HasValue)
+            {
+                try
+                {
+                    var ajRango = await connection.QueryFirstOrDefaultAsync<dynamic>(
+                        @"SELECT ISNULL(SUM(ISNULL(AjusteFinalSiloLitros, 0)), 0) AS Ajuste,
+                                 MAX(AjusteFinalSiloFecha) AS Fecha,
+                                 SUM(CASE WHEN ISNULL(AjusteFinalSiloLitros, 0) <> 0 THEN 1 ELSE 0 END) AS Cantidad
+                          FROM TB_CICLOS_OPERATIVOS
+                          WHERE CAST(FechaFin AS DATE) BETWEEN CAST(@fInicio AS DATE) AND CAST(@fFin AS DATE)",
+                        new { fInicio, fFin });
+                    if (ajRango != null)
+                    {
+                        ajusteFinalSilo = Convert.ToDecimal(ajRango.Ajuste ?? 0m);
+                        int cant = Convert.ToInt32(ajRango.Cantidad ?? 0);
+                        motivoAjusteFinal = cant > 0 ? $"Ajustes consolidados de {cant} semana(s) del rango" : null;
+                        fechaAjusteFinal = ajRango.Fecha != null ? (DateTime?)Convert.ToDateTime(ajRango.Fecha) : null;
                     }
                 }
                 catch { /* Tolerante si la BD aún no tiene la columna */ }

@@ -144,9 +144,18 @@ builder.Services.AddCors(options =>
             .AllowAnyMethod()
             .AllowAnyHeader();
         }
-        else
+        else if (builder.Environment.IsDevelopment())
         {
             policy.AllowAnyOrigin().AllowAnyMethod().AllowAnyHeader();
+        }
+        else
+        {
+            policy.SetIsOriginAllowed(origin =>
+                Uri.TryCreate(origin, UriKind.Absolute, out var uri) &&
+                (uri.Host.EndsWith(".vercel.app", StringComparison.OrdinalIgnoreCase) ||
+                 uri.Host.Equals("queseracampoverde.duckdns.org", StringComparison.OrdinalIgnoreCase)))
+            .AllowAnyMethod()
+            .AllowAnyHeader();
         }
     });
 });
@@ -352,6 +361,8 @@ app.Use(async (context, next) =>
     context.Response.Headers["X-Content-Type-Options"] = "nosniff";
     context.Response.Headers["X-Frame-Options"] = "DENY";
     context.Response.Headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
+    context.Response.Headers["Permissions-Policy"] = "geolocation=(self), camera=(self), microphone=()";
+    context.Response.Headers["X-XSS-Protection"] = "0";
     await next();
 });
 

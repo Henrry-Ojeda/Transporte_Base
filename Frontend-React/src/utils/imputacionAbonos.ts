@@ -110,9 +110,12 @@ function buscarCombinacionExactaUnica(
   }
 
   const current: number[] = [];
+  let visitedNodes = 0;
+  const MAX_NODES = 25000;
 
   const dfs = (idx: number, acc: number) => {
-    if (count > 1) return;
+    if (count > 1 || visitedNodes > MAX_NODES) return;
+    visitedNodes += 1;
     if (Math.abs(acc - targetCents) <= 1 && current.length > 0) {
       count += 1;
       if (count === 1) {
@@ -134,6 +137,7 @@ function buscarCombinacionExactaUnica(
   };
 
   dfs(0, 0);
+  if (visitedNodes > MAX_NODES) return null;
   return count === 1 ? found : null;
 }
 

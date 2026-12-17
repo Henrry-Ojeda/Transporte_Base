@@ -1,5 +1,5 @@
 // Service Worker para Rutas Móvil (Offline-First / PWA Ultra-Resiliente)
-const CACHE_NAME = 'trazalac-movil-v3.104.1-mxrs8mtp';
+const CACHE_NAME = 'trazalac-movil-v3.104.2-mxrsjcjw';
 const STATIC_ASSETS = [
   "/",
   "/app",
@@ -10,31 +10,31 @@ const STATIC_ASSETS = [
   "/favicon.png",
   "/icon-192.png",
   "/apple-touch-icon.png",
-  "/assets/index-BT2ylkRG.js",
+  "/assets/index-D4hEqBk2.js",
   "/assets/index-tvAaGWmN.css",
   "/assets/rolldown-runtime-XKyaHtl9.js",
   "/assets/vendor-react-DWQRmKvt.js",
   "/assets/vendor-query-CaLwJ_AT.js",
   "/assets/vendor-ui-BxxhxyuP.js",
-  "/assets/AppMovilPage-DOdPULcw.js",
+  "/assets/AppMovilPage-CCMRvRo8.js",
   "/assets/html2canvas-DtUBZbwz.js",
-  "/assets/catalogos.api-2V3vuIZL.js",
-  "/assets/operaciones.api-BDcZkAej.js",
-  "/assets/sistema.api-BhDDlYlO.js",
-  "/assets/mantenimiento.api-D-qam1w_.js",
-  "/assets/combustible.api-CZge1dBO.js",
-  "/assets/FlotaEnVivoMapPanel-DGgShtDt.js",
+  "/assets/catalogos.api-DlWkRKrP.js",
+  "/assets/operaciones.api-CBll63Cz.js",
+  "/assets/sistema.api-ByzPj2fb.js",
+  "/assets/mantenimiento.api-Dq-fHbZM.js",
+  "/assets/combustible.api-CVI-7leo.js",
+  "/assets/FlotaEnVivoMapPanel-DoCgkS8b.js",
   "/assets/leaflet-BtxHvoB-.js",
   "/assets/leaflet-vh-t_kPv.css",
-  "/assets/finanzas.api-BS8u24vu.js",
+  "/assets/finanzas.api-D4CoDvDs.js",
   "/assets/procesoViaje-BXHymK1A.js",
   "/assets/SearchableSelect-BqOqO5hm.js",
-  "/assets/SemaforoToleranciaBadge-D7dyFIO9.js",
-  "/assets/ExpedienteCamionModal-qohBOf6C.js",
+  "/assets/SemaforoToleranciaBadge-f5bFMrYo.js",
+  "/assets/ExpedienteCamionModal-ShE6cX6J.js",
   "/assets/ImagenLightboxModal-MZcay9tE.js",
-  "/assets/timelapseUtils-D-nolieb.js",
-  "/assets/seguimientoFincas.api-CUOzdYg1.js",
-  "/assets/CompaniaSelect-DojjQk_K.js",
+  "/assets/timelapseUtils-CGkpFyTK.js",
+  "/assets/seguimientoFincas.api-DBoSGb3S.js",
+  "/assets/CompaniaSelect-C_gEZ6h6.js",
   "https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css"
 ];
 
@@ -42,13 +42,17 @@ self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
     caches.open(CACHE_NAME).then(async (cache) => {
-      // Pre-cachear las rutas principales y activos estáticos
-      for (const asset of STATIC_ASSETS) {
-        try {
-          await cache.add(asset);
-        } catch (err) {
-          console.warn('[SW] Pre-cache omitido para:', asset, err);
-        }
+      // Pre-cachear en lotes paralelos de 6 (evita 35 round-trips secuenciales lentos en cada actualización)
+      const BATCH_SIZE = 6;
+      for (let i = 0; i < STATIC_ASSETS.length; i += BATCH_SIZE) {
+        const lote = STATIC_ASSETS.slice(i, i + BATCH_SIZE);
+        await Promise.allSettled(
+          lote.map((asset) =>
+            cache.add(asset).catch((err) => {
+              console.warn('[SW] Pre-cache omitido para:', asset, err);
+            })
+          )
+        );
       }
     })
   );

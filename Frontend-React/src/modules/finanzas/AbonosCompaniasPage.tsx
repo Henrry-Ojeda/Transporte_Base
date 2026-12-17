@@ -309,37 +309,53 @@ export const AbonosCompaniasPage: React.FC = () => {
     setAbonoEditando(ab);
   };
 
-  // Queries
+  // Queries (con staleTime y refetchOnWindowFocus desactivado para carga instantánea sin re-descargas masivas)
   const { data: resumenSemanasRaw = [], isLoading: cargandoResumen } = useQuery<any[]>({
     queryKey: ['companias-cobranzas-semanas'],
     queryFn: () => catalogosApi.getResumenCobranzasSemanas(),
+    staleTime: 2 * 60 * 1000,
+    refetchOnWindowFocus: false,
   });
 
   const { data: abonosRaw = [], isLoading: cargandoAbonos } = useQuery<any[]>({
     queryKey: ['companias-abonos-historial'],
     queryFn: () => catalogosApi.getAbonosCompanias(),
+    staleTime: 2 * 60 * 1000,
+    refetchOnWindowFocus: false,
   });
 
   const { data: companiasRaw = [] } = useQuery<CompaniaDto[]>({
     queryKey: ['companias-activas-cobranza'],
     queryFn: () => catalogosApi.getCompanias(true),
+    staleTime: 10 * 60 * 1000,
+    refetchOnWindowFocus: false,
   });
 
   const { data: bancos = [] } = useQuery<any[]>({
     queryKey: ['bancos-catalogo'],
     queryFn: () => catalogosApi.getBancos(),
+    staleTime: 10 * 60 * 1000,
+    refetchOnWindowFocus: false,
   });
 
   const { data: bcv } = useQuery({
     queryKey: ['bcv-rate'],
     queryFn: () => bcvApi.getTasaHoy(),
+    staleTime: 5 * 60 * 1000,
+    refetchOnWindowFocus: false,
   });
   const tasaActual = Number(bcv?.tasa || 0) || 1;
 
+  // Historial BCV (1000 días = ~97KB): carga perezosa SOLO cuando se abre un modal que requiere selector de tasa histórica
+  const necesitaHistorialBcv = Boolean(
+    modalAbonoSemanaOpen || modalAbonoOpen || modalDeudaViejaOpen || abonoEditando || semanaActiva
+  );
   const { data: bcvHistorialRaw = [] } = useQuery({
     queryKey: ['bcv-historial-abonos'],
     queryFn: () => bcvApi.getHistorial(1000),
-    staleTime: 5 * 60 * 1000,
+    enabled: necesitaHistorialBcv,
+    staleTime: 30 * 60 * 1000,
+    refetchOnWindowFocus: false,
   });
 
   const bcvHistorialOrdenado = useMemo(() => {
@@ -380,7 +396,16 @@ export const AbonosCompaniasPage: React.FC = () => {
     return { tasa: ultima.tasa, nota: `Última disponible (${ultima.fecha})` };
   };
 
-  // Query de despachos diarios de la semana abierta
+  // Query de despachos diarios de la semana abierta (con caché 2 min + prefetch al pasar mouse)
+  const prefetchDespachosSemana = (fila: FilaSemanaCobro) => {
+    if (fila.esDeudaVieja || !fila.companiaId || !fila.cicloId) return;
+    queryClient.prefetchQuery({
+      queryKey: ['compania-semana-despachos', fila.companiaId, fila.cicloId],
+      queryFn: () => catalogosApi.getDespachosSemanaCompania(fila.companiaId, fila.cicloId),
+      staleTime: 2 * 60 * 1000,
+    });
+  };
+
   const { data: despachosSemanaRaw = [], isLoading: cargandoDespachosSemana } = useQuery<any[]>({
     queryKey: ['compania-semana-despachos', semanaActiva?.companiaId, semanaActiva?.cicloId],
     queryFn: () =>
@@ -388,6 +413,8 @@ export const AbonosCompaniasPage: React.FC = () => {
         ? catalogosApi.getDespachosSemanaCompania(semanaActiva.companiaId, semanaActiva.cicloId)
         : Promise.resolve([]),
     enabled: !!semanaActiva && !semanaActiva.esDeudaVieja,
+    staleTime: 2 * 60 * 1000,
+    refetchOnWindowFocus: false,
   });
 
   const despachosSemana: DespachoSemanaItem[] = useMemo(() => {
@@ -1474,6 +1501,7 @@ export const AbonosCompaniasPage: React.FC = () => {
               <button
                 type="button"
                 title="Ver días despachados, precios y abonos de esta semana"
+                onMouseEnter={() => prefetchDespachosSemana(row)}
                 onClick={() => abrirSemanaDetalle(row)}
                 style={{
                   padding: '6px 10px',

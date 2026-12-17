@@ -583,6 +583,7 @@ export const catalogosApi = {
     tasaBcv?: number;
     referenciaBancaria?: string;
     bancoId?: number;
+    controlCompaniaId?: number;
     observaciones?: string;
     tipoPago?: string;
     distribucionSemanas?: Array<{ cicloId: number; montoUSD: number }>;

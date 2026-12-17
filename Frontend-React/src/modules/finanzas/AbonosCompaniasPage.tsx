@@ -11,6 +11,7 @@ import { SearchableSelect } from '@/components/common/SearchableSelect';
 import { confirmDeleteOrDeactivate } from '@/lib/sweetalert';
 import { descargarElementoComoPng, descargarElementoComoPdf } from '@/lib/reciboExport';
 import { esReceptoriaPrincipal } from '@/utils/procesoViaje';
+import { calcularImputacionAbonosSemana } from '@/utils/imputacionAbonos';
 import { useAuthStore } from '@/stores/authStore';
 import { useModulePermissions } from '@/hooks/useModulePermissions';
 import type { CompaniaDto } from '@/types';
@@ -246,6 +247,7 @@ export const AbonosCompaniasPage: React.FC = () => {
   const [semBancoId, setSemBancoId] = useState<number>(0);
   const [semReferencia, setSemReferencia] = useState<string>('');
   const [semObs, setSemObs] = useState<string>('');
+  const [semViajeDestinoId, setSemViajeDestinoId] = useState<number>(0);
   const [viajesSeleccionadosSemana, setViajesSeleccionadosSemana] = useState<Set<number>>(new Set());
   const [tabModalSemana, setTabModalSemana] = useState<'envios' | 'abonos'>('envios');
   const [filtroPagoEnvios, setFiltroPagoEnvios] = useState<'TODOS' | 'PENDIENTES' | 'PAGADOS'>('TODOS');
@@ -739,6 +741,22 @@ export const AbonosCompaniasPage: React.FC = () => {
     return { facturado, abonado, saldo, vacaL, vacaUSD, bufalaL, bufalaUSD, acidaL, acidaUSD };
   }, [semanaActivaActualizada, despachosSemana, preciosEditados, tiposEditados]);
 
+  // Motor dinámico de imputación contable (Directo + Match Exacto único -> FIFO con soporte Parcial)
+  const imputacionSemana = useMemo(() => {
+    return calcularImputacionAbonosSemana(
+      despachosSemana.map((d) => {
+        const p = Number(preciosEditados[d.id] ?? d.precioLitroUSD) || 0;
+        return {
+          id: d.id,
+          fecha: d.fecha,
+          montoUSD: d.litrosRecibidos * p,
+        };
+      }),
+      abonosDeSemanaActiva as any[],
+      totalesLiveSemana.saldo
+    );
+  }, [despachosSemana, preciosEditados, abonosDeSemanaActiva, totalesLiveSemana.saldo]);
+
   const aplicarFechaAbonoSemana = (nuevaFecha: string) => {
     setSemFecha(nuevaFecha);
     const { tasa, nota } = buscarTasaBcvPorFechaHaciaArriba(nuevaFecha);
@@ -792,7 +810,11 @@ export const AbonosCompaniasPage: React.FC = () => {
     }
   };
 
-  const prepararFormularioAbonoSemana = (montoPrellenado?: number, obsPrellenada?: string) => {
+  const prepararFormularioAbonoSemana = (
+    montoPrellenado?: number,
+    obsPrellenada?: string,
+    viajeDestinoId?: number
+  ) => {
     const { tasa, nota } = buscarTasaBcvPorFechaHaciaArriba(hoyStr);
     const usdStr = montoPrellenado && montoPrellenado > 0 ? montoPrellenado.toFixed(2) : '';
     setSemMontoUSD(usdStr);
@@ -806,6 +828,7 @@ export const AbonosCompaniasPage: React.FC = () => {
     setSemBancoId(0);
     setSemReferencia('');
     setSemObs(obsPrellenada || '');
+    setSemViajeDestinoId(viajeDestinoId && viajeDestinoId > 0 ? viajeDestinoId : 0);
   };
 
   const abrirSemanaDetalle = (fila: FilaSemanaCobro, montoPrellenado?: number, abrirFormDirecto?: boolean) => {
@@ -916,6 +939,24 @@ export const AbonosCompaniasPage: React.FC = () => {
         filasSemanas
       );
 
+      let obsFinal = semObs.trim();
+      if (semViajeDestinoId > 0) {
+        const tag = `[VIAJE:#${semViajeDestinoId}]`;
+        if (!/\[VIAJES?:/i.test(obsFinal)) {
+          const despObj = despachosSemana.find((d) => d.id === semViajeDestinoId);
+          if (despObj && !obsFinal) {
+            const fechaStr = despObj.fecha ? new Date(despObj.fecha).toLocaleDateString('es-VE') : '';
+            const tEdit = tiposEditados[despObj.id] ?? despObj.tipoLeche;
+            const tipoLbl = tEdit === 'BUFALA' ? 'Búfala' : tEdit === 'ACIDA' ? 'Ácida' : 'Vaca';
+            const estImp = imputacionSemana.porViaje[despObj.id];
+            const esParcial = estImp ? monto < estImp.saldoRestanteUSD - 0.01 : false;
+            obsFinal = `${esParcial ? 'Abono parcial viaje' : 'Cancelación viaje'} ${fechaStr} ${tipoLbl} (${fmtLitros(despObj.litrosRecibidos)}) ${tag}`;
+          } else {
+            obsFinal = obsFinal ? `${obsFinal} ${tag}` : tag;
+          }
+        }
+      }
+
       const res = await catalogosApi.crearAbonoCompania({
         companiaId: semanaActivaActualizada.companiaId,
         cicloId: cascada.distribucion.length === 1 ? cascada.distribucion[0].cicloId : undefined,
@@ -924,9 +965,10 @@ export const AbonosCompaniasPage: React.FC = () => {
         montoBs,
         tasaBcv: tasaEf,
         bancoId: semBancoId > 0 ? semBancoId : undefined,
+        controlCompaniaId: semViajeDestinoId > 0 ? semViajeDestinoId : undefined,
         tipoPago: semTipoPago,
         referenciaBancaria: semReferencia.trim() || undefined,
-        observaciones: semObs.trim() || undefined,
+        observaciones: obsFinal || undefined,
         distribucionSemanas:
           cascada.distribucion.length > 0
             ? cascada.distribucion
@@ -940,6 +982,7 @@ export const AbonosCompaniasPage: React.FC = () => {
       setSemMontoBsManual('');
       setSemReferencia('');
       setSemObs('');
+      setSemViajeDestinoId(0);
       queryClient.invalidateQueries({ queryKey: ['companias-cobranzas-semanas'] });
       queryClient.invalidateQueries({ queryKey: ['companias-abonos-historial'] });
 
@@ -2367,71 +2410,64 @@ export const AbonosCompaniasPage: React.FC = () => {
           }}
         >
           {(() => {
-            // Detectar viajes ya pagados desde las observaciones (Observaciones) o ControlCompaniaId de los abonos de esta semana
-            const viajesCanceladosIds = new Set<number>();
-            abonosDeSemanaActiva.forEach((ab: any) => {
-              const ccId = Number(ab.controlCompaniaId || ab.ControlCompaniaId || 0);
-              if (ccId > 0) viajesCanceladosIds.add(ccId);
-
-              const obsTxt = String(
-                ab.observaciones || ab.Observaciones || ab.observacion || ab.Observacion || ''
-              );
-              const matches = obsTxt.matchAll(/\[VIAJES?:([#\d,\s]+)\]/gi);
-              for (const m of matches) {
-                const nums = m[1].match(/\d+/g) || [];
-                nums.forEach((n) => {
-                  const parsed = Number(n);
-                  if (parsed > 0) viajesCanceladosIds.add(parsed);
-                });
-              }
-            });
-
-            const semanaYaSaldada = totalesLiveSemana.saldo <= 0.01;
-            const esViajeCancelado = (id: number) => semanaYaSaldada || viajesCanceladosIds.has(id);
+            const getEstadoViaje = (id: number) => imputacionSemana.porViaje[id];
+            const esViajeCubierto = (id: number) => Boolean(getEstadoViaje(id)?.estaCubierto);
 
             const abrirAbonoParaViajes = (lista: typeof despachosSemana) => {
-              const pendientes = (lista || []).filter((d) => !esViajeCancelado(d.id));
+              const pendientes = (lista || []).filter((d) => !esViajeCubierto(d.id));
               if (pendientes.length === 0) {
-                toast.info('Este viaje ya fue pagado.');
+                toast.info('Este viaje ya está cubierto por los abonos de la semana.');
                 return;
               }
-              let sumaUSD = 0;
+              let sumaRestanteUSD = 0;
               const resumenPartes: string[] = [];
               const ids: number[] = [];
 
               pendientes.forEach((d) => {
                 const tEdit = tiposEditados[d.id] ?? d.tipoLeche;
                 const pEdit = Number(preciosEditados[d.id] ?? d.precioLitroUSD) || 0;
-                const subUSD = d.litrosRecibidos * pEdit;
-                sumaUSD += subUSD;
+                const imp = getEstadoViaje(d.id);
+                const subRestante = imp ? imp.saldoRestanteUSD : d.litrosRecibidos * pEdit;
+                sumaRestanteUSD += subRestante;
                 ids.push(d.id);
                 const fechaStr = d.fecha ? new Date(d.fecha).toLocaleDateString('es-VE') : '';
                 const tipoLbl = tEdit === 'BUFALA' ? 'Búfala' : tEdit === 'ACIDA' ? 'Ácida' : 'Vaca';
                 resumenPartes.push(`${fechaStr} ${tipoLbl} (${fmtLitros(d.litrosRecibidos)})`);
               });
 
+              // Blindaje anti-doble cobro: nunca sugerir más que el saldo real pendiente de la semana
+              const montoSugerido = Math.min(
+                Number(sumaRestanteUSD.toFixed(2)),
+                Math.max(0, Number(totalesLiveSemana.saldo.toFixed(2)))
+              );
+
               const tagIds = ids.length === 1 ? `[VIAJE:#${ids[0]}]` : `[VIAJES:${ids.map((x) => `#${x}`).join(',')}]`;
+              const esSaldarParcial = pendientes.length === 1 && getEstadoViaje(pendientes[0].id)?.estado === 'PARCIAL';
               const obsAuto =
                 pendientes.length === 1
-                  ? `Cancelación viaje ${resumenPartes[0]} ${tagIds}`
+                  ? `${esSaldarParcial ? 'Saldo restante viaje' : 'Cancelación viaje'} ${resumenPartes[0]} ${tagIds}`
                   : `Cancelación ${pendientes.length} viajes: ${resumenPartes.join(' + ')} ${tagIds}`;
 
-              prepararFormularioAbonoSemana(sumaUSD, obsAuto);
+              prepararFormularioAbonoSemana(montoSugerido, obsAuto, ids.length === 1 ? ids[0] : 0);
               setViajesSeleccionadosSemana(new Set());
               setModalAbonoSemanaOpen(true);
             };
 
-            const viajesPendientesLista = despachosSemana.filter((d) => !esViajeCancelado(d.id));
-            const viajesPagadosCount = despachosSemana.length - viajesPendientesLista.length;
-            const viajesSelLista = despachosSemana.filter((d) => viajesSeleccionadosSemana.has(d.id) && !esViajeCancelado(d.id));
-            const totalSelUSD = viajesSelLista.reduce((acc, d) => {
-              const pEdit = Number(preciosEditados[d.id] ?? d.precioLitroUSD) || 0;
-              return acc + d.litrosRecibidos * pEdit;
-            }, 0);
+            const viajesPendientesLista = despachosSemana.filter((d) => !esViajeCubierto(d.id));
+            const viajesPagadosCount = imputacionSemana.viajesCubiertosTotalCount;
+            const viajesSelLista = despachosSemana.filter((d) => viajesSeleccionadosSemana.has(d.id) && !esViajeCubierto(d.id));
+            const totalSelUSD = Math.min(
+              viajesSelLista.reduce((acc, d) => {
+                const imp = getEstadoViaje(d.id);
+                const pEdit = Number(preciosEditados[d.id] ?? d.precioLitroUSD) || 0;
+                return acc + (imp ? imp.saldoRestanteUSD : d.litrosRecibidos * pEdit);
+              }, 0),
+              Math.max(0, totalesLiveSemana.saldo)
+            );
 
             const despachosFiltrados = despachosSemana.filter((d) => {
-              if (filtroPagoEnvios === 'PENDIENTES') return !esViajeCancelado(d.id);
-              if (filtroPagoEnvios === 'PAGADOS') return esViajeCancelado(d.id);
+              if (filtroPagoEnvios === 'PENDIENTES') return !esViajeCubierto(d.id);
+              if (filtroPagoEnvios === 'PAGADOS') return esViajeCubierto(d.id);
               return true;
             });
 
@@ -2627,7 +2663,12 @@ export const AbonosCompaniasPage: React.FC = () => {
                     />
                   </div>
                   <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#64748b' }}>
-                    Viajes pagados: <strong style={{ color: '#0f172a' }}>{viajesPagadosCount}/{despachosSemana.length}</strong>
+                    Cubiertos: <strong style={{ color: '#0f172a' }}>{viajesPagadosCount}/{despachosSemana.length}</strong>
+                    {imputacionSemana.viajesParcialesCount > 0 && (
+                      <span style={{ color: '#b45309', marginLeft: '5px' }}>
+                        • {imputacionSemana.viajesParcialesCount} parcial
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
@@ -2723,7 +2764,7 @@ export const AbonosCompaniasPage: React.FC = () => {
                     {([
                       { id: 'TODOS', label: `Todos (${despachosSemana.length})` },
                       { id: 'PENDIENTES', label: `Pendientes (${viajesPendientesLista.length})` },
-                      { id: 'PAGADOS', label: `Pagados (${viajesPagadosCount})` },
+                      { id: 'PAGADOS', label: `Cubiertos (${viajesPagadosCount})` },
                     ] as const).map((opt) => (
                       <button
                         key={opt.id}
@@ -2804,7 +2845,56 @@ export const AbonosCompaniasPage: React.FC = () => {
                       : 'No hay envíos que coincidan con el filtro seleccionado.'}
                   </div>
                 ) : (
-                  <div style={{ border: '1px solid #e2e8f0', borderRadius: '10px', overflowX: 'auto' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    {/* Barra transparente de Bolsa de Abonos Generales (cuando hay abonos sin viaje etiquetado) */}
+                    {imputacionSemana.bolsaGeneralUSD > 0.01 && imputacionSemana.abonosGeneralesCount > 0 && (
+                      <div
+                        style={{
+                          padding: '9px 13px',
+                          borderRadius: '10px',
+                          background: 'linear-gradient(135deg, #eff6ff 0%, #f0f9ff 100%)',
+                          border: '1px solid #bfdbfe',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '10px',
+                          flexWrap: 'wrap',
+                          fontSize: '11.5px',
+                          color: '#1e3a8a',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                          <i className="fa-solid fa-wand-magic-sparkles" style={{ color: '#2563eb' }}></i>
+                          <span>
+                            <strong>{fmtUSD(imputacionSemana.bolsaGeneralUSD)}</strong> en{' '}
+                            {imputacionSemana.abonosGeneralesCount}{' '}
+                            {imputacionSemana.abonosGeneralesCount === 1 ? 'abono general' : 'abonos generales'} sin viaje asignado
+                          </span>
+                          <span
+                            style={{
+                              fontSize: '10.5px',
+                              fontWeight: 800,
+                              padding: '2px 8px',
+                              borderRadius: '999px',
+                              background: imputacionSemana.metodoImputacion === 'EXACTO' ? '#dbeafe' : '#fef3c7',
+                              color: imputacionSemana.metodoImputacion === 'EXACTO' ? '#1d4ed8' : '#b45309',
+                              border: `1px solid ${imputacionSemana.metodoImputacion === 'EXACTO' ? '#93c5fd' : '#fcd34d'}`,
+                            }}
+                          >
+                            {imputacionSemana.metodoImputacion === 'EXACTO'
+                              ? 'Coincidencia exacta detectada'
+                              : imputacionSemana.metodoImputacion === 'SALDADA'
+                                ? 'Semana saldada 100%'
+                                : 'Imputación automática (FIFO)'}
+                          </span>
+                        </div>
+                        <span style={{ fontWeight: 900, color: totalesLiveSemana.saldo > 0.01 ? '#b91c1c' : '#15803d', whiteSpace: 'nowrap' }}>
+                          Saldo real: {fmtUSD(totalesLiveSemana.saldo)}
+                        </span>
+                      </div>
+                    )}
+
+                    <div style={{ border: '1px solid #e2e8f0', borderRadius: '10px', overflowX: 'auto' }}>
                     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
                       <thead>
                         <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', textAlign: 'left', color: '#475569' }}>
@@ -2840,19 +2930,37 @@ export const AbonosCompaniasPage: React.FC = () => {
                           const pEdit = Number(preciosEditados[d.id] ?? d.precioLitroUSD) || 0;
                           const subUSD = d.litrosRecibidos * pEdit;
                           const subBs = subUSD * tasaActual;
-                          const cancelado = esViajeCancelado(d.id);
-                          const seleccionado = !cancelado && viajesSeleccionadosSemana.has(d.id);
+                          const imp = getEstadoViaje(d.id);
+                          const estadoImp = imp?.estado || 'PENDIENTE';
+                          const cubierto = Boolean(imp?.estaCubierto);
+                          const esParcial = estadoImp === 'PARCIAL';
+                          const esCubiertoGeneral = estadoImp === 'CUBIERTO_GENERAL';
+                          const saldoFila = imp ? imp.saldoRestanteUSD : subUSD;
+                          const abonadoFila = imp ? imp.totalCubiertoUSD : 0;
+                          const pctFila = imp ? imp.pctPagado : 0;
+                          const bloqueaEdicion = estadoImp === 'PAGADO' || totalesLiveSemana.saldo <= 0.01;
+                          const seleccionado = !cubierto && viajesSeleccionadosSemana.has(d.id);
                           const badge = badgeTipoLeche(tEdit);
+                          const rowBg =
+                            estadoImp === 'PAGADO'
+                              ? '#f0fdf4'
+                              : esCubiertoGeneral
+                                ? '#f0f9ff'
+                                : esParcial
+                                  ? '#fffbeb'
+                                  : seleccionado
+                                    ? '#eff6ff'
+                                    : '#ffffff';
                           return (
                             <tr
                               key={d.id}
                               style={{
                                 borderBottom: '1px solid #f1f5f9',
-                                background: cancelado ? '#f0fdf4' : seleccionado ? '#eff6ff' : '#ffffff',
+                                background: rowBg,
                               }}
                             >
                               <td style={{ padding: '6px', textAlign: 'center' }}>
-                                {!cancelado ? (
+                                {!cubierto ? (
                                   <input
                                     type="checkbox"
                                     checked={seleccionado}
@@ -2866,15 +2974,25 @@ export const AbonosCompaniasPage: React.FC = () => {
                                     }}
                                     style={{ width: '14px', height: '14px', cursor: 'pointer', accentColor: '#059669' }}
                                   />
+                                ) : esCubiertoGeneral ? (
+                                  <i
+                                    className="fa-solid fa-circle-check"
+                                    style={{ color: '#0284c7', fontSize: '13.5px' }}
+                                    title="Cubierto automáticamente por abonos generales de la semana"
+                                  ></i>
                                 ) : (
-                                  <i className="fa-solid fa-circle-check" style={{ color: '#16a34a', fontSize: '13.5px' }}></i>
+                                  <i
+                                    className="fa-solid fa-circle-check"
+                                    style={{ color: '#16a34a', fontSize: '13.5px' }}
+                                    title="Pagado con abono directo"
+                                  ></i>
                                 )}
                               </td>
                               <td style={{ padding: '6px 8px', fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
                                 {d.fecha ? new Date(d.fecha).toLocaleDateString('es-VE') : '-'}
                               </td>
                               <td style={{ padding: '6px 8px', minWidth: '145px' }}>
-                                {cancelado ? (
+                                {bloqueaEdicion ? (
                                   <span
                                     style={{
                                       display: 'inline-flex',
@@ -2917,7 +3035,7 @@ export const AbonosCompaniasPage: React.FC = () => {
                                 {fmtLitros(d.litrosRecibidos)}
                               </td>
                               <td style={{ padding: '6px 8px', whiteSpace: 'nowrap' }}>
-                                {cancelado ? (
+                                {bloqueaEdicion ? (
                                   <span style={{ fontWeight: 800, color: '#475569' }}>{fmtUSD(pEdit)}</span>
                                 ) : (
                                   <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
@@ -2944,10 +3062,22 @@ export const AbonosCompaniasPage: React.FC = () => {
                                   </div>
                                 )}
                               </td>
-                              <td style={{ padding: '6px 8px', fontWeight: 800, color: '#0f172a', whiteSpace: 'nowrap' }}>{fmtUSD(subUSD)}</td>
+                              <td style={{ padding: '6px 8px', whiteSpace: 'nowrap' }}>
+                                <div style={{ fontWeight: 800, color: '#0f172a' }}>{fmtUSD(subUSD)}</div>
+                                {esParcial && (
+                                  <div style={{ marginTop: '2px' }}>
+                                    <div style={{ fontSize: '10px', fontWeight: 800, color: '#b45309' }}>
+                                      Abonado {fmtUSD(abonadoFila)} · Resta {fmtUSD(saldoFila)}
+                                    </div>
+                                    <div style={{ height: '4px', width: '110px', background: '#fde68a', borderRadius: '999px', overflow: 'hidden', marginTop: '2px' }}>
+                                      <div style={{ height: '100%', width: `${pctFila}%`, background: '#d97706', borderRadius: '999px' }} />
+                                    </div>
+                                  </div>
+                                )}
+                              </td>
                               <td style={{ padding: '6px 8px', fontWeight: 600, color: '#475569', whiteSpace: 'nowrap' }}>{fmtBs(subBs)}</td>
                               <td style={{ padding: '6px 8px', textAlign: 'center', whiteSpace: 'nowrap' }}>
-                                {cancelado ? (
+                                {estadoImp === 'PAGADO' ? (
                                   <span
                                     style={{
                                       display: 'inline-flex',
@@ -2961,10 +3091,49 @@ export const AbonosCompaniasPage: React.FC = () => {
                                       fontSize: '11px',
                                       fontWeight: 800,
                                     }}
-                                    title="Este viaje ya fue pagado"
+                                    title="Pagado directamente a este viaje"
                                   >
                                     <i className="fa-solid fa-circle-check"></i> Pagado
                                   </span>
+                                ) : esCubiertoGeneral ? (
+                                  <span
+                                    style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '4px',
+                                      padding: '4px 9px',
+                                      borderRadius: '999px',
+                                      background: '#e0f2fe',
+                                      color: '#0369a1',
+                                      border: '1px solid #7dd3fc',
+                                      fontSize: '11px',
+                                      fontWeight: 800,
+                                    }}
+                                    title={`Cubierto por abonos generales de la semana (${fmtUSD(imp?.cubiertoGeneralUSD || subUSD)})`}
+                                  >
+                                    <i className="fa-solid fa-check-double"></i> Cubierto (Gral.)
+                                  </span>
+                                ) : esParcial ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => abrirAbonoParaViajes([d])}
+                                    style={{
+                                      padding: '4px 9px',
+                                      borderRadius: '7px',
+                                      border: '1px solid #fcd34d',
+                                      background: '#fef3c7',
+                                      color: '#92400e',
+                                      fontSize: '11px',
+                                      fontWeight: 800,
+                                      cursor: 'pointer',
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '4px',
+                                    }}
+                                    title={`Abonado ${fmtUSD(abonadoFila)} (${pctFila}%). Clic para saldar los ${fmtUSD(saldoFila)} restantes.`}
+                                  >
+                                    <i className="fa-solid fa-coins"></i> Saldar ({fmtUSD(saldoFila)})
+                                  </button>
                                 ) : (
                                   <button
                                     type="button"
@@ -2982,7 +3151,7 @@ export const AbonosCompaniasPage: React.FC = () => {
                                       alignItems: 'center',
                                       gap: '4px',
                                     }}
-                                    title={`Cancelar solo este viaje (${fmtUSD(subUSD)})`}
+                                    title={`Cancelar este viaje (${fmtUSD(Math.min(saldoFila, totalesLiveSemana.saldo))})`}
                                   >
                                     <i className="fa-solid fa-money-bill-wave"></i> Cancelar
                                   </button>
@@ -3002,11 +3171,24 @@ export const AbonosCompaniasPage: React.FC = () => {
                           </td>
                           <td style={{ padding: '8px', color: '#64748b', fontWeight: 700 }}>—</td>
                           <td style={{ padding: '8px', fontWeight: 900, color: '#0f172a', whiteSpace: 'nowrap' }}>
-                            {fmtUSD(
-                              despachosFiltrados.reduce(
-                                (acc, d) => acc + d.litrosRecibidos * (Number(preciosEditados[d.id] ?? d.precioLitroUSD) || 0),
-                                0
-                              )
+                            <div>
+                              {fmtUSD(
+                                despachosFiltrados.reduce(
+                                  (acc, d) => acc + d.litrosRecibidos * (Number(preciosEditados[d.id] ?? d.precioLitroUSD) || 0),
+                                  0
+                                )
+                              )}
+                            </div>
+                            {totalesLiveSemana.saldo > 0.01 && (
+                              <div style={{ fontSize: '10px', fontWeight: 800, color: '#dc2626' }}>
+                                Resta:{' '}
+                                {fmtUSD(
+                                  despachosFiltrados.reduce(
+                                    (acc, d) => acc + (getEstadoViaje(d.id)?.saldoRestanteUSD ?? 0),
+                                    0
+                                  )
+                                )}
+                              </div>
                             )}
                           </td>
                           <td style={{ padding: '8px', fontWeight: 800, color: '#475569', whiteSpace: 'nowrap' }}>
@@ -3018,11 +3200,12 @@ export const AbonosCompaniasPage: React.FC = () => {
                             )}
                           </td>
                           <td style={{ padding: '8px', textAlign: 'center', fontSize: '11px', fontWeight: 800, color: '#64748b' }}>
-                            {viajesPagadosCount}/{despachosSemana.length}
+                            {viajesPagadosCount}/{despachosSemana.length} cubiertos
                           </td>
                         </tr>
                       </tfoot>
                     </table>
+                    </div>
                   </div>
                 )
               ) : abonosDeSemanaActiva.length === 0 ? (
@@ -3471,6 +3654,79 @@ export const AbonosCompaniasPage: React.FC = () => {
                   )}
                 </div>
               )}
+
+              {/* Bloque 1.5: Envío destino opcional (soporta pago completo o parcial a un envío puntual) */}
+              {!semanaActivaActualizada.esDeudaVieja && despachosSemana.length > 0 && (() => {
+                const opcionesViaje = despachosSemana
+                  .filter((d) => {
+                    const imp = imputacionSemana.porViaje[d.id];
+                    return !imp || !imp.estaCubierto || d.id === semViajeDestinoId;
+                  })
+                  .map((d) => {
+                    const imp = imputacionSemana.porViaje[d.id];
+                    const tEdit = tiposEditados[d.id] ?? d.tipoLeche;
+                    const tipoLbl = tEdit === 'BUFALA' ? 'Búfala' : tEdit === 'ACIDA' ? 'Ácida' : 'Vaca';
+                    const fechaStr = d.fecha ? new Date(d.fecha).toLocaleDateString('es-VE') : '';
+                    const resta = imp ? imp.saldoRestanteUSD : d.litrosRecibidos * (Number(preciosEditados[d.id] ?? d.precioLitroUSD) || 0);
+                    return {
+                      value: d.id,
+                      label: `${fechaStr} · ${tipoLbl} ${fmtLitros(d.litrosRecibidos)} — Resta ${fmtUSD(resta)}`,
+                    };
+                  });
+                if (opcionesViaje.length === 0) return null;
+                const impViajeSel = semViajeDestinoId > 0 ? imputacionSemana.porViaje[semViajeDestinoId] : null;
+                const restaViajeTrasAbono =
+                  impViajeSel && montoUsdNum > 0
+                    ? Math.max(0, Number((impViajeSel.saldoRestanteUSD - montoUsdNum).toFixed(2)))
+                    : null;
+                return (
+                  <div
+                    style={{
+                      background: '#f8fafc',
+                      border: '1px solid #cbd5e1',
+                      borderRadius: '12px',
+                      padding: '10px 12px',
+                    }}
+                  >
+                    <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 800, color: '#334155', marginBottom: '4px' }}>
+                      Aplicar a un envío específico (opcional — admite abono parcial)
+                    </label>
+                    <SearchableSelect
+                      options={[
+                        { value: 0, label: 'General a la semana (distribución automática)' },
+                        ...opcionesViaje,
+                      ]}
+                      value={semViajeDestinoId}
+                      onChange={(val) => {
+                        const vId = Number(val) || 0;
+                        setSemViajeDestinoId(vId);
+                        if (vId > 0 && (!semMontoUSD || Number(semMontoUSD) <= 0)) {
+                          const imp = imputacionSemana.porViaje[vId];
+                          if (imp && imp.saldoRestanteUSD > 0) {
+                            const sug = Math.min(imp.saldoRestanteUSD, totalesLiveSemana.saldo);
+                            handleSemMontoUSDChange(sug.toFixed(2));
+                          }
+                        }
+                      }}
+                      placeholder="Seleccionar envío..."
+                    />
+                    {impViajeSel && montoUsdNum > 0 && (
+                      <div
+                        style={{
+                          marginTop: '6px',
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          color: restaViajeTrasAbono && restaViajeTrasAbono > 0.01 ? '#b45309' : '#059669',
+                        }}
+                      >
+                        {restaViajeTrasAbono && restaViajeTrasAbono > 0.01
+                          ? `Abono parcial a este envío: quedará un saldo de ${fmtUSD(restaViajeTrasAbono)} por cobrar.`
+                          : '✓ Este abono saldará el 100% del envío seleccionado.'}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Bloque 2: Datos del Pago */}
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>

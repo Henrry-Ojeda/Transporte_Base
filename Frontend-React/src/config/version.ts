@@ -21,12 +21,12 @@ export interface VersionInfo {
 
 export const VERSION_DATA: VersionInfo = {
   major: 3,
-  minor: 103,
+  minor: 104,
   patch: 0,
-  tag: 'v3.103.0',
+  tag: 'v3.104.0',
   ultimaActualizacion: '2026-12-17',
   tipoUltimoCambio: 'DISEÑO_LOGICA',
-  descripcion: 'v3.103.0: Administración General multi-semana y mensual (MultiSemanaSelect con selección múltiple, atajos 1/2/4 sem. y meses completos en 1 clic, soporte cicloIds en Backend P&L/Balance/Liquidaciones/Gastos y estado PARCIAL).',
+  descripcion: 'v3.104.0: Imputación inteligente de abonos en AbonosCompaniasPage (Directo + Match Exacto único -> FIFO con soporte de pagos parciales por viaje, barra de abonos generales, blindaje anti-doble cobro y selector opcional de envío destino).',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

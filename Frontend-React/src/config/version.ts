@@ -22,11 +22,11 @@ export interface VersionInfo {
 export const VERSION_DATA: VersionInfo = {
   major: 3,
   minor: 104,
-  patch: 0,
-  tag: 'v3.104.0',
+  patch: 1,
+  tag: 'v3.104.1',
   ultimaActualizacion: '2026-12-17',
   tipoUltimoCambio: 'DISEÑO_LOGICA',
-  descripcion: 'v3.104.0: Imputación inteligente de abonos en AbonosCompaniasPage (Directo + Match Exacto único -> FIFO con soporte de pagos parciales por viaje, barra de abonos generales, blindaje anti-doble cobro y selector opcional de envío destino).',
+  descripcion: 'v3.104.1: Fix lectura PascalCase MontoUSD (Dapper) en imputacionAbonos.ts para marcar correctamente envíos Pagado, Cubierto (Gral.) y Parcial.',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

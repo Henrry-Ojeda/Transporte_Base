@@ -6,7 +6,10 @@ export interface DespachoImputacionInput {
 
 export interface AbonoImputacionInput {
   id?: number;
-  montoUSD: number;
+  Id?: number;
+  montoUSD?: number | null;
+  MontoUSD?: number | null;
+  montoUsd?: number | null;
   controlCompaniaId?: number | null;
   ControlCompaniaId?: number | null;
   observaciones?: string | null;
@@ -175,7 +178,8 @@ export function calcularImputacionAbonosSemana(
 
   // Paso 1: Abonos directos (1 o varios viajes etiquetados) vs Abonos generales
   for (const ab of abonos) {
-    const monto = Math.max(0, round2(Number(ab.montoUSD || 0)));
+    const rawMonto = ab.montoUSD ?? ab.MontoUSD ?? ab.montoUsd ?? 0;
+    const monto = Math.max(0, round2(Number(rawMonto) || 0));
     if (monto <= 0) continue;
 
     const linked = extraerViajesVinculadosAbono(ab, validIds);

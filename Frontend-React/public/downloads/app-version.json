@@ -1,5 +1,5 @@
 {
-  "version": "2.0.33",
+  "version": "2.0.34",
   "apkUrl": "https://transporte-base.vercel.app/downloads/trazalac-app-movil.apk",
-  "notas": "v2.0.33: Bloqueo de seguridad nativo con Huella, Rostro, Patrón o PIN del teléfono (100% offline): configurable en Perfil > Seguridad (activo por defecto para Admin/SuperAdmin y opcional para Chofer/Taller/Receptoría), pide autenticación al abrir la app y cada 10 minutos de inactividad sin interrumpir el GPS en segundo plano."
+  "notas": "v2.0.34: Política de Seguridad y Privacidad GPS para Teléfonos Personales: aviso y consentimiento claro (GPS obligatorio solo durante la ruta activa, apagado automático al finalizar y cero registro de coordenadas fuera del trabajo), semáforo en vivo GPS Activo/Inactivo, confirmación al detener rastreo al finalizar ticket y tarjeta fija en Perfil."
 }

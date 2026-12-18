@@ -34,6 +34,7 @@ import { SearchableSelect } from '@/components/common/SearchableSelect';
 import { SemaforoToleranciaBadge } from '@/components/common/SemaforoToleranciaBadge';
 import { ExpedienteCamionModal } from '@/components/common/ExpedienteCamionModal';
 import { GuiaRapidaChoferPwaModal } from '@/modules/movil/GuiaRapidaChoferPwaModal';
+import { PoliticaGpsPrivacidadPwaModal } from '@/modules/movil/PoliticaGpsPrivacidadPwaModal';
 import {
   EvidenciasFincaSection,
   parseFotosEvidencia,
@@ -2806,6 +2807,47 @@ export const AppMovilPage: React.FC = () => {
 
   // Guía Rápida Animada de 5 pasos para Choferes (1:1 con App Expo — auto-apertura 1ra vez)
   const [guiaRapidaVisible, setGuiaRapidaVisible] = useState(false);
+
+  // Política de Privacidad GPS para Teléfono Personal (BYOD) — 1ra vez + consultable siempre
+  const [politicaGpsVisible, setPoliticaGpsVisible] = useState(false);
+  const [politicaGpsRequiereAceptacion, setPoliticaGpsRequiereAceptacion] = useState(false);
+  const [politicaGpsAceptadaFecha, setPoliticaGpsAceptadaFecha] = useState<string | null>(null);
+  const gpsActivoEnRutaPwa = Boolean(esChoferReal && viajeActivo && esTicketAbiertoGps(viajeActivo));
+  const prevGpsActivoPwaRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (!dispositivo?.id) return;
+    try {
+      const key = `trazalac_pwa_politica_gps_v1_${dispositivo.id}`;
+      const saved = localStorage.getItem(key);
+      if (saved) {
+        setPoliticaGpsAceptadaFecha(saved);
+        setPoliticaGpsRequiereAceptacion(false);
+      } else if (esChoferReal) {
+        setPoliticaGpsRequiereAceptacion(true);
+        setPoliticaGpsVisible(true);
+      }
+    } catch {}
+  }, [dispositivo?.id, esChoferReal]);
+
+  useEffect(() => {
+    if (prevGpsActivoPwaRef.current && !gpsActivoEnRutaPwa && esChoferReal) {
+      toast.info('🛡️ Ruta finalizada · Rastreo GPS detenido automáticamente');
+    }
+    prevGpsActivoPwaRef.current = gpsActivoEnRutaPwa;
+  }, [gpsActivoEnRutaPwa, esChoferReal]);
+
+  const aceptarPoliticaGpsPwa = () => {
+    const fechaTxt = new Date().toLocaleDateString('es-VE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    if (dispositivo?.id) {
+      try {
+        localStorage.setItem(`trazalac_pwa_politica_gps_v1_${dispositivo.id}`, fechaTxt);
+      } catch {}
+    }
+    setPoliticaGpsAceptadaFecha(fechaTxt);
+    setPoliticaGpsRequiereAceptacion(false);
+    setPoliticaGpsVisible(false);
+  };
   useEffect(() => {
     if (!dispositivo?.id || !esChoferReal) return;
     try {
@@ -8243,6 +8285,37 @@ export const AppMovilPage: React.FC = () => {
 
       {/* CONTENIDO SEGÚN LA PESTAÑA ACTIVA */}
       <main style={{ padding: '16px', maxWidth: '600px', margin: '0 auto' }}>
+        {/* SEMÁFORO TRANSPARENTE DE PRIVACIDAD GPS (TELÉFONO PERSONAL) */}
+        {esChoferReal && !gpsErrorBannerPwa && (
+          <button
+            type="button"
+            onClick={() => setPoliticaGpsVisible(true)}
+            style={{
+              width: '100%',
+              marginBottom: '10px',
+              background: gpsActivoEnRutaPwa ? '#ecfdf5' : '#f1f5f9',
+              border: `1px solid ${gpsActivoEnRutaPwa ? '#a7f3d0' : '#cbd5e1'}`,
+              borderRadius: '12px',
+              padding: '8px 12px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '8px',
+              cursor: 'pointer',
+              textAlign: 'left',
+            }}
+          >
+            <span style={{ fontSize: '11.5px', fontWeight: 800, color: gpsActivoEnRutaPwa ? '#065f46' : '#334155' }}>
+              {gpsActivoEnRutaPwa
+                ? `📍 GPS Activo · Solo Ticket #${viajeActivo?.id} (se apaga al finalizar)`
+                : '🛡️ GPS Inactivo · Sin rastreo fuera de ruta'}
+            </span>
+            <span style={{ fontSize: '11px', fontWeight: 900, color: gpsActivoEnRutaPwa ? '#047857' : '#0284c7', whiteSpace: 'nowrap' }}>
+              Política ›
+            </span>
+          </button>
+        )}
+
         {/* BANNER ROJO BLOQUEANTE SI EL CHOFER APAGÓ EL GPS CON TICKET ABIERTO */}
         {esChoferReal && gpsErrorBannerPwa && (
           <div
@@ -12459,6 +12532,51 @@ export const AppMovilPage: React.FC = () => {
                   )}
                 </div>
               </div>
+            </div>
+
+            {/* Tarjeta Privacidad y Seguridad GPS (Teléfono Personal) */}
+            <div
+              style={{
+                background: '#f8fafc',
+                borderRadius: '18px',
+                padding: '16px',
+                border: `1.5px solid ${gpsActivoEnRutaPwa ? '#6ee7b7' : '#cbd5e1'}`,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '12px',
+              }}
+            >
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: '10.5px', color: gpsActivoEnRutaPwa ? '#047857' : '#475569', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                  Teléfono Personal · {gpsActivoEnRutaPwa ? 'GPS Activo en Ruta' : 'GPS Apagado'}
+                </div>
+                <div style={{ fontSize: '14.5px', fontWeight: 900, color: '#0f172a', marginTop: '2px' }}>
+                  🛡️ Privacidad y Uso de GPS
+                </div>
+                <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '2px', lineHeight: 1.35 }}>
+                  Solo se activa durante una ruta abierta y se detiene al finalizar. Cero rastreo fuera del trabajo.
+                  {politicaGpsAceptadaFecha ? ` (Aceptada: ${politicaGpsAceptadaFecha})` : ''}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPoliticaGpsVisible(true)}
+                style={{
+                  background: '#0f172a',
+                  color: '#ffffff',
+                  border: 'none',
+                  borderRadius: '11px',
+                  padding: '10px 13px',
+                  fontSize: '12px',
+                  fontWeight: 900,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0,
+                }}
+              >
+                Ver Política
+              </button>
             </div>
 
             {/* Tarjeta Guía Rápida Interactiva del Chofer (1:1 con App Expo) */}
@@ -23412,6 +23530,16 @@ export const AppMovilPage: React.FC = () => {
         }
         tieneBufala={tieneModuloBufala}
         onClose={cerrarGuiaRapida}
+      />
+
+      <PoliticaGpsPrivacidadPwaModal
+        open={politicaGpsVisible}
+        gpsActivoEnRuta={gpsActivoEnRutaPwa}
+        ticketActivoId={viajeActivo?.id || null}
+        fechaAceptacion={politicaGpsAceptadaFecha}
+        requiereAceptacion={politicaGpsRequiereAceptacion}
+        onAceptar={aceptarPoliticaGpsPwa}
+        onClose={() => setPoliticaGpsVisible(false)}
       />
     </div>
   );

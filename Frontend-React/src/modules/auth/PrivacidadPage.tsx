@@ -30,12 +30,29 @@ export const PrivacidadPage: React.FC = () => {
 
         <section className="space-y-3 text-sm leading-relaxed text-slate-600">
           <h2 className="text-base font-bold text-slate-900">2. Permisos del dispositivo y uso de datos</h2>
-          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-            <div className="flex items-center gap-2 font-bold text-slate-900">
-              <MapPin className="w-4 h-4 text-emerald-600" /> Ubicación (GPS en primer y segundo plano)
+          <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-2.5">
+            <div className="flex items-center gap-2 font-bold text-emerald-950">
+              <MapPin className="w-4 h-4 text-emerald-600" /> Ubicación GPS — Política para Teléfonos Personales (Uso Exclusivo Laboral)
             </div>
-            <p className="m-0 text-xs sm:text-sm">
-              La ubicación se captura <strong>únicamente mientras el conductor tiene un ticket de ruta abierto y activo</strong> para verificar llegadas a fincas, mostrar el recorrido en el mapa operativo de su empresa y calcular distancias. Al enviar o finalizar el ticket, el rastreo en segundo plano se detiene automáticamente. Jamás vendemos ni compartimos datos de ubicación con terceros ni redes publicitarias.
+            <p className="m-0 text-xs sm:text-sm text-slate-700">
+              TrazaLac protege estrictamente la privacidad de los conductores que utilizan su <strong>teléfono personal</strong>:
+            </p>
+            <ul className="m-0 pl-5 space-y-1.5 text-xs sm:text-sm text-slate-700 list-disc">
+              <li>
+                <strong>Solo durante una ruta activa:</strong> el GPS es obligatorio únicamente mientras el conductor tiene un ticket de recolección abierto y en curso.
+              </li>
+              <li>
+                <strong>Apagado automático al finalizar:</strong> al enviar el ticket a Receptoría/Compañía, cerrarlo o eliminarlo, el rastreo en segundo plano se detiene de forma automática e inmediata.
+              </li>
+              <li>
+                <strong>Cero rastreo fuera del trabajo:</strong> cuando no hay un ticket activo, la aplicación <strong>no captura, no guarda ni envía</strong> ninguna dirección ni coordenada (hogar, horarios de descanso o fines de semana). Además, el servidor descarta cualquier coordenada asociada a tickets cerrados.
+              </li>
+              <li>
+                <strong>Permiso en segundo plano en Android:</strong> el sistema operativo solicita permiso de ubicación en segundo plano únicamente para evitar que el GPS se corte al apagar la pantalla o usar WhatsApp/Maps durante la jornada activa.
+              </li>
+            </ul>
+            <p className="m-0 text-xs text-emerald-900 font-semibold">
+              Jamás vendemos, cedemos ni compartimos datos de ubicación con terceros ni redes publicitarias.
             </p>
           </div>
           <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">

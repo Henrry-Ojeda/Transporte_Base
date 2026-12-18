@@ -3,6 +3,7 @@ import React, { useEffect, useRef } from 'react';
 interface Props {
   open: boolean;
   gpsActivoEnRuta: boolean;
+  rolRequiereGps?: boolean;
   ticketActivoId?: number | null;
   fechaAceptacion?: string | null;
   requiereAceptacion?: boolean;
@@ -13,6 +14,7 @@ interface Props {
 export const PoliticaGpsPrivacidadPwaModal: React.FC<Props> = ({
   open,
   gpsActivoEnRuta,
+  rolRequiereGps = true,
   ticketActivoId,
   fechaAceptacion,
   requiereAceptacion = false,
@@ -110,7 +112,9 @@ export const PoliticaGpsPrivacidadPwaModal: React.FC<Props> = ({
           }}
         >
           <span style={{ fontSize: '12px', fontWeight: 800, color: gpsActivoEnRuta ? '#065f46' : '#334155' }}>
-            {gpsActivoEnRuta
+            {!rolRequiereGps
+              ? '🛡️ GPS NO REQUERIDO · Tu rol no usa rastreo GPS'
+              : gpsActivoEnRuta
               ? `📍 GPS ACTIVO · Solo Ticket #${ticketActivoId || 'en curso'}`
               : '🛡️ GPS APAGADO · Sin rastreo activo'}
           </span>
@@ -124,7 +128,7 @@ export const PoliticaGpsPrivacidadPwaModal: React.FC<Props> = ({
               color: '#ffffff',
             }}
           >
-            {gpsActivoEnRuta ? 'EN RUTA' : 'INACTIVO'}
+            {!rolRequiereGps ? 'NO OBLIGADO' : gpsActivoEnRuta ? 'EN RUTA' : 'INACTIVO'}
           </span>
         </div>
 
@@ -135,6 +139,13 @@ export const PoliticaGpsPrivacidadPwaModal: React.FC<Props> = ({
           </p>
 
           {[
+            {
+              icon: '👥',
+              title: 'Aplica solo a Chofer y Administrador',
+              desc: 'El GPS se activa únicamente para roles de Chofer (en ruta activa) y Administrador (fijar fincas y supervisión). Para el resto de roles (Receptoría, Taller y otros operadores), el GPS no es obligatorio ni se solicita.',
+              bg: '#f5f3ff',
+              border: '#ddd6fe',
+            },
             {
               icon: '🚛',
               title: 'Obligatorio solo durante la ruta de trabajo',

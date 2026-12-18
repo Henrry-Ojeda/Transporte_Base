@@ -2812,6 +2812,7 @@ export const AppMovilPage: React.FC = () => {
   const [politicaGpsVisible, setPoliticaGpsVisible] = useState(false);
   const [politicaGpsRequiereAceptacion, setPoliticaGpsRequiereAceptacion] = useState(false);
   const [politicaGpsAceptadaFecha, setPoliticaGpsAceptadaFecha] = useState<string | null>(null);
+  const rolRequiereGpsPwa = Boolean(esChoferReal || esAdminReal);
   const gpsActivoEnRutaPwa = Boolean(esChoferReal && viajeActivo && esTicketAbiertoGps(viajeActivo));
   const prevGpsActivoPwaRef = useRef<boolean>(false);
 
@@ -12549,14 +12550,17 @@ export const AppMovilPage: React.FC = () => {
             >
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontSize: '10.5px', color: gpsActivoEnRutaPwa ? '#047857' : '#475569', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                  Teléfono Personal · {gpsActivoEnRutaPwa ? 'GPS Activo en Ruta' : 'GPS Apagado'}
+                  {!rolRequiereGpsPwa
+                    ? 'GPS No Obligatorio para tu Rol'
+                    : `Teléfono Personal · ${gpsActivoEnRutaPwa ? 'GPS Activo en Ruta' : 'GPS Apagado'}`}
                 </div>
                 <div style={{ fontSize: '14.5px', fontWeight: 900, color: '#0f172a', marginTop: '2px' }}>
                   🛡️ Privacidad y Uso de GPS
                 </div>
                 <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '2px', lineHeight: 1.35 }}>
-                  Solo se activa durante una ruta abierta y se detiene al finalizar. Cero rastreo fuera del trabajo.
-                  {politicaGpsAceptadaFecha ? ` (Aceptada: ${politicaGpsAceptadaFecha})` : ''}
+                  {!rolRequiereGpsPwa
+                    ? 'El GPS solo se activa para Choferes en ruta y Administradores. Tu rol opera sin rastreo GPS.'
+                    : `Solo se activa durante una ruta abierta y se detiene al finalizar. Cero rastreo fuera del trabajo.${politicaGpsAceptadaFecha ? ` (Aceptada: ${politicaGpsAceptadaFecha})` : ''}`}
                 </div>
               </div>
               <button
@@ -23535,6 +23539,7 @@ export const AppMovilPage: React.FC = () => {
       <PoliticaGpsPrivacidadPwaModal
         open={politicaGpsVisible}
         gpsActivoEnRuta={gpsActivoEnRutaPwa}
+        rolRequiereGps={rolRequiereGpsPwa}
         ticketActivoId={viajeActivo?.id || null}
         fechaAceptacion={politicaGpsAceptadaFecha}
         requiereAceptacion={politicaGpsRequiereAceptacion}

@@ -39,6 +39,9 @@ export const PrivacidadPage: React.FC = () => {
             </p>
             <ul className="m-0 pl-5 space-y-1.5 text-xs sm:text-sm text-slate-700 list-disc">
               <li>
+                <strong>Aplica únicamente a Choferes en ruta y Administración:</strong> el GPS se activa solo para personal de ruta (durante un ticket abierto) y administradores (fijación de coordenadas de fincas y supervisión). Para el resto de roles (<strong>Receptoría, Taller y otros operadores</strong>), el GPS <strong>no es obligatorio ni se solicita</strong>.
+              </li>
+              <li>
                 <strong>Solo durante una ruta activa:</strong> el GPS es obligatorio únicamente mientras el conductor tiene un ticket de recolección abierto y en curso.
               </li>
               <li>

@@ -1,5 +1,5 @@
 // Service Worker para Rutas Móvil (Offline-First / PWA Ultra-Resiliente)
-const CACHE_NAME = 'trazalac-movil-v3.108.2-mxtlylzs';
+const CACHE_NAME = 'trazalac-movil-v3.108.3-mxtmfn2c';
 const STATIC_ASSETS = [
   "/",
   "/app",
@@ -10,14 +10,14 @@ const STATIC_ASSETS = [
   "/favicon.png",
   "/icon-192.png",
   "/apple-touch-icon.png",
-  "/assets/index-D0WxoYW-.js",
+  "/assets/index-BvllCfuj.js",
   "/assets/index-CFzth95H.css",
   "/assets/rolldown-runtime-XKyaHtl9.js",
   "/assets/vendor-react-DZa7l-Lr.js",
   "/assets/vendor-query-CunzpC8_.js",
   "/assets/client-CHYh_hZU.js",
   "/assets/vendor-ui-CQM4ZOJ4.js",
-  "/assets/AppMovilPage-DFaIVgrl.js",
+  "/assets/AppMovilPage-BqVddEHD.js",
   "/assets/html2canvas-DtUBZbwz.js",
   "/assets/catalogos.api-BU0Vcy37.js",
   "/assets/operaciones.api-BAj_7ZzO.js",
@@ -27,12 +27,12 @@ const STATIC_ASSETS = [
   "/assets/FlotaEnVivoMapPanel-Bu8kmQPj.js",
   "/assets/leaflet-BtxHvoB-.js",
   "/assets/leaflet-vh-t_kPv.css",
-  "/assets/finanzas.api-DHiIqIVb.js",
+  "/assets/finanzas.api-DapjuMQZ.js",
   "/assets/procesoViaje-BXHymK1A.js",
   "/assets/timelapseUtils-DokNIARK.js",
   "/assets/seguimientoFincas.api-B-n6zAib.js",
   "/assets/SearchableSelect-BjwThpjZ.js",
-  "/assets/SemaforoToleranciaBadge-Bap8Z9WY.js",
+  "/assets/SemaforoToleranciaBadge-BCFKhaxz.js",
   "/assets/ExpedienteCamionModal-CNEnDp2m.js",
   "/assets/ImagenLightboxModal-CPIaYRng.js",
   "/assets/CompaniaSelect-D2OtK6rF.js",

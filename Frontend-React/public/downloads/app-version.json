@@ -1,5 +1,5 @@
 {
-  "version": "2.0.34",
+  "version": "2.0.35",
   "apkUrl": "https://transporte-base.vercel.app/downloads/trazalac-app-movil.apk",
-  "notas": "v2.0.34: Política de Seguridad y Privacidad GPS para Teléfonos Personales: aviso y consentimiento claro (GPS obligatorio solo durante la ruta activa, apagado automático al finalizar y cero registro de coordenadas fuera del trabajo), semáforo en vivo GPS Activo/Inactivo, confirmación al detener rastreo al finalizar ticket y tarjeta fija en Perfil."
+  "notas": "v2.0.35: Política y permiso GPS restringidos estrictamente a roles Chofer (durante ruta activa) y Administrador (fijar fincas y supervisión). Para Receptoría, Taller y demás roles el GPS no es obligatorio ni se solicita."
 }

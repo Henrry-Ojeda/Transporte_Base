@@ -1,9 +1,47 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware';
 import type { AuthUser, PermisoAccion } from '@/types';
-import { AUTH_TOKEN_KEY, isMobileOrPwaContext, setSessionExpiredHandler } from '@/api/client';
+import { isMobileOrPwaContext, setSessionExpiredHandler } from '@/api/client';
+import {
+  AUTH_STORE_KEY,
+  broadcastWebLogout,
+  clearWebAuthStorage,
+  setAuthToken,
+  setLastActivityValue,
+} from '@/utils/webSessionGuard';
 import { authApi } from '@/api/auth.api';
 import { updateAppIcon } from '@/utils/pwaIcons';
+
+const authPersistStorage: StateStorage = {
+  getItem: (name) => {
+    if (typeof window === 'undefined') return null;
+    try {
+      if (isMobileOrPwaContext()) {
+        return localStorage.getItem(name) ?? sessionStorage.getItem(name);
+      }
+      localStorage.removeItem(name);
+      return sessionStorage.getItem(name);
+    } catch {
+      return null;
+    }
+  },
+  setItem: (name, value) => {
+    if (typeof window === 'undefined') return;
+    try {
+      if (isMobileOrPwaContext()) {
+        localStorage.setItem(name, value);
+      } else {
+        sessionStorage.setItem(name, value);
+        localStorage.removeItem(name);
+      }
+    } catch {}
+  },
+  removeItem: (name) => {
+    if (typeof window === 'undefined') return;
+    try { sessionStorage.removeItem(name); } catch {}
+    try { localStorage.removeItem(name); } catch {}
+  },
+};
 
 interface AuthState {
   token: string | null;
@@ -45,8 +83,8 @@ export const useAuthStore = create<AuthState>()(
       sessionExpiredMessage: null,
 
       login: (token: string, user: AuthUser) => {
-        localStorage.setItem(AUTH_TOKEN_KEY, token);
-        localStorage.setItem('transporte_last_activity', String(Date.now()));
+        setAuthToken(token);
+        setLastActivityValue(Date.now(), true);
         set({
           token,
           user,
@@ -56,10 +94,11 @@ export const useAuthStore = create<AuthState>()(
       },
 
       logout: (message?: string) => {
-        localStorage.removeItem(AUTH_TOKEN_KEY);
-        localStorage.removeItem('token');
-        localStorage.removeItem('transporte_auth_store');
-        localStorage.removeItem('transporte_last_activity');
+        const wasAuthenticated = get().isAuthenticated;
+        clearWebAuthStorage(false);
+        if (wasAuthenticated && !isMobileOrPwaContext()) {
+          broadcastWebLogout(message || 'Tu sesión se cerró en otra pestaña.');
+        }
         if (onLogoutListener) {
           try {
             onLogoutListener();
@@ -342,7 +381,8 @@ export const useAuthStore = create<AuthState>()(
       },
     }),
     {
-      name: 'transporte_auth_store',
+      name: AUTH_STORE_KEY,
+      storage: createJSONStorage(() => authPersistStorage),
       partialize: (state) => ({
         token: state.token,
         user: state.user,

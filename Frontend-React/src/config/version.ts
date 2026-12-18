@@ -22,11 +22,11 @@ export interface VersionInfo {
 export const VERSION_DATA: VersionInfo = {
   major: 3,
   minor: 104,
-  patch: 2,
-  tag: 'v3.104.2',
-  ultimaActualizacion: '2026-12-17',
+  patch: 3,
+  tag: 'v3.104.3',
+  ultimaActualizacion: '2026-12-18',
   tipoUltimoCambio: 'DISEÑO_LOGICA',
-  descripcion: 'v3.104.2: Aceleración masiva de carga en /abonos-companias y ERP global: gzip JSON en Nginx VPS (15x menos peso), precache paralelo en sw.js, carga perezosa de historial BCV 1000d, staleTime + refetchOnWindowFocus=false y prefetch de despachos al pasar el mouse.',
+  descripcion: 'v3.104.3: Seguridad de sesión Web (Opción A): sessionStorage efímero + guardia de reinicio de equipo/navegador + sincronización segura entre pestañas vía BroadcastChannel (móvil/PWA en teléfonos permanece 100% offline-first).',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

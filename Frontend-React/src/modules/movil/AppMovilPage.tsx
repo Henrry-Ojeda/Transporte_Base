@@ -3,7 +3,7 @@ import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import html2canvas from 'html2canvas';
 import { toast } from 'sonner';
 import Swal from 'sweetalert2';
-import { AUTH_TOKEN_KEY } from '@/api/client';
+import { AUTH_TOKEN_KEY, isMobileDevice } from '@/api/client';
 import { authApi } from '@/api/auth.api';
 import { catalogosApi } from '@/api/catalogos.api';
 import { operacionesApi } from '@/api/operaciones.api';
@@ -1895,9 +1895,11 @@ export const AppMovilPage: React.FC = () => {
         modulosHabilitados: (authUser as any).modulosHabilitados || [],
       };
       setDispositivo(dispData);
-      try {
-        localStorage.setItem('movil_device_info', JSON.stringify(dispData));
-      } catch {}
+      if (isMobileDevice()) {
+        try {
+          localStorage.setItem('movil_device_info', JSON.stringify(dispData));
+        } catch {}
+      }
     }
   }, [authUser, authToken, dispositivo, currentTenant]);
 

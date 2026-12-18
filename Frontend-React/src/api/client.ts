@@ -1,10 +1,18 @@
 import axios, { type AxiosError, type AxiosInstance, type InternalAxiosRequestConfig } from 'axios';
+import {
+  AUTH_TOKEN_KEY,
+  SESSION_LAST_ACTIVITY_KEY,
+  clearWebAuthStorage,
+  getAuthToken,
+  getLastActivityValue,
+  isMobileDevice,
+  isMobileOrPwaContext,
+} from '@/utils/webSessionGuard';
 
 // Claves usadas para persistir el token y el tiempo de sesión Web
-export const AUTH_TOKEN_KEY = 'transporte_jwt_token';
+export { AUTH_TOKEN_KEY, SESSION_LAST_ACTIVITY_KEY, isMobileDevice, isMobileOrPwaContext };
 export const SESSION_TIMEOUT_KEY = 'inactivity_timeout_minutes';
 export const SESSION_WARNING_KEY = 'inactivity_warning_enabled';
-export const SESSION_LAST_ACTIVITY_KEY = 'transporte_last_activity';
 export const DEFAULT_SESSION_TIMEOUT_MINUTES = 10;
 
 export const apiClient: AxiosInstance = axios.create({
@@ -75,10 +83,9 @@ export const checkWebSessionExpired = (token: string | null): { expired: boolean
 
   const minutos = getWebSessionTimeoutMinutes();
   const limitMs = minutos * 60_000;
-  const rawLast = localStorage.getItem(SESSION_LAST_ACTIVITY_KEY);
-  const lastActivity = rawLast !== null ? Number(rawLast) : NaN;
+  const lastActivity = getLastActivityValue();
 
-  if (Number.isFinite(lastActivity) && lastActivity > 0) {
+  if (lastActivity !== null) {
     if (Date.now() - lastActivity >= limitMs) {
       return {
         expired: true,
@@ -158,20 +165,6 @@ export const setSessionExpiredHandler = (handler: SessionExpiredHandler) => {
 };
 
 /**
- * Detecta si el usuario está en la terminal móvil (/movil, /app) o ejecutando la PWA instalada (standalone)
- */
-export const isMobileOrPwaContext = (): boolean => {
-  if (typeof window === 'undefined') return false;
-  const path = window.location.pathname || '';
-  if (path.startsWith('/movil') || path.startsWith('/app')) return true;
-  try {
-    if (window.matchMedia?.('(display-mode: standalone)').matches) return true;
-    if ((window.navigator as any)?.standalone === true) return true;
-  } catch {}
-  return false;
-};
-
-/**
  * Forzar cierre de sesión inmediato y cambio de página (a /movil si es PWA/móvil, a /login si es web)
  */
 export const forceRedirectToLogin = (message?: string) => {
@@ -179,15 +172,9 @@ export const forceRedirectToLogin = (message?: string) => {
 
   const enMovilOPwa = isMobileOrPwaContext();
 
-  // 1. Limpiar credenciales y almacenamiento local
+  // 1. Limpiar credenciales y almacenamiento local/sesión
+  clearWebAuthStorage(enMovilOPwa);
   try {
-    localStorage.removeItem(AUTH_TOKEN_KEY);
-    localStorage.removeItem('token');
-    localStorage.removeItem('transporte_auth_store');
-    localStorage.removeItem('transporte_last_activity');
-    if (enMovilOPwa) {
-      localStorage.removeItem('movil_device_info');
-    }
     sessionStorage.clear();
   } catch {}
 
@@ -214,7 +201,7 @@ export const forceRedirectToLogin = (message?: string) => {
 // Interceptor de Solicitudes: Adjuntar Token JWT y Header Multi-Inquilino
 apiClient.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
-    const token = typeof window !== 'undefined' ? (localStorage.getItem(AUTH_TOKEN_KEY) || localStorage.getItem('token')) : null;
+    const token = getAuthToken();
     const url = config.url || '';
     const isPublic =
       url.includes('/auth/login') ||

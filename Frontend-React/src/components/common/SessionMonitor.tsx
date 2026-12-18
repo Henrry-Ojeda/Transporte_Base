@@ -3,7 +3,6 @@ import { useLocation } from 'react-router-dom';
 import Swal from 'sweetalert2';
 import { useAuthStore } from '@/stores/authStore';
 import {
-  AUTH_TOKEN_KEY,
   SESSION_TIMEOUT_KEY,
   SESSION_WARNING_KEY,
   SESSION_LAST_ACTIVITY_KEY,
@@ -11,14 +10,20 @@ import {
   getWebSessionTimeoutMinutes,
   isMobileOrPwaContext,
 } from '@/api/client';
+import {
+  getAuthToken,
+  getLastActivityValue,
+  setLastActivityValue,
+  subscribeWebSessionEvents,
+} from '@/utils/webSessionGuard';
 
 /**
  * Monitor de inactividad de sesión Web.
- * - En Móvil (PWA instalada o rutas /movil, /app) la sesión NO expira.
- * - En Web lee la configuración guardada en "Tiempo de Sesión" (minutos y aviso previo, sin modo permanente).
- * - Persiste la última actividad en localStorage: si el navegador se cierra y se reabre horas o días después,
- *   la sesión se cierra inmediatamente.
- * - Revalida al volver a la pestaña (visibilitychange / focus) y sincroniza entre pestañas.
+ * - En Móvil (PWA instalada en teléfono o rutas /movil, /app) la sesión NO expira.
+ * - En Web usa sessionStorage efímero + guardia de reinicio: si se cierra el navegador o se reinicia
+ *   la laptop, la sesión muere de inmediato.
+ * - Lee la configuración guardada en "Tiempo de Sesión" (minutos y aviso previo, sin modo permanente).
+ * - Revalida al volver a la pestaña (visibilitychange / focus) y sincroniza entre pestañas por BroadcastChannel.
  * - Aviso previo 30 segundos antes del cierre.
  */
 export { SESSION_TIMEOUT_KEY, SESSION_WARNING_KEY, SESSION_LAST_ACTIVITY_KEY };
@@ -33,12 +38,11 @@ const isWarningEnabled = (): boolean => {
 };
 
 const getLastActivity = (): number => {
-  const raw = Number(localStorage.getItem(SESSION_LAST_ACTIVITY_KEY));
-  return Number.isFinite(raw) && raw > 0 ? raw : Date.now();
+  return getLastActivityValue() ?? Date.now();
 };
 
 export const touchSessionActivity = () => {
-  localStorage.setItem(SESSION_LAST_ACTIVITY_KEY, String(Date.now()));
+  setLastActivityValue(Date.now(), true);
 };
 
 export const SessionMonitor: React.FC = () => {
@@ -60,12 +64,11 @@ export const SessionMonitor: React.FC = () => {
     const cerrarSesion = (msg: string) => {
       warningOpenRef.current = false;
       if (Swal.isVisible()) Swal.close();
-      localStorage.removeItem(SESSION_LAST_ACTIVITY_KEY);
       logout(msg);
     };
 
     const validarAhora = (): boolean => {
-      const currentToken = useAuthStore.getState().token || localStorage.getItem(AUTH_TOKEN_KEY);
+      const currentToken = useAuthStore.getState().token || getAuthToken();
       const check = checkWebSessionExpired(currentToken);
       if (check.expired) {
         cerrarSesion(check.reason || 'Tu sesión ha expirado. Inicia sesión nuevamente.');
@@ -95,17 +98,30 @@ export const SessionMonitor: React.FC = () => {
       }
     };
 
-    const handleStorageChange = (e: StorageEvent) => {
-      if (e.key === AUTH_TOKEN_KEY && !e.newValue && useAuthStore.getState().isAuthenticated) {
-        cerrarSesion('Tu sesión se cerró en otra pestaña.');
-      }
-    };
+    const unsubscribeChannel = subscribeWebSessionEvents({
+      onLogout: (reason) => {
+        if (useAuthStore.getState().isAuthenticated) {
+          warningOpenRef.current = false;
+          if (Swal.isVisible()) Swal.close();
+          useAuthStore.getState().logout(reason || 'Tu sesión se cerró en otra pestaña.');
+        }
+      },
+      onActivity: () => {
+        if (warningOpenRef.current) {
+          const minutos = getSessionTimeoutMinutes();
+          const restante = minutos * 60_000 - (Date.now() - getLastActivity());
+          if (restante > WARNING_MS) {
+            warningOpenRef.current = false;
+            Swal.close();
+          }
+        }
+      },
+    });
 
     const eventos: (keyof WindowEventMap)[] = ['mousemove', 'mousedown', 'keydown', 'touchstart', 'scroll', 'click'];
     eventos.forEach((evt) => window.addEventListener(evt, registrarActividad, { passive: true }));
     document.addEventListener('visibilitychange', handleVisibilityOrFocus);
     window.addEventListener('focus', handleVisibilityOrFocus);
-    window.addEventListener('storage', handleStorageChange);
 
     const mostrarAviso = (segundos: number) => {
       warningOpenRef.current = true;
@@ -172,10 +188,10 @@ export const SessionMonitor: React.FC = () => {
 
     return () => {
       clearInterval(interval);
+      unsubscribeChannel();
       eventos.forEach((evt) => window.removeEventListener(evt, registrarActividad));
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       window.removeEventListener('focus', handleVisibilityOrFocus);
-      window.removeEventListener('storage', handleStorageChange);
     };
   }, [isAuthenticated, token, logout, esContextoMovil, location.pathname]);
 

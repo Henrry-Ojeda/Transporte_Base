@@ -2,7 +2,8 @@ import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider, MutationCache } from '@tanstack/react-query';
 import { Toaster } from 'sonner';
-import apiClient from '@/api/client';
+import apiClient, { isMobileDevice as detectMobileDevice } from '@/api/client';
+import { getAuthToken } from '@/utils/webSessionGuard';
 import { updateAppIcon } from '@/utils/pwaIcons';
 
 import { LoginPage } from '@/modules/auth/LoginPage';
@@ -162,17 +163,18 @@ const HomeRedirect: React.FC = () => {
     (window.navigator as any)?.standalone === true
   );
 
-  const isMobileDevice = typeof window !== 'undefined' && (
-    window.innerWidth <= 768 ||
-    /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent)
-  );
+  const isMobileDevice = detectMobileDevice();
 
-  // Si se abre como PWA instalada en teléfono o es un chofer/conductor, siempre abrir la vista Móvil
-  if (isStandalonePwa || rol.includes('CHOFER') || rol.includes('CONDUCTOR')) {
+  // Solo redirigir automáticamente a /movil si es teléfono/tablet (PWA o navegador móvil) o chofer autenticado.
+  // En PC/laptop de escritorio sin sesión activa, SIEMPRE ir a /login.
+  if ((isStandalonePwa && isMobileDevice) || (isAuthenticated && (rol.includes('CHOFER') || rol.includes('CONDUCTOR')))) {
     return <Navigate to="/movil" replace />;
   }
   if (!isAuthenticated) {
-    if (tieneDispositivoValido || isMobileDevice) {
+    if (isMobileDevice && tieneDispositivoValido) {
+      return <Navigate to="/movil" replace />;
+    }
+    if (isMobileDevice) {
       return <Navigate to="/movil" replace />;
     }
     return <Navigate to="/login" replace />;
@@ -188,7 +190,7 @@ const DynamicAppIconSync: React.FC = () => {
         updateAppIcon(savedLogo);
       }
 
-      const hasToken = !!(localStorage.getItem('transporte_jwt_token') || localStorage.getItem('token'));
+      const hasToken = !!getAuthToken();
       if (!hasToken) return;
 
       apiClient.get<any>('/catalogos/empresa')

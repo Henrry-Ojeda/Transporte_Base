@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import Swal from 'sweetalert2';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/stores/authStore';
+import { markInternalWebNavigation } from '@/utils/webSessionGuard';
 
 /**
  * Monitor en Tiempo Real de Módulos SaaS Multi-Tenant.
@@ -65,6 +66,7 @@ export const TenantModuleMonitor: React.FC = () => {
                 confirmButtonColor: '#0284c7',
                 confirmButtonText: 'Ir a Inicio',
               }).then(() => {
+                markInternalWebNavigation();
                 window.location.href = '/';
               });
             } else {

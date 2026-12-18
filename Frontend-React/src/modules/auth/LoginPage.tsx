@@ -6,6 +6,7 @@ import { useAuthStore } from '@/stores/authStore';
 import { useThemeStore } from '@/stores/themeStore';
 import { authApi } from '@/api/auth.api';
 import { isTokenExpired, AUTH_TOKEN_KEY } from '@/api/client';
+import { getAuthToken, isMobileDevice } from '@/utils/webSessionGuard';
 import { updateAppIcon } from '@/utils/pwaIcons';
 
 function getTituloEmpresaLogin(nombreRaw?: string | null): {
@@ -100,9 +101,7 @@ export const LoginPage: React.FC = () => {
 
   // Si ya está autenticado con credencial válida, redirigir al inicio; de lo contrario, limpiar estado
   useEffect(() => {
-    const activeToken = typeof window !== 'undefined'
-      ? (localStorage.getItem(AUTH_TOKEN_KEY) || localStorage.getItem('token'))
-      : null;
+    const activeToken = getAuthToken();
 
     if (isAuthenticated && activeToken && !isTokenExpired(activeToken)) {
       navigate('/', { replace: true });
@@ -141,14 +140,15 @@ export const LoginPage: React.FC = () => {
         empresaNombre: response.empresaNombre,
       });
 
-      // Si el usuario tiene camión asignado o acceso móvil, sincronizar movil_device_info
-      // para evitar que /movil vuelva a pedir credenciales al redirigir desde /login
+      // Solo persistir movil_device_info en localStorage en dispositivos móviles (teléfono/tablet).
+      // En PC/laptop de escritorio JAMÁS guardamos tokens en localStorage para que la sesión muera al reiniciar.
       const permisosArr = Array.isArray(response.permisos) ? response.permisos : [];
       const esPerfilMovil =
-        Number((response as any).camionId || 0) > 0 ||
-        permisosArr.some((p: string) => String(p).toUpperCase().includes('MOVIL')) ||
-        (response.rol || '').toUpperCase().includes('CHOFER') ||
-        (response.rol || '').toUpperCase().includes('CONDUCTOR');
+        isMobileDevice() &&
+        (Number((response as any).camionId || 0) > 0 ||
+          permisosArr.some((p: string) => String(p).toUpperCase().includes('MOVIL')) ||
+          (response.rol || '').toUpperCase().includes('CHOFER') ||
+          (response.rol || '').toUpperCase().includes('CONDUCTOR'));
       if (esPerfilMovil) {
         const dispData = {
           token: response.token,

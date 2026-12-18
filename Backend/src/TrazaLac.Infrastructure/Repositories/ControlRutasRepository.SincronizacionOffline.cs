@@ -77,30 +77,11 @@ namespace TrazaLac.Infrastructure.Repositories
                     }
                 }
 
-                // 2.2 Regla de 1 ticket normal ABIERTO por día para Chofer (mismo día, excluyendo devueltos por Receptoría):
-                // Si el chofer ya tiene un ticket normal ABIERTO hoy (ProcesoActualId = 1, DevueltoReceptoria = 0),
-                // reutilizar ese ticket en lugar de duplicar un 2do ticket abierto el mismo día.
-                // Si el ticket anterior ya fue enviado a Receptoría (ProcesoActualId >= 2), esta consulta devuelve NULL y se crea el nuevo ticket independiente.
-                if (ticketId <= 0 && !esAdminOSuper)
-                {
-                    var abiertoNormalHoy = await connection.ExecuteScalarAsync<long?>(@"
-                        SELECT TOP 1 cr.Id
-                        FROM TB_CONTROL_RUTAS cr
-                        WHERE cr.UsuarioId = @choferEfectivo
-                          AND CAST(cr.Fecha AS DATE) = @fechaPaquete
-                          AND ISNULL(cr.ProcesoActualId, 1) = 1
-                          AND UPPER(ISNULL(cr.Estado, '')) NOT IN ('EN_RECEPTORIA', 'RECEPCIONADO', 'FINALIZADO', 'CERRADO')
-                          AND ISNULL(cr.DevueltoReceptoria, 0) = 0
-                        ORDER BY cr.Id DESC",
-                        new { choferEfectivo, fechaPaquete });
+                // 2.2 Cada ticket offline trae su propio LocalUuid (idempotencia en 2.1).
+                // Un chofer puede tener hasta 2 tickets normales ABIERTOS el mismo día (ej. mañana y tarde, o 2 rutas)
+                // sin fusionarlos entre sí; el límite de máximo 2 normales abiertos lo valida CrearNuevoViajeAsync.
 
-                    if (abiertoNormalHoy.HasValue && abiertoNormalHoy.Value > 0)
-                    {
-                        ticketId = abiertoNormalHoy.Value;
-                    }
-                }
-
-                // 2.3 Si no existía, crear el ticket completo ahora
+                // 2.3 Si no existía por LocalUuid, crear el ticket completo ahora
                 if (ticketId <= 0)
                 {
                     var obsMarca = !string.IsNullOrWhiteSpace(dto.LocalUuid)
@@ -185,7 +166,7 @@ namespace TrazaLac.Infrastructure.Repositories
                     SELECT
                         Id,
                         ROW_NUMBER() OVER (
-                            PARTITION BY FincaId, UPPER(ISNULL(TipoLeche, 'VACA')), Litros
+                            PARTITION BY FincaId, UPPER(ISNULL(TipoLeche, 'VACA')), ISNULL(EsAcida, 0), Litros
                             ORDER BY
                                 CASE WHEN LEN(ISNULL(FotoComprobante, '')) > 0 THEN 0 ELSE 1 END ASC,
                                 CASE WHEN LEN(ISNULL(FotosEvidenciaJson, '')) > 2 THEN 0 ELSE 1 END ASC,
@@ -289,30 +270,43 @@ namespace TrazaLac.Infrastructure.Repositories
                 if (sigCiclo > 0) cicloLiquidacionEfectivo = sigCiclo;
             }
 
-            // Bloqueo transaccional por (Ticket + Finca + TipoLeche) para impedir duplicados por race condition
+            // Bloqueo transaccional por (Finca + Fecha) para serializar escrituras concurrentes y garantizar
+            // las reglas anti-duplicado diario y bloqueo temporal por otro chofer con ticket abierto.
             long nuevaRutaId;
             bool yaExistiaConLitros = false;
             using (var tx = connection.BeginTransaction())
             {
-                var lockResource = $"TICKET_FINCA_{dto.ControlRutaId}_{dto.FincaId}_{tipoLecheEfectivo}";
+                var lockResource = $"FINCA_DIA_{dto.FincaId}_{fechaEfectiva:yyyyMMdd}";
                 await connection.ExecuteAsync(
                     "EXEC sp_getapplock @Resource = @lockResource, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 10000;",
                     new { lockResource },
                     transaction: tx);
 
-                // Unificación Anti-Duplicados por (Ticket + Finca + TipoLeche):
-                // Si la parada está en 0 litros (planificada) o ya existe con el MISMO TipoLeche (VACA/BUFALA), se actualiza;
-                // si es de distinto TipoLeche (ej. ya tiene BUFALA y se agrega VACA), se inserta un registro separado en el mismo ticket.
+                // Unificación dentro del MISMO ticket por (Ticket + Finca + TipoLeche + EsAcida):
+                // Si la parada está en 0 litros (planificada) o ya existe con el MISMO TipoLeche y EsAcida, se actualiza;
+                // si es distinto TipoLeche (VACA vs BUFALA) o distinta acidez, se inserta un registro separado en el mismo ticket.
                 var paradaExistente = await connection.QueryFirstOrDefaultAsync<(long Id, decimal Litros)?>(@"
                     SELECT TOP 1 Id, ISNULL(Litros, 0) AS Litros FROM TB_RUTAS_RECOLECCION WITH (UPDLOCK, HOLDLOCK)
                     WHERE ControlRutaId = @controlRutaId AND FincaId = @fincaId
-                      AND (Litros = 0 OR Litros IS NULL OR UPPER(ISNULL(TipoLeche, 'VACA')) = @tipoLeche)
+                      AND (
+                            Litros = 0 OR Litros IS NULL
+                            OR (UPPER(ISNULL(TipoLeche, 'VACA')) = @tipoLeche AND ISNULL(EsAcida, 0) = @esAcida)
+                      )
                     ORDER BY CASE WHEN Litros = 0 OR Litros IS NULL THEN 0 ELSE 1 END ASC, Id DESC",
-                    new { controlRutaId = dto.ControlRutaId, fincaId = dto.FincaId, tipoLeche = tipoLecheEfectivo },
+                    new { controlRutaId = dto.ControlRutaId, fincaId = dto.FincaId, tipoLeche = tipoLecheEfectivo, esAcida = dto.EsAcida },
                     transaction: tx);
 
                 long? paradaExistenteId = paradaExistente?.Id;
                 yaExistiaConLitros = paradaExistente.HasValue && paradaExistente.Value.Litros > 0;
+
+                // REGLA 3: Si otro chofer ya recolectó esta finca hoy y su ticket sigue ABIERTO, bloquear hasta que lo cierre/envíe.
+                await ValidacionRecoleccionHelper.ValidarFincaBloqueadaPorOtroChoferAbiertoAsync(
+                    connection, tx, dto.FincaId, fechaEfectiva, efectivoChoferId, dto.ControlRutaId, esAdminOSuper);
+
+                // REGLA 2: Misma finca puede recolectarse varias veces al día (mañana/tarde), pero NUNCA con los mismos litros exactos
+                // (+ mismo tipo de leche y acidez) el mismo día en ningún otro ticket/registro.
+                await ValidacionRecoleccionHelper.ValidarDuplicadoDiarioFincaLitrosAsync(
+                    connection, tx, dto.FincaId, fechaEfectiva, dto.Litros, tipoLecheEfectivo, dto.EsAcida, excluirRutaId: paradaExistenteId);
 
                 if (paradaExistenteId.HasValue)
                 {
@@ -334,11 +328,12 @@ namespace TrazaLac.Infrastructure.Repositories
                             ModifiedBy = @usuarioId
                         WHERE Id = @paradaExistenteId;
 
-                        -- Limpieza preventiva de duplicados accidentales de la misma finca y MISMO tipo de leche en el ticket
+                        -- Limpieza preventiva de duplicados accidentales de la misma finca, MISMO tipo de leche y MISMA acidez en el ticket
                         DELETE FROM TB_RUTAS_RECOLECCION 
                         WHERE ControlRutaId = @controlRutaId 
                           AND FincaId = @fincaId 
                           AND UPPER(ISNULL(TipoLeche, 'VACA')) = @tipoLeche
+                          AND ISNULL(EsAcida, 0) = @esAcida
                           AND Id != @paradaExistenteId;";
 
                     await connection.ExecuteAsync(sqlUpdateRuta, new

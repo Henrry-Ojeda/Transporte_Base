@@ -1266,7 +1266,17 @@ namespace TrazaLac.Infrastructure.Repositories
                     ISNULL(r.Litros, 0) AS Litros,
                     ISNULL(r.EsAcida, 0) AS EsAcida,
                     ISNULL(r.TipoLeche, 'VACA') AS TipoLeche,
-                    r.CreatedAt AS CreatedAt
+                    r.CreatedAt AS CreatedAt,
+                    ISNULL(cr.ProcesoActualId, 1) AS ProcesoTicketId,
+                    ISNULL(cr.Estado, 'ABIERTO') AS EstadoTicket,
+                    CAST(CASE
+                        WHEN cr.Id IS NOT NULL AND (
+                            ISNULL(cr.ProcesoActualId, 1) >= 2
+                            OR UPPER(ISNULL(cr.Estado, '')) IN ('EN_RECEPTORIA', 'EN RECEPTORIA', 'EN RECEPTORÍA', 'RECEPCIONADO', 'RECIBIDO', 'FINALIZADO', 'CERRADO', 'ENTREGADO', 'CAMINO A COMPAÑIA', 'CAMINO A COMPANIA', 'POR VERIFICACIÓN', 'POR VERIFICACION', 'ANULADO', 'ELIMINADO')
+                            OR UPPER(ISNULL(cr.Estado, '')) LIKE '%RECEPT%'
+                        ) THEN 0
+                        ELSE 1
+                    END AS BIT) AS TicketAbierto
                 FROM TB_RUTAS_RECOLECCION r
                 INNER JOIN TB_FINCAS f ON r.FincaId = f.Id
                 LEFT JOIN TB_USUARIOS u ON r.UsuarioId = u.Id
@@ -1274,6 +1284,7 @@ namespace TrazaLac.Infrastructure.Repositories
                 LEFT JOIN TB_CAMIONES c ON c.UsuarioId = r.UsuarioId AND c.Activo = 1
                 WHERE CAST(r.Fecha AS DATE) = @fechaTarget
                   AND ISNULL(r.Litros, 0) > 0
+                  AND UPPER(ISNULL(cr.Estado, '')) NOT IN ('ANULADO', 'ELIMINADO')
                 ORDER BY r.CreatedAt DESC, r.Id DESC";
             return await connection.QueryAsync<RecoleccionFincaResumenDto>(sql, new { fechaTarget });
         }

@@ -192,44 +192,25 @@ namespace TrazaLac.Infrastructure.Repositories
                 }
             }
 
-            // Validar si la finca ya fue recogida hoy por OTRO chofer/ticket (sin solicitud extraordinaria aprobada)
-            var yaRecogidaOtro = await connection.QueryFirstOrDefaultAsync<dynamic>(@"
-                SELECT TOP 1 f.Nombre AS FincaNombre, ISNULL(u.NombreCompleto, u.Username) AS ChoferNombre
-                FROM TB_RUTAS_RECOLECCION r
-                INNER JOIN TB_FINCAS f ON r.FincaId = f.Id
-                LEFT JOIN TB_USUARIOS u ON r.UsuarioId = u.Id
-                WHERE r.FincaId = @fincaId
-                  AND CAST(r.Fecha AS DATE) = @fechaRuta
-                  AND ISNULL(r.Litros, 0) > 0
-                  AND (r.ControlRutaId IS NULL OR r.ControlRutaId <> @ticketId)
-                  AND r.UsuarioId <> @choferEfectivo",
-                new { fincaId = dto.FincaId, fechaRuta, ticketId = ticketId ?? 0, choferEfectivo });
+            bool esAdminOSuperRuta = rol.Contains("ADMIN", StringComparison.OrdinalIgnoreCase)
+                || rol.Equals("SUPERVISOR", StringComparison.OrdinalIgnoreCase)
+                || rol.Equals("GERENTE", StringComparison.OrdinalIgnoreCase);
 
-            if (yaRecogidaOtro != null)
-            {
-                var tieneExtraAprobada = await connection.ExecuteScalarAsync<int>(@"
-                    SELECT COUNT(1)
-                    FROM TB_SOLICITUDES_RECOLECCION_EXTRAORDINARIA
-                    WHERE FincaId = @fincaId
-                      AND CAST(Fecha AS DATE) = @fechaRuta
-                      AND ChoferSolicitanteId = @choferEfectivo
-                      AND UPPER(Estado) = 'APROBADA'",
-                    new { fincaId = dto.FincaId, fechaRuta, choferEfectivo });
-
-                if (tieneExtraAprobada == 0)
-                {
-                    string fNom = (string)(yaRecogidaOtro.FincaNombre ?? $"Finca #{dto.FincaId}");
-                    string cNom = (string)(yaRecogidaOtro.ChoferNombre ?? "otro chofer");
-                    throw new InvalidOperationException($"LA FINCA {fNom} YA FUE RECOGIDA POR EL CHOFER {cNom}.");
-                }
-            }
+            // REGLA 3: Validar si la finca ya fue recogida hoy por OTRO chofer cuyo ticket aún sigue ABIERTO
+            await ValidacionRecoleccionHelper.ValidarFincaBloqueadaPorOtroChoferAbiertoAsync(
+                connection, null, dto.FincaId, fechaRuta, choferEfectivo, ticketId, esAdminOSuperRuta);
 
             int nuevaRutaId;
             var paradaExistenteId = await connection.ExecuteScalarAsync<int?>(@"
                 SELECT TOP 1 Id FROM TB_RUTAS_RECOLECCION 
-                WHERE ControlRutaId = @ticketId AND FincaId = @fincaId 
+                WHERE ControlRutaId = @ticketId AND FincaId = @fincaId
+                  AND (Litros = 0 OR Litros IS NULL OR (UPPER(ISNULL(TipoLeche, 'VACA')) = @tipoLeche AND ISNULL(EsAcida, 0) = @esAcida))
                 ORDER BY CASE WHEN Litros = 0 OR Litros IS NULL THEN 0 ELSE 1 END ASC, Id DESC", 
-                new { ticketId, fincaId = dto.FincaId });
+                new { ticketId, fincaId = dto.FincaId, tipoLeche = tipoLecheEfectivo, esAcida = dto.EsAcida });
+
+            // REGLA 2: Nunca permitir mismos litros + tipo de leche + acidez para la misma finca el mismo día
+            await ValidacionRecoleccionHelper.ValidarDuplicadoDiarioFincaLitrosAsync(
+                connection, null, dto.FincaId, fechaRuta, dto.Litros, tipoLecheEfectivo, dto.EsAcida, excluirRutaId: paradaExistenteId);
 
             if (paradaExistenteId.HasValue)
             {
@@ -247,10 +228,12 @@ namespace TrazaLac.Infrastructure.Repositories
                         ModifiedBy = @conductorId
                     WHERE Id = @paradaExistenteId;
 
-                    -- Limpieza preventiva de duplicados accidentales de la misma finca en el ticket
+                    -- Limpieza preventiva de duplicados accidentales de la misma finca, tipo y acidez en el ticket
                     DELETE FROM TB_RUTAS_RECOLECCION 
                     WHERE ControlRutaId = @ticketId 
-                      AND FincaId = @fincaId 
+                      AND FincaId = @fincaId
+                      AND UPPER(ISNULL(TipoLeche, 'VACA')) = @tipoLeche
+                      AND ISNULL(EsAcida, 0) = @esAcida
                       AND Id != @paradaExistenteId;";
 
                 await connection.ExecuteAsync(sqlUpdate, new
@@ -354,20 +337,9 @@ namespace TrazaLac.Infrastructure.Repositories
                         throw new Exception("No existe una semana operativa activa en el sistema.");
                 }
 
-                if (rol == "CHOFER")
-                {
-                    var ticketExistente = await connection.QueryFirstOrDefaultAsync<dynamic>(
-                        @"SELECT ProcesoActualId, Estado 
-                          FROM TB_CONTROL_RUTAS 
-                          WHERE UsuarioId = @choferEfectivo AND CAST(Fecha AS DATE) = @fechaRuta 
-                          ORDER BY Id DESC",
-                        new { choferEfectivo, fechaRuta }, transaction);
-
-                    if (ticketExistente != null && (ticketExistente.ProcesoActualId > 1 || ticketExistente.Estado == "RECIBIDO" || ticketExistente.Estado == "ENTREGADO" || ticketExistente.Estado == "FINALIZADO" || ticketExistente.Estado == "CERRADO"))
-                    {
-                        throw new InvalidOperationException("El ticket del dÃ­a ya fue recibido o finalizado. El chofer no puede registrar mÃ¡s recolecciones.");
-                    }
-                }
+                bool esAdminOSuperMasivo = rol.Contains("ADMIN", StringComparison.OrdinalIgnoreCase)
+                    || rol.Equals("SUPERVISOR", StringComparison.OrdinalIgnoreCase)
+                    || rol.Equals("GERENTE", StringComparison.OrdinalIgnoreCase);
 
                 long? ticketId = dto.ControlRutaId;
                 if (ticketId.HasValue)
@@ -449,6 +421,13 @@ namespace TrazaLac.Infrastructure.Repositories
                         "SELECT ISNULL(PrecioLitroUSD, 0) AS PrecioLitroUSD, ISNULL(PrecioLitroAcidaUSD, 0) AS PrecioLitroAcidaUSD, ISNULL(TieneDosTiposLeche, 0) AS TieneDosTiposLeche, ISNULL(PrecioBufalaLitroUSD, 0) AS PrecioBufalaLitroUSD FROM TB_FINCAS WHERE Id = @actualFincaId", new { actualFincaId }, transaction);
 
                     string tipoLecheEfectivo = !string.IsNullOrWhiteSpace(item.TipoLeche) ? item.TipoLeche.Trim().ToUpper() : "VACA";
+
+                    // REGLA 3 + REGLA 2 dentro del lote masivo
+                    await ValidacionRecoleccionHelper.ValidarFincaBloqueadaPorOtroChoferAbiertoAsync(
+                        connection, transaction, actualFincaId, fechaRuta, choferEfectivo, ticketId, esAdminOSuperMasivo);
+                    await ValidacionRecoleccionHelper.ValidarDuplicadoDiarioFincaLitrosAsync(
+                        connection, transaction, actualFincaId, fechaRuta, item.Litros, tipoLecheEfectivo, item.EsAcida);
+
                     decimal precioBase = (tipoLecheEfectivo == "BUFALA" && (bool)(fincaInfo?.TieneDosTiposLeche ?? false))
                         ? (decimal)(fincaInfo?.PrecioBufalaLitroUSD ?? 0.0m)
                         : (decimal)(fincaInfo?.PrecioLitroUSD ?? 0.0m);
@@ -672,6 +651,10 @@ namespace TrazaLac.Infrastructure.Repositories
                     cicloLiquidacionFinal = null;
                 }
             }
+
+            // REGLA 2: Validar que la edición no choque con otra recolección de la misma finca, fecha, litros, tipo y acidez
+            await ValidacionRecoleccionHelper.ValidarDuplicadoDiarioFincaLitrosAsync(
+                connection, null, fincaFinal, fechaFinal, litrosFinal, tipoLecheFinal, esAcidaFinal, excluirRutaId: rutaId);
 
             var sql = @"
                 UPDATE TB_RUTAS_RECOLECCION 

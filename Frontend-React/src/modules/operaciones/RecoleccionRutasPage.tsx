@@ -20,6 +20,7 @@ import type { ControlRutaDto, FincaDto, CamionDto, CompaniaDto, DespachoCompania
 import { PlanificacionRutasChoferesPage } from './PlanificacionRutasChoferesPage';
 import { getTimestampParada, formatFechaHoraParada } from '@/utils/timelapseUtils';
 import { esReceptoriaPrincipal, getPermisosTipoLecheFinca } from '@/utils/procesoViaje';
+import { buscarDuplicadoDiarioFincaLitros, normalizarTipoLeche } from '@/utils/recoleccionRules';
 import {
   EvidenciasFincaSection,
   EvidenciasGaleriaModal,
@@ -779,6 +780,24 @@ export const RecoleccionRutasPage: React.FC = () => {
       if (dto.esDiferido && (ltsDiferir <= 0 || ltsDiferir > totalLts)) {
         throw new Error(`Los litros a diferir deben ser mayores a 0 y menores o iguales a ${totalLts} L`);
       }
+      const fechaTarget = (dto.fecha || (viajeActivo.fecha ? viajeActivo.fecha.split('T')[0] : '') || fechaFiltro || hoyStr).split('T')[0];
+      const poolRegistrosDia = [
+        ...(Array.isArray(recolecciones) ? recolecciones : []),
+        ...Object.values(fincasTicketsMap || {}).flat(),
+      ];
+      const dupWeb = buscarDuplicadoDiarioFincaLitros(poolRegistrosDia as any[], {
+        fincaId: Number(dto.fincaId),
+        fecha: fechaTarget,
+        litros: totalLts,
+        tipoLeche: dto.tipoLeche,
+        esAcida: dto.esAcida,
+        excluirControlRutaIdMismaFinca: Number(viajeActivo.id),
+      });
+      if (dupWeb) {
+        throw new Error(
+          `Duplicado bloqueado: esta finca ya tiene un registro el ${fechaTarget} con exactamente ${totalLts.toLocaleString('es-VE')} L (${dupWeb.tipoDesc}) en ${dupWeb.ticketRef} (${dupWeb.choferNombre}). Puede recolectar la misma finca en otro turno (mañana/tarde), pero nunca con los mismos litros exactos el mismo día.`
+        );
+      }
       const payload: any = {
         controlRutaId: viajeActivo.id,
         fincaId: dto.fincaId,
@@ -1065,6 +1084,11 @@ export const RecoleccionRutasPage: React.FC = () => {
       if (filasValidas.length === 0) {
         throw new Error('Debes completar al menos una finca con sus litros recolectados.');
       }
+      const clavesLote = new Set<string>();
+      const poolRegistrosDia = [
+        ...(Array.isArray(recolecciones) ? recolecciones : []),
+        ...Object.values(fincasTicketsMap || {}).flat(),
+      ];
       for (let i = 0; i < filasValidas.length; i++) {
         const f = filasValidas[i];
         if (!f.fincaId || f.fincaId <= 0) {
@@ -1072,6 +1096,23 @@ export const RecoleccionRutasPage: React.FC = () => {
         }
         if (!f.litros || Number(f.litros) <= 0) {
           throw new Error(`La fila #${i + 1} debe tener una cantidad válida de litros.`);
+        }
+        const claveFila = `${Number(f.fincaId)}|${Math.round(Number(f.litros) * 100)}|${normalizarTipoLeche(f.tipoLeche)}|${f.esAcida ? 1 : 0}`;
+        if (clavesLote.has(claveFila)) {
+          throw new Error(`La fila #${i + 1} repite exactamente la misma finca, litros (${f.litros} L), tipo de leche y acidez dentro de esta carga del ${masivoFecha}.`);
+        }
+        clavesLote.add(claveFila);
+        const dupMasivo = buscarDuplicadoDiarioFincaLitros(poolRegistrosDia as any[], {
+          fincaId: Number(f.fincaId),
+          fecha: masivoFecha,
+          litros: Number(f.litros),
+          tipoLeche: f.tipoLeche,
+          esAcida: f.esAcida,
+        });
+        if (dupMasivo) {
+          throw new Error(
+            `Fila #${i + 1} bloqueada: esta finca ya tiene ${Number(f.litros).toLocaleString('es-VE')} L (${dupMasivo.tipoDesc}) el ${masivoFecha} en ${dupMasivo.ticketRef} (${dupMasivo.choferNombre}).`
+          );
         }
       }
       const litrosEfectivosRecibidos = masivoLitrosRecibidos !== '' && Number(masivoLitrosRecibidos) > 0
@@ -1117,7 +1158,7 @@ export const RecoleccionRutasPage: React.FC = () => {
       detenerCamara();
     },
     onError: (err: any) => {
-      toast.error(err.message || 'Error al guardar recolección masiva');
+      toast.error(err.response?.data?.message || err.message || 'Error al guardar recolección masiva');
     },
   });
 
@@ -1680,6 +1721,24 @@ export const RecoleccionRutasPage: React.FC = () => {
       if (dto.esDiferido && (ltsDiferir <= 0 || ltsDiferir > totalLts)) {
         throw new Error(`Los litros a diferir deben ser mayores a 0 y menores o iguales a ${totalLts} L`);
       }
+      const fechaEdicion = (viajeActivo?.fecha ? viajeActivo.fecha.split('T')[0] : '') || fechaFiltro || hoyStr;
+      const poolRegistrosDia = [
+        ...(Array.isArray(recolecciones) ? recolecciones : []),
+        ...Object.values(fincasTicketsMap || {}).flat(),
+      ];
+      const dupEdit = buscarDuplicadoDiarioFincaLitros(poolRegistrosDia as any[], {
+        fincaId: Number(dto.fincaId),
+        fecha: fechaEdicion,
+        litros: totalLts,
+        tipoLeche: dto.tipoLeche,
+        esAcida: dto.esAcida,
+        excluirRutaId: Number(dto.id),
+      });
+      if (dupEdit) {
+        throw new Error(
+          `Duplicado bloqueado: esta finca ya tiene otro registro el ${fechaEdicion} con exactamente ${totalLts.toLocaleString('es-VE')} L (${dupEdit.tipoDesc}) en ${dupEdit.ticketRef} (${dupEdit.choferNombre}).`
+        );
+      }
       const res = await operacionesApi.editarRecoleccion(dto.id, {
         fincaId: dto.fincaId,
         litros: totalLts,
@@ -1713,7 +1772,7 @@ export const RecoleccionRutasPage: React.FC = () => {
       setModalEditarRecoleccion(false);
     },
     onError: (err: any) => {
-      toast.error(err.response?.data?.message || 'Error al actualizar recolección');
+      toast.error(err.response?.data?.message || err?.message || 'Error al actualizar recolección');
     },
   });
 

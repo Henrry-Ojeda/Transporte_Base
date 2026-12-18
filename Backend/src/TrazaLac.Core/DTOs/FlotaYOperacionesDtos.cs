@@ -167,6 +167,9 @@ namespace TrazaLac.Core.DTOs
         public bool EsAcida { get; set; }
         public string? TipoLeche { get; set; }
         public DateTime CreatedAt { get; set; }
+        public int ProcesoTicketId { get; set; } = 1;
+        public string? EstadoTicket { get; set; }
+        public bool TicketAbierto { get; set; }
     }
 
     public class SolicitudRecoleccionExtraordinariaDto

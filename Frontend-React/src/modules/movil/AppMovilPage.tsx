@@ -19,6 +19,12 @@ import { finanzasApi } from '@/api/finanzas.api';
 import { useAuthStore } from '@/stores/authStore';
 import { updateAppIcon } from '@/utils/pwaIcons';
 import { getPermisosTipoLecheFinca } from '@/utils/procesoViaje';
+import {
+  MAX_TICKETS_NORMALES_ABIERTOS_DIA,
+  buscarDuplicadoDiarioFincaLitros,
+  buscarBloqueoOtroChoferAbierto,
+  buscarTurnoPrevioNoBloqueante,
+} from '@/utils/recoleccionRules';
 import { SearchableSelect } from '@/components/common/SearchableSelect';
 import { SemaforoToleranciaBadge } from '@/components/common/SemaforoToleranciaBadge';
 import { ExpedienteCamionModal } from '@/components/common/ExpedienteCamionModal';
@@ -1014,6 +1020,33 @@ export const AppMovilPage: React.FC = () => {
       return;
     }
 
+    const fechaTicketAdmin = (modalAdminCargarLitros.ticket.fecha ? modalAdminCargarLitros.ticket.fecha.split('T')[0] : hoyStr).split('T')[0];
+    const esEdicionPreCheck =
+      modalAdminCargarLitros.paradaExistente?.id &&
+      Number(modalAdminCargarLitros.paradaExistente.id) > 0 &&
+      !modalAdminCargarLitros.paradaExistente.esPlanificada;
+    const dupAdmin = buscarDuplicadoDiarioFincaLitros(
+      (recoleccionesHoy || []).map((r: any) => ({ ...r, fecha: fechaTicketAdmin })),
+      {
+        fincaId: fId,
+        fecha: fechaTicketAdmin,
+        litros: lts,
+        tipoLeche: formAdminLitros.tipoLeche,
+        esAcida: formAdminLitros.esAcida,
+        excluirRutaId: esEdicionPreCheck ? Number(modalAdminCargarLitros.paradaExistente.id) : undefined,
+        excluirControlRutaIdMismaFinca: !esEdicionPreCheck ? Number(ticketId) : undefined,
+      }
+    );
+    if (dupAdmin) {
+      Swal.fire({
+        icon: 'warning',
+        title: 'Duplicado bloqueado',
+        text: `Esta finca ya tiene un registro el ${fechaTicketAdmin} con exactamente ${lts.toLocaleString('es-VE')} L (${dupAdmin.tipoDesc}) en ${dupAdmin.ticketRef} (${dupAdmin.choferNombre}). Puede recolectarse en otro turno, pero nunca con los mismos litros exactos el mismo día.`,
+        confirmButtonColor: '#d97706',
+      });
+      return;
+    }
+
     setGuardandoLitrosAdmin(true);
     try {
       const esEdicionReal =
@@ -1788,9 +1821,11 @@ export const AppMovilPage: React.FC = () => {
   const tienePermisoCrearRuta = true;
 
   // Regla exacta (acordada):
-  // - Solo bloquea al Chofer (Admin/Supervisor sí puede crear múltiples tickets el mismo día).
-  // - Restricción estricta POR MISMO DÍA (Chofer + Fecha): un ticket abierto de un día anterior NO bloquea abrir el viaje de hoy.
-  // - Excepción válida: tickets devueltos desde Receptoría para corrección (devueltoReceptoria = true) NO bloquean abrir 1 viaje normal hoy (máx. 1 normal + devuelto(s)).
+  // - Solo limita al Chofer (Admin/Supervisor sí puede crear múltiples tickets el mismo día sin tope).
+  // - Restricción estricta POR MISMO DÍA (Chofer + Fecha): máximo 2 tickets normales ABIERTOS simultáneos en el mismo día.
+  // - Excepción válida: tickets devueltos desde Receptoría para corrección (devueltoReceptoria = true) NO cuentan en este límite
+  //   (ej. si tiene 2 abiertos y Receptoría le devuelve 1, puede tener 3 abiertos sin bloqueo).
+  // - Al enviar un ticket a Receptoría/Planta se libera el cupo para crear N tickets adicionales en el mismo día.
   const esTicketNormalAbiertoParaFecha = useCallback(
     (v: any, fechaYmd: string): boolean => {
       if (!v) return false;
@@ -1799,25 +1834,42 @@ export const AppMovilPage: React.FC = () => {
       if (Boolean(v.devueltoReceptoria)) return false;
       const enRecep = viajeEstaEnviadoAReceptoria(v) || (v.procesoActualId != null && Number(v.procesoActualId) >= 2);
       const est = String(v.estado || '').toUpperCase().trim();
-      const finalizado = est === 'FINALIZADO' || est === 'CERRADO' || Number(v.procesoActualId) === 4;
+      const finalizado = est === 'FINALIZADO' || est === 'CERRADO' || est === 'ANULADO' || est === 'ELIMINADO' || Number(v.procesoActualId) === 4;
       return !enRecep && !finalizado;
     },
     []
   );
 
+  const contarTicketsNormalesAbiertosEnFecha = useCallback(
+    (fechaYmd: string): number => {
+      const targetFecha = (fechaYmd || hoyStr).split('T')[0];
+      const idsContados = new Set<string>();
+      const registrar = (v: any) => {
+        if (!esTicketNormalAbiertoParaFecha(v, targetFecha)) return;
+        const resolved = ticketsLocales.resolverId(Number(v.id || 0)) || Number(v.id || 0);
+        if (resolved !== 0) idsContados.add(String(resolved));
+      };
+      if (viajeActivo) registrar(viajeActivo);
+      viajesChofer.forEach((v) => registrar(v));
+      ticketsLocales.listarPendientes().forEach((t) => {
+        const uid = Number(t.ticket?.usuarioId || 0);
+        const fLoc = t.ticket?.fecha ? String(t.ticket.fecha).split('T')[0] : hoyStr;
+        if ((uid === 0 || uid === Number(choferEfectivoId)) && fLoc === targetFecha) {
+          const resolved = ticketsLocales.resolverId(Number(t.ticket?.id || 0)) || Number(t.ticket?.id || 0);
+          if (resolved !== 0) idsContados.add(String(resolved));
+        }
+      });
+      return idsContados.size;
+    },
+    [hoyStr, viajeActivo, viajesChofer, choferEfectivoId, esTicketNormalAbiertoParaFecha]
+  );
+
   const choferTieneTicketAbiertoEnFecha = useCallback(
     (fechaYmd: string): boolean => {
       if (esAdminReal) return false;
-      const targetFecha = (fechaYmd || hoyStr).split('T')[0];
-      if (esTicketNormalAbiertoParaFecha(viajeActivo, targetFecha)) return true;
-      if (viajesChofer.some((v) => esTicketNormalAbiertoParaFecha(v, targetFecha))) return true;
-      return ticketsLocales.listarPendientes().some((t) => {
-        const uid = Number(t.ticket?.usuarioId || 0);
-        const fLoc = t.ticket?.fecha ? String(t.ticket.fecha).split('T')[0] : hoyStr;
-        return (uid === 0 || uid === Number(choferEfectivoId)) && fLoc === targetFecha;
-      });
+      return contarTicketsNormalesAbiertosEnFecha(fechaYmd) >= MAX_TICKETS_NORMALES_ABIERTOS_DIA;
     },
-    [esAdminReal, hoyStr, viajeActivo, viajesChofer, choferEfectivoId, esTicketNormalAbiertoParaFecha]
+    [esAdminReal, contarTicketsNormalesAbiertosEnFecha]
   );
 
   const choferTieneTicketEnRutaActivo = useMemo(
@@ -1860,8 +1912,8 @@ export const AppMovilPage: React.FC = () => {
     if (choferTieneTicketAbiertoEnFecha(fObjetivo) && !esAdminReal) {
       Swal.fire({
         icon: 'warning',
-        title: 'Ticket Abierto en Esta Fecha',
-        text: `Ya tienes un ticket normal abierto para el ${fObjetivo}. Envíalo a Receptoría/Planta antes de iniciar otro en el mismo día (los tickets devueltos por Receptoría para corrección no bloquean tu viaje nuevo).`,
+        title: `Límite de ${MAX_TICKETS_NORMALES_ABIERTOS_DIA} Tickets Abiertos`,
+        text: `Ya tienes ${MAX_TICKETS_NORMALES_ABIERTOS_DIA} tickets normales abiertos para el ${fObjetivo}. Envía uno a Receptoría/Planta antes de iniciar otro en el mismo día (los tickets devueltos por Receptoría para corrección no cuentan en este límite).`,
         confirmButtonColor: '#0284c7',
       });
       return;
@@ -3156,7 +3208,7 @@ export const AppMovilPage: React.FC = () => {
     if (iniciandoViajeChofer) return;
     const fValidar = (fechaNuevoViaje || hoyStr).split('T')[0];
     if (choferTieneTicketAbiertoEnFecha(fValidar) && !esAdminReal) {
-      toast.warning(`Ya tienes un ticket normal abierto para el ${fValidar}. Envíalo a Receptoría/Planta antes de iniciar uno nuevo ese mismo día.`);
+      toast.warning(`Ya tienes ${MAX_TICKETS_NORMALES_ABIERTOS_DIA} tickets normales abiertos para el ${fValidar}. Envía uno a Receptoría/Planta antes de iniciar otro ese mismo día.`);
       setModalNuevoViajeChofer(false);
       return;
     }
@@ -5493,11 +5545,6 @@ export const AppMovilPage: React.FC = () => {
           );
         });
 
-        // Revisar recolecciones de hoy por OTRO camión o ticket
-        const recOtro = recoleccionesHoy.find(
-          (r: any) => Number(r.fincaId) === f.id && Number(r.controlRutaId) !== Number(viajeActivo.id)
-        );
-
         // Revisar solicitud de emergencia
         const solicAprobada = solicitudesExtraordinarias.find(
           (s: any) => Number(s.fincaId) === f.id && s.estado === 'APROBADA'
@@ -5505,6 +5552,21 @@ export const AppMovilPage: React.FC = () => {
         const solicPendiente = solicitudesExtraordinarias.find(
           (s: any) => Number(s.fincaId) === f.id && s.estado === 'PENDIENTE'
         );
+
+        // REGLA 3: Solo bloquea en modo "solo lectura" si OTRO chofer ya la recolectó hoy
+        // y el ticket de ese primer chofer AÚN SIGUE ABIERTO (al enviarlo/cerrarlo se libera automáticamente).
+        const recOtro = buscarBloqueoOtroChoferAbierto(recoleccionesHoy, {
+          fincaId: f.id,
+          choferEfectivoId: Number(choferEfectivoId || 0),
+          ticketActualId: Number(viajeActivo.id || 0),
+          solicitudAprobada: Boolean(solicAprobada),
+        });
+        const turnoPrevioInfo = !recOtro
+          ? buscarTurnoPrevioNoBloqueante(recoleccionesHoy, {
+              fincaId: f.id,
+              ticketActualId: Number(viajeActivo.id || 0),
+            })
+          : null;
 
         const construirTarjeta = (
           tipoClave: string | null,
@@ -5522,8 +5584,8 @@ export const AppMovilPage: React.FC = () => {
           const recogidaPorOtro = Boolean(recOtro && Number(recOtro.litros || 0) > 0 && !solicAprobada && lts === 0);
           const soloLectura = recogidaPorOtro;
 
-          const esRec = lts > 0 || (recogidaPorOtro && Number(recOtro.litros) > 0);
-          const ltsFinal = lts > 0 ? lts : (recogidaPorOtro ? Number(recOtro.litros) : 0);
+          const esRec = lts > 0 || (recogidaPorOtro && Number(recOtro?.litros || 0) > 0);
+          const ltsFinal = lts > 0 ? lts : (recogidaPorOtro ? Number(recOtro?.litros || 0) : 0);
 
           const paradaConLitros = paradasGrupo.filter((p) => (Number(p.litros) || 0) > 0);
           const parada = paradaConLitros.length > 0
@@ -5553,8 +5615,8 @@ export const AppMovilPage: React.FC = () => {
             parada?.fotoRecibo ||
             parada?.fotoComprobante ||
             (parada as any)?.FotoComprobante ||
-            recOtro?.fotoComprobante ||
-            recOtro?.FotoComprobante ||
+            (recOtro as any)?.fotoComprobante ||
+            (recOtro as any)?.FotoComprobante ||
             undefined;
 
           return {
@@ -5578,6 +5640,7 @@ export const AppMovilPage: React.FC = () => {
             solicAprobada: Boolean(solicAprobada),
             solicPendiente: Boolean(solicPendiente),
             recOtro,
+            turnoPrevioInfo,
           };
         };
 
@@ -5983,6 +6046,64 @@ export const AppMovilPage: React.FC = () => {
       return;
     }
 
+    const fechaAUsarPre = (viajeActivo?.fecha ? viajeActivo.fecha.split('T')[0] : (formCarga.fecha || hoyStr)).split('T')[0];
+    const rawTicketPre = viajeActivo?.id || viajeSeleccionadoId || (viajesChofer.length > 0 ? viajesChofer[0].id : 0);
+    const ticketIdPre = ticketsLocales.resolverId(rawTicketPre) || rawTicketPre;
+
+    // REGLA 3: Si otro chofer ya recolectó esta finca hoy y su ticket sigue ABIERTO, bloquear (salvo Admin o solicitud aprobada)
+    if (!esAdminReal) {
+      const solicAprPre = solicitudesExtraordinarias.some(
+        (s: any) => Number(s.fincaId) === Number(formCarga.fincaId) && s.estado === 'APROBADA'
+      );
+      const bloqOtro = buscarBloqueoOtroChoferAbierto(recoleccionesHoy, {
+        fincaId: Number(formCarga.fincaId),
+        choferEfectivoId: Number(choferEfectivoId || 0),
+        ticketActualId: ticketIdPre,
+        solicitudAprobada: solicAprPre,
+      });
+      if (bloqOtro) {
+        Swal.fire({
+          icon: 'warning',
+          title: 'Finca en recolección por otro chofer',
+          text: `La finca ${bloqOtro.fincaNombre || ''} ya fue recolectada hoy por ${bloqOtro.conductorNombre || 'otro chofer'} (Ticket #${bloqOtro.ticketCodigo || bloqOtro.controlRutaId} aún ABIERTO). Ese bloqueo se mantiene hasta que el primer chofer cierre/envíe su ticket o tengas autorización extraordinaria.`,
+          confirmButtonColor: '#d97706',
+        });
+        return;
+      }
+    }
+
+    // REGLA 2: Misma finca puede recolectarse en mañana/tarde, pero NUNCA con los mismos litros exactos + tipo + acidez el mismo día
+    const registrosComparablesPwa = [
+      ...(recoleccionesHoy || []).map((r: any) => ({ ...r, fecha: fechaAUsarPre })),
+      ...(cargas || []).map((c) => ({
+        localId: c.localId,
+        fincaId: Number(c.fincaId),
+        fecha: c.fecha ? String(c.fecha).split('T')[0] : fechaAUsarPre,
+        litros: Number(c.litros || 0),
+        tipoLeche: c.tipoLeche,
+        esAcida: c.esAcida,
+        serverTicketId: ticketsLocales.resolverId(Number(c.serverTicketId || 0)) || Number(c.serverTicketId || 0),
+        conductorNombre: 'tu registro local',
+      })),
+    ];
+    const dupPwa = buscarDuplicadoDiarioFincaLitros(registrosComparablesPwa, {
+      fincaId: Number(formCarga.fincaId),
+      fecha: fechaAUsarPre,
+      litros: litrosNum,
+      tipoLeche: formCarga.tipoLeche,
+      esAcida: formCarga.esAcida,
+      excluirControlRutaIdMismaFinca: ticketIdPre,
+    });
+    if (dupPwa) {
+      Swal.fire({
+        icon: 'warning',
+        title: 'Duplicado bloqueado',
+        text: `Esta finca ya tiene un registro el ${fechaAUsarPre} con exactamente ${litrosNum.toLocaleString('es-VE')} L (${dupPwa.tipoDesc}) en ${dupPwa.ticketRef} (${dupPwa.choferNombre}). Puedes recolectar la misma finca en otro turno (mañana/tarde), pero nunca con los mismos litros exactos el mismo día.`,
+        confirmButtonColor: '#d97706',
+      });
+      return;
+    }
+
     setGuardandoCarga(true);
     try {
       const fincaSel = fincas.find((f) => f.id === Number(formCarga.fincaId)) || fincaFijadaParaModal;
@@ -6246,8 +6367,40 @@ export const AppMovilPage: React.FC = () => {
             detalle: `Envío directo en línea OK (hora=${horaStr}, gps=${gpsCaptura ? `${gpsCaptura.latitud.toFixed(5)},${gpsCaptura.longitud.toFixed(5)}` : 'SIN_GPS'})`,
           });
         } catch (errApi: any) {
-          console.warn('Error al enviar carga directamente al servidor, ya quedó respaldada en local:', errApi);
+          const statusApi = Number(errApi?.response?.status || 0);
           const errMsg = errApi?.response?.data?.message || errApi?.message || 'Error de conexión con la central';
+
+          // Si el servidor rechazó por regla de negocio (400/403/409: duplicado de litros, finca bloqueada por otro chofer, etc.),
+          // revertir el guardado local-first y mostrar la alerta sin dejar basura en cola offline.
+          if (statusApi === 400 || statusApi === 403 || statusApi === 409) {
+            setCargas((prev) => {
+              const revertidas = prev.filter((c) => c.localId !== localIdRef);
+              guardarCargasLocalSeguro(revertidas);
+              return revertidas;
+            });
+            setParadasViajeActivo((prev) =>
+              (Array.isArray(prev) ? prev : []).filter(
+                (p) => !(Number(p.fincaId || p.FincaId) === Number(formCarga.fincaId) && p.origen === 'Teléfono' && Number(p.litros || p.Litros) === litrosNum)
+              )
+            );
+            movilAuditLog.registrar({
+              tipo: 'SYNC_ERROR',
+              ticketId: ticketIdEfectivo,
+              fincaId: Number(formCarga.fincaId),
+              fincaNombre: fincaSel ? fincaSel.nombre : `Finca #${formCarga.fincaId}`,
+              litros: litrosNum,
+              detalle: `Rechazado por regla de negocio (${statusApi}): ${errMsg}`,
+            });
+            Swal.fire({
+              icon: 'warning',
+              title: 'Registro bloqueado',
+              text: errMsg,
+              confirmButtonColor: '#d97706',
+            });
+            return;
+          }
+
+          console.warn('Error al enviar carga directamente al servidor, ya quedó respaldada en local:', errApi);
           movilAuditLog.registrar({
             tipo: 'SYNC_ERROR',
             ticketId: ticketIdEfectivo,
@@ -8636,8 +8789,8 @@ export const AppMovilPage: React.FC = () => {
                           }}
                           title={
                             choferTieneTicketEnRutaActivo && !esAdminReal
-                              ? 'Ya tienes un ticket en curso. Envíalo a Receptoría para iniciar otro turno.'
-                              : 'Crear un nuevo turno o ticket'
+                              ? `Ya tienes ${MAX_TICKETS_NORMALES_ABIERTOS_DIA} tickets normales abiertos hoy. Envía uno a Receptoría para iniciar otro turno.`
+                              : 'Crear un nuevo turno o ticket (máx. 2 normales abiertos a la vez)'
                           }
                         >
                           <i className={`fa-solid ${choferTieneTicketEnRutaActivo && !esAdminReal ? 'fa-lock' : 'fa-plus text-emerald-600'}`}></i>
@@ -16772,7 +16925,31 @@ export const AppMovilPage: React.FC = () => {
                       <span>Finca ya recolectada por {fincaFijadaParaModal.otroCamionPlaca || fincaFijadaParaModal.otroConductorNombre || 'otro camión'}</span>
                     </div>
                     <p style={{ margin: '6px 0 0 0', fontSize: '11.5px', lineHeight: 1.4 }}>
-                      Esta finca pertenece a la ruta y ya fue recolectada hoy en su recorrido ({formCarga.litros || 0} Lts). La información se muestra en <strong>modo solo lectura</strong>. Si necesitas hacer una segunda recolección extraordinaria (corte eléctrico, emergencia), solicita autorización con el botón inferior.
+                      Esta finca ya fue recolectada hoy ({formCarga.litros || 0} Lts) y el ticket de ese primer chofer aún sigue <strong>ABIERTO</strong>. El bloqueo se levanta automáticamente en cuanto el primer chofer envíe/cierre su ticket, o puedes solicitar autorización extraordinaria con el botón inferior.
+                    </p>
+                  </div>
+                )}
+                {!fincaFijadaParaModal?.soloLectura && fincaFijadaParaModal?.turnoPrevioInfo && (
+                  <div
+                    style={{
+                      background: '#eff6ff',
+                      border: '1.5px solid #93c5fd',
+                      borderRadius: '12px',
+                      padding: '10px 14px',
+                      marginBottom: '16px',
+                      fontSize: '12px',
+                      color: '#1e40af',
+                    }}
+                  >
+                    <div style={{ fontWeight: 800, display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <i className="fa-solid fa-clock-rotate-left text-blue-600"></i>
+                      <span>
+                        Turno previo hoy: {Number(fincaFijadaParaModal.turnoPrevioInfo.litros || 0).toLocaleString('es-VE')} L
+                        {fincaFijadaParaModal.turnoPrevioInfo.ticketCodigo ? ` (Ticket #${fincaFijadaParaModal.turnoPrevioInfo.ticketCodigo})` : ''}
+                      </span>
+                    </div>
+                    <p style={{ margin: '4px 0 0 0', fontSize: '11.5px', lineHeight: 1.35 }}>
+                      Puedes registrar esta misma finca en otro turno (mañana/tarde), siempre que los litros sean distintos a los ya registrados hoy para el mismo tipo de leche.
                     </p>
                   </div>
                 )}

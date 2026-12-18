@@ -5,6 +5,7 @@ using Dapper;
 using Microsoft.Extensions.Configuration;
 using TrazaLac.Core.DTOs;
 using TrazaLac.Core.Entities;
+using TrazaLac.Core.Services;
 
 namespace TrazaLac.Infrastructure.Repositories
 {
@@ -1326,43 +1327,32 @@ namespace TrazaLac.Infrastructure.Repositories
 
             try
             {
-            // Regla para CHOFER: máximo 1 ticket normal ABIERTO (ProcesoActualId = 1) por día (misma Fecha).
-            // Excepción válida: tickets devueltos desde Receptoría para corrección (DevueltoReceptoria = 1) NO bloquean abrir el viaje normal del día.
-            // Admin/Supervisor sí puede crear múltiples tickets el mismo día cuando sea necesario.
+            // Regla para CHOFER: máximo 2 tickets normales ABIERTOS (ProcesoActualId = 1) por día (misma Fecha).
+            // Excepción válida: tickets devueltos desde Receptoría para corrección (DevueltoReceptoria = 1) NO cuentan en este límite
+            // (ej. si tiene 2 abiertos y Receptoría le devuelve 1, puede tener 3 abiertos sin bloqueo).
+            // Al enviar un ticket a Receptoría/Planta, se libera el cupo para crear N tickets adicionales ese mismo día.
+            // Admin/Supervisor sí puede crear múltiples tickets el mismo día sin restricción.
             bool esAdminOSuperCrear = rol.Contains("ADMIN", StringComparison.OrdinalIgnoreCase) || rol.Equals("SUPERVISOR", StringComparison.OrdinalIgnoreCase);
             if (!esAdminOSuperCrear)
             {
-                var abiertoEnRuta = await connection.QueryFirstOrDefaultAsync<dynamic>(@"
-                    SELECT TOP 1 cr.Id, cr.TotalLitrosFinca,
+                var abiertosEnRuta = (await connection.QueryAsync<dynamic>(@"
+                    SELECT cr.Id, cr.TotalLitrosFinca,
                            (SELECT COUNT(1) FROM TB_RUTAS_RECOLECCION r WHERE r.ControlRutaId = cr.Id) AS TotalParadas
                     FROM TB_CONTROL_RUTAS cr
                     WHERE cr.UsuarioId = @conductorEfectivo
                       AND CAST(cr.Fecha AS DATE) = @fecha
                       AND ISNULL(cr.ProcesoActualId, 1) = 1
-                      AND UPPER(ISNULL(cr.Estado, '')) NOT IN ('FINALIZADO', 'CERRADO')
+                      AND UPPER(ISNULL(cr.Estado, '')) NOT IN ('FINALIZADO', 'CERRADO', 'EN_RECEPTORIA', 'RECEPCIONADO', 'ANULADO', 'ELIMINADO')
+                      AND UPPER(ISNULL(cr.Estado, '')) NOT LIKE '%RECEPT%'
                       AND ISNULL(cr.DevueltoReceptoria, 0) = 0
                     ORDER BY cr.Id DESC",
-                    new { conductorEfectivo, fecha });
+                    new { conductorEfectivo, fecha })).ToList();
 
-                if (abiertoEnRuta != null)
+                if (!TicketCicloVidaPolicy.PuedeChoferCrearTicketNormal(abiertosEnRuta.Count))
                 {
-                    long idAbierto = (long)abiertoEnRuta.Id;
-                    int totalParadas = (int)abiertoEnRuta.TotalParadas;
-                    decimal totalLitros = (decimal)(abiertoEnRuta.TotalLitrosFinca ?? 0m);
-
-                    if (totalParadas == 0 && totalLitros == 0)
-                    {
-                        // Reutilizar el ticket vacío abierto en lugar de duplicar tickets en 0 L
-                        if (dto.RutaLogisticaId.HasValue && dto.RutaLogisticaId.Value > 0)
-                        {
-                            await connection.ExecuteAsync(
-                                "UPDATE TB_CONTROL_RUTAS SET RutaLogisticaId = COALESCE(RutaLogisticaId, @rutaId), ModifiedAt = GETDATE() WHERE Id = @id",
-                                new { rutaId = dto.RutaLogisticaId.Value, id = idAbierto });
-                        }
-                        return idAbierto;
-                    }
-
-                    throw new InvalidOperationException($"Ya tienes el Ticket #{idAbierto} abierto para el {fecha:dd/MM/yyyy}. Debes enviarlo a Receptoría/Planta antes de iniciar uno nuevo.");
+                    var idsTexto = string.Join(", ", abiertosEnRuta.Select(a => $"#{(long)a.Id}"));
+                    throw new InvalidOperationException(
+                        $"Ya tienes {abiertosEnRuta.Count} tickets normales abiertos para el {fecha:dd/MM/yyyy} ({idsTexto}). El máximo permitido simultáneamente es {TicketCicloVidaPolicy.MaxTicketsNormalesAbiertosPorChoferPorDia}; envía uno a Receptoría/Planta antes de iniciar otro. (Los tickets devueltos por Receptoría para corrección no cuentan en este límite).");
                 }
             }
 
@@ -2724,6 +2714,18 @@ namespace TrazaLac.Infrastructure.Repositories
             {
                 precioAplicado = (decimal)(rutaActual.PrecioLitroUSD ?? 0.3500m);
             }
+
+            int fincaIdActual = (int)rutaActual.FincaId;
+            DateTime fechaRutaActual = rutaActual.Fecha != null ? ((DateTime)rutaActual.Fecha).Date : ((DateTime)viaje.Fecha).Date;
+            await ValidacionRecoleccionHelper.ValidarDuplicadoDiarioFincaLitrosAsync(
+                connection,
+                null,
+                fincaIdActual,
+                fechaRutaActual,
+                litrosFinal,
+                tipoLecheFinal,
+                esAcidaFinal,
+                excluirRutaId: rutaId);
 
             string valAnt = $"Finca: {rutaActual.FincaNombre}, Tipo: {rutaActual.TipoLeche ?? "VACA"}, Litros: {litrosActual}, EsAcida: {((rutaActual.EsAcida != null && (bool)rutaActual.EsAcida) ? "SI" : "NO")}, Obs: {rutaActual.Observacion ?? "-"}";
             string valNue = $"Finca: {rutaActual.FincaNombre}, Tipo: {tipoLecheFinal}, Litros: {litrosFinal}, EsAcida: {(esAcidaFinal ? "SI" : "NO")}, Obs: {(string.IsNullOrWhiteSpace(obsBase) ? "-" : obsBase)}";

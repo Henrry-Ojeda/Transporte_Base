@@ -1,5 +1,5 @@
 {
-  "version": "2.0.32",
+  "version": "2.0.33",
   "apkUrl": "https://transporte-base.vercel.app/downloads/trazalac-app-movil.apk",
-  "notas": "v2.0.32: Rediseño limpio y menos cargado en App Expo: selector de modo compacto en header, En Vivo separado en Tickets | Mapa GPS, Centro de Gestión separado en Finanzas | Operación; Abonos a Compañías con botón principal + Registrar Abono, + Deuda Vieja, Editar Abono e Historial completo por compañía (corregidos nombres de semana y litros reales); Adelantos con soporte completo para Productores, Personal y Compañías, plan de cuotas semanales, posponer cuotas e historial de pagos; BCV, Semanas, Fincas y Propietarios más limpios y separados."
+  "notas": "v2.0.33: Bloqueo de seguridad nativo con Huella, Rostro, Patrón o PIN del teléfono (100% offline): configurable en Perfil > Seguridad (activo por defecto para Admin/SuperAdmin y opcional para Chofer/Taller/Receptoría), pide autenticación al abrir la app y cada 10 minutos de inactividad sin interrumpir el GPS en segundo plano."
 }

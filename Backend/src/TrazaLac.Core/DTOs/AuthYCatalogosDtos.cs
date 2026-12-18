@@ -794,6 +794,7 @@ namespace TrazaLac.Core.DTOs
         public string? RutaNombre { get; set; }
         public decimal PrecioLitroUSD { get; set; }
         public decimal PrecioLitroAcidaUSD { get; set; }
+        public string TipoLeche { get; set; } = "VACA";
         public bool TieneDosTiposLeche { get; set; } = false;
         public decimal? PrecioBufalaLitroUSD { get; set; } = 0.0000m;
         public bool TrabajaAmbosServicios { get; set; } = false;
@@ -823,6 +824,7 @@ namespace TrazaLac.Core.DTOs
         public int? RutaId { get; set; }
         public decimal PrecioLitroUSD { get; set; }
         public decimal PrecioLitroAcidaUSD { get; set; }
+        public string TipoLeche { get; set; } = "VACA";
         public bool TieneDosTiposLeche { get; set; } = false;
         public decimal? PrecioBufalaLitroUSD { get; set; } = 0.0000m;
         public bool TrabajaAmbosServicios { get; set; } = false;
@@ -848,6 +850,7 @@ namespace TrazaLac.Core.DTOs
         public int? RutaId { get; set; }
         public decimal? PrecioLitroUSD { get; set; }
         public decimal? PrecioLitroAcidaUSD { get; set; }
+        public string? TipoLeche { get; set; }
         public bool? TieneDosTiposLeche { get; set; }
         public decimal? PrecioBufalaLitroUSD { get; set; }
         public bool? TrabajaAmbosServicios { get; set; }

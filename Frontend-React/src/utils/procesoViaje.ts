@@ -57,7 +57,8 @@ export function getPermisosTipoLecheFinca(finca: any): {
   const tipo = String(finca.tipoLeche || finca.TipoLeche || '').toUpperCase().trim();
   const dual =
     Boolean(finca.tieneDosTiposLeche || finca.TieneDosTiposLeche) ||
-    tipo.includes('AMBAS') ||
+    tipo.includes('AMBO') ||
+    tipo.includes('AMBA') ||
     tipo.includes('DUAL') ||
     (tipo.includes('VACA') && tipo.includes('BUFAL'));
   if (dual) {

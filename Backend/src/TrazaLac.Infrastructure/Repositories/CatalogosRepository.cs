@@ -92,6 +92,7 @@ namespace TrazaLac.Infrastructure.Repositories
         public async Task<IEnumerable<FincaDto>> ObtenerFincasAsync(bool soloActivos = false)
         {
             using var connection = new SqlConnection(_connectionString);
+            await EnsureTipoLecheFincaColumnAsync(connection);
             var sqlFincas = @"
                 SELECT 
                     f.Id, f.Codigo, f.Nombre, f.PropietarioId, 
@@ -106,6 +107,7 @@ namespace TrazaLac.Infrastructure.Repositories
                     COALESCE(f.RutaId, (SELECT TOP 1 rlf.RutaLogisticaId FROM TB_RUTAS_LOGISTICA_FINCAS rlf WHERE rlf.FincaId = f.Id ORDER BY rlf.EsPrincipal DESC, rlf.RutaLogisticaId DESC)) AS RutaId,
                     COALESCE(rl.Nombre, (SELECT TOP 1 rl2.Nombre FROM TB_RUTAS_LOGISTICA_FINCAS rlf2 INNER JOIN TB_RUTAS_LOGISTICA rl2 ON rlf2.RutaLogisticaId = rl2.Id WHERE rlf2.FincaId = f.Id ORDER BY rlf2.EsPrincipal DESC, rlf2.RutaLogisticaId DESC)) AS RutaNombre,
                     f.PrecioLitroUSD, f.PrecioLitroAcidaUSD, 
+                    CASE WHEN ISNULL(f.TieneDosTiposLeche, 0) = 1 THEN 'AMBOS' ELSE UPPER(ISNULL(NULLIF(LTRIM(RTRIM(f.TipoLeche)), ''), 'VACA')) END AS TipoLeche,
                     ISNULL(f.TieneDosTiposLeche, 0) AS TieneDosTiposLeche,
                     ISNULL(f.PrecioBufalaLitroUSD, 0) AS PrecioBufalaLitroUSD,
                     ISNULL(f.TrabajaAmbosServicios, 0) AS TrabajaAmbosServicios,
@@ -152,6 +154,7 @@ namespace TrazaLac.Infrastructure.Repositories
         public async Task<FincaDto?> ObtenerFincaPorIdAsync(int id)
         {
             using var connection = new SqlConnection(_connectionString);
+            await EnsureTipoLecheFincaColumnAsync(connection);
             var sql = @"
                 SELECT 
                     f.Id, f.Codigo, f.Nombre, f.PropietarioId, f.Propietario, f.CedulaRIF, f.Telefono, 
@@ -160,6 +163,7 @@ namespace TrazaLac.Infrastructure.Repositories
                     f.CompaniaId, comp.Nombre AS CompaniaNombre,
                     f.RutaId, rl.Nombre AS RutaNombre,
                     f.PrecioLitroUSD, f.PrecioLitroAcidaUSD, 
+                    CASE WHEN ISNULL(f.TieneDosTiposLeche, 0) = 1 THEN 'AMBOS' ELSE UPPER(ISNULL(NULLIF(LTRIM(RTRIM(f.TipoLeche)), ''), 'VACA')) END AS TipoLeche,
                     ISNULL(f.TieneDosTiposLeche, 0) AS TieneDosTiposLeche,
                     ISNULL(f.PrecioBufalaLitroUSD, 0) AS PrecioBufalaLitroUSD,
                     ISNULL(f.TrabajaAmbosServicios, 0) AS TrabajaAmbosServicios,
@@ -191,6 +195,11 @@ namespace TrazaLac.Infrastructure.Repositories
         public async Task<int> CrearFincaAsync(CrearFincaDto dto)
         {
             using var connection = new SqlConnection(_connectionString);
+            await EnsureTipoLecheFincaColumnAsync(connection);
+
+            var tipoNorm = NormalizarTipoLecheFinca(dto.TipoLeche, dto.TieneDosTiposLeche);
+            dto.TipoLeche = tipoNorm;
+            dto.TieneDosTiposLeche = tipoNorm == "AMBOS";
 
             if (dto.PropietarioId.HasValue && dto.PropietarioId.Value > 0)
             {
@@ -210,9 +219,9 @@ namespace TrazaLac.Infrastructure.Repositories
             var sql = @"
                 DECLARE @InsertedId INT;
                 INSERT INTO TB_FINCAS 
-                (Codigo, Nombre, PropietarioId, Propietario, CedulaRIF, Telefono, BancoId, NumeroCuenta, TipoServicioId, CompaniaId, RutaId, PrecioLitroUSD, PrecioLitroAcidaUSD, TieneDosTiposLeche, PrecioBufalaLitroUSD, TrabajaAmbosServicios, PrecioTransporteLitroUSD, Latitud, Longitud, Activo, IsDeleted, CreatedAt)
+                (Codigo, Nombre, PropietarioId, Propietario, CedulaRIF, Telefono, BancoId, NumeroCuenta, TipoServicioId, CompaniaId, RutaId, PrecioLitroUSD, PrecioLitroAcidaUSD, TipoLeche, TieneDosTiposLeche, PrecioBufalaLitroUSD, TrabajaAmbosServicios, PrecioTransporteLitroUSD, Latitud, Longitud, Activo, IsDeleted, CreatedAt)
                 VALUES 
-                ('', @Nombre, @PropietarioId, @Propietario, @CedulaRIF, @Telefono, @BancoId, @NumeroCuenta, @TipoServicioId, @CompaniaId, @RutaId, @PrecioLitroUSD, @PrecioLitroAcidaUSD, @TieneDosTiposLeche, @PrecioBufalaLitroUSD, @TrabajaAmbosServicios, @PrecioTransporteLitroUSD, @Latitud, @Longitud, @Activo, 0, GETDATE());
+                ('', @Nombre, @PropietarioId, @Propietario, @CedulaRIF, @Telefono, @BancoId, @NumeroCuenta, @TipoServicioId, @CompaniaId, @RutaId, @PrecioLitroUSD, @PrecioLitroAcidaUSD, @TipoLeche, @TieneDosTiposLeche, @PrecioBufalaLitroUSD, @TrabajaAmbosServicios, @PrecioTransporteLitroUSD, @Latitud, @Longitud, @Activo, 0, GETDATE());
                 SET @InsertedId = SCOPE_IDENTITY();
                 
                 UPDATE TB_FINCAS 
@@ -249,6 +258,35 @@ namespace TrazaLac.Infrastructure.Repositories
         }
 
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _ensuredHistorialPrecios = new();
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _ensuredTipoLecheFinca = new();
+
+        private static string NormalizarTipoLecheFinca(string? tipoLeche, bool? tieneDosTipos)
+        {
+            var raw = (tipoLeche ?? string.Empty).Trim().ToUpperInvariant();
+            if (tieneDosTipos == true || raw == "AMBOS" || raw == "AMBAS" || raw == "DUAL")
+                return "AMBOS";
+            if (raw.Contains("BUFAL"))
+                return "BUFALA";
+            return "VACA";
+        }
+
+        private async Task EnsureTipoLecheFincaColumnAsync(IDbConnection connection)
+        {
+            var dbKey = connection.Database ?? "default";
+            if (_ensuredTipoLecheFinca.ContainsKey(dbKey)) return;
+            const string ddl = @"
+                IF COL_LENGTH('dbo.TB_FINCAS', 'TipoLeche') IS NULL
+                BEGIN
+                    ALTER TABLE dbo.TB_FINCAS
+                    ADD TipoLeche NVARCHAR(20) NOT NULL
+                        CONSTRAINT DF_TB_FINCAS_TipoLeche DEFAULT 'VACA';
+                    UPDATE dbo.TB_FINCAS
+                    SET TipoLeche = 'AMBOS'
+                    WHERE ISNULL(TieneDosTiposLeche, 0) = 1;
+                END";
+            await connection.ExecuteAsync(ddl);
+            _ensuredTipoLecheFinca[dbKey] = true;
+        }
 
         private async Task EnsureTableHistorialPreciosExistsAsync(IDbConnection connection)
         {
@@ -279,6 +317,14 @@ namespace TrazaLac.Infrastructure.Repositories
         {
             using var connection = new SqlConnection(_connectionString);
             await EnsureTableHistorialPreciosExistsAsync(connection);
+            await EnsureTipoLecheFincaColumnAsync(connection);
+
+            if (!string.IsNullOrWhiteSpace(dto.TipoLeche) || dto.TieneDosTiposLeche.HasValue)
+            {
+                var tipoNorm = NormalizarTipoLecheFinca(dto.TipoLeche, dto.TieneDosTiposLeche);
+                dto.TipoLeche = tipoNorm;
+                dto.TieneDosTiposLeche = tipoNorm == "AMBOS";
+            }
 
             if (dto.PropietarioId.HasValue && dto.PropietarioId.Value > 0)
             {
@@ -315,6 +361,7 @@ namespace TrazaLac.Infrastructure.Repositories
                     CompaniaId = @CompaniaId,
                     PrecioLitroUSD = COALESCE(@PrecioLitroUSD, PrecioLitroUSD),
                     PrecioLitroAcidaUSD = COALESCE(@PrecioLitroAcidaUSD, PrecioLitroAcidaUSD),
+                    TipoLeche = COALESCE(@TipoLeche, TipoLeche),
                     TieneDosTiposLeche = COALESCE(@TieneDosTiposLeche, TieneDosTiposLeche),
                     PrecioBufalaLitroUSD = COALESCE(@PrecioBufalaLitroUSD, PrecioBufalaLitroUSD),
                     TrabajaAmbosServicios = COALESCE(@TrabajaAmbosServicios, TrabajaAmbosServicios),
@@ -337,6 +384,7 @@ namespace TrazaLac.Infrastructure.Repositories
                 dto.CompaniaId,
                 dto.PrecioLitroUSD,
                 dto.PrecioLitroAcidaUSD,
+                dto.TipoLeche,
                 dto.TieneDosTiposLeche,
                 dto.PrecioBufalaLitroUSD,
                 dto.TrabajaAmbosServicios,

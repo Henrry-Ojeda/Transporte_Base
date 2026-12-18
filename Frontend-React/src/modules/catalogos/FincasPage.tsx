@@ -418,11 +418,14 @@ export const FincasPage: React.FC = () => {
       header: 'PRECIO NORMAL',
       accessorKey: 'precioLitroUSD',
       sortable: true,
-      cell: (row) => (
-        <span style={{ fontWeight: 800, color: '#059669', fontSize: '13.5px' }}>
-          ${(row.precioLitroUSD || 0).toFixed(4)} <small>/L</small>
-        </span>
-      ),
+      cell: (row) =>
+        hasBufala && row.tipoLeche === 'BUFALA' && !row.tieneDosTiposLeche ? (
+          <span style={{ color: '#94a3b8', fontSize: '12px' }}>—</span>
+        ) : (
+          <span style={{ fontWeight: 800, color: '#059669', fontSize: '13.5px' }}>
+            ${(row.precioLitroUSD || 0).toFixed(4)} <small>/L</small>
+          </span>
+        ),
     },
     {
       header: 'PRECIO ÁCIDA',

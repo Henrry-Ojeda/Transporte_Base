@@ -1,5 +1,5 @@
 {
-  "version": "2.0.31",
+  "version": "2.0.32",
   "apkUrl": "https://transporte-base.vercel.app/downloads/trazalac-app-movil.apk",
-  "notas": "v2.0.31: Centro de Gestión Gerencial Móvil en modo Admin (BCV con calculadora USD/Bs, Semanas Operativas, Fincas con GPS en sitio, Propietarios con WhatsApp, Adelantos y Amortizaciones, Abonos a Compañías con imputación inteligente) + Reglas Multi-Ticket (máx. 2 abiertos/día + devueltos, misma finca mañana/tarde bloqueando mismos litros exactos el mismo día y bloqueo temporal por otro chofer solo mientras su ticket esté abierto)."
+  "notas": "v2.0.32: Rediseño limpio y menos cargado en App Expo: selector de modo compacto en header, En Vivo separado en Tickets | Mapa GPS, Centro de Gestión separado en Finanzas | Operación; Abonos a Compañías con botón principal + Registrar Abono, + Deuda Vieja, Editar Abono e Historial completo por compañía (corregidos nombres de semana y litros reales); Adelantos con soporte completo para Productores, Personal y Compañías, plan de cuotas semanales, posponer cuotas e historial de pagos; BCV, Semanas, Fincas y Propietarios más limpios y separados."
 }

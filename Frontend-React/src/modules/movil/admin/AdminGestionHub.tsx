@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import apiClient from '@/api/client';
 import { bcvApi } from '@/api/bcv.api';
 import { finanzasApi } from '@/api/finanzas.api';
 import { catalogosApi } from '@/api/catalogos.api';
@@ -63,13 +64,14 @@ export const AdminGestionHub: React.FC<Props> = ({
   const cargarKpis = useCallback(async () => {
     setCargandoKpis(true);
     try {
-      const [bcvRes, ciclosRes, fincasRes, propsRes, adRes, cobRes] = await Promise.all([
+      const [bcvRes, ciclosRes, fincasRes, propsRes, adRes, adPersRes, semCobRes] = await Promise.all([
         verBcv ? bcvApi.getTasaHoy().catch(() => null) : Promise.resolve(null),
         verSemanas ? finanzasApi.getCiclos().catch(() => []) : Promise.resolve([]),
         verFincas ? catalogosApi.getFincas(false).catch(() => []) : Promise.resolve([]),
         verPropietarios ? catalogosApi.getPropietarios().catch(() => []) : Promise.resolve([]),
         verAdelantos ? finanzasApi.getAdelantos().catch(() => []) : Promise.resolve([]),
-        verAbonos ? finanzasApi.getResumenCobranzasCompanias().catch(() => []) : Promise.resolve([]),
+        verAdelantos ? apiClient.get('/pagos-usuarios/adelantos').then((r) => (Array.isArray(r.data) ? r.data : [])).catch(() => []) : Promise.resolve([]),
+        verAbonos ? apiClient.get('/catalogos/companias/resumen-cobranzas-semanas').then((r) => (Array.isArray(r.data) ? r.data : [])).catch(() => []) : Promise.resolve([]),
       ]);
 
       if (bcvRes && Number(bcvRes.tasaDolarBs || bcvRes.tasa || 0) > 0) {
@@ -92,23 +94,40 @@ export const AdminGestionHub: React.FC<Props> = ({
         );
       }
       if (Array.isArray(propsRes)) setKpiPropietarios(propsRes.length);
-      if (Array.isArray(adRes)) {
-        const conDeuda = adRes.filter(
-          (a: any) =>
-            Number(a.saldoPendienteUSD ?? a.SaldoPendienteUSD ?? 0) > 0.01 &&
-            !['CANCELADO', 'ANULADO', 'PAGADO'].includes(String(a.estado ?? a.Estado ?? '').toUpperCase())
-        );
+      {
+        const todosAd = [...(Array.isArray(adRes) ? adRes : []), ...(Array.isArray(adPersRes) ? adPersRes : [])];
+        const vistos = new Set<number>();
+        const conDeuda = todosAd.filter((a: any) => {
+          const id = Number(a.id ?? a.Id ?? 0);
+          if (id > 0 && vistos.has(id)) return false;
+          if (id > 0) vistos.add(id);
+          const est = String(a.estado ?? a.Estado ?? '').toUpperCase();
+          if (['CANCELADO', 'ANULADO', 'PAGADO'].includes(est)) return false;
+          const pend = Number(a.montoPendienteUSD ?? a.MontoPendienteUSD ?? a.saldoPendienteUSD ?? a.SaldoPendienteUSD ?? 0);
+          return pend > 0.01;
+        });
         setKpiAdelantosCount(conDeuda.length);
         setKpiAdelantosPend(
-          conDeuda.reduce((s: number, a: any) => s + Number(a.saldoPendienteUSD ?? a.SaldoPendienteUSD ?? 0), 0)
+          conDeuda.reduce(
+            (s: number, a: any) =>
+              s + Number(a.montoPendienteUSD ?? a.MontoPendienteUSD ?? a.saldoPendienteUSD ?? a.SaldoPendienteUSD ?? 0),
+            0
+          )
         );
       }
-      if (Array.isArray(cobRes)) {
-        const abiertas = cobRes.filter((c: any) => Number(c.saldoPendienteUSD ?? c.SaldoPendienteUSD ?? 0) > 0.01);
-        setKpiCompSaldoCount(abiertas.length);
-        setKpiCobrarTotal(
-          abiertas.reduce((s: number, c: any) => s + Number(c.saldoPendienteUSD ?? c.SaldoPendienteUSD ?? 0), 0)
-        );
+      if (Array.isArray(semCobRes)) {
+        const porComp = new Map<number, number>();
+        semCobRes.forEach((s: any) => {
+          const cid = Number(s.CompaniaId ?? s.companiaId ?? 0);
+          const sal = Number(s.SaldoPendienteUSD ?? s.saldoPendienteUSD ?? 0);
+          if (cid > 0 && sal > 0.01) porComp.set(cid, (porComp.get(cid) || 0) + sal);
+        });
+        let total = 0;
+        porComp.forEach((v) => {
+          total += v;
+        });
+        setKpiCompSaldoCount(porComp.size);
+        setKpiCobrarTotal(total);
       }
     } finally {
       setCargandoKpis(false);

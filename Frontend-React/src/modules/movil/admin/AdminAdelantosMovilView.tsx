@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
+import apiClient from '@/api/client';
 import { finanzasApi } from '@/api/finanzas.api';
 import { catalogosApi } from '@/api/catalogos.api';
 import { sistemaApi } from '@/api/sistema.api';
@@ -58,13 +59,19 @@ export const AdminAdelantosMovilView: React.FC<Props> = ({
   const cargar = useCallback(async () => {
     setCargando(true);
     try {
-      const [adList, fList, uList, cList] = await Promise.all([
-        finanzasApi.getAdelantos(),
+      const [adList, adPersList, fList, uList, cList] = await Promise.all([
+        finanzasApi.getAdelantos().catch(() => []),
+        apiClient.get('/pagos-usuarios/adelantos').then((r) => (Array.isArray(r.data) ? r.data : [])).catch(() => []),
         catalogosApi.getFincas(true).catch(() => []),
         sistemaApi.getUsuarios().catch(() => []),
         finanzasApi.getCiclos().catch(() => []),
       ]);
-      setAdelantos(Array.isArray(adList) ? adList : []);
+      const porId = new Map<number, any>();
+      [...(Array.isArray(adPersList) ? adPersList : []), ...(Array.isArray(adList) ? adList : [])].forEach((a: any) => {
+        const id = Number(a.id ?? a.Id ?? 0);
+        if (id > 0 && !porId.has(id)) porId.set(id, a);
+      });
+      setAdelantos(Array.from(porId.values()));
       setFincas(Array.isArray(fList) ? fList : []);
       setUsuarios(Array.isArray(uList) ? uList : []);
       const ciclosArr = Array.isArray(cList) ? cList : [];
@@ -84,15 +91,20 @@ export const AdminAdelantosMovilView: React.FC<Props> = ({
 
   const normalizarAdelanto = (a: any) => {
     const montoTotal = Number(a.montoTotalUSD ?? a.MontoTotalUSD ?? a.montoUSD ?? 0);
-    const saldoPend = Number(a.saldoPendienteUSD ?? a.SaldoPendienteUSD ?? a.saldoRestanteUSD ?? montoTotal);
-    const pagado = Math.max(0, montoTotal - saldoPend);
+    const rawPend = a.montoPendienteUSD ?? a.MontoPendienteUSD ?? a.saldoPendienteUSD ?? a.SaldoPendienteUSD;
+    const rawPag = a.montoPagadoUSD ?? a.MontoPagadoUSD;
+    const saldoPend =
+      rawPend !== undefined && rawPend !== null
+        ? Number(rawPend)
+        : rawPag !== undefined && rawPag !== null
+        ? montoTotal - Number(rawPag)
+        : montoTotal;
+    const pagado = rawPag !== undefined && rawPag !== null ? Number(rawPag) : Math.max(0, montoTotal - saldoPend);
     const tipoRaw = String(a.tipoEntidad ?? a.TipoEntidad ?? 'FINCA').toUpperCase();
     const esFinca = tipoRaw === 'FINCA' || tipoRaw === 'PROPIETARIO';
+    const rawNom = String(a.usuarioNombre ?? a.UsuarioNombre ?? a.entidadNombre ?? a.EntidadNombre ?? a.fincaNombre ?? '').trim();
     const nombre =
-      a.entidadNombre ||
-      a.EntidadNombre ||
-      a.fincaNombre ||
-      a.usuarioNombre ||
+      (rawNom && rawNom !== 'S/N' ? rawNom : '') ||
       a.beneficiarioNombre ||
       (esFinca ? fincas.find((f) => Number(f.id) === Number(a.entidadId || a.fincaId))?.nombre : usuarios.find((u) => Number(u.id) === Number(a.entidadId || a.usuarioId))?.nombreCompleto) ||
       `Registro #${a.id}`;
@@ -142,18 +154,25 @@ export const AdminAdelantosMovilView: React.FC<Props> = ({
     }
     setGuardandoNuevo(true);
     try {
-      await finanzasApi.crearAdelanto({
-        tipoEntidad,
-        entidadId,
-        fincaId: tipoEntidad === 'FINCA' ? entidadId : undefined,
-        usuarioId: tipoEntidad === 'USUARIO' ? entidadId : undefined,
-        fechaSolicitud,
-        semanaInicioId: semanaInicioId > 0 ? semanaInicioId : undefined,
-        montoTotalUSD: mUsd,
-        numeroCuotas: Math.max(1, Number(cuotas) || 1),
-        tasaBcvInicial: tasaBcvHoy > 0 ? tasaBcvHoy : undefined,
-        observacion: obsNuevo.trim() || undefined,
-      });
+      if (tipoEntidad === 'USUARIO') {
+        await apiClient.post('/pagos-usuarios/adelantos', {
+          usuarioId: entidadId,
+          montoTotalUSD: mUsd,
+          numeroCuotas: Math.max(1, Number(cuotas) || 1),
+          observacion: obsNuevo.trim() || 'Adelanto personal desde PWA',
+        });
+      } else {
+        await finanzasApi.crearAdelanto({
+          tipoEntidad,
+          entidadId,
+          fechaSolicitud,
+          semanaInicioId: semanaInicioId > 0 ? semanaInicioId : undefined,
+          montoTotalUSD: mUsd,
+          numeroCuotas: Math.max(1, Number(cuotas) || 1),
+          tasaBcvInicial: tasaBcvHoy > 0 ? tasaBcvHoy : undefined,
+          observacion: obsNuevo.trim() || undefined,
+        });
+      }
       toast.success('Adelanto registrado correctamente');
       setModalNuevo(false);
       setMontoUsd('');

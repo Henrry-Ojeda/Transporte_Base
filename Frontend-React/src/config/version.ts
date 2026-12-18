@@ -22,10 +22,10 @@ export interface VersionInfo {
 export const VERSION_DATA: VersionInfo = {
   major: 3,
   minor: 108,
-  patch: 0,
-  tag: 'v3.108.0',
+  patch: 1,
+  tag: 'v3.108.1',
   ultimaActualizacion: '2026-12-18',
-  tipoUltimoCambio: 'DISEÑO_LOGICA',
+  tipoUltimoCambio: 'DISEÑO',
   descripcion: 'v3.108.0: Centro de Gestión Gerencial Móvil en PWA y Expo (5.ª pestaña Gestión en modo Admin + píldoras rápidas BCV/Semana + carga lazy): Historial Tasas BCV con calculadora USD/Bs, Semanas Operativas, Fincas con captura GPS en sitio, Propietarios con WhatsApp/llamada, Adelantos y Amortizaciones, y Abonos a Compañías con imputación inteligente.',
 };
 

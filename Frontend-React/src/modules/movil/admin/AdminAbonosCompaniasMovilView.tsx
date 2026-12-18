@@ -36,6 +36,8 @@ export const AdminAbonosCompaniasMovilView: React.FC<Props> = ({
 
   // Detalle de Compañía -> Semana
   const [compSeleccionada, setCompSeleccionada] = useState<any | null>(null);
+  const [tabCompania, setTabCompania] = useState<'SEMANAS' | 'HISTORIAL'>('SEMANAS');
+  const [abonosCompania, setAbonosCompania] = useState<any[]>([]);
   const [semanaDetalle, setSemanaDetalle] = useState<any | null>(null);
   const [despachosSemana, setDespachosSemana] = useState<any[]>([]);
   const [abonosSemana, setAbonosSemana] = useState<any[]>([]);
@@ -228,7 +230,7 @@ export const AdminAbonosCompaniasMovilView: React.FC<Props> = ({
       const fact = Number(sem.totalFacturadoUSD ?? sem.TotalFacturadoUSD ?? 0);
       const ab = Number(sem.totalAbonadoUSD ?? sem.TotalAbonadoUSD ?? 0);
       const sal = Number(sem.saldoPendienteUSD ?? sem.SaldoPendienteUSD ?? 0);
-      const txt = `🧾 *Estado de Cuenta — ${nom}*\nPeríodo: *${sem.cicloCodigo || sem.CicloCodigo || 'Deuda Vieja'}*\nFacturado: ${fmtUsd(fact)}\nAbonado: ${fmtUsd(ab)}\nSaldo Pendiente: *${fmtUsd(sal)}*${tasaBcvHoy > 0 ? ` (${fmtBs(sal * tasaBcvHoy)})` : ''}`;
+      const txt = `🧾 *Estado de Cuenta — ${nom}*\nPeríodo: *${sem.SemanaCodigo || sem.semanaCodigo || sem.cicloCodigo || sem.CicloCodigo || 'Deuda Vieja'}*\nFacturado: ${fmtUsd(fact)}\nAbonado: ${fmtUsd(ab)}\nSaldo Pendiente: *${fmtUsd(sal)}*${tasaBcvHoy > 0 ? ` (${fmtBs(sal * tasaBcvHoy)})` : ''}`;
       window.open(`https://wa.me/?text=${encodeURIComponent(txt)}`, '_blank');
       return;
     }
@@ -268,7 +270,7 @@ export const AdminAbonosCompaniasMovilView: React.FC<Props> = ({
 
         <div style={{ background: '#0f172a', color: '#fff', borderRadius: '16px', padding: '14px' }}>
           <div style={{ fontSize: '11px', fontWeight: 800, color: '#94a3b8' }}>
-            {semanaDetalle.cicloCodigo || semanaDetalle.CicloCodigo || 'Deuda Histórica'}
+            {semanaDetalle.SemanaCodigo || semanaDetalle.semanaCodigo || semanaDetalle.cicloCodigo || semanaDetalle.CicloCodigo || 'Deuda Histórica'}
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '8px', marginTop: '8px' }}>
             <div>
@@ -327,7 +329,7 @@ export const AdminAbonosCompaniasMovilView: React.FC<Props> = ({
                     <div key={idV} style={{ background: '#fff', borderRadius: '12px', padding: '10px 12px', border: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
                       <div>
                         <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#0f172a' }}>
-                          {String(d.fecha ?? d.Fecha ?? '').split('T')[0]} • {Number(d.litros ?? d.Litros ?? 0).toLocaleString('es-VE')} L
+                          {String(d.fecha ?? d.Fecha ?? '').split('T')[0]} • {Number(d.LitrosRecibidos ?? d.litrosRecibidos ?? d.LitrosDespachados ?? d.litrosDespachados ?? d.litros ?? d.Litros ?? 0).toLocaleString('es-VE')} L
                         </div>
                         <div style={{ fontSize: '11px', color: '#64748b' }}>
                           {d.tipoLeche || d.TipoLeche || 'VACA'} • {fmtUsd(montoV)}
@@ -369,7 +371,7 @@ export const AdminAbonosCompaniasMovilView: React.FC<Props> = ({
                         +{fmtUsd(Number(abItem.montoUSD ?? abItem.MontoUSD ?? 0))}
                       </div>
                       <div style={{ fontSize: '11px', color: '#64748b' }}>
-                        📅 {String(abItem.fecha ?? abItem.Fecha ?? '').split('T')[0]} {abItem.referenciaBancaria ? `• Ref: ${abItem.referenciaBancaria}` : ''}
+                        📅 {String(abItem.fecha ?? abItem.Fecha ?? '').split('T')[0]} {(abItem.ReferenciaBancaria || abItem.referenciaBancaria) ? `• Ref: ${abItem.ReferenciaBancaria || abItem.referenciaBancaria}` : ''}
                       </div>
                     </div>
                     {puedeEliminar && (
@@ -469,7 +471,7 @@ export const AdminAbonosCompaniasMovilView: React.FC<Props> = ({
                       { value: 0, label: 'Abono general a la semana' },
                       ...despachosSemana.map((d: any) => ({
                         value: Number(d.id ?? d.Id),
-                        label: `${String(d.fecha ?? d.Fecha ?? '').split('T')[0]} • ${Number(d.litros ?? d.Litros ?? 0)} L (${fmtUsd(Number(d.montoUSD ?? d.MontoUSD ?? 0))})`,
+                        label: `${String(d.fecha ?? d.Fecha ?? '').split('T')[0]} • ${Number(d.LitrosRecibidos ?? d.litrosRecibidos ?? d.LitrosDespachados ?? d.litrosDespachados ?? d.litros ?? d.Litros ?? 0)} L (${fmtUsd(Number(d.montoUSD ?? d.MontoUSD ?? 0))})`,
                       })),
                     ]}
                     value={abViajeId}
@@ -534,6 +536,61 @@ export const AdminAbonosCompaniasMovilView: React.FC<Props> = ({
           <span style={{ fontSize: '18px', fontWeight: 900, color: '#dc2626' }}>{fmtUsd(salComp)}</span>
         </div>
 
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', background: '#e2e8f0', padding: '4px', borderRadius: '12px' }}>
+          <button
+            type="button"
+            onClick={() => setTabCompania('SEMANAS')}
+            style={{ padding: '8px', borderRadius: '9px', border: 'none', background: tabCompania === 'SEMANAS' ? '#0f172a' : 'transparent', color: tabCompania === 'SEMANAS' ? '#fff' : '#475569', fontSize: '12px', fontWeight: 800, cursor: 'pointer' }}
+          >
+            📅 Semanas ({semanasDeCompania.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setTabCompania('HISTORIAL');
+              const cId = Number(compSeleccionada.companiaId ?? compSeleccionada.id);
+              finanzasApi.getAbonosCompanias(cId).then((list) => setAbonosCompania(Array.isArray(list) ? list : [])).catch(() => {});
+            }}
+            style={{ padding: '8px', borderRadius: '9px', border: 'none', background: tabCompania === 'HISTORIAL' ? '#0f172a' : 'transparent', color: tabCompania === 'HISTORIAL' ? '#fff' : '#475569', fontSize: '12px', fontWeight: 800, cursor: 'pointer' }}
+          >
+            📜 Historial Abonos
+          </button>
+        </div>
+
+        {tabCompania === 'HISTORIAL' ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            {abonosCompania.length === 0 ? (
+              <div style={{ fontSize: '12px', color: '#64748b', background: '#f8fafc', padding: '16px', borderRadius: '12px', textAlign: 'center' }}>
+                Esta compañía aún no tiene abonos registrados.
+              </div>
+            ) : (
+              abonosCompania.map((abItem: any) => (
+                <div key={abItem.Id ?? abItem.id} style={{ background: '#fff', borderRadius: '13px', padding: '11px 13px', border: '1px solid #bbf7d0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                  <div>
+                    <div style={{ fontSize: '14px', fontWeight: 900, color: '#047857' }}>
+                      +{fmtUsd(Number(abItem.MontoUSD ?? abItem.montoUSD ?? 0))}
+                    </div>
+                    <div style={{ fontSize: '11px', color: '#334155', fontWeight: 700 }}>
+                      {abItem.SemanaCodigo || abItem.semanaCodigo || 'Abono general'}
+                    </div>
+                    <div style={{ fontSize: '11px', color: '#64748b' }}>
+                      📅 {String(abItem.Fecha ?? abItem.fecha ?? '').split('T')[0]} {(abItem.BancoNombre || abItem.bancoNombre) ? `• 🏦 ${abItem.BancoNombre || abItem.bancoNombre}` : ''} {(abItem.ReferenciaBancaria || abItem.referenciaBancaria) ? `• Ref: ${abItem.ReferenciaBancaria || abItem.referenciaBancaria}` : ''}
+                    </div>
+                  </div>
+                  {puedeEliminar && (
+                    <button
+                      type="button"
+                      onClick={() => handleEliminarAbono(Number(abItem.Id ?? abItem.id))}
+                      style={{ background: '#fef2f2', color: '#dc2626', border: 'none', borderRadius: '8px', padding: '6px 9px', fontSize: '11.5px', cursor: 'pointer' }}
+                    >
+                      🗑️
+                    </button>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
           {semanasDeCompania.map((s, idx) => {
             const fact = Number(s.totalFacturadoUSD ?? s.TotalFacturadoUSD ?? 0);
@@ -557,7 +614,7 @@ export const AdminAbonosCompaniasMovilView: React.FC<Props> = ({
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div style={{ fontSize: '13.5px', fontWeight: 900, color: '#0f172a' }}>
-                    {s.cicloCodigo || s.CicloCodigo || 'Deuda Vieja'}
+                    {s.SemanaCodigo || s.semanaCodigo || s.cicloCodigo || s.CicloCodigo || 'Deuda Vieja'}
                   </div>
                   <div style={{ fontSize: '14px', fontWeight: 900, color: sal > 0.01 ? '#dc2626' : '#059669' }}>
                     {sal > 0.01 ? `Resta ${fmtUsd(sal)}` : '✓ Pagada'}
@@ -573,6 +630,7 @@ export const AdminAbonosCompaniasMovilView: React.FC<Props> = ({
             );
           })}
         </div>
+        )}
       </div>
     );
   }

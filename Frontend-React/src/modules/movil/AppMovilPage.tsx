@@ -16,6 +16,11 @@ import { FlotaEnVivoMapPanel } from '@/components/maps/FlotaEnVivoMapPanel';
 import { movilAuditLog, type MovilAuditLogEntry } from '@/lib/movilAuditLog';
 import { notificacionesApi, type NotificacionMovil } from '@/api/notificaciones.api';
 import { finanzasApi } from '@/api/finanzas.api';
+import { bcvApi } from '@/api/bcv.api';
+import type { AdminGestionSeccion } from '@/modules/movil/admin/AdminGestionHub';
+const AdminGestionHubLazy = React.lazy(() =>
+  import('@/modules/movil/admin/AdminGestionHub').then((m) => ({ default: m.AdminGestionHub }))
+);
 import { useAuthStore } from '@/stores/authStore';
 import { updateAppIcon } from '@/utils/pwaIcons';
 import { getPermisosTipoLecheFinca } from '@/utils/procesoViaje';
@@ -79,6 +84,8 @@ export { type ModoMovil, esTicketAbiertoEnRuta };
 export const AppMovilPage: React.FC = () => {
   // Navegación de Pestañas Móviles
   const [tabActiva, setTabActiva] = useState<TabMovil>('principal');
+  const [adminGestionSeccion, setAdminGestionSeccion] = useState<AdminGestionSeccion>(null);
+  const [semanaActivaAdminLabel, setSemanaActivaAdminLabel] = useState<string>('');
   const [auditLogs, setAuditLogs] = useState<MovilAuditLogEntry[]>(() => movilAuditLog.listar());
   const [auditLogFiltro, setAuditLogFiltro] = useState<'TODOS' | 'ERRORES' | 'ELIMINADOS' | 'CREADOS' | 'SYNC'>('TODOS');
 
@@ -1779,6 +1786,49 @@ export const AppMovilPage: React.FC = () => {
     if (esReceptoriaReal) return 'RECEPTORIA';
     return 'CHOFER';
   });
+
+  // Cargar BCV y Semana Activa en modo ADMIN para las píldoras rápidas del header
+  const cargarIndicadoresHeaderAdmin = useCallback(async () => {
+    if (!esAdminReal || modoActivo !== 'ADMIN') return;
+    try {
+      const [bcvRes, cicRes] = await Promise.all([
+        bcvApi.getTasaHoy().catch(() => null),
+        finanzasApi.getCicloActivo().catch(() => null),
+      ]);
+      const t = Number(bcvRes?.tasaDolarBs ?? bcvRes?.tasa ?? 0);
+      if (t > 0) setTasaBcvReporte(t);
+      if (cicRes?.codigo) setSemanaActivaAdminLabel(String(cicRes.codigo));
+    } catch {}
+  }, [esAdminReal, modoActivo]);
+
+  useEffect(() => {
+    if (esAdminReal && modoActivo === 'ADMIN') {
+      cargarIndicadoresHeaderAdmin();
+    }
+  }, [esAdminReal, modoActivo, cargarIndicadoresHeaderAdmin]);
+
+  const tienePermisoGestionPwa = useCallback(
+    (...codigos: string[]): boolean => {
+      if (!esAdminReal) return false;
+      const rolUp = rolEfectivo;
+      if (
+        rolUp === 'ADMIN' ||
+        rolUp === 'SUPERADMIN' ||
+        rolUp === 'SUPER_ADMIN' ||
+        rolUp === 'ADMINISTRADOR' ||
+        (!dispositivo && isAdminStore)
+      ) {
+        return true;
+      }
+      const lista = (dispositivo?.permisos || (authUser as any)?.permisos || []).map((p: string) =>
+        String(p || '').toUpperCase()
+      );
+      if (lista.includes('ADMIN_TOTAL')) return true;
+      const set = new Set(lista);
+      return codigos.some((c) => set.has(c.toUpperCase()));
+    },
+    [esAdminReal, rolEfectivo, dispositivo, isAdminStore, authUser]
+  );
 
   // Asegurar que si el rol activo no es admin, jamás quede atrapado en vistas administrativas
   useEffect(() => {
@@ -5905,6 +5955,7 @@ export const AppMovilPage: React.FC = () => {
       return [
         { key: 'admin_envivo' as TabMovil, label: 'En Vivo', icon: 'fa-tower-broadcast', color: '#2563eb', bg: '#eff6ff' },
         { key: 'admin_logistica' as TabMovil, label: 'Logística', icon: 'fa-route', color: '#0284c7', bg: '#f0f9ff' },
+        { key: 'admin_gestion' as TabMovil, label: 'Gestión', icon: 'fa-briefcase', color: '#059669', bg: '#ecfdf5' },
         { key: 'reportes' as TabMovil, label: 'Reportes', icon: 'fa-chart-pie', color: '#7c3aed', bg: '#f5f3ff' },
         { key: 'perfil' as TabMovil, label: 'Perfil', icon: 'fa-user-gear', color: '#0f172a', bg: '#f1f5f9' },
       ];
@@ -14704,6 +14755,59 @@ export const AppMovilPage: React.FC = () => {
 
           return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+            {/* Accesos Rápidos Header Admin (BCV + Semana Operativa + Hub Gestión) */}
+            {esAdminReal && (
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAdminGestionSeccion('BCV');
+                    setTabActiva('admin_gestion');
+                  }}
+                  style={{
+                    flex: 1,
+                    minWidth: '130px',
+                    background: '#ecfdf5',
+                    border: '1px solid #a7f3d0',
+                    borderRadius: '12px',
+                    padding: '8px 11px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <span style={{ fontSize: '11px', fontWeight: 800, color: '#065f46' }}>💵 BCV</span>
+                  <span style={{ fontSize: '12.5px', fontWeight: 900, color: '#047857' }}>
+                    {tasaBcvReporte > 0 ? `Bs. ${tasaBcvReporte.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : 'Ver →'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAdminGestionSeccion('SEMANAS');
+                    setTabActiva('admin_gestion');
+                  }}
+                  style={{
+                    flex: 1,
+                    minWidth: '130px',
+                    background: '#eff6ff',
+                    border: '1px solid #bfdbfe',
+                    borderRadius: '12px',
+                    padding: '8px 11px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <span style={{ fontSize: '11px', fontWeight: 800, color: '#1e40af' }}>📅 Semana</span>
+                  <span style={{ fontSize: '12px', fontWeight: 900, color: '#1d4ed8', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '110px' }}>
+                    {semanaActivaAdminLabel || 'Activa →'}
+                  </span>
+                </button>
+              </div>
+            )}
             {/* Header En Vivo con Distinción Clara de Fechas */}
             <div
               style={{
@@ -15270,6 +15374,29 @@ export const AppMovilPage: React.FC = () => {
           </div>
           );
         })()}
+
+        {/* ===================================================================
+            PESTAÑA: ADMIN GESTIÓN (BCV, SEMANAS, FINCAS, PROPIETARIOS, ADELANTOS, ABONOS)
+           =================================================================== */}
+        {tabActiva === 'admin_gestion' && esAdminReal && (
+          <React.Suspense
+            fallback={
+              <div style={{ textAlign: 'center', padding: '32px', color: '#64748b', fontWeight: 800 }}>
+                Cargando Centro de Gestión...
+              </div>
+            }
+          >
+            <AdminGestionHubLazy
+              seccionActiva={adminGestionSeccion}
+              onCambiarSeccion={setAdminGestionSeccion}
+              tasaBcvHoy={tasaBcvReporte}
+              semanaActivaCodigo={semanaActivaAdminLabel}
+              tieneBufala={tieneModuloBufala}
+              tienePermiso={tienePermisoGestionPwa}
+              onRefrescarHeader={cargarIndicadoresHeaderAdmin}
+            />
+          </React.Suspense>
+        )}
 
         {/* ===================================================================
             PESTAÑA: ADMIN LOGÍSTICA (GESTIÓN Y PLANIFICACIÓN DE RUTAS EN MÓVIL)

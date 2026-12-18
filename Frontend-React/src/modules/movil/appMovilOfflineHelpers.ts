@@ -14,6 +14,7 @@ export type TabMovil =
   | 'perfil'
   | 'admin_envivo'
   | 'admin_logistica'
+  | 'admin_gestion'
   | 'taller_flota'
   | 'taller_mantenimiento'
   | 'receptoria_entrada'

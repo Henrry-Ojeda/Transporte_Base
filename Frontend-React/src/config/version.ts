@@ -21,12 +21,12 @@ export interface VersionInfo {
 
 export const VERSION_DATA: VersionInfo = {
   major: 3,
-  minor: 107,
+  minor: 108,
   patch: 0,
-  tag: 'v3.107.0',
+  tag: 'v3.108.0',
   ultimaActualizacion: '2026-12-18',
   tipoUltimoCambio: 'DISEÑO_LOGICA',
-  descripcion: 'v3.107.0: Reglas operativas multi-ticket y anti-duplicados diarios en Web, PWA, Expo y Backend: hasta 2 tickets normales abiertos por chofer/día (devueltos de Receptoría no cuentan), recolección mañana/tarde de la misma finca bloqueando estrictamente mismos litros + tipo de leche + acidez el mismo día, y bloqueo temporal por otro chofer solo mientras su ticket esté abierto.',
+  descripcion: 'v3.108.0: Centro de Gestión Gerencial Móvil en PWA y Expo (5.ª pestaña Gestión en modo Admin + píldoras rápidas BCV/Semana + carga lazy): Historial Tasas BCV con calculadora USD/Bs, Semanas Operativas, Fincas con captura GPS en sitio, Propietarios con WhatsApp/llamada, Adelantos y Amortizaciones, y Abonos a Compañías con imputación inteligente.',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

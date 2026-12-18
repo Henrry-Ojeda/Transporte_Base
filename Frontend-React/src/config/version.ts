@@ -21,12 +21,12 @@ export interface VersionInfo {
 
 export const VERSION_DATA: VersionInfo = {
   major: 3,
-  minor: 104,
-  patch: 5,
-  tag: 'v3.104.5',
+  minor: 105,
+  patch: 0,
+  tag: 'v3.105.0',
   ultimaActualizacion: '2026-12-18',
   tipoUltimoCambio: 'DISEÑO_LOGICA',
-  descripcion: 'v3.104.5: Conciliación exacta por pierna confirmada en tickets mixtos parcialmente validados (ej. Sem. 50 #21505) y exclusión de despachos directos EN VIA (#21514/#20871) de Recolectado Confirmado, más indicador de despachos EN VIA sin validar.',
+  descripcion: 'v3.105.0: Reestructuración Piernas Explícitas de Viajes (Migración 38): columnas TipoMovimiento, TipoServicioId y LitrosCampoAsignados persistidas en todas las rutas de escritura + Motor Único de KPIs en BalanceVolumetricoRepository consumido directamente por Dashboard, Balance y Administración.',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

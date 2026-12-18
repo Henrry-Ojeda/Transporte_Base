@@ -312,9 +312,9 @@ namespace TrazaLac.Infrastructure.Repositories
 
             var query = @"
                 INSERT INTO TB_CONTROL_COMPANIAS 
-                (Fecha, UsuarioId, CompaniaId, CicloId, LitrosDespachados, LitrosRecibidosCompania, DiferenciaLitros, PorcentajeMerma, Estado, TipoLeche, Observacion, FechaSalida, CreatedAt, CreatedBy)
+                (Fecha, UsuarioId, CompaniaId, CicloId, LitrosDespachados, LitrosRecibidosCompania, DiferenciaLitros, PorcentajeMerma, Estado, TipoLeche, Observacion, TipoMovimiento, TipoServicioId, FechaSalida, CreatedAt, CreatedBy)
                 VALUES 
-                (@fecha, @usuarioId, @companiaId, @cicloId, @litrosDespachados, NULL, 0, 0.00, 'EN VIA', @tipoLeche, @observacion, GETDATE(), GETDATE(), @creadoPor);
+                (@fecha, @usuarioId, @companiaId, @cicloId, @litrosDespachados, NULL, 0, 0.00, 'EN VIA', @tipoLeche, @observacion, 'SALIDA_PLANTA', ISNULL((SELECT TOP 1 TipoServicioId FROM TB_COMPANIAS WHERE Id = @companiaId), 1), GETDATE(), GETDATE(), @creadoPor);
                 SELECT CAST(SCOPE_IDENTITY() AS BIGINT);";
 
             var id = await connection.ExecuteScalarAsync<long>(query, new
@@ -438,9 +438,13 @@ namespace TrazaLac.Infrastructure.Repositories
                 {
                     await connection.ExecuteAsync(@"
                         INSERT INTO TB_ENTREGAS_COMPANIA 
-                        (CicloId, CompaniaId, UsuarioId, Fecha, Litros, TipoLeche, Observacion, CreatedAt, CreatedBy)
+                        (CicloId, CompaniaId, UsuarioId, Fecha, Litros, TipoLeche, Observacion, ControlRutaId, ControlCompaniaId, TipoMovimiento, TipoServicioId, LitrosCampoAsignados, CreatedAt, CreatedBy)
                         VALUES 
-                        (@cicloId, @companiaId, @usuarioId, @fecha, @litros, @tipoPrimer, @obs, GETDATE(), @modificadoPor);",
+                        (@cicloId, @companiaId, @usuarioId, @fecha, @litros, @tipoPrimer, @obs, @cRutaId, @ccId,
+                         ISNULL(@tipoMov, CASE WHEN @cRutaId IS NULL THEN 'SALIDA_PLANTA' ELSE 'ENTREGA_DIRECTA' END),
+                         ISNULL(@tipoServ, ISNULL((SELECT TOP 1 TipoServicioId FROM TB_COMPANIAS WHERE Id = @companiaId), 1)),
+                         CASE WHEN @cRutaId IS NOT NULL THEN @litros ELSE NULL END,
+                         GETDATE(), @modificadoPor);",
                         new
                         {
                             cicloId = cicloId.Value,
@@ -450,6 +454,10 @@ namespace TrazaLac.Infrastructure.Repositories
                             litros = primer.LitrosRecibidos,
                             tipoPrimer,
                             obs = $"Entrega #{id} {tipoPrefix0.Trim()}. {primer.Observacion ?? dto.Observacion}".Trim(),
+                            cRutaId = (long?)control.ControlRutaId,
+                            ccId = id,
+                            tipoMov = (string?)control.TipoMovimiento,
+                            tipoServ = (int?)control.TipoServicioId,
                             modificadoPor
                         });
                 }
@@ -467,9 +475,13 @@ namespace TrazaLac.Infrastructure.Repositories
 
                     var extraId = await connection.ExecuteScalarAsync<long>(@"
                         INSERT INTO TB_CONTROL_COMPANIAS 
-                        (Fecha, UsuarioId, CompaniaId, CicloId, LitrosDespachados, LitrosRecibidosCompania, DiferenciaLitros, PorcentajeMerma, Estado, TipoLeche, Observacion, ControlRutaId, FechaSalida, FechaEntrega, CreatedAt, CreatedBy, ModifiedAt, ModifiedBy)
+                        (Fecha, UsuarioId, CompaniaId, CicloId, LitrosDespachados, LitrosRecibidosCompania, DiferenciaLitros, PorcentajeMerma, Estado, TipoLeche, Observacion, ControlRutaId, TipoMovimiento, TipoServicioId, LitrosCampoAsignados, FechaSalida, FechaEntrega, CreatedAt, CreatedBy, ModifiedAt, ModifiedBy)
                         VALUES 
-                        (@fecha, @usuarioId, @companiaId, @cicloId, @litros, @litros, 0, 0.00, 'FINALIZADO', @tipoDesg, @obs, @controlRutaId, @fechaSalida, GETDATE(), GETDATE(), @modificadoPor, GETDATE(), @modificadoPor);
+                        (@fecha, @usuarioId, @companiaId, @cicloId, @litros, @litros, 0, 0.00, 'FINALIZADO', @tipoDesg, @obs, @controlRutaId,
+                         ISNULL(@tipoMov, CASE WHEN @controlRutaId IS NULL THEN 'SALIDA_PLANTA' ELSE 'ENTREGA_DIRECTA' END),
+                         ISNULL((SELECT TOP 1 TipoServicioId FROM TB_COMPANIAS WHERE Id = @companiaId), 1),
+                         CASE WHEN @controlRutaId IS NOT NULL THEN @litros ELSE NULL END,
+                         @fechaSalida, GETDATE(), GETDATE(), @modificadoPor, GETDATE(), @modificadoPor);
                         SELECT CAST(SCOPE_IDENTITY() AS BIGINT);",
                         new
                         {
@@ -480,7 +492,8 @@ namespace TrazaLac.Infrastructure.Repositories
                             litros = desg.LitrosRecibidos,
                             tipoDesg,
                             obs = obsExtra,
-                            controlRutaId = control.ControlRutaId,
+                            controlRutaId = (long?)control.ControlRutaId,
+                            tipoMov = (string?)control.TipoMovimiento,
                             fechaSalida = control.FechaSalida ?? control.Fecha,
                             modificadoPor
                         });
@@ -489,9 +502,13 @@ namespace TrazaLac.Infrastructure.Repositories
                     {
                         await connection.ExecuteAsync(@"
                             INSERT INTO TB_ENTREGAS_COMPANIA 
-                            (CicloId, CompaniaId, UsuarioId, Fecha, Litros, TipoLeche, Observacion, CreatedAt, CreatedBy)
+                            (CicloId, CompaniaId, UsuarioId, Fecha, Litros, TipoLeche, Observacion, ControlRutaId, ControlCompaniaId, TipoMovimiento, TipoServicioId, LitrosCampoAsignados, CreatedAt, CreatedBy)
                             VALUES 
-                            (@cicloId, @companiaId, @usuarioId, @fecha, @litros, @tipoDesg, @obs, GETDATE(), @modificadoPor);",
+                            (@cicloId, @companiaId, @usuarioId, @fecha, @litros, @tipoDesg, @obs, @controlRutaId, @extraId,
+                             ISNULL(@tipoMov, CASE WHEN @controlRutaId IS NULL THEN 'SALIDA_PLANTA' ELSE 'ENTREGA_DIRECTA' END),
+                             ISNULL((SELECT TOP 1 TipoServicioId FROM TB_COMPANIAS WHERE Id = @companiaId), 1),
+                             CASE WHEN @controlRutaId IS NOT NULL THEN @litros ELSE NULL END,
+                             GETDATE(), @modificadoPor);",
                             new
                             {
                                 cicloId = cicloId.Value,
@@ -501,6 +518,9 @@ namespace TrazaLac.Infrastructure.Repositories
                                 litros = desg.LitrosRecibidos,
                                 tipoDesg,
                                 obs = $"Entrega Desglose #{extraId} (Orig #{id}) {tipoPrefix.Trim()}. {desg.Observacion ?? dto.Observacion}".Trim(),
+                                controlRutaId = (long?)control.ControlRutaId,
+                                extraId,
+                                tipoMov = (string?)control.TipoMovimiento,
                                 modificadoPor
                             });
                     }
@@ -614,9 +634,13 @@ namespace TrazaLac.Infrastructure.Repositories
                     {
                         await connection.ExecuteAsync(@"
                             INSERT INTO TB_ENTREGAS_COMPANIA 
-                            (CicloId, CompaniaId, UsuarioId, Fecha, Litros, TipoLeche, Observacion, ControlRutaId, ControlCompaniaId, CreatedAt, CreatedBy)
+                            (CicloId, CompaniaId, UsuarioId, Fecha, Litros, TipoLeche, Observacion, ControlRutaId, ControlCompaniaId, TipoMovimiento, TipoServicioId, LitrosCampoAsignados, CreatedAt, CreatedBy)
                             VALUES 
-                            (@cicloId, @companiaId, @usuarioId, @fecha, @litros, @tipoFinal, @obs, @cRutaId, @id, GETDATE(), @modificadoPor);",
+                            (@cicloId, @companiaId, @usuarioId, @fecha, @litros, @tipoFinal, @obs, @cRutaId, @id,
+                             ISNULL(@tipoMov, CASE WHEN @cRutaId IS NULL THEN 'SALIDA_PLANTA' ELSE 'ENTREGA_DIRECTA' END),
+                             ISNULL(@tipoServ, ISNULL((SELECT TOP 1 TipoServicioId FROM TB_COMPANIAS WHERE Id = @companiaId), 1)),
+                             ISNULL(@litrosCampo, CASE WHEN @cRutaId IS NOT NULL THEN @despachados ELSE NULL END),
+                             GETDATE(), @modificadoPor);",
                             new
                             {
                                 cicloId = cicloId.Value,
@@ -628,6 +652,10 @@ namespace TrazaLac.Infrastructure.Repositories
                                 obs = obsEntrega,
                                 cRutaId = (long?)control.ControlRutaId,
                                 id,
+                                tipoMov = (string?)control.TipoMovimiento,
+                                tipoServ = (int?)control.TipoServicioId,
+                                litrosCampo = (int?)control.LitrosCampoAsignados,
+                                despachados,
                                 modificadoPor
                             });
                     }
@@ -790,9 +818,13 @@ namespace TrazaLac.Infrastructure.Repositories
                     {
                         await connection.ExecuteAsync(@"
                             INSERT INTO TB_ENTREGAS_COMPANIA 
-                            (CicloId, CompaniaId, UsuarioId, Fecha, Litros, TipoLeche, Observacion, ControlRutaId, ControlCompaniaId, CreatedAt, CreatedBy)
+                            (CicloId, CompaniaId, UsuarioId, Fecha, Litros, TipoLeche, Observacion, ControlRutaId, ControlCompaniaId, TipoMovimiento, TipoServicioId, LitrosCampoAsignados, CreatedAt, CreatedBy)
                             VALUES 
-                            (@cicloId, @companiaId, @choferId, @fecha, @litrosEntrega, @tipoLeche, @obs, @cRutaId, @id, GETDATE(), @modificadoPor);",
+                            (@cicloId, @companiaId, @choferId, @fecha, @litrosEntrega, @tipoLeche, @obs, @cRutaId, @id,
+                             ISNULL(@tipoMov, CASE WHEN @cRutaId IS NULL THEN 'SALIDA_PLANTA' ELSE 'ENTREGA_DIRECTA' END),
+                             ISNULL(@tipoServ, ISNULL((SELECT TOP 1 TipoServicioId FROM TB_COMPANIAS WHERE Id = @companiaId), 1)),
+                             ISNULL(@litrosCampo, CASE WHEN @cRutaId IS NOT NULL THEN @litrosEntrega ELSE NULL END),
+                             GETDATE(), @modificadoPor);",
                             new
                             {
                                 cicloId,
@@ -804,6 +836,9 @@ namespace TrazaLac.Infrastructure.Repositories
                                 obs = obsEntrega,
                                 cRutaId = (long?)control.ControlRutaId,
                                 id,
+                                tipoMov = (string?)control.TipoMovimiento,
+                                tipoServ = (int?)control.TipoServicioId,
+                                litrosCampo = (int?)control.LitrosCampoAsignados,
                                 modificadoPor
                             });
                     }

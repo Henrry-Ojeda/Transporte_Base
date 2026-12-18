@@ -541,9 +541,9 @@ namespace TrazaLac.Infrastructure.Repositories
                         {
                             await connection.ExecuteAsync(@"
                                 INSERT INTO TB_CONTROL_COMPANIAS 
-                                (Fecha, UsuarioId, CompaniaId, CicloId, LitrosDespachados, LitrosRecibidosCompania, DiferenciaLitros, PorcentajeMerma, Estado, TipoLeche, Observacion, ControlRutaId, FechaSalida, FechaLlegada, CreatedAt, CreatedBy)
+                                (Fecha, UsuarioId, CompaniaId, CicloId, LitrosDespachados, LitrosRecibidosCompania, DiferenciaLitros, PorcentajeMerma, Estado, TipoLeche, Observacion, ControlRutaId, TipoMovimiento, TipoServicioId, LitrosCampoAsignados, FechaSalida, FechaLlegada, CreatedAt, CreatedBy)
                                 VALUES 
-                                (@fechaRuta, @choferEfectivo, @targetCompaniaId, @cicloId, @litrosDespacho, @litrosRecibidos, @dif, @merma, @estadoDespacho, 'VACA', @obsDespacho, @ticketId, GETDATE(), CASE WHEN @estadoDespacho = 'FINALIZADO' THEN GETDATE() ELSE NULL END, GETDATE(), @choferEfectivo)",
+                                (@fechaRuta, @choferEfectivo, @targetCompaniaId, @cicloId, @litrosDespacho, @litrosRecibidos, @dif, @merma, @estadoDespacho, 'VACA', @obsDespacho, @ticketId, 'ENTREGA_DIRECTA', ISNULL((SELECT TOP 1 TipoServicioId FROM TB_COMPANIAS WHERE Id = @targetCompaniaId), 1), @litrosDespacho, GETDATE(), CASE WHEN @estadoDespacho = 'FINALIZADO' THEN GETDATE() ELSE NULL END, GETDATE(), @choferEfectivo)",
                                 new { fechaRuta, choferEfectivo, targetCompaniaId, cicloId, litrosDespacho, litrosRecibidos, dif, merma, estadoDespacho, obsDespacho, ticketId }, transaction);
                         }
 

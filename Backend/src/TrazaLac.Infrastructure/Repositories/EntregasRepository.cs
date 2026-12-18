@@ -213,9 +213,12 @@ namespace TrazaLac.Infrastructure.Repositories
 
             var sqlInsert = @"
                 INSERT INTO TB_ENTREGAS_COMPANIA 
-                (CicloId, CompaniaId, UsuarioId, Fecha, Litros, Observacion, CreatedAt, CreatedBy)
+                (CicloId, CompaniaId, UsuarioId, Fecha, Litros, Observacion, TipoMovimiento, TipoServicioId, CreatedAt, CreatedBy)
                 VALUES 
-                (@cicloId, @companiaId, @conductorId, @fecha, @litros, @observacion, GETDATE(), @conductorId);
+                (@cicloId, @companiaId, @conductorId, @fecha, @litros, @observacion,
+                 CASE WHEN EXISTS (SELECT 1 FROM TB_COMPANIAS c WHERE c.Id = @companiaId AND (ISNULL(c.EsPrincipal, 0) = 1 OR UPPER(ISNULL(c.Nombre, '')) LIKE '%RECEPTOR%' OR UPPER(ISNULL(c.Nombre, '')) LIKE '%PLANTA PRINCIPAL%')) THEN 'ENTRADA_SILO' ELSE 'SALIDA_PLANTA' END,
+                 ISNULL((SELECT TOP 1 TipoServicioId FROM TB_COMPANIAS WHERE Id = @companiaId), 1),
+                 GETDATE(), @conductorId);
                 SELECT CAST(SCOPE_IDENTITY() as int);";
 
             return await connection.ExecuteScalarAsync<int>(sqlInsert, new
@@ -546,11 +549,11 @@ namespace TrazaLac.Infrastructure.Repositories
                     INSERT INTO TB_CONTROL_COMPANIAS
                     (Fecha, UsuarioId, CompaniaId, CicloId, LitrosDespachados, LitrosRecibidosCompania,
                      DiferenciaLitros, PorcentajeMerma, Estado, TipoLeche, Observacion,
-                     ControlRutaId, FechaSalida, CreatedAt, CreatedBy)
+                     ControlRutaId, TipoMovimiento, TipoServicioId, LitrosCampoAsignados, FechaSalida, CreatedAt, CreatedBy)
                     VALUES
                     (@fechaOp, @usuarioIdOtros, @receptoriaId, @cicloFinal, @litros, NULL,
                      0, 0, 'EN VIA', @tipoLeche, @obsTexto,
-                     @controlRutaId, GETDATE(), GETDATE(), @receptorUserId);",
+                     @controlRutaId, 'ENTRADA_SILO', 1, @litros, GETDATE(), GETDATE(), @receptorUserId);",
                     new { fechaOp, usuarioIdOtros, receptoriaId = receptoriaId.Value, cicloFinal, litros = dto.Litros, tipoLeche, obsTexto, controlRutaId, receptorUserId },
                     transaction: transaction);
 

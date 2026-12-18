@@ -82,9 +82,13 @@ namespace TrazaLac.Infrastructure.Repositories
 
             var insertSql = @"
                 INSERT INTO TB_CONTROL_COMPANIAS 
-                (Fecha, UsuarioId, CompaniaId, CicloId, LitrosDespachados, LitrosRecibidosCompania, DiferenciaLitros, PorcentajeMerma, Estado, TipoLeche, Observacion, ControlRutaId, FechaSalida, CreatedAt, CreatedBy)
+                (Fecha, UsuarioId, CompaniaId, CicloId, LitrosDespachados, LitrosRecibidosCompania, DiferenciaLitros, PorcentajeMerma, Estado, TipoLeche, Observacion, ControlRutaId, TipoMovimiento, TipoServicioId, LitrosCampoAsignados, FechaSalida, CreatedAt, CreatedBy)
                 VALUES 
-                (@fecha, @choferDespacho, @companiaId, @cicloId, @litrosDespacho, NULL, 0, 0.00, 'EN VIA', @tipoLeche, @obs, @controlRutaId, GETDATE(), GETDATE(), @usuarioId);
+                (@fecha, @choferDespacho, @companiaId, @cicloId, @litrosDespacho, NULL, 0, 0.00, 'EN VIA', @tipoLeche, @obs, @controlRutaId,
+                 CASE WHEN EXISTS (SELECT 1 FROM TB_COMPANIAS c WHERE c.Id = @companiaId AND (ISNULL(c.EsPrincipal, 0) = 1 OR UPPER(ISNULL(c.Nombre, '')) LIKE '%RECEPTOR%' OR UPPER(ISNULL(c.Nombre, '')) LIKE '%PLANTA PRINCIPAL%')) THEN 'ENTRADA_SILO' ELSE 'ENTREGA_DIRECTA' END,
+                 ISNULL((SELECT TOP 1 TipoServicioId FROM TB_COMPANIAS WHERE Id = @companiaId), 1),
+                 @litrosDespacho,
+                 GETDATE(), GETDATE(), @usuarioId);
                 SELECT CAST(SCOPE_IDENTITY() AS BIGINT);";
 
             long primerControlCompaniaId = 0;

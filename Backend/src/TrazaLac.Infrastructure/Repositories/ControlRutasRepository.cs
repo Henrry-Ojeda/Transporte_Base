@@ -1872,21 +1872,21 @@ namespace TrazaLac.Infrastructure.Repositories
             int totalFinca = totalDespachadoExterno > 0 ? Math.Max(0, totalFincaBruto - totalDespachadoExterno) : totalFincaBruto;
 
             // Desglose separado por Tipo de Leche (VACA / BUFALA / ACIDA) + Compañías de Transporte enviadas a Receptoría (100% dinámico)
-            var desgloseRegistros = new List<(string TipoLeche, int Litros, string ObservacionRegistro, string ResumenCorto)>();
+            var desgloseRegistros = new List<(string TipoLeche, int Litros, string ObservacionRegistro, string ResumenCorto, int TipoServicioId, int? LitrosCampoAsignados)>();
             if ((dto.LitrosRecibidosVaca ?? 0) > 0)
             {
                 int lts = dto.LitrosRecibidosVaca!.Value;
-                desgloseRegistros.Add(("VACA", lts, $"Descarga en Receptoría (VACA) desde Viaje #{controlRutaId}", $"VACA: {lts} L"));
+                desgloseRegistros.Add(("VACA", lts, $"Descarga en Receptoría (VACA) desde Viaje #{controlRutaId}", $"VACA: {lts} L", 1, null));
             }
             if ((dto.LitrosRecibidosBufala ?? 0) > 0)
             {
                 int lts = dto.LitrosRecibidosBufala!.Value;
-                desgloseRegistros.Add(("BUFALA", lts, $"Descarga en Receptoría (BUFALA) desde Viaje #{controlRutaId}", $"BUFALA: {lts} L"));
+                desgloseRegistros.Add(("BUFALA", lts, $"Descarga en Receptoría (BUFALA) desde Viaje #{controlRutaId}", $"BUFALA: {lts} L", 1, null));
             }
             if ((dto.LitrosRecibidosAcida ?? 0) > 0)
             {
                 int lts = dto.LitrosRecibidosAcida!.Value;
-                desgloseRegistros.Add(("ACIDA", lts, $"Descarga en Receptoría (ACIDA) desde Viaje #{controlRutaId}", $"ACIDA: {lts} L"));
+                desgloseRegistros.Add(("ACIDA", lts, $"Descarga en Receptoría (ACIDA) desde Viaje #{controlRutaId}", $"ACIDA: {lts} L", 1, null));
             }
 
             var etiquetasTransporte = new List<string>();
@@ -1907,7 +1907,9 @@ namespace TrazaLac.Infrastructure.Repositories
                         tipoNorm,
                         itemTr.LitrosRecibidos,
                         $"{tagTr} • Viaje #{controlRutaId}" + (!string.IsNullOrWhiteSpace(dto.Observacion) ? $" • {dto.Observacion.Trim()}" : ""),
-                        $"TRANSPORTE {compNom}: {itemTr.LitrosRecibidos} L"
+                        $"TRANSPORTE {compNom}: {itemTr.LitrosRecibidos} L",
+                        2,
+                        itemTr.LitrosCampo > 0 ? itemTr.LitrosCampo : itemTr.LitrosRecibidos
                     ));
                 }
             }
@@ -1919,7 +1921,7 @@ namespace TrazaLac.Infrastructure.Repositories
             if (desgloseRegistros.Count == 0 && litrosRecibidosTotal > 0)
             {
                 var tipoFallback = string.IsNullOrWhiteSpace(dto.TipoLeche) ? "VACA" : dto.TipoLeche.Trim().ToUpperInvariant();
-                desgloseRegistros.Add((tipoFallback, litrosRecibidosTotal, $"Descarga en Receptoría ({tipoFallback}) desde Viaje #{controlRutaId}", $"{tipoFallback}: {litrosRecibidosTotal} L"));
+                desgloseRegistros.Add((tipoFallback, litrosRecibidosTotal, $"Descarga en Receptoría ({tipoFallback}) desde Viaje #{controlRutaId}", $"{tipoFallback}: {litrosRecibidosTotal} L", 1, totalFinca > 0 ? totalFinca : (int?)null));
             }
 
             string resumenDesgloseTxt = desgloseRegistros.Count > 0
@@ -1994,8 +1996,8 @@ namespace TrazaLac.Infrastructure.Repositories
                 foreach (var itemReg in desgloseRegistros)
                 {
                     await connection.ExecuteAsync(@"
-                        INSERT INTO TB_ENTREGAS_COMPANIA (CicloId, CompaniaId, UsuarioId, Fecha, Litros, TipoLeche, Observacion, ControlRutaId, CreatedAt, CreatedBy)
-                        VALUES (@cicloId, @compReceptoriaId, @choferId, @fecha, @litros, @tipoLeche, @obs, @controlRutaId, DATEADD(hour, -4, GETUTCDATE()), @usuarioId);",
+                        INSERT INTO TB_ENTREGAS_COMPANIA (CicloId, CompaniaId, UsuarioId, Fecha, Litros, TipoLeche, Observacion, ControlRutaId, TipoMovimiento, TipoServicioId, LitrosCampoAsignados, CreatedAt, CreatedBy)
+                        VALUES (@cicloId, @compReceptoriaId, @choferId, @fecha, @litros, @tipoLeche, @obs, @controlRutaId, 'ENTRADA_SILO', @tipoServicioId, @litrosCampoAsignados, DATEADD(hour, -4, GETUTCDATE()), @usuarioId);",
                         new
                         {
                             cicloId = (int?)viaje.CicloId,
@@ -2006,6 +2008,8 @@ namespace TrazaLac.Infrastructure.Repositories
                             tipoLeche = itemReg.TipoLeche,
                             obs = itemReg.ObservacionRegistro,
                             controlRutaId,
+                            tipoServicioId = itemReg.TipoServicioId,
+                            litrosCampoAsignados = itemReg.LitrosCampoAsignados,
                             usuarioId
                         });
                 }
@@ -2059,9 +2063,9 @@ namespace TrazaLac.Infrastructure.Repositories
 
                 var insertCompSql = @"
                     INSERT INTO TB_CONTROL_COMPANIAS 
-                    (Fecha, UsuarioId, CompaniaId, CicloId, LitrosDespachados, LitrosRecibidosCompania, DiferenciaLitros, PorcentajeMerma, Estado, TipoLeche, Observacion, ControlRutaId, FechaSalida, CreatedAt, CreatedBy)
+                    (Fecha, UsuarioId, CompaniaId, CicloId, LitrosDespachados, LitrosRecibidosCompania, DiferenciaLitros, PorcentajeMerma, Estado, TipoLeche, Observacion, ControlRutaId, TipoMovimiento, TipoServicioId, FechaSalida, CreatedAt, CreatedBy)
                     VALUES 
-                    (@fecha, @choferDespacho, @companiaId, @cicloId, @litrosDespacho, NULL, 0, 0.00, 'EN VIA', @tipoLeche, @obs, @controlRutaId, GETDATE(), GETDATE(), @usuarioId);
+                    (@fecha, @choferDespacho, @companiaId, @cicloId, @litrosDespacho, NULL, 0, 0.00, 'EN VIA', @tipoLeche, @obs, @controlRutaId, 'SALIDA_PLANTA', ISNULL((SELECT TOP 1 TipoServicioId FROM TB_COMPANIAS WHERE Id = @companiaId), 1), GETDATE(), GETDATE(), @usuarioId);
                     SELECT CAST(SCOPE_IDENTITY() AS BIGINT);";
 
                 int primerCompaniaId = 0;
@@ -2246,8 +2250,8 @@ namespace TrazaLac.Infrastructure.Repositories
             else
             {
                 await connection.ExecuteAsync(@"
-                    INSERT INTO TB_ENTREGAS_COMPANIA (CicloId, CompaniaId, UsuarioId, Fecha, Litros, Observacion, ControlRutaId, CreatedAt, CreatedBy)
-                    VALUES (@cicloId, @companiaId, @choferId, @fecha, @litros, @obs, @controlRutaId, GETDATE(), @usuarioId);",
+                    INSERT INTO TB_ENTREGAS_COMPANIA (CicloId, CompaniaId, UsuarioId, Fecha, Litros, Observacion, ControlRutaId, TipoMovimiento, TipoServicioId, LitrosCampoAsignados, CreatedAt, CreatedBy)
+                    VALUES (@cicloId, @companiaId, @choferId, @fecha, @litros, @obs, @controlRutaId, 'ENTREGA_DIRECTA', ISNULL((SELECT TOP 1 TipoServicioId FROM TB_COMPANIAS WHERE Id = @companiaId), 1), @litros, GETDATE(), @usuarioId);",
                     new
                     {
                         cicloId = (int?)viaje.CicloId,
@@ -2339,8 +2343,13 @@ namespace TrazaLac.Infrastructure.Repositories
                     else
                     {
                         await connection.ExecuteAsync(@"
-                            INSERT INTO TB_ENTREGAS_COMPANIA (CicloId, CompaniaId, UsuarioId, Fecha, Litros, TipoLeche, Observacion, ControlRutaId, ControlCompaniaId, CreatedAt, CreatedBy)
-                            VALUES (@cicloId, @targetCompId, @choferId, @fecha, @ltsDesp, @tipoLecheDesp, @obsDesp, @controlRutaId, @despId, GETDATE(), @usuarioId);",
+                            INSERT INTO TB_ENTREGAS_COMPANIA (CicloId, CompaniaId, UsuarioId, Fecha, Litros, TipoLeche, Observacion, ControlRutaId, ControlCompaniaId, TipoMovimiento, TipoServicioId, LitrosCampoAsignados, CreatedAt, CreatedBy)
+                            VALUES (
+                                @cicloId, @targetCompId, @choferId, @fecha, @ltsDesp, @tipoLecheDesp, @obsDesp, @controlRutaId, @despId,
+                                ISNULL((SELECT TOP 1 TipoMovimiento FROM TB_CONTROL_COMPANIAS WHERE Id = @despId), 'ENTREGA_DIRECTA'),
+                                ISNULL((SELECT TOP 1 TipoServicioId FROM TB_CONTROL_COMPANIAS WHERE Id = @despId), ISNULL((SELECT TOP 1 TipoServicioId FROM TB_COMPANIAS WHERE Id = @targetCompId), 1)),
+                                ISNULL((SELECT TOP 1 LitrosCampoAsignados FROM TB_CONTROL_COMPANIAS WHERE Id = @despId), @ltsDesp),
+                                GETDATE(), @usuarioId);",
                             new
                             {
                                 cicloId = (int?)viaje.CicloId,
@@ -2372,8 +2381,8 @@ namespace TrazaLac.Infrastructure.Repositories
                 if (totalEntregasPrevias == 0)
                 {
                     await connection.ExecuteAsync(@"
-                        INSERT INTO TB_ENTREGAS_COMPANIA (CicloId, CompaniaId, UsuarioId, Fecha, Litros, TipoLeche, Observacion, ControlRutaId, CreatedAt, CreatedBy)
-                        VALUES (@cicloId, @companiaId, @choferId, @fecha, @litros, 'VACA', @obs, @controlRutaId, GETDATE(), @usuarioId);",
+                        INSERT INTO TB_ENTREGAS_COMPANIA (CicloId, CompaniaId, UsuarioId, Fecha, Litros, TipoLeche, Observacion, ControlRutaId, TipoMovimiento, TipoServicioId, LitrosCampoAsignados, CreatedAt, CreatedBy)
+                        VALUES (@cicloId, @companiaId, @choferId, @fecha, @litros, 'VACA', @obs, @controlRutaId, 'ENTREGA_DIRECTA', ISNULL((SELECT TOP 1 TipoServicioId FROM TB_COMPANIAS WHERE Id = @companiaId), 1), @litros, GETDATE(), @usuarioId);",
                         new
                         {
                             cicloId = (int?)viaje.CicloId,

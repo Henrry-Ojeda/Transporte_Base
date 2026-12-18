@@ -266,6 +266,86 @@ export const DashboardPage: React.FC = () => {
   const metricas = useMemo(() => {
     const bal = dashboardData?.balance;
 
+    // Fuente única del servidor (BalanceVolumetricoRepository.ConstruirResumenServiciosAsync — Piernas Explícitas)
+    const rs = bal?.resumenServicios;
+    if (rs && rs.servicioPropio && rs.transporteTerceros) {
+      const sp = rs.servicioPropio;
+      const tt = rs.transporteTerceros;
+      const stockInicialSilos = Number(bal.stockInicialTanque ?? 0);
+      const stockActualSilos = Number(bal.stockActualTanque ?? 0);
+      const ajusteFinalSiloLitros = Number(bal.ajusteFinalSiloLitros ?? 0);
+
+      const diffRutaLitros = Number(sp.diferenciaLitros ?? 0);
+      const diffTranspLitros = Number(tt.diferenciaLitros ?? 0);
+      const diffGlobalLitros = -Number(bal.totalMermaConsolidada ?? 0);
+      const totalDesp = Number(rs.totalDespachadoPlantas ?? 0);
+      const totalRec = Number(rs.totalRecibidoPlantas ?? 0);
+      const variacionQueseras = Number(rs.variacionPlantas ?? (totalRec - totalDesp));
+
+      return {
+        ltsRutaFincas: Number(sp.litrosFincas ?? 0),
+        ltsRutaConfirmadaFincas: Number(sp.litrosConfirmados ?? 0),
+        ltsRutaPendienteFincas: Number(sp.litrosPendientes ?? 0),
+        fincasRutaCount: Number(sp.fincasCount ?? 0),
+        ltsRutaReceptoria: Number(sp.entradasSilos ?? 0),
+        ltsRutaDirecta: Number(sp.entregasDirectas ?? 0),
+        descargasRutaCount: Number(sp.descargasSilosCount ?? 0),
+        ltsRutaDespachada: Number(sp.despachadoRecibidoTotal ?? 0),
+        despachosRutaCount: Number(sp.despachosCount ?? 0),
+        queserasRutaCount: Number(sp.queserasCount ?? 0),
+        diffRutaLitros,
+        mermaRutaLitros: Math.abs(diffRutaLitros),
+        mermaRutaPct: Number(sp.mermaPct ?? 0),
+        esSobranteRuta: diffRutaLitros > 0,
+        ltsRutaEnTanque: stockActualSilos,
+        stockInicialSilos,
+
+        ltsTranspFincas: Number(tt.litrosFincas ?? 0),
+        ltsTranspConfirmadaFincas: Number(tt.litrosConfirmados ?? 0),
+        ltsTranspPendienteFincas: Number(tt.litrosPendientes ?? 0),
+        fincasTranspCount: Number(tt.fincasCount ?? 0),
+        ltsTranspReceptoria: Number(tt.entregasDirectas ?? 0),
+        ltsTranspDirecta: Number(tt.entregasDirectas ?? 0),
+        ltsTranspEnSilos: Number(tt.entradasSilos ?? 0),
+        ltsTranspTotalEntregadoPlanta: Number(tt.despachadoRecibidoTotal ?? 0),
+        plantasTranspCount: Number(tt.plantasDirectasCount ?? 0),
+        ltsTranspDespachada: Number(tt.despachadoRecibidoTotal ?? 0),
+        despachosTranspCount: Number(tt.despachosCount ?? 0),
+        diffTranspLitros,
+        esSobranteTransp: diffTranspLitros > 0,
+        mermaTranspLitros: Math.abs(diffTranspLitros),
+        mermaTranspPct: Number(tt.mermaPct ?? 0),
+        ltsTranspEnTanque: Number(tt.entradasSilos ?? 0),
+
+        ltsTotalLitrosGlobal: Number(sp.litrosFincas ?? 0) + Number(tt.litrosFincas ?? 0),
+        ltsTotalConfirmadoGlobal: Number(sp.litrosConfirmados ?? 0) + Number(tt.litrosConfirmados ?? 0),
+        ltsTotalPendienteGlobal: Number(sp.litrosPendientes ?? 0) + Number(tt.litrosPendientes ?? 0),
+        totalFincasGlobal: Number(sp.fincasCount ?? 0) + Number(tt.fincasCount ?? 0),
+        ltsTotalReceptoriaGlobal: Number(bal.totalEntradasTanque ?? (Number(sp.entradasSilos ?? 0) + Number(tt.entradasSilos ?? 0))),
+        ltsTotalDirectaGlobal: Number(sp.entregasDirectas ?? 0) + Number(tt.entregasDirectas ?? 0),
+        totalPlantasGlobal: Number(bal.proceso1_FincaReceptoria?.cantidadMovimientos ?? 0) + Number(bal.proceso2_FincaReceptoriaCompania?.cantidadMovimientos ?? 0),
+        ltsTotalDespachado: totalRec,
+        totalDespachosGlobalCount: Number(rs.despachosConfirmadosCount ?? 0),
+        despachosEnViaCount: Number(rs.despachosEnViaCount ?? 0),
+        despachosEnViaLitros: Number(rs.despachosEnViaLitros ?? 0),
+        ltsTotalEnTanqueGlobal: stockActualSilos,
+        ajusteFinalSiloLitros,
+        diffGlobalLitros,
+        mermaGlobalLitros: Math.abs(diffGlobalLitros),
+        mermaGlobalPct: Number(bal.porcentajeMermaConsolidada ?? 0),
+        esSobranteGlobal: diffGlobalLitros > 0,
+
+        totalDespachadoQueserasConfirmado: totalDesp,
+        totalRecibidoQueseras: totalRec,
+        ltsSalidasSilosDespachado: Number(rs.salidasSilosDespachado ?? 0),
+        ltsSalidasSilosRecibido: Number(rs.salidasSilosRecibido ?? 0),
+        variacionQueseras,
+        variacionPct: totalDesp > 0 ? (Math.abs(variacionQueseras) / totalDesp) * 100 : 0,
+        despachosExternosCount: Number(rs.despachosConfirmadosCount ?? 0),
+        queserasExternasCount: Number(sp.queserasCount ?? 0),
+      };
+    }
+
     const esServicioTransporte = (item: any) => {
       const tid = Number(item?.controlRutaId ?? item?.ControlRutaId ?? 0);
       if (tid > 0 && ticketLitrosServicioMap.has(tid)) {

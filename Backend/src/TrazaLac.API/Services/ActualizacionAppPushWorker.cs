@@ -22,6 +22,18 @@ namespace TrazaLac.API.Services
         private readonly IHttpClientFactory _httpClientFactory;
         private readonly IFirebaseFcmService _fcmService;
         private readonly ILogger<ActualizacionAppPushWorker> _logger;
+        private readonly SemaphoreSlim _runLock = new(1, 1);
+
+        public sealed record ResumenPushActualizacion(
+            string Tenant,
+            string Version,
+            int Activos,
+            int Elegibles,
+            int Enviados,
+            int Fallidos,
+            int Desactivados,
+            int CampanaInsertadas,
+            bool OmitidoYaNotificada);
 
         public ActualizacionAppPushWorker(
             IConfiguration configuration,
@@ -44,10 +56,10 @@ namespace TrazaLac.API.Services
             }
 
             var pollMinutes = _configuration.GetValue<int?>("AppMovil:PollMinutes")
-                ?? (int.TryParse(Environment.GetEnvironmentVariable("APP_VERSION_POLL_MINUTES"), out var envMin) ? envMin : 5);
-            if (pollMinutes < 1) pollMinutes = 5;
+                ?? (int.TryParse(Environment.GetEnvironmentVariable("APP_VERSION_POLL_MINUTES"), out var envMin) ? envMin : 2);
+            if (pollMinutes < 1) pollMinutes = 2;
 
-            _logger.LogInformation("[AutoUpdatePush] Iniciado. Intervalo de revisión: cada {Min} min.", pollMinutes);
+            _logger.LogWarning("[AutoUpdatePush] Iniciado. Intervalo de revisión: cada {Min} min.", pollMinutes);
 
             // Esperar breve arranque de Kestrel y SQL
             try
@@ -78,22 +90,29 @@ namespace TrazaLac.API.Services
             }
         }
 
-        private async Task RevisarYNotificarAsync(CancellationToken ct)
+        public async Task<List<ResumenPushActualizacion>> RevisarYNotificarAhoraAsync(
+            bool forzarReenvio = false,
+            CancellationToken ct = default)
         {
+            var resultados = new List<ResumenPushActualizacion>();
+            if (!_fcmService.EstaConfigurado) return resultados;
+
+            await _runLock.WaitAsync(ct);
             try
             {
                 var manifest = await ObtenerManifestAsync(ct);
                 if (manifest == null || string.IsNullOrWhiteSpace(manifest.Version))
-                    return;
+                    return resultados;
 
                 var tenants = await ObtenerTenantsActivosAsync(ct);
                 if (tenants.Count == 0)
-                    return;
+                    return resultados;
 
                 foreach (var tenant in tenants)
                 {
                     if (ct.IsCancellationRequested) break;
-                    await ProcesarTenantAsync(tenant, manifest, ct);
+                    var res = await ProcesarTenantAsync(tenant, manifest, forzarReenvio, ct);
+                    if (res != null) resultados.Add(res);
                 }
             }
             catch (OperationCanceledException)
@@ -104,6 +123,16 @@ namespace TrazaLac.API.Services
             {
                 _logger.LogWarning(ex, "[AutoUpdatePush] Error general durante revisión de versión APK.");
             }
+            finally
+            {
+                _runLock.Release();
+            }
+            return resultados;
+        }
+
+        private async Task RevisarYNotificarAsync(CancellationToken ct)
+        {
+            await RevisarYNotificarAhoraAsync(forzarReenvio: false, ct);
         }
 
         private async Task<AppVersionManifest?> ObtenerManifestAsync(CancellationToken ct)
@@ -182,7 +211,11 @@ namespace TrazaLac.API.Services
             return lista;
         }
 
-        private async Task ProcesarTenantAsync(TenantTarget tenant, AppVersionManifest manifest, CancellationToken ct)
+        private async Task<ResumenPushActualizacion?> ProcesarTenantAsync(
+            TenantTarget tenant,
+            AppVersionManifest manifest,
+            bool forzarReenvio,
+            CancellationToken ct)
         {
             try
             {
@@ -192,7 +225,7 @@ namespace TrazaLac.API.Services
                 var tieneTablaTokens = await db.ExecuteScalarAsync<int?>(
                     "SELECT CASE WHEN OBJECT_ID('TB_PUSH_TOKENS', 'U') IS NOT NULL THEN 1 ELSE 0 END");
                 if (tieneTablaTokens != 1)
-                    return;
+                    return null;
 
                 var tieneTablaParams = await db.ExecuteScalarAsync<int?>(
                     "SELECT CASE WHEN OBJECT_ID('TB_PARAMETROS_SISTEMA', 'U') IS NOT NULL THEN 1 ELSE 0 END") == 1;
@@ -205,10 +238,11 @@ namespace TrazaLac.API.Services
                         new { Clave = ParametroClave });
                 }
 
-                if (!string.IsNullOrWhiteSpace(ultimaNotificada) &&
+                if (!forzarReenvio &&
+                    !string.IsNullOrWhiteSpace(ultimaNotificada) &&
                     !EsVersionMasNueva(manifest.Version, ultimaNotificada))
                 {
-                    return;
+                    return new ResumenPushActualizacion(tenant.Codigo, manifest.Version, 0, 0, 0, 0, 0, 0, true);
                 }
 
                 var tokensActivos = (await db.QueryAsync<PushTokenRow>(@"
@@ -270,6 +304,35 @@ namespace TrazaLac.API.Services
                     }
                 }
 
+                // Respaldo en la campana 🔔 (TB_NOTIFICACIONES_MOVIL) para todos los usuarios activos del tenant,
+                // así nadie pierde el aviso aunque Android duerma el push FCM o no tuviera señal en ese segundo.
+                int campanaInsertadas = 0;
+                try
+                {
+                    var tieneTablaNotif = await db.ExecuteScalarAsync<int?>(
+                        "SELECT CASE WHEN OBJECT_ID('TB_NOTIFICACIONES_MOVIL', 'U') IS NOT NULL THEN 1 ELSE 0 END") == 1;
+                    if (tieneTablaNotif)
+                    {
+                        campanaInsertadas = await db.ExecuteAsync(@"
+                            INSERT INTO TB_NOTIFICACIONES_MOVIL (UsuarioId, Tipo, Titulo, Mensaje, FechaOperativa, ReferenciaId, Leido, CreatedAt)
+                            SELECT u.Id, 'ACTUALIZACION_APP', @Titulo, @Cuerpo, CAST(GETDATE() AS DATE), NULL, 0, GETDATE()
+                            FROM TB_USUARIOS u
+                            WHERE u.Activo = 1
+                              AND NOT EXISTS (
+                                  SELECT 1 FROM TB_NOTIFICACIONES_MOVIL n
+                                  WHERE n.UsuarioId = u.Id
+                                    AND n.Tipo = 'ACTUALIZACION_APP'
+                                    AND n.Titulo = @Titulo
+                                    AND n.CreatedAt >= DATEADD(hour, -24, GETDATE())
+                              );",
+                            new { Titulo = titulo, Cuerpo = cuerpo });
+                    }
+                }
+                catch (Exception exCamp)
+                {
+                    _logger.LogWarning(exCamp, "[AutoUpdatePush] No se pudo insertar respaldo en campana para {Tenant}.", tenant.Codigo);
+                }
+
                 int fallidosTransitorios = fallidos - desactivados;
                 if (tieneTablaParams && (tokensElegibles.Count == 0 || enviados > 0 || fallidosTransitorios == 0))
                 {
@@ -284,13 +347,25 @@ namespace TrazaLac.API.Services
                         new { Clave = ParametroClave, Valor = manifest.Version });
                 }
 
-                _logger.LogInformation(
-                    "[AutoUpdatePush] Tenant={Tenant} v{Version}: activos={Activos}, elegibles={Elegibles}, enviados={Enviados}, fallidos={Fallidos}, desactivados={Desactivados}",
-                    tenant.Codigo, manifest.Version, tokensActivos.Count, tokensElegibles.Count, enviados, fallidos, desactivados);
+                _logger.LogWarning(
+                    "[AutoUpdatePush] Tenant={Tenant} v{Version}: activos={Activos}, elegibles={Elegibles}, enviados={Enviados}, fallidos={Fallidos}, desactivados={Desactivados}, campana={Campana}",
+                    tenant.Codigo, manifest.Version, tokensActivos.Count, tokensElegibles.Count, enviados, fallidos, desactivados, campanaInsertadas);
+
+                return new ResumenPushActualizacion(
+                    tenant.Codigo,
+                    manifest.Version,
+                    tokensActivos.Count,
+                    tokensElegibles.Count,
+                    enviados,
+                    fallidos,
+                    desactivados,
+                    campanaInsertadas,
+                    false);
             }
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "[AutoUpdatePush] Error procesando tenant {Tenant}.", tenant.Codigo);
+                return null;
             }
         }
 

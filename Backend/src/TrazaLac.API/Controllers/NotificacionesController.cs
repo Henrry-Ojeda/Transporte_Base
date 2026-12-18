@@ -17,13 +17,16 @@ namespace TrazaLac.API.Controllers
     {
         private readonly INotificacionesRepository _notificacionesRepository;
         private readonly IFirebaseFcmService _fcmService;
+        private readonly TrazaLac.API.Services.ActualizacionAppPushWorker _updatePushWorker;
 
         public NotificacionesController(
             INotificacionesRepository notificacionesRepository,
-            IFirebaseFcmService fcmService)
+            IFirebaseFcmService fcmService,
+            TrazaLac.API.Services.ActualizacionAppPushWorker updatePushWorker)
         {
             _notificacionesRepository = notificacionesRepository;
             _fcmService = fcmService;
+            _updatePushWorker = updatePushWorker;
         }
 
         private int GetCurrentUserId()
@@ -126,6 +129,26 @@ namespace TrazaLac.API.Controllers
 
             await _notificacionesRepository.DesactivarTokenFcmAsync(dto.Token.Trim());
             return Ok(new { success = true });
+        }
+
+        /// <summary>
+        /// Dispara inmediatamente el chequeo y notificación Push + Campana de app-version.json
+        /// en todas las empresas activas de TrazaLac (sin esperar el ciclo de polling del worker).
+        /// </summary>
+        [HttpPost("push/disparar-actualizacion")]
+        [Authorize(Roles = "ADMIN,SUPERADMIN")]
+        public async Task<IActionResult> DispararActualizacionInmediata([FromQuery] bool forzar = false, CancellationToken ct = default)
+        {
+            if (!_fcmService.EstaConfigurado)
+                return StatusCode(503, new { message = "Firebase FCM no está configurado en el servidor." });
+
+            var resultados = await _updatePushWorker.RevisarYNotificarAhoraAsync(forzar, ct);
+            return Ok(new
+            {
+                success = true,
+                totalEmpresas = resultados.Count,
+                resultados
+            });
         }
 
         [HttpPost("push/enviar-actualizacion")]

@@ -62,6 +62,8 @@ export const LoginPage: React.FC = () => {
   const [modoAcceso, setModoAcceso] = useState<'credenciales' | 'codigo'>('credenciales');
   const [codigoInput, setCodigoInput] = useState('');
   const [vinculando, setVinculando] = useState(false);
+  const [requiere2FA, setRequiere2FA] = useState(false);
+  const [totpCode, setTotpCode] = useState('');
   const isDark = theme === 'dark';
 
   // Resolución 100% dinámica de la empresa desde SaaS Master (cero datos duros)
@@ -118,6 +120,11 @@ export const LoginPage: React.FC = () => {
       return;
     }
 
+    if (requiere2FA && totpCode.trim().length !== 6) {
+      setError('Ingresa el código de 6 dígitos de Google Authenticator.');
+      return;
+    }
+
     setLoading(true);
     setError(null);
     clearExpiredMessage();
@@ -126,7 +133,18 @@ export const LoginPage: React.FC = () => {
       const response = await authApi.login({
         username: username.trim(),
         password: password.trim(),
+        ...(requiere2FA ? { totpCode: totpCode.trim() } : {}),
       });
+
+      if (response.requires2FA) {
+        setRequiere2FA(true);
+        setTotpCode('');
+        setLoading(false);
+        return;
+      }
+
+      setRequiere2FA(false);
+      setTotpCode('');
 
       login(response.token, {
         id: response.id,
@@ -744,6 +762,50 @@ export const LoginPage: React.FC = () => {
                   </button>
                 </div>
               </div>
+
+              {requiere2FA && (
+                <div style={{ padding: '0.85rem', borderRadius: '0.75rem', border: '1px solid #10b981', backgroundColor: isDark ? 'rgba(16,185,129,0.10)' : '#ecfdf5' }}>
+                  <label
+                    htmlFor="trazalac-totp-code"
+                    style={{ display: 'block', fontSize: '0.75rem', fontWeight: 800, color: isDark ? '#34d399' : '#047857', marginBottom: '0.4rem' }}
+                  >
+                    Código Google Authenticator (6 dígitos)
+                  </label>
+                  <input
+                    id="trazalac-totp-code"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    value={totpCode}
+                    onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, ''))}
+                    placeholder="000000"
+                    autoFocus
+                    disabled={loading}
+                    required
+                    style={{
+                      width: '100%',
+                      height: '46px',
+                      borderRadius: '0.6rem',
+                      border: '1.5px solid #10b981',
+                      backgroundColor: isDark ? '#0b0f14' : '#ffffff',
+                      fontSize: '1.35rem',
+                      fontWeight: 900,
+                      letterSpacing: '6px',
+                      textAlign: 'center',
+                      color: isDark ? '#34d399' : '#047857',
+                      outline: 'none',
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => { setRequiere2FA(false); setTotpCode(''); setError(null); }}
+                    style={{ marginTop: '0.4rem', background: 'none', border: 'none', color: isDark ? '#94a3b8' : '#475569', fontSize: '11.5px', cursor: 'pointer', textDecoration: 'underline', padding: 0 }}
+                  >
+                    Cambiar de usuario
+                  </button>
+                </div>
+              )}
 
               {/* Botón de Acceso (Esmeralda Corporativo) */}
               <button

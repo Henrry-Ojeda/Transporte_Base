@@ -45,9 +45,16 @@ jobs:
           cache-dependency-path: Frontend-React/package-lock.json
       - run: npm ci
       - run: npm run build
+      - name: Security Gate - Verificar 0 secretos en dist/
+        run: |
+          if grep -R -E "sql_HO_2026|JWT_SECRET_KEY|DevLocalOnly|AIzaSy" dist/ >/dev/null 2>&1; then
+            echo "ERROR DE SEGURIDAD: Se detectaron posibles secretos en Frontend-React/dist/"
+            exit 1
+          fi
+          echo "OK: 0 secretos expuestos en dist/"
 
   backend-ci:
-    name: Backend (.NET 8 Build)
+    name: Backend (.NET 8 Build, Tests & Security Gate)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -56,5 +63,16 @@ jobs:
           dotnet-version: '8.0.x'
       - run: dotnet restore Backend/TrazaLac.sln
       - run: dotnet build Backend/TrazaLac.sln --configuration Release --no-restore
-      - run: dotnet test Backend/tests/TrazaLac.Tests/TrazaLac.Tests.csproj --configuration Release
+      - run: dotnet test Backend/tests/TrazaLac.Tests/TrazaLac.Tests.csproj --configuration Release --no-build
+      - name: Security Gate - Verificar BCrypt estricto y aislamiento de Worker
+        run: |
+          if grep -n "dto\.Password == user\.PasswordHash" Backend/src/TrazaLac.API/Controllers/AuthController.cs; then
+            echo "ERROR DE SEGURIDAD: Comparacion de contrasena en texto plano detectada en AuthController.cs"
+            exit 1
+          fi
+          if ! grep -q "PROD_TRANSPORTE" Backend/src/TrazaLac.API/Services/ActualizacionAppPushWorker.cs; then
+            echo "ERROR DE ARQUITECTURA: ActualizacionAppPushWorker.cs debe filtrar ProductoCodigo = PROD_TRANSPORTE"
+            exit 1
+          fi
+          echo "OK: Security Gate Backend aprobado."
 

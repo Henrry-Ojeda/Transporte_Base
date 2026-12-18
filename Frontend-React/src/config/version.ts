@@ -21,12 +21,12 @@ export interface VersionInfo {
 
 export const VERSION_DATA: VersionInfo = {
   major: 3,
-  minor: 105,
+  minor: 106,
   patch: 0,
-  tag: 'v3.105.0',
+  tag: 'v3.106.0',
   ultimaActualizacion: '2026-12-18',
   tipoUltimoCambio: 'DISEÑO_LOGICA',
-  descripcion: 'v3.105.0: Reestructuración Piernas Explícitas de Viajes (Migración 38): columnas TipoMovimiento, TipoServicioId y LitrosCampoAsignados persistidas en todas las rutas de escritura + Motor Único de KPIs en BalanceVolumetricoRepository consumido directamente por Dashboard, Balance y Administración.',
+  descripcion: 'v3.106.0: Endurecimiento SaaS Enterprise: motor versionado __SchemaVersions (Migración 39), usuarios SQL de mínimo privilegio por empresa, BCrypt estricto 100%, 2FA opcional Google Authenticator en Web/Mi Cuenta, política /privacidad Play Store, filtro PROD_TRANSPORTE en push worker y CI Security Gate.',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

@@ -78,27 +78,11 @@ namespace TrazaLac.API.Controllers
             bool passwordValida = false;
             try
             {
-                if (!string.IsNullOrEmpty(user.PasswordHash) && 
+                if (!string.IsNullOrEmpty(user.PasswordHash) &&
+                    !string.IsNullOrEmpty(dto.Password) &&
                     (user.PasswordHash.StartsWith("$2a$") || user.PasswordHash.StartsWith("$2b$") || user.PasswordHash.StartsWith("$2y$")))
                 {
                     passwordValida = BCrypt.Net.BCrypt.Verify(dto.Password, user.PasswordHash);
-                }
-                else
-                {
-                    passwordValida = (!string.IsNullOrEmpty(dto.Password) && dto.Password == user.PasswordHash);
-                    if (passwordValida)
-                    {
-                        // Auto-upgrade silencioso de contraseña legacy en texto plano a BCrypt
-                        try
-                        {
-                            var upgradedHash = BCrypt.Net.BCrypt.HashPassword(dto.Password);
-                            using var upgradeDb = new SqlConnection(_tenantService.GetConnectionString());
-                            await upgradeDb.ExecuteAsync(
-                                "UPDATE TB_USUARIOS SET PasswordHash = @hash WHERE Id = @id",
-                                new { hash = upgradedHash, id = user.Id });
-                        }
-                        catch { /* no bloquear login si falla actualización */ }
-                    }
                 }
             }
             catch
@@ -109,6 +93,34 @@ namespace TrazaLac.API.Controllers
             if (!passwordValida)
             {
                 return Unauthorized(new { message = "Usuario o contraseña inválidos." });
+            }
+
+            // Verificación opt-in de Doble Factor (Google Authenticator TOTP) si el usuario lo activó
+            try
+            {
+                using var tfaDb = new SqlConnection(_tenantService.GetConnectionString());
+                var tfa = await tfaDb.QueryFirstOrDefaultAsync<(bool TwoFactorEnabled, string? TwoFactorSecret)?>(
+                    "SELECT ISNULL(TwoFactorEnabled, 0) AS TwoFactorEnabled, TwoFactorSecret FROM TB_USUARIOS WHERE Id = @id",
+                    new { id = user.Id });
+                if (tfa.HasValue && tfa.Value.TwoFactorEnabled && !string.IsNullOrWhiteSpace(tfa.Value.TwoFactorSecret))
+                {
+                    if (string.IsNullOrWhiteSpace(dto.TotpCode))
+                    {
+                        return Ok(new
+                        {
+                            requires2FA = true,
+                            message = "Ingresa el código de 6 dígitos de Google Authenticator para continuar."
+                        });
+                    }
+                    if (!TotpHelper.VerifyCode(tfa.Value.TwoFactorSecret, dto.TotpCode))
+                    {
+                        return Unauthorized(new { message = "Código de Google Authenticator inválido o expirado.", requires2FA = true });
+                    }
+                }
+            }
+            catch
+            {
+                // Tolerante si una BD antigua aún no ejecutó Migración 39
             }
 
             var permisos = (user.Rol == "ADMIN" || user.Rol == "SUPERADMIN")
@@ -496,6 +508,113 @@ namespace TrazaLac.API.Controllers
                     ? modulosTenant
                     : (_tenantService.GetModulosActivos().Any() ? _tenantService.GetModulosActivos() : new[] { "MOD_LOGISTICA_RUTAS", "MOD_APP_MOVIL" })
             });
+        }
+
+        // ==================== SEGURIDAD 2FA (GOOGLE AUTHENTICATOR OPT-IN) ====================
+
+        [HttpGet("2fa/status")]
+        [Authorize]
+        public async Task<IActionResult> GetTwoFactorStatus()
+        {
+            var idClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            if (!int.TryParse(idClaim, out int userId)) return Unauthorized();
+
+            using var db = new SqlConnection(_tenantService.GetConnectionString());
+            var enabled = await db.ExecuteScalarAsync<bool?>(
+                "SELECT ISNULL(TwoFactorEnabled, 0) FROM TB_USUARIOS WHERE Id = @userId",
+                new { userId }) ?? false;
+
+            return Ok(new { enabled });
+        }
+
+        [HttpPost("2fa/setup")]
+        [Authorize]
+        public async Task<IActionResult> SetupTwoFactor()
+        {
+            var idClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            if (!int.TryParse(idClaim, out int userId)) return Unauthorized();
+
+            using var db = new SqlConnection(_tenantService.GetConnectionString());
+            var u = await db.QueryFirstOrDefaultAsync<(string Username, bool TwoFactorEnabled)?>(
+                "SELECT Username, ISNULL(TwoFactorEnabled, 0) AS TwoFactorEnabled FROM TB_USUARIOS WHERE Id = @userId",
+                new { userId });
+            if (!u.HasValue) return NotFound(new { message = "Usuario no encontrado." });
+            if (u.Value.TwoFactorEnabled)
+            {
+                return BadRequest(new { message = "La verificación en 2 pasos ya está activa en esta cuenta." });
+            }
+
+            var secret = TotpHelper.GenerateBase32Secret();
+            await db.ExecuteAsync(
+                "UPDATE TB_USUARIOS SET TwoFactorSecret = @secret, TwoFactorEnabled = 0 WHERE Id = @userId",
+                new { secret, userId });
+
+            var issuer = $"TrazaLac ({_tenantService.GetTenantName()})";
+            var otpauthUrl = TotpHelper.BuildOtpAuthUri(issuer, u.Value.Username, secret);
+
+            return Ok(new { secret, otpauthUrl });
+        }
+
+        [HttpPost("2fa/enable")]
+        [Authorize]
+        [EnableRateLimiting("auth-strict")]
+        public async Task<IActionResult> EnableTwoFactor([FromBody] TwoFactorVerifyDto dto)
+        {
+            var idClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            if (!int.TryParse(idClaim, out int userId)) return Unauthorized();
+
+            using var db = new SqlConnection(_tenantService.GetConnectionString());
+            var secret = await db.ExecuteScalarAsync<string?>(
+                "SELECT TwoFactorSecret FROM TB_USUARIOS WHERE Id = @userId",
+                new { userId });
+
+            if (string.IsNullOrWhiteSpace(secret))
+                return BadRequest(new { message = "Primero genera el código QR de configuración 2FA." });
+
+            if (!TotpHelper.VerifyCode(secret, dto.Code))
+                return BadRequest(new { message = "Código de 6 dígitos inválido o expirado. Verifica la hora de tu teléfono." });
+
+            await db.ExecuteAsync(
+                "UPDATE TB_USUARIOS SET TwoFactorEnabled = 1 WHERE Id = @userId",
+                new { userId });
+
+            return Ok(new { enabled = true, message = "Verificación en 2 pasos (Google Authenticator) activada correctamente." });
+        }
+
+        [HttpPost("2fa/disable")]
+        [Authorize]
+        [EnableRateLimiting("auth-strict")]
+        public async Task<IActionResult> DisableTwoFactor([FromBody] TwoFactorDisableDto dto)
+        {
+            var idClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            if (!int.TryParse(idClaim, out int userId)) return Unauthorized();
+
+            using var db = new SqlConnection(_tenantService.GetConnectionString());
+            var u = await db.QueryFirstOrDefaultAsync<(string? PasswordHash, bool TwoFactorEnabled, string? TwoFactorSecret)?>(
+                "SELECT PasswordHash, ISNULL(TwoFactorEnabled, 0) AS TwoFactorEnabled, TwoFactorSecret FROM TB_USUARIOS WHERE Id = @userId",
+                new { userId });
+
+            if (!u.HasValue || string.IsNullOrWhiteSpace(u.Value.PasswordHash))
+                return Unauthorized(new { message = "Credenciales inválidas." });
+
+            bool okPass = false;
+            try
+            {
+                okPass = !string.IsNullOrWhiteSpace(dto.PasswordActual) && BCrypt.Net.BCrypt.Verify(dto.PasswordActual, u.Value.PasswordHash);
+            }
+            catch { okPass = false; }
+
+            if (!okPass)
+                return BadRequest(new { message = "La contraseña actual es incorrecta." });
+
+            if (u.Value.TwoFactorEnabled && !TotpHelper.VerifyCode(u.Value.TwoFactorSecret, dto.Code))
+                return BadRequest(new { message = "El código de Google Authenticator es inválido." });
+
+            await db.ExecuteAsync(
+                "UPDATE TB_USUARIOS SET TwoFactorEnabled = 0, TwoFactorSecret = NULL WHERE Id = @userId",
+                new { userId });
+
+            return Ok(new { enabled = false, message = "Verificación en 2 pasos desactivada." });
         }
     }
 }

@@ -158,6 +158,7 @@ namespace TrazaLac.API.Services
                     SELECT Codigo, CadenaConexion
                     FROM TB_EMPRESAS
                     WHERE UPPER(LTRIM(RTRIM(ISNULL(Estado, '')))) = 'ACTIVA'
+                      AND UPPER(LTRIM(RTRIM(ISNULL(ProductoCodigo, 'PROD_TRANSPORTE')))) = 'PROD_TRANSPORTE'
                       AND CadenaConexion IS NOT NULL
                       AND LTRIM(RTRIM(CadenaConexion)) <> ''");
 

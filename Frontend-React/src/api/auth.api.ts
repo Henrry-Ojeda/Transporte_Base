@@ -58,5 +58,28 @@ export const authApi = {
     const response = await apiClient.post('/auth/vincular-dispositivo', dto);
     return response.data;
   },
+
+  getTwoFactorStatus: async (): Promise<{ enabled: boolean }> => {
+    const response = await apiClient.get<{ enabled: boolean }>('/auth/2fa/status');
+    return response.data;
+  },
+
+  setupTwoFactor: async (): Promise<{ secret: string; otpauthUrl: string }> => {
+    const response = await apiClient.post<{ secret: string; otpauthUrl: string }>('/auth/2fa/setup');
+    return response.data;
+  },
+
+  enableTwoFactor: async (code: string): Promise<{ enabled: boolean; message: string }> => {
+    const response = await apiClient.post<{ enabled: boolean; message: string }>('/auth/2fa/enable', { code });
+    return response.data;
+  },
+
+  disableTwoFactor: async (passwordActual: string, code: string): Promise<{ enabled: boolean; message: string }> => {
+    const response = await apiClient.post<{ enabled: boolean; message: string }>('/auth/2fa/disable', {
+      passwordActual,
+      code,
+    });
+    return response.data;
+  },
 };
 

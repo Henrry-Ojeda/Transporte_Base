@@ -9,6 +9,18 @@ namespace TrazaLac.Core.DTOs
         public string Username { get; set; } = string.Empty;
         public string Password { get; set; } = string.Empty;
         public bool EsMovil { get; set; } = false;
+        public string? TotpCode { get; set; }
+    }
+
+    public class TwoFactorVerifyDto
+    {
+        public string Code { get; set; } = string.Empty;
+    }
+
+    public class TwoFactorDisableDto
+    {
+        public string PasswordActual { get; set; } = string.Empty;
+        public string Code { get; set; } = string.Empty;
     }
 
     public class LoginResponseDto

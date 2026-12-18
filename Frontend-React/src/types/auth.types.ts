@@ -2,6 +2,7 @@ export interface LoginDto {
   username: string;
   password: string;
   esMovil?: boolean;
+  totpCode?: string;
 }
 
 export type PermisoAccion = 'VER' | 'CREAR' | 'AGREGAR' | 'EDITAR' | 'ELIMINAR';
@@ -21,6 +22,8 @@ export interface AuthUser {
 }
 
 export interface LoginResponseDto {
+  requires2FA?: boolean;
+  message?: string;
   token: string;
   id: number;
   username: string;

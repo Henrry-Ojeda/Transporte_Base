@@ -22,11 +22,11 @@ export interface VersionInfo {
 export const VERSION_DATA: VersionInfo = {
   major: 3,
   minor: 104,
-  patch: 4,
-  tag: 'v3.104.4',
+  patch: 5,
+  tag: 'v3.104.5',
   ultimaActualizacion: '2026-12-18',
   tipoUltimoCambio: 'DISEÑO_LOGICA',
-  descripcion: 'v3.104.4: Corrección matemática integral del Tablero de Control y Balance Volumétrico: soporte exacto de tickets mixtos RECEPTORIA_Y_COMPANIA (sin inflar mermas), reparto proporcional de servicios por ticket (sin sobrantes falsos en Transporte) y desglose claro de salidas de silo vs directas.',
+  descripcion: 'v3.104.5: Conciliación exacta por pierna confirmada en tickets mixtos parcialmente validados (ej. Sem. 50 #21505) y exclusión de despachos directos EN VIA (#21514/#20871) de Recolectado Confirmado, más indicador de despachos EN VIA sin validar.',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

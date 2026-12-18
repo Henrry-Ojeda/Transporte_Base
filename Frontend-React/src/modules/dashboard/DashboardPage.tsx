@@ -291,22 +291,34 @@ export const DashboardPage: React.FC = () => {
       return esReceptoriaPrincipal(nom);
     };
 
-    // 1. RECOLECCIÓN EN CAMPO (TODO lo recogido en fincas, separando confirmados vs pendientes)
+    // 1. RECOLECCIÓN EN CAMPO (TODO lo recogido en fincas; la porción confirmada se calcula por pierna confirmada)
     const rutasTipo1 = rutas.filter((r) => !esServicioTransporteBase(r));
     const ltsRutaFincas = rutasTipo1.reduce((sum, r) => sum + Number(r.litros || r.litrosLeche || 0), 0);
-    const ltsRutaConfirmadaFincas = rutasTipo1
-      .filter((r) => esTicketRutaConfirmado(r))
-      .reduce((sum, r) => sum + Number(r.litros || r.litrosLeche || 0), 0);
-    const ltsRutaPendienteFincas = Math.max(0, ltsRutaFincas - ltsRutaConfirmadaFincas);
     const fincasRutaCount = new Set(rutasTipo1.map((r) => r.fincaId || r.fincaNombre)).size;
 
     const rutasTipo2 = rutas.filter((r) => esServicioTransporteBase(r));
     const ltsTranspFincas = rutasTipo2.reduce((sum, r) => sum + Number(r.litros || r.litrosLeche || 0), 0);
-    const ltsTranspConfirmadaFincas = rutasTipo2
-      .filter((r) => esTicketRutaConfirmado(r))
-      .reduce((sum, r) => sum + Number(r.litros || r.litrosLeche || 0), 0);
-    const ltsTranspPendienteFincas = Math.max(0, ltsTranspFincas - ltsTranspConfirmadaFincas);
     const fincasTranspCount = new Set(rutasTipo2.map((r) => r.fincaId || r.fincaNombre)).size;
+
+    // Tickets que tienen alguna fila sin ControlRutaId (recolección histórica directa = confirmada)
+    const ltsRutaSinTicket = rutasTipo1
+      .filter((r: any) => !r?.controlRutaId && !r?.ControlRutaId)
+      .reduce((sum, r) => sum + Number(r.litros || r.litrosLeche || 0), 0);
+    const ltsTranspSinTicket = rutasTipo2
+      .filter((r: any) => !r?.controlRutaId && !r?.ControlRutaId)
+      .reduce((sum, r) => sum + Number(r.litros || r.litrosLeche || 0), 0);
+
+    // Estado de confirmación de cada ticket (ControlRutaId) desde TB_RUTAS_RECOLECCION
+    const ticketConfirmadoRutaMap = new Map<number, boolean>();
+    rutas.forEach((r: any) => {
+      const tid = Number(r?.controlRutaId ?? r?.ControlRutaId ?? 0);
+      if (tid <= 0) return;
+      if (esTicketRutaConfirmado(r)) {
+        ticketConfirmadoRutaMap.set(tid, true);
+      } else if (!ticketConfirmadoRutaMap.has(tid)) {
+        ticketConfirmadoRutaMap.set(tid, false);
+      }
+    });
 
     // 2. ENTREGAS FÍSICAS CONFIRMADAS EN SILOS (RECEPTORÍA PRINCIPAL)
     const entregasConfirmadas = entregas.filter((e: any) => {
@@ -320,7 +332,17 @@ export const DashboardPage: React.FC = () => {
 
     // 3. DESPACHOS CONFIRMADOS A COMPAÑÍAS / QUESERAS (EXCLUYENDO 'EN VIA' Y EVITANDO DOBLE CONTEO)
     const despachosConfirmadosExternos = despachos.filter((d) => !esReceptoria(d) && esDespachoConfirmado(d));
-    const despachosEnViaCount = despachos.filter((d) => !esReceptoria(d) && !esDespachoConfirmado(d)).length;
+    const despachosEnViaExternos = despachos.filter((d) => !esReceptoria(d) && !esDespachoConfirmado(d));
+    const despachosEnViaCount = despachosEnViaExternos.length;
+    const despachosEnViaLitros = despachosEnViaExternos.reduce(
+      (sum, d) => sum + Number(d.litrosDespachados || d.litros || 0),
+      0
+    );
+    const ticketsConDespachoEnVia = new Set<number>(
+      despachosEnViaExternos
+        .map((d: any) => Number(d?.controlRutaId ?? d?.ControlRutaId ?? 0))
+        .filter((id) => id > 0)
+    );
 
     const controlRutaIdsEnDespachos = new Set<number>(
       despachosConfirmadosExternos
@@ -409,6 +431,8 @@ export const DashboardPage: React.FC = () => {
     let ltsTranspEnSilos = 0;
     let ltsRutaDirecta = 0;
     let ltsTranspDirecta = 0;
+    let ltsRutaConfirmadaFincas = ltsRutaSinTicket;
+    let ltsTranspConfirmadaFincas = ltsTranspSinTicket;
     let descargasRutaCount = 0;
     let plantasTranspCount = 0;
     let despachosRutaDirectosCount = 0;
@@ -420,19 +444,32 @@ export const DashboardPage: React.FC = () => {
       const dirDesp = directDespPorTicket.get(tid) || 0;
       const dirRec = directRecPorTicket.get(tid) || 0;
       const dirCount = directCountPorTicket.get(tid) || 0;
+      const ticketFinalizado = ticketConfirmadoRutaMap.get(tid) === true;
+      const tieneEntregaConfirmada = silos > 0 || dirDesp > 0;
+      // Si el ticket figura FINALIZADO en ruta pero su único despacho directo aún sigue EN VIA (ej. #21514/#20871),
+      // todavía NO se cuenta como confirmado para evitar mermas falsas.
+      const bloqueadoPorEnVia = !tieneEntregaConfirmada && ticketsConDespachoEnVia.has(tid);
 
       if (fSplit.ruta > 0 && fSplit.transp === 0) {
         ltsRutaReceptoria += silos;
         ltsRutaDirecta += dirRec;
         if (silos > 0) descargasRutaCount += 1;
         despachosRutaDirectosCount += dirCount;
+        if ((ticketFinalizado && !bloqueadoPorEnVia) || tieneEntregaConfirmada) {
+          ltsRutaConfirmadaFincas += fSplit.ruta;
+        }
       } else if (fSplit.transp > 0 && fSplit.ruta === 0) {
         ltsTranspEnSilos += silos;
         ltsTranspDirecta += dirRec;
         plantasTranspCount += dirCount;
+        if ((ticketFinalizado && !bloqueadoPorEnVia) || tieneEntregaConfirmada) {
+          ltsTranspConfirmadaFincas += fSplit.transp;
+        }
       } else if (fSplit.ruta > 0 && fSplit.transp > 0) {
         // Ticket mixto: las entregas directas a planta corresponden prioritariamente a Transporte de Terceros
         // hasta cubrir su recolección; el remanente de ambos servicios reparte proporcionalmente los litros en Silos.
+        // Además, si una pierna ya fue confirmada (ej. Colona FINALIZADO en #21505) mientras la otra sigue pendiente
+        // en Receptoría, solo la pierna confirmada suma a Recolectado Confirmado (evitando sobrantes falsos).
         const transpDirDesp = Math.min(dirDesp, fSplit.transp);
         const transpDirRec = dirDesp > 0 ? Math.round(dirRec * (transpDirDesp / dirDesp)) : 0;
         const rutaDirDesp = Math.max(0, dirDesp - transpDirDesp);
@@ -452,6 +489,17 @@ export const DashboardPage: React.FC = () => {
         if (rutaSilo > 0) descargasRutaCount += 1;
         if (transpDirRec > 0) plantasTranspCount += dirCount;
         if (rutaDirRec > 0) despachosRutaDirectosCount += dirCount;
+
+        if (ticketFinalizado && !bloqueadoPorEnVia) {
+          ltsRutaConfirmadaFincas += fSplit.ruta;
+          ltsTranspConfirmadaFincas += fSplit.transp;
+        } else {
+          // Confirmación parcial por pierna (ej. directa confirmada mientras silos sigue pendiente, o viceversa)
+          const transpConf = Math.min(fSplit.transp, transpDirDesp + (silos > 0 ? transpRem : 0));
+          const rutaConf = Math.min(fSplit.ruta, rutaDirDesp + (silos > 0 ? rutaRem : 0));
+          ltsTranspConfirmadaFincas += transpConf;
+          ltsRutaConfirmadaFincas += rutaConf;
+        }
       } else {
         // Sin filas de recolección asociadas: clasificar por el origen del registro
         ltsRutaReceptoria += silos;
@@ -460,6 +508,9 @@ export const DashboardPage: React.FC = () => {
         despachosRutaDirectosCount += dirCount;
       }
     });
+
+    const ltsRutaPendienteFincas = Math.max(0, ltsRutaFincas - ltsRutaConfirmadaFincas);
+    const ltsTranspPendienteFincas = Math.max(0, ltsTranspFincas - ltsTranspConfirmadaFincas);
 
     // Sumar descargas en silos manuales sin ControlRutaId
     descargasSilos
@@ -613,6 +664,7 @@ export const DashboardPage: React.FC = () => {
       ltsTotalDespachado,
       totalDespachosGlobalCount,
       despachosEnViaCount,
+      despachosEnViaLitros,
       ltsTotalEnTanqueGlobal,
       ajusteFinalSiloLitros,
       diffGlobalLitros,
@@ -1457,6 +1509,11 @@ export const DashboardPage: React.FC = () => {
                   {metricas.variacionQueseras !== 0 && (
                     <span style={{ display: 'block', color: metricas.variacionQueseras < 0 ? '#d97706' : '#059669', fontWeight: 700, fontSize: '11px' }}>
                       Despachado: {metricas.totalDespachadoQueserasConfirmado.toLocaleString()} L ({metricas.variacionQueseras > 0 ? '+' : ''}{metricas.variacionQueseras.toLocaleString()} L)
+                    </span>
+                  )}
+                  {metricas.despachosEnViaCount > 0 && (
+                    <span style={{ display: 'block', color: '#6366f1', fontWeight: 700, fontSize: '11px' }}>
+                      En vía sin validar: {metricas.despachosEnViaCount} ({metricas.despachosEnViaLitros.toLocaleString()} L)
                     </span>
                   )}
                 </span>

@@ -175,7 +175,8 @@ namespace TrazaLac.Infrastructure.Repositories
                 $"SELECT ISNULL(SUM(r.Litros), 0) FROM TB_RUTAS_RECOLECCION r WHERE {whereFincas}",
                 new { cId, cIds, fInicio, fFin });
 
-            // 3. Merma en Rutas (estrictamente sobre viajes CONFIRMADOS / FINALIZADOS)
+            // 3. Merma en Rutas (estrictamente sobre viajes CONFIRMADOS / FINALIZADOS, soportando tickets mixtos RECEPTORIA_Y_COMPANIA
+            // sin inflar mermas ni duplicar la variación de recepción en planta de TB_CONTROL_COMPANIAS)
             string whereRutas = filtrarPorMultiCiclo
                 ? "cr.CicloId IN @cIds"
                 : (filtrarPorCiclo
@@ -183,21 +184,58 @@ namespace TrazaLac.Infrastructure.Repositories
                     : "CAST(cr.Fecha AS DATE) >= CAST(@fInicio AS DATE) AND CAST(cr.Fecha AS DATE) <= CAST(@fFin AS DATE)");
             result.TotalMermaRuta = await connection.ExecuteScalarAsync<decimal>(
                 $@"SELECT ISNULL(SUM(
-                    CASE 
-                        WHEN (cr.ProcesoActualId = 4 OR UPPER(ISNULL(cr.Estado, '')) IN ('FINALIZADO', 'CUADRADO', 'CERRADO'))
-                             AND (ISNULL(cr.LitrosRecibidosReceptoria, 0) > 0 OR ISNULL(cr.TotalLitrosReceptoria, 0) > 0 OR ISNULL(cr.LitrosEntregadosCompania, 0) > 0)
-                            THEN cr.TotalLitrosFinca - (
-                                CASE 
-                                    WHEN ISNULL(cr.LitrosRecibidosReceptoria, 0) > 0 OR ISNULL(cr.TotalLitrosReceptoria, 0) > 0
-                                        THEN ISNULL(NULLIF(cr.LitrosRecibidosReceptoria, 0), ISNULL(NULLIF(cr.TotalLitrosReceptoria, 0), cr.TotalLitrosFinca))
-                                    WHEN cr.TipoDestino = 'COMPANIA_DIRECTA'
-                                        THEN ISNULL(NULLIF(cr.LitrosEntregadosCompania, 0), cr.TotalLitrosFinca)
-                                    ELSE cr.TotalLitrosFinca
-                                END
-                            )
-                        ELSE 0 
+                    CASE
+                        WHEN cr.ProcesoActualId = 4 OR UPPER(ISNULL(cr.Estado, '')) IN ('FINALIZADO', 'CUADRADO', 'CERRADO')
+                        THEN
+                            CASE
+                                WHEN (ISNULL(m.SilosRecibidos, 0) + ISNULL(m.DirectoDespachado, 0)) > 0
+                                    THEN cr.TotalLitrosFinca - (
+                                        ISNULL(m.SilosRecibidos, 0) +
+                                        CASE
+                                            WHEN ISNULL(m.SilosRecibidos, 0) > 0
+                                                 AND cr.TotalLitrosFinca > 0
+                                                 AND ISNULL(m.SilosRecibidos, 0) >= cr.TotalLitrosFinca * 0.95
+                                                THEN 0
+                                            ELSE ISNULL(m.DirectoDespachado, 0)
+                                        END
+                                    )
+                                WHEN ISNULL(cr.LitrosRecibidosReceptoria, 0) > 0 OR ISNULL(cr.TotalLitrosReceptoria, 0) > 0 OR ISNULL(cr.LitrosEntregadosCompania, 0) > 0
+                                    THEN cr.TotalLitrosFinca - (
+                                        CASE
+                                            WHEN cr.TipoDestino = 'COMPANIA_DIRECTA'
+                                                THEN ISNULL(NULLIF(cr.LitrosEntregadosCompania, 0), cr.TotalLitrosFinca)
+                                            ELSE ISNULL(NULLIF(cr.LitrosRecibidosReceptoria, 0), ISNULL(NULLIF(cr.TotalLitrosReceptoria, 0), cr.TotalLitrosFinca))
+                                        END
+                                    )
+                                ELSE 0
+                            END
+                        ELSE 0
                     END
-                ), 0) FROM TB_CONTROL_RUTAS cr WHERE {whereRutas}",
+                ), 0)
+                FROM TB_CONTROL_RUTAS cr
+                OUTER APPLY (
+                    SELECT
+                        (SELECT ISNULL(SUM(e.Litros), 0)
+                         FROM TB_ENTREGAS_COMPANIA e
+                         INNER JOIN TB_COMPANIAS c ON e.CompaniaId = c.Id
+                         WHERE e.ControlRutaId = cr.Id
+                           AND (ISNULL(c.EsPrincipal, 0) = 1
+                                OR UPPER(ISNULL(c.Nombre, '')) LIKE '%RECEPTOR%'
+                                OR UPPER(ISNULL(c.Nombre, '')) LIKE '%PLANTA PRINCIPAL%')) AS SilosRecibidos,
+                        (SELECT ISNULL(SUM(ISNULL(cc.LitrosDespachados, 0)), 0)
+                         FROM TB_CONTROL_COMPANIAS cc
+                         INNER JOIN TB_COMPANIAS c ON cc.CompaniaId = c.Id
+                         WHERE cc.ControlRutaId = cr.Id
+                           AND ISNULL(c.EsPrincipal, 0) = 0
+                           AND UPPER(ISNULL(c.Nombre, '')) NOT LIKE '%RECEPTOR%'
+                           AND UPPER(ISNULL(c.Nombre, '')) NOT LIKE '%PLANTA PRINCIPAL%'
+                           AND UPPER(ISNULL(cc.Estado, '')) IN ('FINALIZADO', 'DESPACHO', 'ENTREGADO', 'CUADRADO', 'CERRADO')
+                           AND UPPER(ISNULL(cc.Observacion, '')) NOT LIKE '%RECARGA Y DESPACHO%'
+                           AND UPPER(ISNULL(cc.Observacion, '')) NOT LIKE '%DESDE RECEPTOR%'
+                           AND UPPER(ISNULL(cc.Observacion, '')) NOT LIKE '%DESPACHO DESDE SILO%'
+                           AND UPPER(ISNULL(cc.Observacion, '')) NOT LIKE '%SALIDA DE TANQUE%') AS DirectoDespachado
+                ) m
+                WHERE {whereRutas}",
                 new { cId, cIds, fInicio, fFin });
 
             // 4. Consultar movimientos unificados
@@ -517,7 +555,10 @@ namespace TrazaLac.Infrastructure.Repositories
             result.AjusteFinalSiloFecha = fechaAjusteFinal;
             result.StockActualTanque = resumen.StockFinal + ajusteFinalSilo;
 
-            // Calcular merma oficial unificada de los 3 tramos: Ruta + Queseras + Silo
+            // Calcular merma oficial unificada de los 3 tramos (conservación exacta de masa):
+            // Tramo 1: Ruta (Fincas -> Silos + Directo despachado)
+            // Tramo 2: Queseras / Compañías (Despachado -> Recibido en planta, neto con signo)
+            // Tramo 3: Ajuste físico en Silo (negativo = merma, positivo = sobrante)
             decimal mermaQueseras = 0m;
             var ccProcesados = new HashSet<long>();
             foreach (var item in entregasRaw)
@@ -530,17 +571,17 @@ namespace TrazaLac.Infrastructure.Repositories
                     {
                         decimal desp = Convert.ToDecimal(item.ControlCompaniaLitrosDespachados);
                         decimal rec = Convert.ToDecimal(item.ControlCompaniaLitrosRecibidos);
-                        if (desp > rec) mermaQueseras += (desp - rec);
+                        mermaQueseras += (desp - rec);
                     }
                 }
             }
-            decimal mermaSilo = ajusteFinalSilo < 0m ? Math.Abs(ajusteFinalSilo) : 0m;
+            decimal mermaSilo = -ajusteFinalSilo;
             decimal mermaConsolidada = result.TotalMermaRuta + mermaQueseras + mermaSilo;
             decimal baseMermaPct = result.TotalRecolectadoFincas > 0m ? result.TotalRecolectadoFincas : result.TotalEntradasTanque;
             result.TotalMermaQueseras = mermaQueseras;
             result.TotalMermaSilo = mermaSilo;
             result.TotalMermaConsolidada = mermaConsolidada;
-            result.PorcentajeMermaConsolidada = baseMermaPct > 0m ? Math.Round((mermaConsolidada / baseMermaPct) * 100m, 2) : 0m;
+            result.PorcentajeMermaConsolidada = baseMermaPct > 0m ? Math.Round((Math.Abs(mermaConsolidada) / baseMermaPct) * 100m, 2) : 0m;
 
             if (ajusteFinalSilo != 0m)
             {

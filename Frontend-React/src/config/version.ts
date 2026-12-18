@@ -22,11 +22,11 @@ export interface VersionInfo {
 export const VERSION_DATA: VersionInfo = {
   major: 3,
   minor: 104,
-  patch: 3,
-  tag: 'v3.104.3',
+  patch: 4,
+  tag: 'v3.104.4',
   ultimaActualizacion: '2026-12-18',
   tipoUltimoCambio: 'DISEÑO_LOGICA',
-  descripcion: 'v3.104.3: Seguridad de sesión Web (Opción A): sessionStorage efímero + guardia de reinicio de equipo/navegador + sincronización segura entre pestañas vía BroadcastChannel (móvil/PWA en teléfonos permanece 100% offline-first).',
+  descripcion: 'v3.104.4: Corrección matemática integral del Tablero de Control y Balance Volumétrico: soporte exacto de tickets mixtos RECEPTORIA_Y_COMPANIA (sin inflar mermas), reparto proporcional de servicios por ticket (sin sobrantes falsos en Transporte) y desglose claro de salidas de silo vs directas.',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

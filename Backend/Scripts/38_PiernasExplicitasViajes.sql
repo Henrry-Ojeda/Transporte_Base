@@ -121,7 +121,7 @@ SET
              OR UPPER(ISNULL(c.Nombre, '')) LIKE '%RECEPTOR%'
              OR UPPER(ISNULL(c.Nombre, '')) LIKE '%PLANTA PRINCIPAL%'
             THEN CASE
-                WHEN UPPER(ISNULL(e.Observacion, '')) LIKE '%[TRANSPORTE %' THEN 2
+                WHEN UPPER(ISNULL(e.Observacion, '')) LIKE '%[[]TRANSPORTE %' THEN 2
                 WHEN e.ControlRutaId IS NOT NULL AND ISNULL(fincas.LtsTransp, 0) > 0 AND ISNULL(fincas.LtsRuta, 0) = 0 THEN 2
                 ELSE 1
             END
@@ -136,7 +136,7 @@ SET
     LitrosCampoAsignados = CASE
         WHEN e.LitrosCampoAsignados IS NOT NULL THEN e.LitrosCampoAsignados
         WHEN cc.LitrosCampoAsignados IS NOT NULL THEN cc.LitrosCampoAsignados
-        WHEN ISNULL(c.EsPrincipal, 0) = 1 AND UPPER(ISNULL(e.Observacion, '')) LIKE '%[TRANSPORTE %'
+        WHEN ISNULL(c.EsPrincipal, 0) = 1 AND UPPER(ISNULL(e.Observacion, '')) LIKE '%[[]TRANSPORTE %'
              AND CHARINDEX('Campo: ', e.Observacion) > 0
              AND CHARINDEX(' L', e.Observacion, CHARINDEX('Campo: ', e.Observacion)) > CHARINDEX('Campo: ', e.Observacion)
             THEN TRY_CAST(

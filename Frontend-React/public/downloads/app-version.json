@@ -1,5 +1,5 @@
 {
-  "version": "2.0.36",
+  "version": "2.0.37",
   "apkUrl": "https://transporte-base.vercel.app/downloads/trazalac-app-movil.apk",
-  "notas": "v2.0.36: Control dinámico de GPS obligatorio administrable desde Web (SISTEMA -> Control GPS). Si el administrador deshabilita el GPS obligatorio, la app no exige ni solicita ubicación; si lo habilita, aplica únicamente a Chofer (durante ruta activa) y Administrador."
+  "notas": "v2.0.37: Nuevo módulo Liquidaciones en Gestión -> Finanzas (pagos a fincas, detalle diario, tasa BCV pendientes, reversión y comprobante WhatsApp) + selector Solo Vaca / Solo Búfala / Dual en Fincas."
 }

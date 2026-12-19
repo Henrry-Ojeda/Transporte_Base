@@ -9,6 +9,7 @@ import { AdminPropietariosMovilView } from './AdminPropietariosMovilView';
 import { AdminFincasMovilView } from './AdminFincasMovilView';
 import { AdminAdelantosMovilView } from './AdminAdelantosMovilView';
 import { AdminAbonosCompaniasMovilView } from './AdminAbonosCompaniasMovilView';
+import { AdminLiquidacionesMovilView } from './AdminLiquidacionesMovilView';
 
 export type AdminGestionSeccion =
   | null
@@ -17,7 +18,8 @@ export type AdminGestionSeccion =
   | 'FINCAS'
   | 'PROPIETARIOS'
   | 'ADELANTOS'
-  | 'ABONOS_COMPANIAS';
+  | 'ABONOS_COMPANIAS'
+  | 'LIQUIDACIONES';
 
 interface Props {
   seccionActiva: AdminGestionSeccion;
@@ -42,6 +44,7 @@ export const AdminGestionHub: React.FC<Props> = ({
   tienePermiso,
   onRefrescarHeader,
 }) => {
+  const [tabHub, setTabHub] = useState<'FINANZAS' | 'OPERACION'>('FINANZAS');
   const [kpiBcv, setKpiBcv] = useState<number>(tasaBcvHoy);
   const [kpiSemana, setKpiSemana] = useState<string>(semanaActivaCodigo || '—');
   const [kpiSemanasAbiertas, setKpiSemanasAbiertas] = useState<number>(0);
@@ -52,6 +55,8 @@ export const AdminGestionHub: React.FC<Props> = ({
   const [kpiAdelantosCount, setKpiAdelantosCount] = useState<number>(0);
   const [kpiCobrarTotal, setKpiCobrarTotal] = useState<number>(0);
   const [kpiCompSaldoCount, setKpiCompSaldoCount] = useState<number>(0);
+  const [kpiLiqPendUsd, setKpiLiqPendUsd] = useState<number>(0);
+  const [kpiLiqPendCount, setKpiLiqPendCount] = useState<number>(0);
   const [cargandoKpis, setCargandoKpis] = useState(false);
 
   const verBcv = tienePermiso('HISTORIAL_BCV_VER', 'CONFIGURACION_VER', 'ADMINISTRACION_VER');
@@ -60,18 +65,20 @@ export const AdminGestionHub: React.FC<Props> = ({
   const verPropietarios = tienePermiso('PROPIETARIOS_VER', 'FINCAS_VER', 'ADMINISTRACION_VER');
   const verAdelantos = tienePermiso('ADELANTOS_VER', 'ADELANTOS_FINCAS_VER', 'LIQUIDACIONES_VER', 'ADMINISTRACION_VER');
   const verAbonos = tienePermiso('ABONOS_COMPANIAS_VER', 'COMPANIAS_VER', 'ADMINISTRACION_VER');
+  const verLiquidaciones = tienePermiso('LIQUIDACIONES_VER', 'ADMINISTRACION_VER');
 
   const cargarKpis = useCallback(async () => {
     setCargandoKpis(true);
     try {
-      const [bcvRes, ciclosRes, fincasRes, propsRes, adRes, adPersRes, semCobRes] = await Promise.all([
+      const [bcvRes, ciclosRes, fincasRes, propsRes, adRes, adPersRes, semCobRes, preliqRes] = await Promise.all([
         verBcv ? bcvApi.getTasaHoy().catch(() => null) : Promise.resolve(null),
-        verSemanas ? finanzasApi.getCiclos().catch(() => []) : Promise.resolve([]),
+        verSemanas || verLiquidaciones ? finanzasApi.getCiclos().catch(() => []) : Promise.resolve([]),
         verFincas ? catalogosApi.getFincas(false).catch(() => []) : Promise.resolve([]),
         verPropietarios ? catalogosApi.getPropietarios().catch(() => []) : Promise.resolve([]),
         verAdelantos ? finanzasApi.getAdelantos().catch(() => []) : Promise.resolve([]),
         verAdelantos ? apiClient.get('/pagos-usuarios/adelantos').then((r) => (Array.isArray(r.data) ? r.data : [])).catch(() => []) : Promise.resolve([]),
         verAbonos ? apiClient.get('/catalogos/companias/resumen-cobranzas-semanas').then((r) => (Array.isArray(r.data) ? r.data : [])).catch(() => []) : Promise.resolve([]),
+        verLiquidaciones ? finanzasApi.getPreliquidacion().catch(() => []) : Promise.resolve([]),
       ]);
 
       if (bcvRes && Number(bcvRes.tasaDolarBs || bcvRes.tasa || 0) > 0) {
@@ -129,10 +136,15 @@ export const AdminGestionHub: React.FC<Props> = ({
         setKpiCompSaldoCount(porComp.size);
         setKpiCobrarTotal(total);
       }
+      if (Array.isArray(preliqRes)) {
+        const pend = preliqRes.filter((p: any) => !(p.pagado && !p.esPagadoParcial));
+        setKpiLiqPendCount(pend.length);
+        setKpiLiqPendUsd(pend.reduce((s: number, p: any) => s + Number(p.totalNetoUSD || 0), 0));
+      }
     } finally {
       setCargandoKpis(false);
     }
-  }, [verBcv, verSemanas, verFincas, verPropietarios, verAdelantos, verAbonos]);
+  }, [verBcv, verSemanas, verFincas, verPropietarios, verAdelantos, verAbonos, verLiquidaciones]);
 
   useEffect(() => {
     if (!seccionActiva) cargarKpis();
@@ -211,20 +223,29 @@ export const AdminGestionHub: React.FC<Props> = ({
       />
     );
   }
+  if (seccionActiva === 'LIQUIDACIONES' && verLiquidaciones) {
+    return (
+      <AdminLiquidacionesMovilView
+        onBack={() => onCambiarSeccion(null)}
+        puedeEditar={tienePermiso('LIQUIDACIONES_EDITAR', 'LIQUIDACIONES_VER')}
+        tieneBufala={tieneBufala}
+      />
+    );
+  }
 
-  const cardStyle: React.CSSProperties = {
+  const rowCardStyle: React.CSSProperties = {
     background: '#ffffff',
     borderRadius: '16px',
-    padding: '13px',
+    padding: '14px',
     border: '1px solid #e2e8f0',
-    boxShadow: '0 2px 8px rgba(15,23,42,0.05)',
+    boxShadow: '0 2px 8px rgba(15,23,42,0.04)',
     textAlign: 'left',
     cursor: 'pointer',
     display: 'flex',
-    flexDirection: 'column',
+    alignItems: 'center',
     justifyContent: 'space-between',
-    gap: '8px',
-    minHeight: '112px',
+    gap: '12px',
+    width: '100%',
   };
 
   return (
@@ -247,7 +268,7 @@ export const AdminGestionHub: React.FC<Props> = ({
           </div>
           <div style={{ fontSize: '17px', fontWeight: 900, marginTop: '2px' }}>Centro de Gestión</div>
           <div style={{ fontSize: '11.5px', color: '#94a3b8', marginTop: '2px' }}>
-            Finanzas, catálogos, semanas y tasas BCV en tiempo real
+            Liquidaciones, cobranzas, catálogos, semanas y BCV
           </div>
         </div>
         <button
@@ -268,141 +289,185 @@ export const AdminGestionHub: React.FC<Props> = ({
         </button>
       </div>
 
-      {/* Bloque 1: Finanzas & Cobros */}
-      {(verAbonos || verAdelantos || verBcv) && (
-        <div>
-          <div style={{ fontSize: '11px', fontWeight: 900, color: '#64748b', letterSpacing: '0.06em', marginBottom: '8px' }}>
-            FINANZAS Y COBROS
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-            {verAbonos && (
-              <button type="button" onClick={() => onCambiarSeccion('ABONOS_COMPANIAS')} style={{ ...cardStyle, borderColor: '#fecaca' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
-                  <span style={{ width: '34px', height: '34px', borderRadius: '10px', background: '#fef2f2', color: '#dc2626', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '16px' }}>
-                    <i className="fa-solid fa-hand-holding-dollar"></i>
-                  </span>
-                  <span style={{ fontSize: '10px', fontWeight: 800, color: '#dc2626', background: '#fee2e2', padding: '2px 7px', borderRadius: '999px' }}>
-                    {kpiCompSaldoCount} cías
-                  </span>
-                </div>
-                <div>
-                  <div style={{ fontSize: '13px', fontWeight: 900, color: '#0f172a' }}>Abonos Compañías</div>
-                  <div style={{ fontSize: '14px', fontWeight: 900, color: '#dc2626', marginTop: '2px' }}>
-                    {fmtUsd(kpiCobrarTotal)}
-                  </div>
-                  <div style={{ fontSize: '10px', color: '#64748b' }}>Saldo por cobrar</div>
-                </div>
-              </button>
-            )}
+      {/* Selector 2 pestañas 1:1 Expo (Finanzas | Operación) */}
+      <div style={{ display: 'flex', background: '#e2e8f0', borderRadius: '14px', padding: '4px', gap: '4px' }}>
+        <button
+          type="button"
+          onClick={() => setTabHub('FINANZAS')}
+          style={{
+            flex: 1,
+            padding: '10px',
+            borderRadius: '11px',
+            border: 'none',
+            background: tabHub === 'FINANZAS' ? '#0f172a' : 'transparent',
+            color: tabHub === 'FINANZAS' ? '#ffffff' : '#475569',
+            fontWeight: 900,
+            fontSize: '13px',
+            cursor: 'pointer',
+          }}
+        >
+          💰 Finanzas
+        </button>
+        <button
+          type="button"
+          onClick={() => setTabHub('OPERACION')}
+          style={{
+            flex: 1,
+            padding: '10px',
+            borderRadius: '11px',
+            border: 'none',
+            background: tabHub === 'OPERACION' ? '#0f172a' : 'transparent',
+            color: tabHub === 'OPERACION' ? '#ffffff' : '#475569',
+            fontWeight: 900,
+            fontSize: '13px',
+            cursor: 'pointer',
+          }}
+        >
+          ⚙️ Operación
+        </button>
+      </div>
 
-            {verAdelantos && (
-              <button type="button" onClick={() => onCambiarSeccion('ADELANTOS')} style={{ ...cardStyle, borderColor: '#fde68a' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
-                  <span style={{ width: '34px', height: '34px', borderRadius: '10px', background: '#fffbeb', color: '#d97706', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '16px' }}>
-                    <i className="fa-solid fa-money-bill-transfer"></i>
-                  </span>
-                  <span style={{ fontSize: '10px', fontWeight: 800, color: '#b45309', background: '#fef3c7', padding: '2px 7px', borderRadius: '999px' }}>
-                    {kpiAdelantosCount} activos
-                  </span>
+      {tabHub === 'FINANZAS' ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          {verLiquidaciones && (
+            <button type="button" onClick={() => onCambiarSeccion('LIQUIDACIONES')} style={rowCardStyle}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: 1, minWidth: 0 }}>
+                <span style={{ width: '44px', height: '44px', borderRadius: '13px', background: '#dcfce7', color: '#047857', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '20px', flexShrink: 0 }}>
+                  💳
+                </span>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: '14.5px', fontWeight: 900, color: '#0f172a' }}>Liquidaciones</div>
+                  <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>Pagos a fincas, detalle diario y recibo WhatsApp</div>
                 </div>
-                <div>
-                  <div style={{ fontSize: '13px', fontWeight: 900, color: '#0f172a' }}>Adelantos y Amort.</div>
-                  <div style={{ fontSize: '14px', fontWeight: 900, color: '#b45309', marginTop: '2px' }}>
-                    {fmtUsd(kpiAdelantosPend)}
-                  </div>
-                  <div style={{ fontSize: '10px', color: '#64748b' }}>Por recuperar</div>
+              </div>
+              <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                <div style={{ fontSize: '14px', fontWeight: 900, color: kpiLiqPendCount > 0 ? '#b45309' : '#059669' }}>
+                  {fmtUsd(kpiLiqPendUsd)}
                 </div>
-              </button>
-            )}
+                <div style={{ fontSize: '10px', fontWeight: 700, color: '#64748b' }}>
+                  {kpiLiqPendCount > 0 ? `${kpiLiqPendCount} pend. ›` : 'Al día ›'}
+                </div>
+              </div>
+            </button>
+          )}
 
-            {verBcv && (
-              <button type="button" onClick={() => onCambiarSeccion('BCV')} style={{ ...cardStyle, borderColor: '#a7f3d0', gridColumn: verAbonos && verAdelantos ? '1 / -1' : undefined, minHeight: '92px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                    <span style={{ width: '36px', height: '36px', borderRadius: '10px', background: '#ecfdf5', color: '#059669', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '17px' }}>
-                      <i className="fa-solid fa-dollar-sign"></i>
-                    </span>
-                    <div>
-                      <div style={{ fontSize: '13.5px', fontWeight: 900, color: '#0f172a' }}>Historial Tasas BCV</div>
-                      <div style={{ fontSize: '11px', color: '#64748b' }}>Sincronización oficial y calculadora USD ⇄ Bs</div>
-                    </div>
-                  </div>
-                  <div style={{ textAlign: 'right' }}>
-                    <div style={{ fontSize: '15px', fontWeight: 900, color: '#047857' }}>
-                      Bs. {kpiBcv > 0 ? kpiBcv.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—'}
-                    </div>
-                    <div style={{ fontSize: '10px', fontWeight: 800, color: '#059669' }}>Tasa hoy →</div>
-                  </div>
+          {verAbonos && (
+            <button type="button" onClick={() => onCambiarSeccion('ABONOS_COMPANIAS')} style={rowCardStyle}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: 1, minWidth: 0 }}>
+                <span style={{ width: '44px', height: '44px', borderRadius: '13px', background: '#fee2e2', color: '#dc2626', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '20px', flexShrink: 0 }}>
+                  🏭
+                </span>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: '14.5px', fontWeight: 900, color: '#0f172a' }}>Abonos a Compañías</div>
+                  <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>Cobranzas, historial, abonos y deudas viejas</div>
                 </div>
-              </button>
-            )}
-          </div>
+              </div>
+              <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                <div style={{ fontSize: '14px', fontWeight: 900, color: kpiCobrarTotal > 0.01 ? '#dc2626' : '#059669' }}>
+                  {fmtUsd(kpiCobrarTotal)}
+                </div>
+                <div style={{ fontSize: '10px', fontWeight: 700, color: '#64748b' }}>{kpiCompSaldoCount} con saldo ›</div>
+              </div>
+            </button>
+          )}
+
+          {verAdelantos && (
+            <button type="button" onClick={() => onCambiarSeccion('ADELANTOS')} style={rowCardStyle}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: 1, minWidth: 0 }}>
+                <span style={{ width: '44px', height: '44px', borderRadius: '13px', background: '#fef3c7', color: '#b45309', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '20px', flexShrink: 0 }}>
+                  💵
+                </span>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: '14.5px', fontWeight: 900, color: '#0f172a' }}>Adelantos y Amortizaciones</div>
+                  <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>Productores, personal, cuotas y abonos</div>
+                </div>
+              </div>
+              <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                <div style={{ fontSize: '14px', fontWeight: 900, color: kpiAdelantosPend > 0.01 ? '#b45309' : '#059669' }}>
+                  {fmtUsd(kpiAdelantosPend)}
+                </div>
+                <div style={{ fontSize: '10px', fontWeight: 700, color: '#64748b' }}>{kpiAdelantosCount} activos ›</div>
+              </div>
+            </button>
+          )}
+
+          {verBcv && (
+            <button type="button" onClick={() => onCambiarSeccion('BCV')} style={rowCardStyle}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: 1, minWidth: 0 }}>
+                <span style={{ width: '44px', height: '44px', borderRadius: '13px', background: '#d1fae5', color: '#047857', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '20px', flexShrink: 0 }}>
+                  💲
+                </span>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: '14.5px', fontWeight: 900, color: '#0f172a' }}>Historial Tasas BCV</div>
+                  <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>Sincronización diaria y calculadora USD ⇄ Bs</div>
+                </div>
+              </div>
+              <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                <div style={{ fontSize: '14px', fontWeight: 900, color: '#047857' }}>
+                  Bs. {kpiBcv > 0 ? kpiBcv.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—'}
+                </div>
+                <div style={{ fontSize: '10px', fontWeight: 700, color: '#64748b' }}>Ver historial ›</div>
+              </div>
+            </button>
+          )}
         </div>
-      )}
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          {verSemanas && (
+            <button type="button" onClick={() => onCambiarSeccion('SEMANAS')} style={rowCardStyle}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: 1, minWidth: 0 }}>
+                <span style={{ width: '44px', height: '44px', borderRadius: '13px', background: '#dbeafe', color: '#1d4ed8', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '20px', flexShrink: 0 }}>
+                  📅
+                </span>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: '14.5px', fontWeight: 900, color: '#0f172a' }}>Semanas Operativas</div>
+                  <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>Abrir, cerrar, reabrir y crear ciclos</div>
+                </div>
+              </div>
+              <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                <div style={{ fontSize: '13.5px', fontWeight: 900, color: '#1d4ed8' }}>{kpiSemana}</div>
+                <div style={{ fontSize: '10px', fontWeight: 700, color: '#64748b' }}>{kpiSemanasAbiertas} abierta(s) ›</div>
+              </div>
+            </button>
+          )}
 
-      {/* Bloque 2: Operación & Catálogos */}
-      {(verSemanas || verFincas || verPropietarios) && (
-        <div>
-          <div style={{ fontSize: '11px', fontWeight: 900, color: '#64748b', letterSpacing: '0.06em', marginBottom: '8px' }}>
-            OPERACIÓN Y CATÁLOGOS
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-            {verSemanas && (
-              <button type="button" onClick={() => onCambiarSeccion('SEMANAS')} style={{ ...cardStyle, borderColor: '#bfdbfe' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
-                  <span style={{ width: '34px', height: '34px', borderRadius: '10px', background: '#eff6ff', color: '#2563eb', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '16px' }}>
-                    <i className="fa-solid fa-calendar-week"></i>
-                  </span>
-                  <span style={{ fontSize: '10px', fontWeight: 800, color: '#166534', background: '#dcfce7', padding: '2px 7px', borderRadius: '999px' }}>
-                    {kpiSemanasAbiertas} abierta(s)
-                  </span>
+          {verFincas && (
+            <button type="button" onClick={() => onCambiarSeccion('FINCAS')} style={rowCardStyle}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: 1, minWidth: 0 }}>
+                <span style={{ width: '44px', height: '44px', borderRadius: '13px', background: '#dcfce7', color: '#15803d', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '20px', flexShrink: 0 }}>
+                  🐄
+                </span>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: '14.5px', fontWeight: 900, color: '#0f172a' }}>Fincas</div>
+                  <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>Catálogo, precios (Vaca/Búfala) y GPS en sitio</div>
                 </div>
-                <div>
-                  <div style={{ fontSize: '13px', fontWeight: 900, color: '#0f172a' }}>Semanas Operativas</div>
-                  <div style={{ fontSize: '12px', fontWeight: 800, color: '#1d4ed8', marginTop: '2px' }}>{kpiSemana}</div>
+              </div>
+              <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                <div style={{ fontSize: '14px', fontWeight: 900, color: '#15803d' }}>{kpiFincasActivas}</div>
+                <div style={{ fontSize: '10px', fontWeight: 700, color: '#64748b' }}>
+                  {kpiFincasSinGps > 0 ? `${kpiFincasSinGps} sin GPS ›` : 'Activas ›'}
                 </div>
-              </button>
-            )}
+              </div>
+            </button>
+          )}
 
-            {verFincas && (
-              <button type="button" onClick={() => onCambiarSeccion('FINCAS')} style={{ ...cardStyle, borderColor: '#bbf7d0' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
-                  <span style={{ width: '34px', height: '34px', borderRadius: '10px', background: '#f0fdf4', color: '#16a34a', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '16px' }}>
-                    <i className="fa-solid fa-cow"></i>
-                  </span>
-                  {kpiFincasSinGps > 0 && (
-                    <span style={{ fontSize: '9.5px', fontWeight: 800, color: '#92400e', background: '#fef3c7', padding: '2px 6px', borderRadius: '999px' }}>
-                      {kpiFincasSinGps} sin GPS
-                    </span>
-                  )}
+          {verPropietarios && (
+            <button type="button" onClick={() => onCambiarSeccion('PROPIETARIOS')} style={rowCardStyle}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: 1, minWidth: 0 }}>
+                <span style={{ width: '44px', height: '44px', borderRadius: '13px', background: '#ede9fe', color: '#6d28d9', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '20px', flexShrink: 0 }}>
+                  👥
+                </span>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: '14.5px', fontWeight: 900, color: '#0f172a' }}>Propietarios</div>
+                  <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>Directorio, datos bancarios y WhatsApp</div>
                 </div>
-                <div>
-                  <div style={{ fontSize: '13px', fontWeight: 900, color: '#0f172a' }}>Fincas</div>
-                  <div style={{ fontSize: '13px', fontWeight: 800, color: '#15803d', marginTop: '2px' }}>
-                    {kpiFincasActivas} activas
-                  </div>
-                  <div style={{ fontSize: '10px', color: '#64748b' }}>Precios + GPS en sitio</div>
-                </div>
-              </button>
-            )}
-
-            {verPropietarios && (
-              <button type="button" onClick={() => onCambiarSeccion('PROPIETARIOS')} style={{ ...cardStyle, borderColor: '#ddd6fe', gridColumn: '1 / -1', minHeight: '86px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                    <span style={{ width: '36px', height: '36px', borderRadius: '10px', background: '#f5f3ff', color: '#7c3aed', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '16px' }}>
-                      <i className="fa-solid fa-users"></i>
-                    </span>
-                    <div>
-                      <div style={{ fontSize: '13.5px', fontWeight: 900, color: '#0f172a' }}>Propietarios</div>
-                      <div style={{ fontSize: '11px', color: '#64748b' }}>Directorio, datos bancarios, WhatsApp y fincas</div>
-                    </div>
-                  </div>
-                  <div style={{ fontSize: '15px', fontWeight: 900, color: '#6d28d9' }}>{kpiPropietarios} →</div>
-                </div>
-              </button>
-            )}
-          </div>
+              </div>
+              <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                <div style={{ fontSize: '14px', fontWeight: 900, color: '#6d28d9' }}>{kpiPropietarios}</div>
+                <div style={{ fontSize: '10px', fontWeight: 700, color: '#64748b' }}>Registrados ›</div>
+              </div>
+            </button>
+          )}
         </div>
       )}
     </div>

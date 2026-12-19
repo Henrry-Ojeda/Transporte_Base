@@ -33,7 +33,7 @@ export const AdminFincasMovilView: React.FC<Props> = ({
   const [rutaId, setRutaId] = useState<number>(0);
   const [precioUsd, setPrecioUsd] = useState('0.35');
   const [precioAcida, setPrecioAcida] = useState('0.20');
-  const [tieneDosTipos, setTieneDosTipos] = useState(false);
+  const [tipoLecheFinca, setTipoLecheFinca] = useState<'VACA' | 'BUFALA' | 'AMBOS'>('VACA');
   const [precioBufala, setPrecioBufala] = useState('0.50');
   const [activo, setActivo] = useState(true);
   const [latitud, setLatitud] = useState('');
@@ -94,7 +94,7 @@ export const AdminFincasMovilView: React.FC<Props> = ({
     setRutaId(0);
     setPrecioUsd('0.35');
     setPrecioAcida('0.20');
-    setTieneDosTipos(false);
+    setTipoLecheFinca('VACA');
     setPrecioBufala('0.50');
     setActivo(true);
     setLatitud('');
@@ -109,7 +109,14 @@ export const AdminFincasMovilView: React.FC<Props> = ({
     setRutaId(Number(f.rutaId || 0));
     setPrecioUsd(String(f.precioLitroUSD ?? 0.35));
     setPrecioAcida(String((f as any).precioLitroAcidaUSD ?? 0.2));
-    setTieneDosTipos(Boolean((f as any).tieneDosTiposLeche));
+    const tl = String((f as any).tipoLeche || '').toUpperCase();
+    setTipoLecheFinca(
+      Boolean((f as any).tieneDosTiposLeche) || tl === 'AMBOS'
+        ? 'AMBOS'
+        : tl === 'BUFALA'
+          ? 'BUFALA'
+          : 'VACA'
+    );
     setPrecioBufala(String((f as any).precioBufalaLitroUSD ?? 0.5));
     setActivo(f.activo !== false);
     setLatitud((f as any).latitud != null ? String((f as any).latitud) : '');
@@ -176,16 +183,19 @@ export const AdminFincasMovilView: React.FC<Props> = ({
     setGuardando(true);
     try {
       const propObj = propietarios.find((p) => p.id === propietarioId);
+      const esDual = tieneBufala && tipoLecheFinca === 'AMBOS';
+      const esSoloBufala = tieneBufala && tipoLecheFinca === 'BUFALA';
       const payload: any = {
         ...(editFinca || {}),
         nombre: nombre.trim(),
         propietarioId: propietarioId > 0 ? propietarioId : undefined,
         propietario: propObj?.nombreCompleto || (propObj as any)?.nombre || (editFinca as any)?.propietario || '',
         rutaId: rutaId > 0 ? rutaId : undefined,
-        precioLitroUSD: Number(String(precioUsd).replace(',', '.')) || 0,
+        precioLitroUSD: esSoloBufala ? (Number((editFinca as any)?.precioLitroUSD) || 0) : (Number(String(precioUsd).replace(',', '.')) || 0),
         precioLitroAcidaUSD: Number(String(precioAcida).replace(',', '.')) || 0,
-        tieneDosTiposLeche: tieneBufala ? tieneDosTipos : false,
-        precioBufalaLitroUSD: tieneBufala && tieneDosTipos ? Number(String(precioBufala).replace(',', '.')) || 0 : undefined,
+        tipoLeche: tieneBufala ? tipoLecheFinca : 'VACA',
+        tieneDosTiposLeche: esDual,
+        precioBufalaLitroUSD: (esDual || esSoloBufala) ? Number(String(precioBufala).replace(',', '.')) || 0 : undefined,
         activo,
         latitud: latitud.trim() ? Number(latitud) : undefined,
         longitud: longitud.trim() ? Number(longitud) : undefined,
@@ -326,10 +336,12 @@ export const AdminFincasMovilView: React.FC<Props> = ({
                 </div>
 
                 <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', fontSize: '11.5px', fontWeight: 800 }}>
-                  <span style={{ color: '#0369a1', background: '#f0f9ff', padding: '3px 8px', borderRadius: '7px' }}>
-                    🥛 Vaca: ${Number(f.precioLitroUSD || 0).toFixed(3)}/L
-                  </span>
-                  {tieneBufala && (f as any).tieneDosTiposLeche && (
+                  {(!tieneBufala || String((f as any).tipoLeche || '').toUpperCase() !== 'BUFALA' || Boolean((f as any).tieneDosTiposLeche)) && (
+                    <span style={{ color: '#0369a1', background: '#f0f9ff', padding: '3px 8px', borderRadius: '7px' }}>
+                      🥛 Vaca: ${Number(f.precioLitroUSD || 0).toFixed(3)}/L
+                    </span>
+                  )}
+                  {tieneBufala && (Boolean((f as any).tieneDosTiposLeche) || String((f as any).tipoLeche || '').toUpperCase() === 'BUFALA') && (
                     <span style={{ color: '#6d28d9', background: '#f5f3ff', padding: '3px 8px', borderRadius: '7px' }}>
                       🐃 Búfala: ${Number((f as any).precioBufalaLitroUSD || 0).toFixed(3)}/L
                     </span>
@@ -431,17 +443,61 @@ export const AdminFincasMovilView: React.FC<Props> = ({
                 placeholder="Buscar ruta..."
               />
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-              <div>
-                <label style={{ fontSize: '11.5px', fontWeight: 800, color: '#334155' }}>Precio Vaca ($/L)</label>
-                <input
-                  type="number"
-                  step="0.0001"
-                  value={precioUsd}
-                  onChange={(e) => setPrecioUsd(e.target.value)}
-                  style={{ width: '100%', marginTop: '4px', padding: '9px 10px', borderRadius: '10px', border: '1.5px solid #cbd5e1', fontWeight: 800 }}
-                />
+            {tieneBufala && (
+              <div style={{ background: '#f5f3ff', padding: '10px', borderRadius: '10px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                <div style={{ fontSize: '11.5px', fontWeight: 800, color: '#5b21b6' }}>Tipo de Leche de la Finca</div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '6px' }}>
+                  {([
+                    { k: 'VACA', lbl: '🥛 Solo Vaca' },
+                    { k: 'BUFALA', lbl: '🐃 Solo Búfala' },
+                    { k: 'AMBOS', lbl: '🥛+🐃 Dual' },
+                  ] as const).map((opt) => (
+                    <button
+                      key={opt.k}
+                      type="button"
+                      onClick={() => setTipoLecheFinca(opt.k)}
+                      style={{
+                        padding: '7px 4px',
+                        borderRadius: '8px',
+                        border: tipoLecheFinca === opt.k ? '2px solid #7c3aed' : '1px solid #d8b4fe',
+                        background: tipoLecheFinca === opt.k ? '#ede9fe' : '#ffffff',
+                        color: tipoLecheFinca === opt.k ? '#5b21b6' : '#475569',
+                        fontWeight: 800,
+                        fontSize: '11px',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {opt.lbl}
+                    </button>
+                  ))}
+                </div>
               </div>
+            )}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+              {(!tieneBufala || tipoLecheFinca !== 'BUFALA') && (
+                <div>
+                  <label style={{ fontSize: '11.5px', fontWeight: 800, color: '#334155' }}>Precio Vaca ($/L)</label>
+                  <input
+                    type="number"
+                    step="0.0001"
+                    value={precioUsd}
+                    onChange={(e) => setPrecioUsd(e.target.value)}
+                    style={{ width: '100%', marginTop: '4px', padding: '9px 10px', borderRadius: '10px', border: '1.5px solid #cbd5e1', fontWeight: 800 }}
+                  />
+                </div>
+              )}
+              {tieneBufala && (tipoLecheFinca === 'BUFALA' || tipoLecheFinca === 'AMBOS') && (
+                <div>
+                  <label style={{ fontSize: '11.5px', fontWeight: 800, color: '#5b21b6' }}>🐃 Precio Búfala ($/L)</label>
+                  <input
+                    type="number"
+                    step="0.0001"
+                    value={precioBufala}
+                    onChange={(e) => setPrecioBufala(e.target.value)}
+                    style={{ width: '100%', marginTop: '4px', padding: '9px 10px', borderRadius: '10px', border: '1.5px solid #c4b5fd', fontWeight: 800 }}
+                  />
+                </div>
+              )}
               <div>
                 <label style={{ fontSize: '11.5px', fontWeight: 800, color: '#334155' }}>Precio Ácida ($/L)</label>
                 <input
@@ -453,24 +509,6 @@ export const AdminFincasMovilView: React.FC<Props> = ({
                 />
               </div>
             </div>
-            {tieneBufala && (
-              <div style={{ background: '#f5f3ff', padding: '10px', borderRadius: '10px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', fontWeight: 800, color: '#5b21b6' }}>
-                  <input type="checkbox" checked={tieneDosTipos} onChange={(e) => setTieneDosTipos(e.target.checked)} />
-                  Maneja Leche de Búfala
-                </label>
-                {tieneDosTipos && (
-                  <input
-                    type="number"
-                    step="0.0001"
-                    value={precioBufala}
-                    onChange={(e) => setPrecioBufala(e.target.value)}
-                    placeholder="Precio Búfala USD/L"
-                    style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1.5px solid #c4b5fd', fontWeight: 800 }}
-                  />
-                )}
-              </div>
-            )}
             <div style={{ background: '#f0fdf4', padding: '10px', borderRadius: '10px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#166534' }}>Coordenadas GPS</span>

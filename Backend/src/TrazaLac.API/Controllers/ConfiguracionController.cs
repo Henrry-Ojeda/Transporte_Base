@@ -94,6 +94,62 @@ namespace TrazaLac.API.Controllers
         }
 
         // ====================================================================
+        // POLÍTICA DE GPS OBLIGATORIO EN APPS MÓVILES (PWA & EXPO)
+        // ====================================================================
+        private const string CLAVE_GPS_OBLIGATORIO_APPS = "GPS_OBLIGATORIO_APPS";
+
+        [HttpGet("gps-politica")]
+        public async Task<IActionResult> ObtenerPoliticaGpsApps()
+        {
+            var param = await _configRepo.ObtenerParametroPorClaveAsync(CLAVE_GPS_OBLIGATORIO_APPS);
+            bool obligatorio = true; // Por defecto activo (solo para Chofer y Admin)
+            if (param != null && !string.IsNullOrWhiteSpace(param.Valor))
+            {
+                var v = param.Valor.Trim().ToLowerInvariant();
+                obligatorio = v != "false" && v != "0" && v != "no" && v != "off";
+            }
+
+            return Ok(new
+            {
+                gpsObligatorioApps = obligatorio,
+                rolesAplicables = new[] { "CHOFER", "ADMIN" },
+                actualizadoPor = param?.ModificadoPor,
+                fechaActualizacion = param?.FechaModificacion
+            });
+        }
+
+        public sealed class GuardarPoliticaGpsRequest
+        {
+            public bool GpsObligatorioApps { get; set; }
+        }
+
+        [HttpPost("gps-politica")]
+        [RequirePermission("CONFIGURACION_VER", "USUARIOS_VER")]
+        public async Task<IActionResult> GuardarPoliticaGpsApps([FromBody] GuardarPoliticaGpsRequest req)
+        {
+            var username = User.Identity?.Name ?? "SISTEMA";
+            var dto = new GuardarParametroDto
+            {
+                Clave = CLAVE_GPS_OBLIGATORIO_APPS,
+                Valor = req.GpsObligatorioApps ? "true" : "false",
+                Categoria = "GPS",
+                Descripcion = "Habilita o deshabilita el GPS obligatorio en Apps Móviles (PWA y Expo). Si está activo aplica únicamente a Chofer y Admin; si está desactivado no se exige ni solicita ubicación."
+            };
+            var ok = await _configRepo.GuardarParametroAsync(dto, username);
+            if (!ok) return BadRequest(new { message = "No se pudo actualizar la política de GPS." });
+
+            return Ok(new
+            {
+                gpsObligatorioApps = req.GpsObligatorioApps,
+                actualizadoPor = username,
+                fechaActualizacion = DateTime.UtcNow,
+                message = req.GpsObligatorioApps
+                    ? "GPS obligatorio HABILITADO en Apps (aplica solo a Chofer y Admin)."
+                    : "GPS obligatorio DESHABILITADO en Apps (no se exigirá ni solicitará ubicación)."
+            });
+        }
+
+        // ====================================================================
         // TIPOS DE LECHE Y FACTORES DE PRECIO (CRUD)
         // ====================================================================
         [HttpGet("tipos-leche")]

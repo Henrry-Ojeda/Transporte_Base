@@ -1690,36 +1690,15 @@ export const AppMovilPage: React.FC = () => {
   const gpsEntradaEnviadoRef = useRef<number | null>(null);
   const authEmpresa = authUser?.empresaNombre;
 
-  // Privacidad GPS: al entrar a la app, solo capturar ubicación si MOD_MAPA_RUTAS está activo Y el ticket está ABIERTO
-  useEffect(() => {
-    const ticketId = viajeActivo?.id;
-    if (
-      !tieneModuloMapaRutas ||
-      !ticketId ||
-      ticketId <= 0 ||
-      !esTicketAbiertoGps(viajeActivo) ||
-      gpsEntradaEnviadoRef.current === ticketId ||
-      typeof navigator === 'undefined' ||
-      !navigator.onLine
-    ) {
-      return;
-    }
-
-    gpsEntradaEnviadoRef.current = ticketId;
-    capturarGpsSilencioso(4000).then((gps) => {
-      if (!gps) return;
-      mapaRutasApi
-        .registrarPuntoGps({
-          controlRutaId: ticketId,
-          latitud: gps.latitud,
-          longitud: gps.longitud,
-          precisionMetros: gps.precisionMetros,
-          evento: 'ENTRADA_APP',
-          fechaHoraDispositivo: new Date().toISOString(),
-        })
-        .catch(() => {});
-    });
-  }, [tieneModuloMapaRutas, viajeActivo?.id, viajeActivo?.procesoActualId]);
+  // Política dinámica de GPS Obligatorio en Apps controlada desde SISTEMA ➔ Control GPS (Apps)
+  const [gpsObligatorioEmpresa, setGpsObligatorioEmpresa] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('trazalac_pwa_gps_obligatorio_apps');
+      if (saved === 'false') return false;
+      if (saved === 'true') return true;
+    } catch {}
+    return true;
+  });
 
   // Auto-sintetizar dispositivo si el usuario ya inició sesión en la plataforma
   useEffect(() => {
@@ -2704,20 +2683,22 @@ export const AppMovilPage: React.FC = () => {
   });
   const handleIniciarRutaAsignadaPwa = async () => {
     if (!viajeActivo || Number(viajeActivo.id) <= 0) return;
-    const ok = await exigirGpsActivoChofer();
-    if (!ok) return;
-    const coords = await capturarGpsSilencioso(6000);
-    if (coords) {
-      mapaRutasApi
-        .registrarPuntoGps({
-          controlRutaId: Number(viajeActivo.id),
-          latitud: coords.latitud,
-          longitud: coords.longitud,
-          precisionMetros: coords.precisionMetros,
-          evento: 'INICIO_RUTA',
-          fechaHoraDispositivo: new Date().toISOString(),
-        })
-        .catch(() => {});
+    if (gpsObligatorioEmpresa) {
+      const ok = await exigirGpsActivoChofer();
+      if (!ok) return;
+      const coords = await capturarGpsSilencioso(6000);
+      if (coords) {
+        mapaRutasApi
+          .registrarPuntoGps({
+            controlRutaId: Number(viajeActivo.id),
+            latitud: coords.latitud,
+            longitud: coords.longitud,
+            precisionMetros: coords.precisionMetros,
+            evento: 'INICIO_RUTA',
+            fechaHoraDispositivo: new Date().toISOString(),
+          })
+          .catch(() => {});
+      }
     }
     setRutasIniciadasPwa((prev) => {
       const next = { ...prev, [Number(viajeActivo.id)]: true };
@@ -2726,14 +2707,73 @@ export const AppMovilPage: React.FC = () => {
       } catch {}
       return next;
     });
-    toast.success('🛰️ Ruta iniciada y GPS activado en vivo');
+    toast.success(gpsObligatorioEmpresa ? '🛰️ Ruta iniciada y GPS activado en vivo' : '▶️ Ruta iniciada');
   };
   const [mostrarMapaEnVivoAdmin, setMostrarMapaEnVivoAdmin] = useState(true);
   const ultimoEnvioGpsMsRef = useRef<number>(0);
 
+  // Seguimiento GPS al entrar a la app + continuo mientras el Chofer tenga un ticket abierto (solo si GPS obligatorio está activo)
+  useEffect(() => {
+    const ticketId = viajeActivo?.id;
+    if (
+      !gpsObligatorioEmpresa ||
+      !esChoferReal ||
+      !tieneModuloMapaRutas ||
+      !ticketId ||
+      ticketId <= 0 ||
+      !esTicketAbiertoGps(viajeActivo) ||
+      gpsEntradaEnviadoRef.current === ticketId ||
+      typeof navigator === 'undefined' ||
+      !navigator.onLine
+    ) {
+      return;
+    }
+
+    gpsEntradaEnviadoRef.current = ticketId;
+    capturarGpsSilencioso(4000).then((gps) => {
+      if (!gps) return;
+      mapaRutasApi
+        .registrarPuntoGps({
+          controlRutaId: ticketId,
+          latitud: gps.latitud,
+          longitud: gps.longitud,
+          precisionMetros: gps.precisionMetros,
+          evento: 'ENTRADA_APP',
+          fechaHoraDispositivo: new Date().toISOString(),
+        })
+        .catch(() => {});
+    });
+  }, [gpsObligatorioEmpresa, esChoferReal, tieneModuloMapaRutas, viajeActivo?.id, viajeActivo?.procesoActualId]);
+
+  useEffect(() => {
+    if (!dispositivo?.token) return;
+    let cancelado = false;
+    const cargarPoliticaGpsEmpresa = async () => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      try {
+        const res = await sistemaApi.getPoliticaGpsApps();
+        if (cancelado) return;
+        const activo = res?.gpsObligatorioApps !== false;
+        setGpsObligatorioEmpresa(activo);
+        try {
+          localStorage.setItem('trazalac_pwa_gps_obligatorio_apps', activo ? 'true' : 'false');
+        } catch {}
+      } catch {}
+    };
+    cargarPoliticaGpsEmpresa();
+    const onFocus = () => {
+      cargarPoliticaGpsEmpresa();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => {
+      cancelado = true;
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [dispositivo?.token]);
+
   // Seguimiento GPS continuo mientras el Chofer tenga un ticket abierto (PWA)
   useEffect(() => {
-    if (!esChoferReal || !viajeActivo || !esTicketAbiertoGps(viajeActivo) || Number(viajeActivo.id) <= 0) {
+    if (!gpsObligatorioEmpresa || !esChoferReal || !viajeActivo || !esTicketAbiertoGps(viajeActivo) || Number(viajeActivo.id) <= 0) {
       setGpsErrorBannerPwa(null);
       return;
     }
@@ -2773,10 +2813,10 @@ export const AppMovilPage: React.FC = () => {
         navigator.geolocation.clearWatch(watchId);
       } catch {}
     };
-  }, [esChoferReal, viajeActivo?.id, viajeActivo?.procesoActualId, viajeActivo?.estado]);
+  }, [gpsObligatorioEmpresa, esChoferReal, viajeActivo?.id, viajeActivo?.procesoActualId, viajeActivo?.estado]);
 
   const exigirGpsActivoChofer = async (): Promise<boolean> => {
-    if (!esChoferReal) return true;
+    if (!gpsObligatorioEmpresa || !esChoferReal) return true;
     const res = await verificarGpsObligatorio(8000);
     if (!res.ok) {
       setGpsErrorBannerPwa(res.mensaje || 'Enciende el GPS del teléfono para continuar.');
@@ -2812,12 +2852,16 @@ export const AppMovilPage: React.FC = () => {
   const [politicaGpsVisible, setPoliticaGpsVisible] = useState(false);
   const [politicaGpsRequiereAceptacion, setPoliticaGpsRequiereAceptacion] = useState(false);
   const [politicaGpsAceptadaFecha, setPoliticaGpsAceptadaFecha] = useState<string | null>(null);
-  const rolRequiereGpsPwa = Boolean(esChoferReal || esAdminReal);
-  const gpsActivoEnRutaPwa = Boolean(esChoferReal && viajeActivo && esTicketAbiertoGps(viajeActivo));
+  const rolRequiereGpsPwa = Boolean(gpsObligatorioEmpresa && (esChoferReal || esAdminReal));
+  const gpsActivoEnRutaPwa = Boolean(gpsObligatorioEmpresa && esChoferReal && viajeActivo && esTicketAbiertoGps(viajeActivo));
   const prevGpsActivoPwaRef = useRef<boolean>(false);
 
   useEffect(() => {
     if (!dispositivo?.id) return;
+    if (!gpsObligatorioEmpresa) {
+      setPoliticaGpsRequiereAceptacion(false);
+      return;
+    }
     try {
       const key = `trazalac_pwa_politica_gps_v1_${dispositivo.id}`;
       const saved = localStorage.getItem(key);
@@ -2829,7 +2873,7 @@ export const AppMovilPage: React.FC = () => {
         setPoliticaGpsVisible(true);
       }
     } catch {}
-  }, [dispositivo?.id, esChoferReal]);
+  }, [dispositivo?.id, esChoferReal, gpsObligatorioEmpresa]);
 
   useEffect(() => {
     if (prevGpsActivoPwaRef.current && !gpsActivoEnRutaPwa && esChoferReal) {
@@ -6208,9 +6252,9 @@ export const AppMovilPage: React.FC = () => {
       const rawTicketId = viajeActivo?.id || viajeSeleccionadoId || (viajesChofer.length > 0 ? viajesChofer[0].id : 0);
       const ticketIdEfectivo = ticketsLocales.resolverId(rawTicketId) || rawTicketId;
 
-      // Privacidad GPS: solo capturar ubicación si el módulo está activo y el ticket está ABIERTO
+      // Privacidad GPS: solo capturar ubicación si GPS obligatorio está activo, módulo activo y ticket ABIERTO
       const gpsCaptura =
-        tieneModuloMapaRutas && esTicketAbiertoGps(viajeActivo)
+        gpsObligatorioEmpresa && esChoferReal && tieneModuloMapaRutas && esTicketAbiertoGps(viajeActivo)
           ? await capturarGpsSilencioso(2000)
           : null;
 
@@ -8287,7 +8331,7 @@ export const AppMovilPage: React.FC = () => {
       {/* CONTENIDO SEGÚN LA PESTAÑA ACTIVA */}
       <main style={{ padding: '16px', maxWidth: '600px', margin: '0 auto' }}>
         {/* SEMÁFORO TRANSPARENTE DE PRIVACIDAD GPS (TELÉFONO PERSONAL) */}
-        {esChoferReal && !gpsErrorBannerPwa && (
+        {gpsObligatorioEmpresa && esChoferReal && !gpsErrorBannerPwa && (
           <button
             type="button"
             onClick={() => setPoliticaGpsVisible(true)}
@@ -8318,7 +8362,7 @@ export const AppMovilPage: React.FC = () => {
         )}
 
         {/* BANNER ROJO BLOQUEANTE SI EL CHOFER APAGÓ EL GPS CON TICKET ABIERTO */}
-        {esChoferReal && gpsErrorBannerPwa && (
+        {gpsObligatorioEmpresa && esChoferReal && gpsErrorBannerPwa && (
           <div
             style={{
               marginBottom: '12px',
@@ -12550,17 +12594,21 @@ export const AppMovilPage: React.FC = () => {
             >
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontSize: '10.5px', color: gpsActivoEnRutaPwa ? '#047857' : '#475569', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                  {!rolRequiereGpsPwa
-                    ? 'GPS No Obligatorio para tu Rol'
-                    : `Teléfono Personal · ${gpsActivoEnRutaPwa ? 'GPS Activo en Ruta' : 'GPS Apagado'}`}
+                  {!gpsObligatorioEmpresa
+                    ? 'GPS Deshabilitado por Administración'
+                    : !rolRequiereGpsPwa
+                      ? 'GPS No Obligatorio para tu Rol'
+                      : `Teléfono Personal · ${gpsActivoEnRutaPwa ? 'GPS Activo en Ruta' : 'GPS Apagado'}`}
                 </div>
                 <div style={{ fontSize: '14.5px', fontWeight: 900, color: '#0f172a', marginTop: '2px' }}>
                   🛡️ Privacidad y Uso de GPS
                 </div>
                 <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '2px', lineHeight: 1.35 }}>
-                  {!rolRequiereGpsPwa
-                    ? 'El GPS solo se activa para Choferes en ruta y Administradores. Tu rol opera sin rastreo GPS.'
-                    : `Solo se activa durante una ruta abierta y se detiene al finalizar. Cero rastreo fuera del trabajo.${politicaGpsAceptadaFecha ? ` (Aceptada: ${politicaGpsAceptadaFecha})` : ''}`}
+                  {!gpsObligatorioEmpresa
+                    ? 'El administrador desactivó el requisito de GPS en el sistema. No es obligatorio ni se solicita ubicación.'
+                    : !rolRequiereGpsPwa
+                      ? 'El GPS solo se activa para Choferes en ruta y Administradores. Tu rol opera sin rastreo GPS.'
+                      : `Solo se activa durante una ruta abierta y se detiene al finalizar. Cero rastreo fuera del trabajo.${politicaGpsAceptadaFecha ? ` (Aceptada: ${politicaGpsAceptadaFecha})` : ''}`}
                 </div>
               </div>
               <button

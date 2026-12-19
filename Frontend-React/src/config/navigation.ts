@@ -124,6 +124,7 @@ export const NAV_GROUPS: NavGroupDef[] = [
       { name: 'Módulos & Permisos', href: '/permisos', tabId: 'permisos', icon: 'fa-solid fa-shield-halved', color: '#38bdf8' },
       { name: 'Datos de Empresa', href: '/empresa', tabId: 'empresa', icon: 'fa-solid fa-building-flag', color: '#38bdf8' },
       { name: 'Parametrización Global', href: '/configuracion', tabId: 'configuracion-sistema', icon: 'fa-solid fa-sliders', color: '#a855f7' },
+      { name: 'Control GPS (Apps)', href: '/configuracion?tab=gps', tabId: 'configuracion-sistema', icon: 'fa-solid fa-satellite-dish', color: '#10b981' },
       { name: 'Gestión de Data (Excel)', href: '/gestion-data', tabId: 'data', icon: 'fa-solid fa-file-excel', color: '#10b981' },
     ],
   },

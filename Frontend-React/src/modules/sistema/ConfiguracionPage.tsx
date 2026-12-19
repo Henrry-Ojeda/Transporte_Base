@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import Swal from 'sweetalert2';
 import { sistemaApi } from '@/api/sistema.api';
@@ -21,7 +22,70 @@ export const ConfiguracionPage: React.FC = () => {
   const [balanceIncluirDiferidos, setBalanceIncluirDiferidos] = useState<string>('false');
   const [geminiApiKey, setGeminiApiKey] = useState<string>('');
   const [mostrarGeminiKey, setMostrarGeminiKey] = useState<boolean>(false);
-  const [subTab, setSubTab] = useState<'parametros' | 'tiposLeche' | 'navegacion' | 'licencia' | 'revertirPagos'>('parametros');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [subTab, setSubTab] = useState<'parametros' | 'gps' | 'tiposLeche' | 'navegacion' | 'licencia' | 'revertirPagos'>(() => {
+    const tabParam = searchParams.get('tab');
+    if (tabParam === 'gps' || tabParam === 'tiposLeche' || tabParam === 'navegacion' || tabParam === 'licencia' || tabParam === 'revertirPagos') {
+      return tabParam;
+    }
+    return 'parametros';
+  });
+
+  useEffect(() => {
+    const tabParam = searchParams.get('tab');
+    if (tabParam === 'gps' || tabParam === 'tiposLeche' || tabParam === 'navegacion' || tabParam === 'licencia' || tabParam === 'revertirPagos' || tabParam === 'parametros') {
+      setSubTab(tabParam);
+    }
+  }, [searchParams]);
+
+  const cambiarSubTab = (next: 'parametros' | 'gps' | 'tiposLeche' | 'navegacion' | 'licencia' | 'revertirPagos') => {
+    setSubTab(next);
+    if (next === 'parametros') {
+      setSearchParams({}, { replace: true });
+    } else {
+      setSearchParams({ tab: next }, { replace: true });
+    }
+  };
+
+  // Estado y consultas para Control GPS en Apps Móviles (PWA & Expo)
+  const {
+    data: politicaGpsData,
+    isLoading: loadingPoliticaGps,
+    refetch: refetchPoliticaGps,
+  } = useQuery({
+    queryKey: ['configuracion-gps-politica'],
+    queryFn: () => sistemaApi.getPoliticaGpsApps(),
+  });
+
+  const gpsObligatorioApps = politicaGpsData?.gpsObligatorioApps ?? true;
+
+  const guardarPoliticaGpsMutation = useMutation({
+    mutationFn: (nuevoEstado: boolean) => sistemaApi.guardarPoliticaGpsApps(nuevoEstado),
+    onSuccess: (resp) => {
+      queryClient.invalidateQueries({ queryKey: ['configuracion-gps-politica'] });
+      queryClient.invalidateQueries({ queryKey: ['configuracion-parametros'] });
+      Swal.fire({
+        icon: 'success',
+        title: resp.gpsObligatorioApps ? 'GPS Obligatorio Habilitado' : 'GPS Obligatorio Deshabilitado',
+        text:
+          resp.message ||
+          (resp.gpsObligatorioApps
+            ? 'El GPS es obligatorio en las Apps (PWA y Expo) únicamente para los roles Chofer y Admin.'
+            : 'El GPS ya NO es obligatorio y no se solicitará ubicación en las Apps (PWA y Expo).'),
+        confirmButtonColor: resp.gpsObligatorioApps ? '#059669' : '#475569',
+        timer: 2600,
+        showConfirmButton: false,
+      });
+    },
+    onError: (err: any) => {
+      Swal.fire({
+        icon: 'error',
+        title: 'Error al actualizar GPS',
+        text: err.response?.data?.message || 'No se pudo actualizar la configuración de GPS.',
+        confirmButtonColor: '#ef4444',
+      });
+    },
+  });
 
   // Estado para Sub-Tab "Revertir Pagos por Semana"
   const [cicloRevertirId, setCicloRevertirId] = useState<number>(0);
@@ -442,6 +506,7 @@ export const ConfiguracionPage: React.FC = () => {
             className="btn btn-outline"
             onClick={() => {
               refetch();
+              if (subTab === 'gps') refetchPoliticaGps();
               if (subTab === 'tiposLeche') refetchTipos();
               if (subTab === 'navegacion') refetchModulos();
               if (subTab === 'licencia') {
@@ -494,7 +559,7 @@ export const ConfiguracionPage: React.FC = () => {
       >
         <button
           type="button"
-          onClick={() => setSubTab('parametros')}
+          onClick={() => cambiarSubTab('parametros')}
           className={`filter-pill ${subTab === 'parametros' ? 'active' : ''}`}
           style={{
             borderRadius: '8px',
@@ -511,7 +576,24 @@ export const ConfiguracionPage: React.FC = () => {
         </button>
         <button
           type="button"
-          onClick={() => setSubTab('tiposLeche')}
+          onClick={() => cambiarSubTab('gps')}
+          className={`filter-pill ${subTab === 'gps' ? 'active' : ''}`}
+          style={{
+            borderRadius: '8px',
+            fontWeight: 700,
+            padding: '8px 16px',
+            fontSize: '13px',
+            border: 'none',
+            background: subTab === 'gps' ? '#059669' : 'transparent',
+            color: subTab === 'gps' ? '#ffffff' : '#047857',
+            cursor: 'pointer',
+          }}
+        >
+          <i className="fa-solid fa-satellite-dish" style={{ marginRight: '6px' }}></i> Control GPS (Apps)
+        </button>
+        <button
+          type="button"
+          onClick={() => cambiarSubTab('tiposLeche')}
           className={`filter-pill ${subTab === 'tiposLeche' ? 'active' : ''}`}
           style={{
             borderRadius: '8px',
@@ -528,7 +610,7 @@ export const ConfiguracionPage: React.FC = () => {
         </button>
         <button
           type="button"
-          onClick={() => setSubTab('navegacion')}
+          onClick={() => cambiarSubTab('navegacion')}
           className={`filter-pill ${subTab === 'navegacion' ? 'active' : ''}`}
           style={{
             borderRadius: '8px',
@@ -545,7 +627,7 @@ export const ConfiguracionPage: React.FC = () => {
         </button>
         <button
           type="button"
-          onClick={() => setSubTab('licencia')}
+          onClick={() => cambiarSubTab('licencia')}
           className={`filter-pill ${subTab === 'licencia' ? 'active' : ''}`}
           style={{
             borderRadius: '8px',
@@ -562,7 +644,7 @@ export const ConfiguracionPage: React.FC = () => {
         </button>
         <button
           type="button"
-          onClick={() => setSubTab('revertirPagos')}
+          onClick={() => cambiarSubTab('revertirPagos')}
           className={`filter-pill ${subTab === 'revertirPagos' ? 'active' : ''}`}
           style={{
             borderRadius: '8px',
@@ -1390,6 +1472,208 @@ export const ConfiguracionPage: React.FC = () => {
               String(f.bancoNombre || '').toLowerCase().includes(term)
             }
           />
+        </div>
+      )}
+
+      {/* SUB-TAB CONTROL GPS EN APPS MÓVILES (PWA & EXPO) */}
+      {subTab === 'gps' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '18px', maxWidth: '980px' }}>
+          {/* Tarjeta Master Switch */}
+          <div
+            className="card"
+            style={{
+              padding: '24px',
+              borderRadius: '16px',
+              border: `2px solid ${gpsObligatorioApps ? '#10b981' : '#cbd5e1'}`,
+              background: gpsObligatorioApps
+                ? 'linear-gradient(135deg, #ecfdf5 0%, #ffffff 100%)'
+                : 'linear-gradient(135deg, #f8fafc 0%, #ffffff 100%)',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '20px', flexWrap: 'wrap' }}>
+              <div style={{ flex: 1, minWidth: '280px' }}>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      padding: '4px 12px',
+                      borderRadius: '999px',
+                      fontSize: '11.5px',
+                      fontWeight: 900,
+                      letterSpacing: '0.4px',
+                      background: gpsObligatorioApps ? '#059669' : '#64748b',
+                      color: '#ffffff',
+                    }}
+                  >
+                    <i className={`fa-solid ${gpsObligatorioApps ? 'fa-satellite-dish' : 'fa-location-dot'}`}></i>
+                    {gpsObligatorioApps ? 'GPS OBLIGATORIO HABILITADO' : 'GPS OBLIGATORIO DESHABILITADO'}
+                  </span>
+                  {politicaGpsData?.actualizadoPor && (
+                    <span style={{ fontSize: '12px', color: '#64748b', fontWeight: 600 }}>
+                      Último cambio: <strong>{politicaGpsData.actualizadoPor}</strong>
+                    </span>
+                  )}
+                </div>
+
+                <h2 style={{ margin: '0 0 6px 0', fontSize: '20px', fontWeight: 900, color: '#0f172a' }}>
+                  Control de GPS Obligatorio en Apps Móviles (PWA & Expo)
+                </h2>
+                <p style={{ margin: 0, fontSize: '13.5px', color: '#475569', lineHeight: 1.5 }}>
+                  {gpsObligatorioApps ? (
+                    <>
+                      Actualmente el GPS está <strong>habilitado como obligatorio</strong> únicamente para los roles{' '}
+                      <strong>Chofer</strong> (solo durante rutas/tickets abiertos) y <strong>Administrador</strong>.
+                      Receptoría, Taller y otros roles <strong>nunca</strong> requieren GPS.
+                    </>
+                  ) : (
+                    <>
+                      Actualmente el GPS está <strong>deshabilitado</strong> en toda la empresa: las apps (PWA y Expo){' '}
+                      <strong>NO exigirán ni solicitarán permiso de ubicación</strong> a ningún usuario (incluidos Chofer y Admin).
+                    </>
+                  )}
+                </p>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '8px' }}>
+                <button
+                  type="button"
+                  disabled={loadingPoliticaGps || guardarPoliticaGpsMutation.isPending}
+                  onClick={() => guardarPoliticaGpsMutation.mutate(!gpsObligatorioApps)}
+                  style={{
+                    padding: '13px 22px',
+                    borderRadius: '12px',
+                    border: 'none',
+                    cursor: guardarPoliticaGpsMutation.isPending ? 'wait' : 'pointer',
+                    fontWeight: 800,
+                    fontSize: '14px',
+                    color: '#ffffff',
+                    background: gpsObligatorioApps
+                      ? 'linear-gradient(135deg, #dc2626, #b91c1c)'
+                      : 'linear-gradient(135deg, #059669, #047857)',
+                    boxShadow: gpsObligatorioApps
+                      ? '0 4px 14px rgba(220, 38, 38, 0.3)'
+                      : '0 4px 14px rgba(5, 150, 105, 0.3)',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    minWidth: '230px',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <i className={`fa-solid ${gpsObligatorioApps ? 'fa-toggle-off' : 'fa-toggle-on'}`} style={{ fontSize: '17px' }}></i>
+                  {guardarPoliticaGpsMutation.isPending
+                    ? 'Guardando...'
+                    : gpsObligatorioApps
+                      ? 'Deshabilitar GPS Obligatorio'
+                      : 'Habilitar GPS Obligatorio'}
+                </button>
+                <span style={{ fontSize: '11.5px', color: '#64748b', fontWeight: 600 }}>
+                  Aplica a todos los teléfonos de esta empresa al abrir o sincronizar la app
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Matriz de Comportamiento por Rol */}
+          <div className="card" style={{ padding: '20px', borderRadius: '16px', border: '1px solid #e2e8f0' }}>
+            <h3 style={{ margin: '0 0 12px 0', fontSize: '15px', fontWeight: 800, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <i className="fa-solid fa-users-gear" style={{ color: '#0284c7' }}></i>
+              Alcance actual por Rol en PWA y App Expo
+            </h3>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
+              {[
+                {
+                  rol: 'Chofer',
+                  icon: 'fa-truck',
+                  aplicaCuandoOn: true,
+                  descOn: 'GPS obligatorio solo mientras tiene un ticket/ruta abierta. Se apaga automáticamente al finalizar.',
+                  descOff: 'No obligatorio. No pide permiso de ubicación al iniciar ni al registrar fincas.',
+                },
+                {
+                  rol: 'Administrador / SuperAdmin',
+                  icon: 'fa-user-shield',
+                  aplicaCuandoOn: true,
+                  descOn: 'Permiso de ubicación habilitado para gestión de fincas en sitio y mapa en vivo.',
+                  descOff: 'No obligatorio. No solicita ubicación automática al abrir la app.',
+                },
+                {
+                  rol: 'Receptoría',
+                  icon: 'fa-industry',
+                  aplicaCuandoOn: false,
+                  descOn: 'Siempre NO obligatorio. Nunca solicita ubicación GPS.',
+                  descOff: 'Siempre NO obligatorio. Nunca solicita ubicación GPS.',
+                },
+                {
+                  rol: 'Taller / Mecánico / Otros',
+                  icon: 'fa-wrench',
+                  aplicaCuandoOn: false,
+                  descOn: 'Siempre NO obligatorio. Nunca solicita ubicación GPS.',
+                  descOff: 'Siempre NO obligatorio. Nunca solicita ubicación GPS.',
+                },
+              ].map((item) => {
+                const activoParaRol = gpsObligatorioApps && item.aplicaCuandoOn;
+                return (
+                  <div
+                    key={item.rol}
+                    style={{
+                      padding: '14px 16px',
+                      borderRadius: '12px',
+                      border: `1.5px solid ${activoParaRol ? '#a7f3d0' : '#e2e8f0'}`,
+                      background: activoParaRol ? '#f0fdf4' : '#f8fafc',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+                      <strong style={{ fontSize: '13.5px', color: '#0f172a', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <i className={`fa-solid ${item.icon}`} style={{ color: activoParaRol ? '#059669' : '#64748b' }}></i>
+                        {item.rol}
+                      </strong>
+                      <span
+                        style={{
+                          fontSize: '10.5px',
+                          fontWeight: 900,
+                          padding: '2px 8px',
+                          borderRadius: '999px',
+                          background: activoParaRol ? '#d1fae5' : '#e2e8f0',
+                          color: activoParaRol ? '#065f46' : '#475569',
+                        }}
+                      >
+                        {activoParaRol ? 'GPS ACTIVO' : 'NO OBLIGADO'}
+                      </span>
+                    </div>
+                    <p style={{ margin: 0, fontSize: '12px', color: '#475569', lineHeight: 1.4 }}>
+                      {gpsObligatorioApps ? item.descOn : item.descOff}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Nota de Privacidad BYOD */}
+          <div
+            style={{
+              padding: '14px 18px',
+              borderRadius: '12px',
+              background: '#eff6ff',
+              border: '1px solid #bfdbfe',
+              color: '#1e3a8a',
+              fontSize: '12.5px',
+              lineHeight: 1.5,
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: '10px',
+            }}
+          >
+            <i className="fa-solid fa-shield-halved" style={{ fontSize: '18px', marginTop: '2px', color: '#2563eb' }}></i>
+            <div>
+              <strong>Privacidad garantizada en teléfonos personales (BYOD):</strong> Incluso cuando el GPS obligatorio está habilitado,
+              el rastreo del Chofer solo opera durante un ticket/ruta <strong>ABIERTO</strong> y se detiene automáticamente al enviar
+              a Receptoría o finalizar la jornada. Además, el servidor rechaza cualquier coordenada de tickets cerrados.
+            </div>
+          </div>
         </div>
       )}
     </div>

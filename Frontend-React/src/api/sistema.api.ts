@@ -496,4 +496,24 @@ export const sistemaApi = {
     const res = await apiClient.get('/configuracion/plan-consumo');
     return res.data;
   },
+
+  getPoliticaGpsApps: async (): Promise<{
+    gpsObligatorioApps: boolean;
+    rolesAplicables?: string[];
+    actualizadoPor?: string | null;
+    fechaActualizacion?: string | null;
+  }> => {
+    const res = await apiClient.get('/configuracion/gps-politica');
+    return res.data;
+  },
+
+  guardarPoliticaGpsApps: async (gpsObligatorioApps: boolean): Promise<{
+    gpsObligatorioApps: boolean;
+    actualizadoPor?: string | null;
+    fechaActualizacion?: string | null;
+    message?: string;
+  }> => {
+    const res = await apiClient.post('/configuracion/gps-politica', { gpsObligatorioApps });
+    return res.data;
+  },
 };

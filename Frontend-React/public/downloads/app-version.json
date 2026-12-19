@@ -1,5 +1,5 @@
 {
-  "version": "2.0.35",
+  "version": "2.0.36",
   "apkUrl": "https://transporte-base.vercel.app/downloads/trazalac-app-movil.apk",
-  "notas": "v2.0.35: Política y permiso GPS restringidos estrictamente a roles Chofer (durante ruta activa) y Administrador (fijar fincas y supervisión). Para Receptoría, Taller y demás roles el GPS no es obligatorio ni se solicita."
+  "notas": "v2.0.36: Control dinámico de GPS obligatorio administrable desde Web (SISTEMA -> Control GPS). Si el administrador deshabilita el GPS obligatorio, la app no exige ni solicita ubicación; si lo habilita, aplica únicamente a Chofer (durante ruta activa) y Administrador."
 }

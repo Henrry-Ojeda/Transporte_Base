@@ -441,6 +441,7 @@ namespace TrazaLac.Infrastructure.Repositories
             var sqlFincas = @"
                 SELECT DISTINCT f.Id, f.Nombre, f.Propietario, f.CedulaRIF, f.PrecioLitroUSD, ISNULL(f.PrecioLitroAcidaUSD, 0) AS PrecioLitroAcidaUSD,
                        ISNULL(f.TieneDosTiposLeche, 0) AS TieneDosTiposLeche, ISNULL(f.PrecioBufalaLitroUSD, 0) AS PrecioBufalaLitroUSD,
+                       UPPER(ISNULL(NULLIF(LTRIM(RTRIM(f.TipoLeche)), ''), CASE WHEN ISNULL(f.TieneDosTiposLeche, 0) = 1 THEN 'AMBOS' ELSE 'VACA' END)) AS TipoLecheFinca,
                        ISNULL(f.TipoServicioId, 1) AS TipoServicioId, ISNULL(ts.Nombre, 'RUTA') AS TipoServicioNombre
                 FROM TB_FINCAS f
                 LEFT JOIN TB_TIPO_SERVICIO ts ON f.TipoServicioId = ts.Id
@@ -474,10 +475,13 @@ namespace TrazaLac.Infrastructure.Repositories
                     CONVERT(varchar(10), r.Fecha, 120) AS Fecha,
                     r.Litros AS Litros,
                     r.EsAcida AS EsAcida,
-                    ISNULL(r.TipoLeche, 'VACA') AS TipoLeche,
+                    ISNULL(r.TipoLeche, CASE WHEN UPPER(ISNULL(f.TipoLeche, 'VACA')) = 'BUFALA' AND ISNULL(f.TieneDosTiposLeche, 0) = 0 THEN 'BUFALA' ELSE 'VACA' END) AS TipoLeche,
                     CASE 
                         WHEN r.EsAcida = 1 THEN ISNULL(f.PrecioLitroAcidaUSD, 0) 
-                        WHEN ISNULL(r.TipoLeche, 'VACA') = 'BUFALA' AND (ISNULL(f.TieneDosTiposLeche, 0) = 1 OR ISNULL(f.PrecioBufalaLitroUSD, 0) > 0) THEN f.PrecioBufalaLitroUSD
+                        WHEN UPPER(ISNULL(r.TipoLeche, CASE WHEN UPPER(ISNULL(f.TipoLeche, 'VACA')) = 'BUFALA' AND ISNULL(f.TieneDosTiposLeche, 0) = 0 THEN 'BUFALA' ELSE 'VACA' END)) = 'BUFALA'
+                             AND (ISNULL(f.TieneDosTiposLeche, 0) = 1 OR UPPER(ISNULL(f.TipoLeche, 'VACA')) = 'BUFALA' OR ISNULL(f.PrecioBufalaLitroUSD, 0) > 0)
+                             AND ISNULL(f.PrecioBufalaLitroUSD, 0) > 0
+                            THEN f.PrecioBufalaLitroUSD
                         WHEN r.PrecioLitroUSDAplicado IS NOT NULL AND r.PrecioLitroUSDAplicado > 0 THEN r.PrecioLitroUSDAplicado
                         ELSE f.PrecioLitroUSD 
                     END AS PrecioLitroUSDAplicado,
@@ -609,6 +613,7 @@ namespace TrazaLac.Infrastructure.Repositories
                 decimal precio = Convert.ToDecimal(finca.PrecioLitroUSD ?? 0m);
                 decimal precioAcida = Convert.ToDecimal(finca.PrecioLitroAcidaUSD ?? 0m);
                 bool tieneDosTipos = finca.TieneDosTiposLeche != null && Convert.ToBoolean(finca.TieneDosTiposLeche);
+                string tipoLecheFinca = finca.TipoLecheFinca != null ? Convert.ToString(finca.TipoLecheFinca)!.Trim().ToUpperInvariant() : (tieneDosTipos ? "AMBOS" : "VACA");
                 decimal precioBufala = Convert.ToDecimal(finca.PrecioBufalaLitroUSD ?? 0m);
 
                 var detalle = detallesPorFinca.ContainsKey(id) ? detallesPorFinca[id] : new List<ReporteDetalleItemDto>();
@@ -626,11 +631,11 @@ namespace TrazaLac.Infrastructure.Repositories
                     : (adelantosFincasMap.ContainsKey(id) ? adelantosFincasMap[id].TotalAdelantosBs : (adelantoUSD * tasaAplicada));
                 string? cuotasDet = adelantosFincasMap.ContainsKey(id) ? adelantosFincasMap[id].CuotasDetalle : null;
 
-                if (tieneDosTipos)
-                {
-                    var detalleVaca = detalle.Where(d => (d.TipoLeche ?? "VACA").ToUpper() != "BUFALA").ToList();
-                    var detalleBufala = detalle.Where(d => (d.TipoLeche ?? "VACA").ToUpper() == "BUFALA").ToList();
+                var detalleVaca = detalle.Where(d => (d.TipoLeche ?? "VACA").ToUpperInvariant() != "BUFALA").ToList();
+                var detalleBufala = detalle.Where(d => (d.TipoLeche ?? "VACA").ToUpperInvariant() == "BUFALA").ToList();
 
+                if (tieneDosTipos || (detalleVaca.Any() && detalleBufala.Any()))
+                {
                     if (detalleVaca.Any() || !detalleBufala.Any())
                     {
                         int totalLitrosV = detalleVaca.Sum(d => d.Litros);
@@ -648,10 +653,17 @@ namespace TrazaLac.Infrastructure.Repositories
                             TipoServicioId = finca.TipoServicioId != null ? Convert.ToInt32(finca.TipoServicioId) : 1,
                             TipoServicioNombre = finca.TipoServicioNombre != null ? Convert.ToString(finca.TipoServicioNombre)! : "RUTA",
                             PrecioLitroUSD = precio,
+                            PrecioBufalaLitroUSD = precioBufala,
                             PrecioLitroAcidaUSD = precioAcida,
                             TasaBcv = tasaAplicada,
                             Detalle = detalleVaca,
                             TotalLitros = totalLitrosV,
+                            TotalLitrosVaca = totalLitrosV,
+                            TotalLitrosBufala = 0,
+                            TotalUSDVaca = totalUSDV,
+                            TotalUSDBufala = 0,
+                            TieneVaca = true,
+                            TieneBufala = false,
                             TotalUSD = totalUSDV,
                             TotalBs = totalBsV,
                             TotalAdelantosUSD = adelantoUSD,
@@ -666,7 +678,8 @@ namespace TrazaLac.Infrastructure.Repositories
                     if (detalleBufala.Any())
                     {
                         int totalLitrosB = detalleBufala.Sum(d => d.Litros);
-                        decimal totalUSDB = detalleBufala.Sum(d => d.Litros * d.PrecioLitroUSDAplicado);
+                        decimal pBufAplicado = precioBufala > 0 ? precioBufala : precio;
+                        decimal totalUSDB = detalleBufala.Sum(d => d.Litros * (d.EsAcida ? d.PrecioLitroUSDAplicado : pBufAplicado));
                         decimal totalBsB = totalUSDB * tasaAplicada;
 
                         resultado.Add(new ReporteEntidadResumenDto
@@ -677,11 +690,18 @@ namespace TrazaLac.Infrastructure.Repositories
                             CedulaRIF = rif,
                             TipoServicioId = finca.TipoServicioId != null ? Convert.ToInt32(finca.TipoServicioId) : 1,
                             TipoServicioNombre = finca.TipoServicioNombre != null ? Convert.ToString(finca.TipoServicioNombre)! : "RUTA",
-                            PrecioLitroUSD = precioBufala > 0 ? precioBufala : precio,
+                            PrecioLitroUSD = pBufAplicado,
+                            PrecioBufalaLitroUSD = pBufAplicado,
                             PrecioLitroAcidaUSD = precioAcida,
                             TasaBcv = tasaAplicada,
                             Detalle = detalleBufala,
                             TotalLitros = totalLitrosB,
+                            TotalLitrosVaca = 0,
+                            TotalLitrosBufala = totalLitrosB,
+                            TotalUSDVaca = 0,
+                            TotalUSDBufala = totalUSDB,
+                            TieneVaca = false,
+                            TieneBufala = true,
                             TotalUSD = totalUSDB,
                             TotalBs = totalBsB,
                             TotalAdelantosUSD = 0,
@@ -695,8 +715,11 @@ namespace TrazaLac.Infrastructure.Repositories
                 }
                 else
                 {
+                    bool esSoloBufala = (detalleBufala.Any() && !detalleVaca.Any())
+                        || (tipoLecheFinca == "BUFALA" && !detalleVaca.Any());
+                    decimal precioAplicadoCard = esSoloBufala && precioBufala > 0 ? precioBufala : precio;
                     int totalLitros = detalle.Sum(d => d.Litros);
-                    decimal totalUSD = detalle.Sum(d => d.Litros * d.PrecioLitroUSDAplicado);
+                    decimal totalUSD = detalle.Sum(d => d.Litros * (d.EsAcida ? d.PrecioLitroUSDAplicado : precioAplicadoCard));
                     decimal totalBs = (esPagado && pagosMap[id].TotalBrutoBs > 0)
                         ? pagosMap[id].TotalBrutoBs
                         : (totalUSD * tasaAplicada);
@@ -704,16 +727,23 @@ namespace TrazaLac.Infrastructure.Repositories
                     resultado.Add(new ReporteEntidadResumenDto
                     {
                         Id = id,
-                        Nombre = nombre,
+                        Nombre = esSoloBufala ? $"{nombre} (Búfala)" : nombre,
                         Propietario = prop,
                         CedulaRIF = rif,
                         TipoServicioId = finca.TipoServicioId != null ? Convert.ToInt32(finca.TipoServicioId) : 1,
                         TipoServicioNombre = finca.TipoServicioNombre != null ? Convert.ToString(finca.TipoServicioNombre)! : "RUTA",
-                        PrecioLitroUSD = precio,
+                        PrecioLitroUSD = precioAplicadoCard,
+                        PrecioBufalaLitroUSD = precioBufala,
                         PrecioLitroAcidaUSD = precioAcida,
                         TasaBcv = tasaAplicada,
                         Detalle = detalle,
                         TotalLitros = totalLitros,
+                        TotalLitrosVaca = esSoloBufala ? 0 : totalLitros,
+                        TotalLitrosBufala = esSoloBufala ? totalLitros : 0,
+                        TotalUSDVaca = esSoloBufala ? 0 : totalUSD,
+                        TotalUSDBufala = esSoloBufala ? totalUSD : 0,
+                        TieneVaca = !esSoloBufala,
+                        TieneBufala = esSoloBufala,
                         TotalUSD = totalUSD,
                         TotalBs = totalBs,
                         TotalAdelantosUSD = adelantoUSD,

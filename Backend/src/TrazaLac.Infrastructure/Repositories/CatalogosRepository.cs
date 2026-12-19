@@ -1833,7 +1833,7 @@ namespace TrazaLac.Infrastructure.Repositories
                     ISNULL(f.PrecioLitroUSD, 0) AS PrecioLitroUSD,
                     ISNULL(f.TrabajaAmbosServicios, 0) AS TrabajaAmbosServicios,
                     ISNULL(f.PrecioTransporteLitroUSD, 0) AS PrecioTransporteLitroUSD,
-                    ISNULL(f.PrecioBufalaLitroUSD, CASE WHEN f.Nombre LIKE '%TARITA%' THEN 1.02 ELSE 0 END) AS PrecioBufalaLitroUSD,
+                    ISNULL(f.PrecioBufalaLitroUSD, 0) AS PrecioBufalaLitroUSD,
                     ISNULL(f.TieneDosTiposLeche, 0) AS TieneDosTiposLeche,
                     ISNULL(f.PrecioLitroAcidaUSD, 0) AS PrecioLitroAcidaUSD,
                     ISNULL(ded.OtrasDeduccionesBs, 0) AS OtrasDeduccionesBs,
@@ -1854,16 +1854,16 @@ namespace TrazaLac.Infrastructure.Repositories
                         ELSE ISNULL(SUM(CASE WHEN r.EsAcida = 0 THEN r.Litros ELSE 0 END), 0)
                     END AS TotalLitrosBuenos,
 
-                    ISNULL(SUM(CASE WHEN (r.TipoLeche = 'VACA' OR (r.TipoLeche IS NULL AND f.Nombre NOT LIKE '%TARITA%')) AND r.EsAcida = 0 AND f.Nombre NOT LIKE '%TARITA%' THEN r.Litros ELSE 0 END), 0) AS TotalLitrosVaca,
-                    ISNULL(SUM(CASE WHEN (r.TipoLeche = 'BUFALA' OR f.Nombre LIKE '%TARITA%') AND r.EsAcida = 0 THEN r.Litros ELSE 0 END), 0) AS TotalLitrosBufala,
+                    ISNULL(SUM(CASE WHEN (UPPER(ISNULL(r.TipoLeche, CASE WHEN UPPER(ISNULL(f.TipoLeche, 'VACA')) = 'BUFALA' AND ISNULL(f.TieneDosTiposLeche, 0) = 0 THEN 'BUFALA' ELSE 'VACA' END)) <> 'BUFALA') AND r.EsAcida = 0 THEN r.Litros ELSE 0 END), 0) AS TotalLitrosVaca,
+                    ISNULL(SUM(CASE WHEN (UPPER(ISNULL(r.TipoLeche, CASE WHEN UPPER(ISNULL(f.TipoLeche, 'VACA')) = 'BUFALA' AND ISNULL(f.TieneDosTiposLeche, 0) = 0 THEN 'BUFALA' ELSE 'VACA' END)) = 'BUFALA') AND r.EsAcida = 0 THEN r.Litros ELSE 0 END), 0) AS TotalLitrosBufala,
 
-                    ISNULL(SUM(CASE WHEN NOT ((r.TipoLeche = 'BUFALA' OR f.Nombre LIKE '%TARITA%') AND r.EsAcida = 0) THEN r.Litros * CASE 
+                    ISNULL(SUM(CASE WHEN NOT (UPPER(ISNULL(r.TipoLeche, CASE WHEN UPPER(ISNULL(f.TipoLeche, 'VACA')) = 'BUFALA' AND ISNULL(f.TieneDosTiposLeche, 0) = 0 THEN 'BUFALA' ELSE 'VACA' END)) = 'BUFALA' AND r.EsAcida = 0) THEN r.Litros * CASE 
                         WHEN r.EsAcida = 1 THEN CASE WHEN ISNULL(f.PrecioLitroAcidaUSD, 0) > 0 THEN f.PrecioLitroAcidaUSD WHEN ISNULL(r.PrecioLitroUSDAplicado, 0) > 0 THEN r.PrecioLitroUSDAplicado ELSE 0.42 END
                         ELSE CASE WHEN ISNULL(f.PrecioLitroUSD, 0) > 0 THEN f.PrecioLitroUSD WHEN ISNULL(r.PrecioLitroUSDAplicado, 0) > 0 THEN r.PrecioLitroUSDAplicado ELSE 0.84 END
                     END ELSE 0 END), 0) AS TotalVacaUSD,
 
-                    ISNULL(SUM(CASE WHEN (r.TipoLeche = 'BUFALA' OR f.Nombre LIKE '%TARITA%') AND r.EsAcida = 0 THEN r.Litros * CASE 
-                        WHEN ISNULL(r.PrecioLitroUSDAplicado, 0) > 0 THEN r.PrecioLitroUSDAplicado WHEN ISNULL(f.PrecioBufalaLitroUSD, 0) > 0 THEN f.PrecioBufalaLitroUSD ELSE 1.02 END
+                    ISNULL(SUM(CASE WHEN UPPER(ISNULL(r.TipoLeche, CASE WHEN UPPER(ISNULL(f.TipoLeche, 'VACA')) = 'BUFALA' AND ISNULL(f.TieneDosTiposLeche, 0) = 0 THEN 'BUFALA' ELSE 'VACA' END)) = 'BUFALA' AND r.EsAcida = 0 THEN r.Litros * CASE 
+                        WHEN ISNULL(f.PrecioBufalaLitroUSD, 0) > 0 THEN f.PrecioBufalaLitroUSD WHEN ISNULL(r.PrecioLitroUSDAplicado, 0) > 0 THEN r.PrecioLitroUSDAplicado ELSE 0 END
                     ELSE 0 END), 0) AS TotalBufalaUSD,
 
                     CASE 
@@ -1871,13 +1871,13 @@ namespace TrazaLac.Infrastructure.Repositories
                         ELSE ISNULL(SUM(CASE WHEN r.EsAcida = 1 THEN r.Litros ELSE 0 END), 0)
                     END AS TotalLitrosAcidos,
 
-                    ISNULL(MAX(CASE WHEN (r.TipoLeche = 'BUFALA' OR f.Nombre LIKE '%TARITA%') AND r.PrecioLitroUSDAplicado > 0 THEN r.PrecioLitroUSDAplicado WHEN ISNULL(f.PrecioBufalaLitroUSD, 0) > 0 THEN f.PrecioBufalaLitroUSD ELSE 1.02 END), 1.02) AS PrecioLitroBufalaUSD,
+                    ISNULL(MAX(CASE WHEN ISNULL(f.PrecioBufalaLitroUSD, 0) > 0 THEN f.PrecioBufalaLitroUSD WHEN UPPER(ISNULL(r.TipoLeche, 'VACA')) = 'BUFALA' AND ISNULL(r.PrecioLitroUSDAplicado, 0) > 0 THEN r.PrecioLitroUSDAplicado ELSE 0 END), 0) AS PrecioLitroBufalaUSD,
 
                     CASE 
                         WHEN pag.FincaId IS NOT NULL THEN ISNULL(pag.PaidTotalUSD, 0)
                         ELSE ISNULL(SUM(r.Litros * CASE 
                             WHEN r.EsAcida = 1 THEN CASE WHEN ISNULL(f.PrecioLitroAcidaUSD, 0) > 0 THEN f.PrecioLitroAcidaUSD WHEN ISNULL(r.PrecioLitroUSDAplicado, 0) > 0 THEN r.PrecioLitroUSDAplicado ELSE 0.42 END
-                            WHEN r.TipoLeche = 'BUFALA' OR f.Nombre LIKE '%TARITA%' THEN CASE WHEN ISNULL(r.PrecioLitroUSDAplicado, 0) > 0 THEN r.PrecioLitroUSDAplicado WHEN ISNULL(f.PrecioBufalaLitroUSD, 0) > 0 THEN f.PrecioBufalaLitroUSD ELSE 1.02 END
+                            WHEN UPPER(ISNULL(r.TipoLeche, CASE WHEN UPPER(ISNULL(f.TipoLeche, 'VACA')) = 'BUFALA' AND ISNULL(f.TieneDosTiposLeche, 0) = 0 THEN 'BUFALA' ELSE 'VACA' END)) = 'BUFALA' THEN CASE WHEN ISNULL(f.PrecioBufalaLitroUSD, 0) > 0 THEN f.PrecioBufalaLitroUSD WHEN ISNULL(r.PrecioLitroUSDAplicado, 0) > 0 THEN r.PrecioLitroUSDAplicado ELSE 0 END
                             ELSE CASE WHEN ISNULL(f.PrecioLitroUSD, 0) > 0 THEN f.PrecioLitroUSD WHEN ISNULL(r.PrecioLitroUSDAplicado, 0) > 0 THEN r.PrecioLitroUSDAplicado ELSE 0.84 END
                         END), 0)
                     END AS TotalUSD,
@@ -1922,7 +1922,7 @@ namespace TrazaLac.Infrastructure.Repositories
                   AND UPPER(ISNULL(f.Propietario, '')) NOT LIKE '%CHOFER%'
                   AND f.Id <> 68
                   AND ISNULL(f.TipoServicioId, 1) = 1
-                GROUP BY f.Id, f.Nombre, f.Propietario, p.Nombre, f.PropietarioId, f.CedulaRIF, p.CedulaRIF, f.BancoId, p.BancoId, b.Nombre, bp.Nombre, f.NumeroCuenta, p.NumeroCuenta, f.PrecioLitroUSD, f.TrabajaAmbosServicios, f.PrecioTransporteLitroUSD, f.PrecioBufalaLitroUSD, f.TieneDosTiposLeche, f.PrecioLitroAcidaUSD, ded.OtrasDeduccionesBs, ded.ConceptoDeducciones, ad.TotalAdelantosBs, ad.TotalAdelantosUSD, ad.CuotasDetalle, pag.FincaId, pag.PagoId, pag.FechaPago, pag.PaidTasaBcv, pag.PaidTotalBrutoBs, pag.PaidTotalAdelantosBs, pag.PaidOtrasDeduccionesBs, pag.PaidTotalNetoBs, pag.PaidTotalLitros, pag.PaidTotalLitrosBuenos, pag.PaidTotalLitrosAcidos, pag.PaidTotalUSD, pt.PaidVaca, pt.PaidBufala, pt.FechaPagoVaca, pt.FechaPagoBufala, sp.SemanasPendientes, sp.CantidadSemanasPendientes, spg.SemanasPagadas, spg.CantidadSemanasPagadas
+                GROUP BY f.Id, f.Nombre, f.Propietario, p.Nombre, f.PropietarioId, f.CedulaRIF, p.CedulaRIF, f.BancoId, p.BancoId, b.Nombre, bp.Nombre, f.NumeroCuenta, p.NumeroCuenta, f.PrecioLitroUSD, f.TrabajaAmbosServicios, f.PrecioTransporteLitroUSD, f.PrecioBufalaLitroUSD, f.TieneDosTiposLeche, f.TipoLeche, f.PrecioLitroAcidaUSD, ded.OtrasDeduccionesBs, ded.ConceptoDeducciones, ad.TotalAdelantosBs, ad.TotalAdelantosUSD, ad.CuotasDetalle, pag.FincaId, pag.PagoId, pag.FechaPago, pag.PaidTasaBcv, pag.PaidTotalBrutoBs, pag.PaidTotalAdelantosBs, pag.PaidOtrasDeduccionesBs, pag.PaidTotalNetoBs, pag.PaidTotalLitros, pag.PaidTotalLitrosBuenos, pag.PaidTotalLitrosAcidos, pag.PaidTotalUSD, pt.PaidVaca, pt.PaidBufala, pt.FechaPagoVaca, pt.FechaPagoBufala, sp.SemanasPendientes, sp.CantidadSemanasPendientes, spg.SemanasPagadas, spg.CantidadSemanasPagadas
                 ORDER BY f.Nombre";
 
             int minCicloId = listaCiclos.Any() ? listaCiclos.Min() : 0;

@@ -1183,7 +1183,7 @@ namespace TrazaLac.Infrastructure.Repositories
                     f.Propietario,
                     f.RutaId,
                     rp.Nombre AS RutaPrincipalNombre,
-                    CASE WHEN f.TieneDosTiposLeche = 1 THEN 'BUFALA' ELSE 'VACA' END AS TipoLeche,
+                    CASE WHEN ISNULL(f.TieneDosTiposLeche, 0) = 1 THEN 'AMBOS' WHEN UPPER(ISNULL(f.TipoLeche, '')) = 'BUFALA' THEN 'BUFALA' ELSE 'VACA' END AS TipoLeche,
                     CAST(ISNULL(p15.Promedio15Dias, ISNULL(pTotal.PromedioTotal, 0)) AS INT) AS PromedioLitros,
                     ISNULL(p15.DiasRecolectados, 0) AS DiasRecolectados15,
                     ISNULL(

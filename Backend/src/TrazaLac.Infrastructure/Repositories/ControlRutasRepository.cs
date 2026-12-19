@@ -2594,17 +2594,18 @@ namespace TrazaLac.Infrastructure.Repositories
             string tipoLeche = string.IsNullOrWhiteSpace(dto.TipoLeche) ? ((string?)rutaActual.TipoLeche ?? "VACA") : dto.TipoLeche.Trim().ToUpper();
 
             var fincaNueva = await connection.QueryFirstOrDefaultAsync<dynamic>(
-                "SELECT Id, Nombre, PrecioLitroUSD, PrecioLitroAcidaUSD, TieneDosTiposLeche, PrecioBufalaLitroUSD FROM TB_FINCAS WHERE Id = @FincaId", new { dto.FincaId });
+                "SELECT Id, Nombre, PrecioLitroUSD, PrecioLitroAcidaUSD, TieneDosTiposLeche, PrecioBufalaLitroUSD, UPPER(ISNULL(NULLIF(LTRIM(RTRIM(TipoLeche)), ''), 'VACA')) AS TipoLecheFinca FROM TB_FINCAS WHERE Id = @FincaId", new { dto.FincaId });
             if (fincaNueva == null) throw new InvalidOperationException("La finca seleccionada no existe.");
 
+            decimal precioBufalaNueva = (decimal)(fincaNueva.PrecioBufalaLitroUSD ?? 0m);
             decimal precioAplicado;
             if (dto.EsAcida)
             {
                 precioAplicado = (decimal)(fincaNueva.PrecioLitroAcidaUSD ?? 0.2000m);
             }
-            else if (tipoLeche == "BUFALA" && fincaNueva.TieneDosTiposLeche == true && fincaNueva.PrecioBufalaLitroUSD != null)
+            else if (tipoLeche == "BUFALA" && precioBufalaNueva > 0m)
             {
-                precioAplicado = (decimal)fincaNueva.PrecioBufalaLitroUSD;
+                precioAplicado = precioBufalaNueva;
             }
             else
             {
@@ -2701,14 +2702,15 @@ namespace TrazaLac.Infrastructure.Repositories
                 obsBase = string.IsNullOrWhiteSpace(obsBase) ? lineaNueva : $"{obsBase}\n{lineaNueva}";
             }
 
+            decimal precioBufalaAct = (decimal)(rutaActual.PrecioBufalaLitroUSD ?? 0m);
             decimal precioAplicado;
             if (esAcidaFinal)
             {
                 precioAplicado = (decimal)(rutaActual.PrecioLitroAcidaUSD ?? 0.2000m);
             }
-            else if (tipoLecheFinal == "BUFALA" && rutaActual.TieneDosTiposLeche == true && rutaActual.PrecioBufalaLitroUSD != null)
+            else if (tipoLecheFinal == "BUFALA" && precioBufalaAct > 0m)
             {
-                precioAplicado = (decimal)rutaActual.PrecioBufalaLitroUSD;
+                precioAplicado = precioBufalaAct;
             }
             else
             {

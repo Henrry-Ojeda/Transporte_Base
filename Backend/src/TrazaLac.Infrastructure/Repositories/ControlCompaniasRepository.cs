@@ -1000,7 +1000,7 @@ namespace TrazaLac.Infrastructure.Repositories
                     ORDER BY CASE WHEN cc2.TipoLeche = 'BUFALA' THEN 1 ELSE 2 END, cc2.Id DESC
                 ) cc
                 LEFT JOIN TB_COMPANIAS comp ON cc.CompaniaId = comp.Id
-                WHERE (r.TipoLeche = 'BUFALA' OR f.Nombre LIKE '%BUFAL%' OR (f.TieneDosTiposLeche = 1 AND r.TipoLeche = 'BUFALA'))
+                WHERE (r.TipoLeche = 'BUFALA' OR UPPER(ISNULL(f.TipoLeche, 'VACA')) = 'BUFALA' OR (f.TieneDosTiposLeche = 1 AND r.TipoLeche = 'BUFALA'))
                   AND (@fDesde IS NULL OR r.Fecha >= @fDesde)
                   AND (@fHasta IS NULL OR r.Fecha <= @fHasta)
                   AND (@cicloId IS NULL OR cr.CicloId = @cicloId OR (r.Fecha >= @fDesde AND r.Fecha <= @fHasta))

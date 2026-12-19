@@ -158,11 +158,15 @@ namespace TrazaLac.Infrastructure.Repositories
             }
 
             var fincaInfo = await connection.QueryFirstOrDefaultAsync<dynamic>(
-                "SELECT ISNULL(PrecioLitroUSD, 0) AS PrecioLitroUSD, ISNULL(PrecioLitroAcidaUSD, 0) AS PrecioLitroAcidaUSD, ISNULL(TieneDosTiposLeche, 0) AS TieneDosTiposLeche, ISNULL(PrecioBufalaLitroUSD, 0) AS PrecioBufalaLitroUSD FROM TB_FINCAS WHERE Id = @fincaId", new { fincaId = dto.FincaId });
+                "SELECT ISNULL(PrecioLitroUSD, 0) AS PrecioLitroUSD, ISNULL(PrecioLitroAcidaUSD, 0) AS PrecioLitroAcidaUSD, ISNULL(TieneDosTiposLeche, 0) AS TieneDosTiposLeche, ISNULL(PrecioBufalaLitroUSD, 0) AS PrecioBufalaLitroUSD, UPPER(ISNULL(NULLIF(LTRIM(RTRIM(TipoLeche)), ''), 'VACA')) AS TipoLecheFinca FROM TB_FINCAS WHERE Id = @fincaId", new { fincaId = dto.FincaId });
 
-            string tipoLecheEfectivo = !string.IsNullOrWhiteSpace(dto.TipoLeche) ? dto.TipoLeche.Trim().ToUpper() : "VACA";
-            decimal precioBase = (tipoLecheEfectivo == "BUFALA" && (bool)(fincaInfo?.TieneDosTiposLeche ?? false))
-                ? (decimal)(fincaInfo?.PrecioBufalaLitroUSD ?? 0.0m)
+            string tipoLecheFinca = Convert.ToString(fincaInfo?.TipoLecheFinca ?? "VACA").Trim().ToUpperInvariant();
+            string tipoLecheEfectivo = !string.IsNullOrWhiteSpace(dto.TipoLeche)
+                ? dto.TipoLeche.Trim().ToUpper()
+                : (tipoLecheFinca == "BUFALA" ? "BUFALA" : "VACA");
+            decimal precioBufalaFinca = (decimal)(fincaInfo?.PrecioBufalaLitroUSD ?? 0.0m);
+            decimal precioBase = (tipoLecheEfectivo == "BUFALA" && precioBufalaFinca > 0m)
+                ? precioBufalaFinca
                 : (decimal)(fincaInfo?.PrecioLitroUSD ?? 0.0m);
 
             decimal precioAplicado = dto.PrecioLitroUSDAplicado ?? (dto.EsAcida ? (decimal)(fincaInfo?.PrecioLitroAcidaUSD ?? 0.0m) : precioBase);
@@ -418,9 +422,12 @@ namespace TrazaLac.Infrastructure.Repositories
                     if (actualFincaId <= 0 || item.Litros == 0) continue;
 
                     var fincaInfo = await connection.QueryFirstOrDefaultAsync<dynamic>(
-                        "SELECT ISNULL(PrecioLitroUSD, 0) AS PrecioLitroUSD, ISNULL(PrecioLitroAcidaUSD, 0) AS PrecioLitroAcidaUSD, ISNULL(TieneDosTiposLeche, 0) AS TieneDosTiposLeche, ISNULL(PrecioBufalaLitroUSD, 0) AS PrecioBufalaLitroUSD FROM TB_FINCAS WHERE Id = @actualFincaId", new { actualFincaId }, transaction);
+                        "SELECT ISNULL(PrecioLitroUSD, 0) AS PrecioLitroUSD, ISNULL(PrecioLitroAcidaUSD, 0) AS PrecioLitroAcidaUSD, ISNULL(TieneDosTiposLeche, 0) AS TieneDosTiposLeche, ISNULL(PrecioBufalaLitroUSD, 0) AS PrecioBufalaLitroUSD, UPPER(ISNULL(NULLIF(LTRIM(RTRIM(TipoLeche)), ''), 'VACA')) AS TipoLecheFinca FROM TB_FINCAS WHERE Id = @actualFincaId", new { actualFincaId }, transaction);
 
-                    string tipoLecheEfectivo = !string.IsNullOrWhiteSpace(item.TipoLeche) ? item.TipoLeche.Trim().ToUpper() : "VACA";
+                    string tipoLecheFinca = Convert.ToString(fincaInfo?.TipoLecheFinca ?? "VACA").Trim().ToUpperInvariant();
+                    string tipoLecheEfectivo = !string.IsNullOrWhiteSpace(item.TipoLeche)
+                        ? item.TipoLeche.Trim().ToUpper()
+                        : (tipoLecheFinca == "BUFALA" ? "BUFALA" : "VACA");
 
                     // REGLA 3 + REGLA 2 dentro del lote masivo
                     await ValidacionRecoleccionHelper.ValidarFincaBloqueadaPorOtroChoferAbiertoAsync(
@@ -428,8 +435,9 @@ namespace TrazaLac.Infrastructure.Repositories
                     await ValidacionRecoleccionHelper.ValidarDuplicadoDiarioFincaLitrosAsync(
                         connection, transaction, actualFincaId, fechaRuta, item.Litros, tipoLecheEfectivo, item.EsAcida);
 
-                    decimal precioBase = (tipoLecheEfectivo == "BUFALA" && (bool)(fincaInfo?.TieneDosTiposLeche ?? false))
-                        ? (decimal)(fincaInfo?.PrecioBufalaLitroUSD ?? 0.0m)
+                    decimal precioBufalaFinca = (decimal)(fincaInfo?.PrecioBufalaLitroUSD ?? 0.0m);
+                    decimal precioBase = (tipoLecheEfectivo == "BUFALA" && precioBufalaFinca > 0m)
+                        ? precioBufalaFinca
                         : (decimal)(fincaInfo?.PrecioLitroUSD ?? 0.0m);
 
                     decimal precioAplicado = item.PrecioLitroUSDAplicado ?? (item.EsAcida ? (decimal)(fincaInfo?.PrecioLitroAcidaUSD ?? 0.0m) : precioBase);
@@ -625,10 +633,11 @@ namespace TrazaLac.Infrastructure.Repositories
                 : ((string?)ruta.TipoLeche ?? "VACA");
 
             var fincaInfo = await connection.QueryFirstOrDefaultAsync<dynamic>(
-                "SELECT ISNULL(PrecioLitroUSD, 0) AS PrecioLitroUSD, ISNULL(PrecioLitroAcidaUSD, 0) AS PrecioLitroAcidaUSD, ISNULL(TieneDosTiposLeche, 0) AS TieneDosTiposLeche, ISNULL(PrecioBufalaLitroUSD, 0) AS PrecioBufalaLitroUSD FROM TB_FINCAS WHERE Id = @fincaFinal", new { fincaFinal });
+                "SELECT ISNULL(PrecioLitroUSD, 0) AS PrecioLitroUSD, ISNULL(PrecioLitroAcidaUSD, 0) AS PrecioLitroAcidaUSD, ISNULL(TieneDosTiposLeche, 0) AS TieneDosTiposLeche, ISNULL(PrecioBufalaLitroUSD, 0) AS PrecioBufalaLitroUSD, UPPER(ISNULL(NULLIF(LTRIM(RTRIM(TipoLeche)), ''), 'VACA')) AS TipoLecheFinca FROM TB_FINCAS WHERE Id = @fincaFinal", new { fincaFinal });
 
-            decimal precioBase = (tipoLecheFinal == "BUFALA" && (bool)(fincaInfo?.TieneDosTiposLeche ?? false))
-                ? (decimal)(fincaInfo?.PrecioBufalaLitroUSD ?? 0m)
+            decimal precioBufalaFinal = (decimal)(fincaInfo?.PrecioBufalaLitroUSD ?? 0m);
+            decimal precioBase = (tipoLecheFinal == "BUFALA" && precioBufalaFinal > 0m)
+                ? precioBufalaFinal
                 : (decimal)(fincaInfo?.PrecioLitroUSD ?? 0m);
 
             decimal precioAplicado = dto.PrecioLitroUSDAplicado ?? (esAcidaFinal 

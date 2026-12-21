@@ -10,6 +10,7 @@ import { AdminFincasMovilView } from './AdminFincasMovilView';
 import { AdminAdelantosMovilView } from './AdminAdelantosMovilView';
 import { AdminAbonosCompaniasMovilView } from './AdminAbonosCompaniasMovilView';
 import { AdminLiquidacionesMovilView } from './AdminLiquidacionesMovilView';
+import { AdminAccesosMovilView } from './AdminAccesosMovilView';
 
 export type AdminGestionSeccion =
   | null
@@ -19,7 +20,8 @@ export type AdminGestionSeccion =
   | 'PROPIETARIOS'
   | 'ADELANTOS'
   | 'ABONOS_COMPANIAS'
-  | 'LIQUIDACIONES';
+  | 'LIQUIDACIONES'
+  | 'ACCESOS';
 
 interface Props {
   seccionActiva: AdminGestionSeccion;
@@ -66,6 +68,7 @@ export const AdminGestionHub: React.FC<Props> = ({
   const verAdelantos = tienePermiso('ADELANTOS_VER', 'ADELANTOS_FINCAS_VER', 'LIQUIDACIONES_VER', 'ADMINISTRACION_VER');
   const verAbonos = tienePermiso('ABONOS_COMPANIAS_VER', 'COMPANIAS_VER', 'ADMINISTRACION_VER');
   const verLiquidaciones = tienePermiso('LIQUIDACIONES_VER', 'ADMINISTRACION_VER');
+  const verAccesos = tienePermiso('USUARIOS_VER', 'ADMINISTRACION_VER');
 
   const cargarKpis = useCallback(async () => {
     setCargandoKpis(true);
@@ -231,6 +234,9 @@ export const AdminGestionHub: React.FC<Props> = ({
         tieneBufala={tieneBufala}
       />
     );
+  }
+  if (seccionActiva === 'ACCESOS' && verAccesos) {
+    return <AdminAccesosMovilView onBack={() => onCambiarSeccion(null)} />;
   }
 
   const rowCardStyle: React.CSSProperties = {
@@ -465,6 +471,24 @@ export const AdminGestionHub: React.FC<Props> = ({
               <div style={{ textAlign: 'right', flexShrink: 0 }}>
                 <div style={{ fontSize: '14px', fontWeight: 900, color: '#6d28d9' }}>{kpiPropietarios}</div>
                 <div style={{ fontSize: '10px', fontWeight: 700, color: '#64748b' }}>Registrados ›</div>
+              </div>
+            </button>
+          )}
+
+          {verAccesos && (
+            <button type="button" onClick={() => onCambiarSeccion('ACCESOS')} style={rowCardStyle}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: 1, minWidth: 0 }}>
+                <span style={{ width: '44px', height: '44px', borderRadius: '13px', background: '#e0f2fe', color: '#0284c7', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '20px', flexShrink: 0 }}>
+                  📱
+                </span>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: '14.5px', fontWeight: 900, color: '#0f172a' }}>Accesos Móviles</div>
+                  <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>Generar códigos de vinculación (6 dígitos)</div>
+                </div>
+              </div>
+              <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                <div style={{ fontSize: '13.5px', fontWeight: 900, color: '#0284c7' }}>PIN 6D</div>
+                <div style={{ fontSize: '10px', fontWeight: 700, color: '#64748b' }}>Gestionar ›</div>
               </div>
             </button>
           )}

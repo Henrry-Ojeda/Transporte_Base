@@ -1,5 +1,5 @@
 {
-  "version": "2.0.37",
+  "version": "2.0.38",
   "apkUrl": "https://transporte-base.vercel.app/downloads/trazalac-app-movil.apk",
-  "notas": "v2.0.37: Nuevo módulo Liquidaciones en Gestión -> Finanzas (pagos a fincas, detalle diario, tasa BCV pendientes, reversión y comprobante WhatsApp) + selector Solo Vaca / Solo Búfala / Dual en Fincas."
+  "notas": "v2.0.38: Blindaje definitivo anti-cierre inesperado de sesión (auto-sanación de token ante fallos del Android Keystore al reiniciar, cero expulsiones por falsos positivos 401/403 y registro exacto de versión en vinculación)."
 }

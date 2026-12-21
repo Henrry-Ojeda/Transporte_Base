@@ -12,6 +12,7 @@ import { mantenimientoApi } from '@/api/mantenimiento.api';
 import { combustibleApi } from '@/api/combustible.api';
 import { mapaRutasApi } from '@/api/mapaRutas.api';
 import { capturarGpsSilencioso, construirGuiaPermisoGpsHtml, esTicketAbiertoGps, verificarGpsObligatorio } from '@/utils/gpsPrivacidad';
+import { registrarAccesoApp, sincronizarAccesosPendientes } from '@/utils/appAccessTracker';
 import { FlotaEnVivoMapPanel } from '@/components/maps/FlotaEnVivoMapPanel';
 import { movilAuditLog, type MovilAuditLogEntry } from '@/lib/movilAuditLog';
 import { notificacionesApi, type NotificacionMovil } from '@/api/notificaciones.api';
@@ -2761,13 +2762,26 @@ export const AppMovilPage: React.FC = () => {
       } catch {}
     };
     cargarPoliticaGpsEmpresa();
+    registrarAccesoApp('PWA_MOVIL', 'APERTURA_APP').catch(() => {});
     const onFocus = () => {
       cargarPoliticaGpsEmpresa();
     };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        registrarAccesoApp('PWA_MOVIL', 'REANUDACION').catch(() => {});
+      }
+    };
+    const onOnlineAccesos = () => {
+      sincronizarAccesosPendientes().catch(() => {});
+    };
     window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('online', onOnlineAccesos);
     return () => {
       cancelado = true;
       window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('online', onOnlineAccesos);
     };
   }, [dispositivo?.token]);
 
@@ -4963,6 +4977,7 @@ export const AppMovilPage: React.FC = () => {
 
       setDispositivo(dispData);
       localStorage.setItem('movil_device_info', JSON.stringify(dispData));
+      registrarAccesoApp('PWA_MOVIL', 'LOGIN').catch(() => {});
 
       // Sincronizar Zustand auth store
       useAuthStore.setState({
@@ -5095,6 +5110,7 @@ export const AppMovilPage: React.FC = () => {
 
       setDispositivo(dispData);
       localStorage.setItem('movil_device_info', JSON.stringify(dispData));
+      registrarAccesoApp('PWA_MOVIL', 'LOGIN').catch(() => {});
 
       // Sincronizar Zustand auth store
       useAuthStore.setState({

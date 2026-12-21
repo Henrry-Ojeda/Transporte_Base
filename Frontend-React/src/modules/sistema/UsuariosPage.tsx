@@ -10,6 +10,7 @@ import { SearchableSelect } from '@/components/common/SearchableSelect';
 import { confirmDeleteOrDeactivate } from '@/lib/sweetalert';
 import { useAuthStore } from '@/stores/authStore';
 import { useModulePermissions } from '@/hooks/useModulePermissions';
+import { HistorialAccesosPanel } from './HistorialAccesosPanel';
 import type { UsuarioDto, GuardarUsuarioDto, CamionDto } from '@/types';
 
 export const UsuariosPage: React.FC = () => {
@@ -31,6 +32,7 @@ export const UsuariosPage: React.FC = () => {
   const [usuarioSeleccionado, setUsuarioSeleccionado] = useState<UsuarioDto | null>(null);
   const [filtroEstado, setFiltroEstado] = useState<'TODOS' | 'ACTIVOS' | 'INACTIVOS'>('TODOS');
   const [filtroRol, setFiltroRol] = useState<string>('');
+  const [tabActiva, setTabActiva] = useState<'USUARIOS' | 'ACCESOS'>('USUARIOS');
 
   // Modal de Vinculación Móvil (Código Seguro para Chofer / Usuario)
   const [modalVinculacion, setModalVinculacion] = useState(false);
@@ -593,7 +595,7 @@ export const UsuariosPage: React.FC = () => {
             Administración de credenciales, roles y asignación operativa del personal
           </p>
         </div>
-        {canCreate && (
+        {canCreate && tabActiva === 'USUARIOS' && (
           <button
             type="button"
             onClick={abrirModalCrear}
@@ -617,6 +619,38 @@ export const UsuariosPage: React.FC = () => {
         )}
       </div>
 
+      {/* Pestañas: Usuarios & Roles | Historial de Accesos */}
+      <div className="flex items-center gap-2 border-b border-slate-200 pb-2">
+        <button
+          type="button"
+          onClick={() => setTabActiva('USUARIOS')}
+          className={`px-4 py-2 rounded-xl text-xs font-extrabold inline-flex items-center gap-2 transition ${
+            tabActiva === 'USUARIOS'
+              ? 'bg-slate-900 text-white shadow-xs'
+              : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+          }`}
+        >
+          <i className="fa-solid fa-users-gear" />
+          Usuarios & Roles
+        </button>
+        <button
+          type="button"
+          onClick={() => setTabActiva('ACCESOS')}
+          className={`px-4 py-2 rounded-xl text-xs font-extrabold inline-flex items-center gap-2 transition ${
+            tabActiva === 'ACCESOS'
+              ? 'bg-blue-600 text-white shadow-xs'
+              : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+          }`}
+        >
+          <i className="fa-solid fa-chart-line" />
+          Historial de Accesos
+        </button>
+      </div>
+
+      {tabActiva === 'ACCESOS' ? (
+        <HistorialAccesosPanel usuarios={usuarios} />
+      ) : (
+        <>
       {/* Franja compacta de KPIs clicables + Filtro de Rol */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white p-3.5 rounded-2xl border border-slate-200 shadow-xs">
         <div className="flex items-center gap-2 flex-wrap">
@@ -756,6 +790,8 @@ export const UsuariosPage: React.FC = () => {
           )
         }
       />
+        </>
+      )}
 
       {/* MODAL USUARIO Y ROLES (CREAR / EDITAR) - PORTAL UNIFICADO */}
       {modalAbierto &&

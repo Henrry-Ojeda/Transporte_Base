@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IdentityModel.Tokens.Jwt;
+using System.Linq;
 using System.Security.Claims;
 using System.Text;
 using System.Threading.Tasks;
@@ -11,6 +12,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 using Microsoft.IdentityModel.Tokens;
+using TrazaLac.API.Security;
 using TrazaLac.Core.DTOs;
 using TrazaLac.Core.Security;
 using TrazaLac.Infrastructure.Repositories;
@@ -615,6 +617,287 @@ namespace TrazaLac.API.Controllers
                 new { userId });
 
             return Ok(new { enabled = false, message = "Verificación en 2 pasos desactivada." });
+        }
+
+        // ==================== REGISTRO DE ACCESOS / APERTURAS DE APP (WEB, PWA, EXPO) ====================
+
+        public sealed class EventoAperturaAppDto
+        {
+            public string? Plataforma { get; set; } // EXPO_ANDROID | PWA_MOVIL | WEB
+            public string? AppVersion { get; set; }
+            public string? TipoEvento { get; set; } // LOGIN | APERTURA_APP | REANUDACION
+            public string? Dispositivo { get; set; }
+            public DateTime? FechaHoraDispositivo { get; set; }
+        }
+
+        public sealed class RegistrarAperturaAppRequest
+        {
+            public string? Plataforma { get; set; }
+            public string? AppVersion { get; set; }
+            public string? TipoEvento { get; set; }
+            public string? Dispositivo { get; set; }
+            public DateTime? FechaHoraDispositivo { get; set; }
+            public List<EventoAperturaAppDto>? Lote { get; set; }
+        }
+
+        private static async Task EnsureTablaAccesosAppAsync(SqlConnection db)
+        {
+            const string sql = @"
+                IF OBJECT_ID('dbo.TB_REGISTRO_ACCESOS_APP', 'U') IS NULL
+                BEGIN
+                    CREATE TABLE dbo.TB_REGISTRO_ACCESOS_APP (
+                        Id BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+                        UsuarioId INT NOT NULL,
+                        Username NVARCHAR(120) NOT NULL,
+                        NombreCompleto NVARCHAR(200) NULL,
+                        Rol NVARCHAR(60) NULL,
+                        Plataforma NVARCHAR(30) NOT NULL,
+                        AppVersion NVARCHAR(40) NULL,
+                        TipoEvento NVARCHAR(30) NOT NULL DEFAULT 'APERTURA_APP',
+                        Dispositivo NVARCHAR(180) NULL,
+                        FechaHoraDispositivo DATETIME2 NULL,
+                        FechaHoraServidor DATETIME2 NOT NULL DEFAULT DATEADD(HOUR, -4, SYSUTCDATETIME())
+                    );
+                    CREATE INDEX IX_TB_REGISTRO_ACCESOS_APP_FECHA
+                        ON dbo.TB_REGISTRO_ACCESOS_APP (FechaHoraServidor DESC)
+                        INCLUDE (UsuarioId, Plataforma, AppVersion, TipoEvento);
+                    CREATE INDEX IX_TB_REGISTRO_ACCESOS_APP_USUARIO
+                        ON dbo.TB_REGISTRO_ACCESOS_APP (UsuarioId, FechaHoraServidor DESC)
+                        INCLUDE (Plataforma, AppVersion, TipoEvento);
+                END";
+            await db.ExecuteAsync(sql);
+        }
+
+        [HttpPost("registrar-apertura")]
+        [Authorize]
+        public async Task<IActionResult> RegistrarAperturaApp([FromBody] RegistrarAperturaAppRequest req)
+        {
+            var idClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            if (!int.TryParse(idClaim, out int userId) || userId <= 0) return Unauthorized();
+
+            var username = User.Identity?.Name ?? "";
+            var rol = User.FindFirst(ClaimTypes.Role)?.Value ?? "";
+
+            var eventos = new List<EventoAperturaAppDto>();
+            if (req?.Lote != null && req.Lote.Count > 0)
+            {
+                eventos.AddRange(req.Lote.Take(50));
+            }
+            else if (req != null)
+            {
+                eventos.Add(new EventoAperturaAppDto
+                {
+                    Plataforma = req.Plataforma,
+                    AppVersion = req.AppVersion,
+                    TipoEvento = req.TipoEvento,
+                    Dispositivo = req.Dispositivo,
+                    FechaHoraDispositivo = req.FechaHoraDispositivo
+                });
+            }
+
+            if (eventos.Count == 0) return Ok(new { registrados = 0 });
+
+            using var db = new SqlConnection(_tenantService.GetConnectionString());
+            await EnsureTablaAccesosAppAsync(db);
+
+            var infoUser = await db.QueryFirstOrDefaultAsync<(string? Username, string? NombreCompleto, string? Rol)?>(
+                "SELECT Username, NombreCompleto, Rol FROM TB_USUARIOS WHERE Id = @userId",
+                new { userId });
+
+            string unameFinal = !string.IsNullOrWhiteSpace(infoUser?.Username) ? infoUser.Value.Username! : username;
+            string nombreFinal = !string.IsNullOrWhiteSpace(infoUser?.NombreCompleto) ? infoUser.Value.NombreCompleto! : unameFinal;
+            string rolFinal = !string.IsNullOrWhiteSpace(infoUser?.Rol) ? infoUser.Value.Rol! : rol;
+
+            int registrados = 0;
+            var ahoraVet = DateTime.UtcNow.AddHours(-4);
+
+            foreach (var ev in eventos)
+            {
+                string plat = (ev.Plataforma ?? "WEB").Trim().ToUpperInvariant();
+                if (plat.Length > 30) plat = plat[..30];
+                string tipo = (ev.TipoEvento ?? "APERTURA_APP").Trim().ToUpperInvariant();
+                if (tipo != "LOGIN" && tipo != "APERTURA_APP" && tipo != "REANUDACION") tipo = "APERTURA_APP";
+                string ver = (ev.AppVersion ?? "").Trim();
+                if (ver.Length > 40) ver = ver[..40];
+                string disp = (ev.Dispositivo ?? "").Trim();
+                if (disp.Length > 180) disp = disp[..180];
+
+                DateTime fechaEfectiva = ahoraVet;
+                if (ev.FechaHoraDispositivo.HasValue)
+                {
+                    var d = ev.FechaHoraDispositivo.Value;
+                    if (d.Kind == DateTimeKind.Utc) d = d.AddHours(-4);
+                    // Aceptar fechas offline razonables (hasta 14 días atrás y no más de 1 hora al futuro)
+                    if (d >= ahoraVet.AddDays(-14) && d <= ahoraVet.AddHours(1))
+                    {
+                        fechaEfectiva = d;
+                    }
+                }
+
+                // Deduplicación anti-ruido: si ya existe un acceso del mismo usuario+plataforma en ventana de 15 min
+                // (excepto LOGIN explícito), omitir para no inflar conteo por cambiar entre WhatsApp y TrazaLac.
+                if (tipo != "LOGIN")
+                {
+                    var yaReciente = await db.ExecuteScalarAsync<int>(@"
+                        SELECT COUNT(1)
+                        FROM dbo.TB_REGISTRO_ACCESOS_APP
+                        WHERE UsuarioId = @userId
+                          AND Plataforma = @plat
+                          AND ABS(DATEDIFF(MINUTE, FechaHoraServidor, @fechaEfectiva)) < 15",
+                        new { userId, plat, fechaEfectiva });
+                    if (yaReciente > 0) continue;
+                }
+
+                await db.ExecuteAsync(@"
+                    INSERT INTO dbo.TB_REGISTRO_ACCESOS_APP
+                        (UsuarioId, Username, NombreCompleto, Rol, Plataforma, AppVersion, TipoEvento, Dispositivo, FechaHoraDispositivo, FechaHoraServidor)
+                    VALUES
+                        (@userId, @unameFinal, @nombreFinal, @rolFinal, @plat, @ver, @tipo, @disp, @fechaDisp, @fechaEfectiva)",
+                    new
+                    {
+                        userId,
+                        unameFinal,
+                        nombreFinal,
+                        rolFinal,
+                        plat,
+                        ver,
+                        tipo,
+                        disp,
+                        fechaDisp = ev.FechaHoraDispositivo,
+                        fechaEfectiva
+                    });
+                registrados++;
+            }
+
+            return Ok(new { registrados });
+        }
+
+        [HttpGet("accesos-app")]
+        [Authorize]
+        [RequirePermission("USUARIOS_VER", "ADMINISTRACION_VER")]
+        public async Task<IActionResult> ObtenerAccesosApp(
+            [FromQuery] DateTime? fechaInicio = null,
+            [FromQuery] DateTime? fechaFin = null,
+            [FromQuery] int? usuarioId = null,
+            [FromQuery] string? plataforma = null)
+        {
+            var ahoraVet = DateTime.UtcNow.AddHours(-4);
+            var fIni = (fechaInicio ?? ahoraVet.Date.AddDays(-6)).Date;
+            var fFinExcl = (fechaFin ?? ahoraVet.Date).Date.AddDays(1);
+            var platFiltro = string.IsNullOrWhiteSpace(plataforma) || plataforma.Equals("TODAS", StringComparison.OrdinalIgnoreCase)
+                ? null
+                : plataforma.Trim().ToUpperInvariant();
+
+            using var db = new SqlConnection(_tenantService.GetConnectionString());
+            await EnsureTablaAccesosAppAsync(db);
+
+            var detalle = (await db.QueryAsync<AccesoAppDetalleRow>(@"
+                SELECT TOP 1000
+                    a.Id,
+                    a.UsuarioId,
+                    a.Username,
+                    ISNULL(u.NombreCompleto, a.NombreCompleto) AS NombreCompleto,
+                    ISNULL(u.Rol, a.Rol) AS Rol,
+                    a.Plataforma,
+                    a.AppVersion,
+                    a.TipoEvento,
+                    a.Dispositivo,
+                    a.FechaHoraServidor,
+                    a.FechaHoraDispositivo
+                FROM dbo.TB_REGISTRO_ACCESOS_APP a
+                LEFT JOIN dbo.TB_USUARIOS u ON u.Id = a.UsuarioId
+                WHERE a.FechaHoraServidor >= @fIni
+                  AND a.FechaHoraServidor < @fFinExcl
+                  AND (@usuarioId IS NULL OR a.UsuarioId = @usuarioId)
+                  AND (@platFiltro IS NULL OR a.Plataforma = @platFiltro)
+                ORDER BY a.FechaHoraServidor DESC, a.Id DESC",
+                new { fIni, fFinExcl, usuarioId, platFiltro })).ToList();
+
+            var resumen = (await db.QueryAsync<AccesoAppResumenRow>(@"
+                WITH Base AS (
+                    SELECT
+                        a.UsuarioId,
+                        a.Username,
+                        ISNULL(u.NombreCompleto, a.NombreCompleto) AS NombreCompleto,
+                        ISNULL(u.Rol, a.Rol) AS Rol,
+                        a.Plataforma,
+                        a.AppVersion,
+                        a.FechaHoraServidor,
+                        ROW_NUMBER() OVER (PARTITION BY a.UsuarioId ORDER BY a.FechaHoraServidor DESC, a.Id DESC) AS rn
+                    FROM dbo.TB_REGISTRO_ACCESOS_APP a
+                    LEFT JOIN dbo.TB_USUARIOS u ON u.Id = a.UsuarioId
+                    WHERE a.FechaHoraServidor >= @fIni
+                      AND a.FechaHoraServidor < @fFinExcl
+                      AND (@usuarioId IS NULL OR a.UsuarioId = @usuarioId)
+                      AND (@platFiltro IS NULL OR a.Plataforma = @platFiltro)
+                )
+                SELECT
+                    b.UsuarioId,
+                    MAX(b.Username) AS Username,
+                    MAX(b.NombreCompleto) AS NombreCompleto,
+                    MAX(b.Rol) AS Rol,
+                    COUNT(*) AS TotalIngresos,
+                    SUM(CASE WHEN b.Plataforma = 'EXPO_ANDROID' THEN 1 ELSE 0 END) AS IngresosExpo,
+                    SUM(CASE WHEN b.Plataforma = 'PWA_MOVIL' THEN 1 ELSE 0 END) AS IngresosPwa,
+                    SUM(CASE WHEN b.Plataforma = 'WEB' THEN 1 ELSE 0 END) AS IngresosWeb,
+                    COUNT(DISTINCT CAST(b.FechaHoraServidor AS DATE)) AS DiasActivos,
+                    MAX(b.FechaHoraServidor) AS UltimoIngreso,
+                    MAX(CASE WHEN b.rn = 1 THEN b.Plataforma END) AS UltimaPlataforma,
+                    MAX(CASE WHEN b.rn = 1 THEN b.AppVersion END) AS UltimaVersion
+                FROM Base b
+                GROUP BY b.UsuarioId
+                ORDER BY TotalIngresos DESC, UltimoIngreso DESC",
+                new { fIni, fFinExcl, usuarioId, platFiltro })).ToList();
+
+            int totalIngresos = resumen.Sum(x => x.TotalIngresos);
+            int totalExpo = resumen.Sum(x => x.IngresosExpo);
+            int totalPwa = resumen.Sum(x => x.IngresosPwa);
+            int totalWeb = resumen.Sum(x => x.IngresosWeb);
+
+            return Ok(new
+            {
+                kpis = new
+                {
+                    totalIngresos,
+                    usuariosActivos = resumen.Count,
+                    totalExpo,
+                    totalPwa,
+                    totalWeb,
+                },
+                resumenPorUsuario = resumen,
+                detalle
+            });
+        }
+
+        private sealed class AccesoAppDetalleRow
+        {
+            public long Id { get; set; }
+            public int UsuarioId { get; set; }
+            public string Username { get; set; } = string.Empty;
+            public string? NombreCompleto { get; set; }
+            public string? Rol { get; set; }
+            public string Plataforma { get; set; } = string.Empty;
+            public string? AppVersion { get; set; }
+            public string TipoEvento { get; set; } = string.Empty;
+            public string? Dispositivo { get; set; }
+            public DateTime FechaHoraServidor { get; set; }
+            public DateTime? FechaHoraDispositivo { get; set; }
+        }
+
+        private sealed class AccesoAppResumenRow
+        {
+            public int UsuarioId { get; set; }
+            public string Username { get; set; } = string.Empty;
+            public string? NombreCompleto { get; set; }
+            public string? Rol { get; set; }
+            public int TotalIngresos { get; set; }
+            public int IngresosExpo { get; set; }
+            public int IngresosPwa { get; set; }
+            public int IngresosWeb { get; set; }
+            public int DiasActivos { get; set; }
+            public DateTime UltimoIngreso { get; set; }
+            public string? UltimaPlataforma { get; set; }
+            public string? UltimaVersion { get; set; }
         }
     }
 }

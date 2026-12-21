@@ -11,6 +11,7 @@ import {
 } from '@/utils/webSessionGuard';
 import { authApi } from '@/api/auth.api';
 import { updateAppIcon } from '@/utils/pwaIcons';
+import { registrarAccesoApp } from '@/utils/appAccessTracker';
 
 const authPersistStorage: StateStorage = {
   getItem: (name) => {
@@ -91,6 +92,9 @@ export const useAuthStore = create<AuthState>()(
           isAuthenticated: true,
           sessionExpiredMessage: null,
         });
+        if (!isMobileOrPwaContext()) {
+          registrarAccesoApp('WEB', 'LOGIN').catch(() => {});
+        }
       },
 
       logout: (message?: string) => {

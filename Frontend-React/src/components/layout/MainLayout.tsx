@@ -5,6 +5,7 @@ import { Sidebar } from './Sidebar';
 import { ChatAssistantWidget } from '../common/ChatAssistantWidget';
 import { ErrorBoundary } from '../common/ErrorBoundary';
 import { useAuthStore } from '@/stores/authStore';
+import { registrarAccesoApp, sincronizarAccesosPendientes } from '@/utils/appAccessTracker';
 
 export const MainLayout: React.FC = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -21,8 +22,25 @@ export const MainLayout: React.FC = () => {
       refreshPermissions();
     };
     sync();
+    registrarAccesoApp('WEB', 'APERTURA_APP').catch(() => {});
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        registrarAccesoApp('WEB', 'REANUDACION').catch(() => {});
+      }
+    };
+    const onOnline = () => {
+      sincronizarAccesosPendientes().catch(() => {});
+    };
+
     window.addEventListener('focus', sync);
-    return () => window.removeEventListener('focus', sync);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('focus', sync);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('online', onOnline);
+    };
   }, [refreshPermissions]);
 
   return (

@@ -81,5 +81,68 @@ export const authApi = {
     });
     return response.data;
   },
+
+  registrarAperturaApp: async (payload: {
+    plataforma?: 'WEB' | 'PWA_MOVIL' | 'EXPO_ANDROID';
+    appVersion?: string;
+    tipoEvento?: 'APERTURA_APP' | 'REANUDACION' | 'LOGIN';
+    dispositivo?: string;
+    fechaHoraDispositivo?: string;
+    lote?: Array<{
+      plataforma?: string;
+      appVersion?: string;
+      tipoEvento?: string;
+      dispositivo?: string;
+      fechaHoraDispositivo?: string;
+    }>;
+  }): Promise<{ registrados: number }> => {
+    const response = await apiClient.post<{ registrados: number }>('/auth/registrar-apertura', payload);
+    return response.data;
+  },
+
+  getAccesosApp: async (params?: {
+    fechaInicio?: string;
+    fechaFin?: string;
+    usuarioId?: number;
+    plataforma?: string;
+  }): Promise<{
+    kpis: {
+      totalIngresos: number;
+      usuariosActivos: number;
+      totalExpo: number;
+      totalPwa: number;
+      totalWeb: number;
+    };
+    resumenPorUsuario: Array<{
+      usuarioId: number;
+      username: string;
+      nombreCompleto?: string;
+      rol?: string;
+      totalIngresos: number;
+      ingresosExpo: number;
+      ingresosPwa: number;
+      ingresosWeb: number;
+      diasActivos: number;
+      ultimoIngreso: string;
+      ultimaPlataforma?: string;
+      ultimaVersion?: string;
+    }>;
+    detalle: Array<{
+      id: number;
+      usuarioId: number;
+      username: string;
+      nombreCompleto?: string;
+      rol?: string;
+      plataforma: string;
+      appVersion?: string;
+      tipoEvento: string;
+      dispositivo?: string;
+      fechaHoraServidor: string;
+      fechaHoraDispositivo?: string;
+    }>;
+  }> => {
+    const response = await apiClient.get('/auth/accesos-app', { params });
+    return response.data;
+  },
 };
 

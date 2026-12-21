@@ -22,11 +22,11 @@ export interface VersionInfo {
 export const VERSION_DATA: VersionInfo = {
   major: 3,
   minor: 111,
-  patch: 0,
-  tag: 'v3.111.0',
+  patch: 1,
+  tag: 'v3.111.1',
   ultimaActualizacion: '2026-12-21',
   tipoUltimoCambio: 'DISEÑO_LOGICA',
-  descripcion: 'v3.111.0: Registro automático e histórico de ingresos a la aplicación (Web, PWA y App Expo) sin requerir re-login, con deduplicación anti-ruido de 15 min, cola offline en campo y pestaña Historial de Accesos en Usuarios & Roles.',
+  descripcion: 'v3.111.1: Acceso directo Ir a Receptoría con la fecha exacta del ticket desde Rutas (Web, PWA y App Expo) al enviar a Receptoría/Compañía y en tickets enviados, protegido dinámicamente por permisos RBAC.',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

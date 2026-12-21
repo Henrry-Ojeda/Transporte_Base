@@ -1,6 +1,6 @@
 import { getHoyLocalYMD } from '@/utils/fechaLocal';
 import React, { useState, useMemo, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { operacionesApi } from '@/api/operaciones.api';
@@ -56,9 +56,21 @@ export const ReceptoriaPage: React.FC = () => {
   const [fotoExamenTicket, setFotoExamenTicket] = useState<string>('');
   const [fotoReciboTicket, setFotoReciboTicket] = useState<string>('');
 
-  // Filtros globales de la vista
-  const [filtroFecha, setFiltroFecha] = useState<string>(hoyStr);
+  // Filtros globales de la vista (soporta ?fecha=YYYY-MM-DD al navegar desde Rutas)
+  const [searchParams] = useSearchParams();
+  const [filtroFecha, setFiltroFecha] = useState<string>(() => {
+    const qFecha = new URLSearchParams(window.location.search).get('fecha');
+    return qFecha && /^\d{4}-\d{2}-\d{2}$/.test(qFecha) ? qFecha : hoyStr;
+  });
   const navigate = useNavigate();
+
+  useEffect(() => {
+    const pFecha = searchParams.get('fecha');
+    if (pFecha && /^\d{4}-\d{2}-\d{2}$/.test(pFecha)) {
+      setFiltroFecha(pFecha);
+      setSegmentoActivo('ENTRADAS');
+    }
+  }, [searchParams]);
   const [filtroEstado, setFiltroEstado] = useState<string>('TODOS');
   const [busquedaBandeja, setBusquedaBandeja] = useState<string>('');
   const [segmentoActivo, setSegmentoActivo] = useState<'ENTRADAS' | 'SALIDAS' | 'HISTORIAL'>('ENTRADAS');

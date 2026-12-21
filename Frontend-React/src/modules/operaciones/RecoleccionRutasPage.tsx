@@ -84,6 +84,9 @@ export const RecoleccionRutasPage: React.FC = () => {
   // 3) 'fincas': Detalle por Fincas (Historial / Buscador)
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const canAccessReceptoria = useAuthStore(
+    (s) => s.canAccessTab('receptoria') && s.hasTenantModule('MOD_RECEPTORIA')
+  );
   const [menuMasivoAbierto, setMenuMasivoAbierto] = useState(false);
   const [mostrarFinalizados, setMostrarFinalizados] = useState(false);
 
@@ -2071,19 +2074,53 @@ export const RecoleccionRutasPage: React.FC = () => {
     }
   };
 
+  const extraerFechaYmdTicket = (item?: any): string => {
+    const raw = item?.fecha ? String(item.fecha).split('T')[0] : '';
+    return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : fechaFiltro || hoyStr;
+  };
+
+  const formatearFechaCortaDMY = (ymd: string): string => {
+    const [y, m, d] = ymd.split('-');
+    return y && m && d ? `${d}/${m}/${y}` : ymd;
+  };
+
+  const irAReceptoriaConFecha = (item?: any) => {
+    if (!canAccessReceptoria) return;
+    const f = extraerFechaYmdTicket(item);
+    navigate(`/receptoria?fecha=${encodeURIComponent(f)}`);
+  };
+
   const enviarReceptoriaMutation = useMutation({
     mutationFn: (ticketId: number) => operacionesApi.enviarAReceptoria(ticketId, formReceptoria.observacion),
     onSuccess: (data) => {
-      Swal.fire({
-        icon: 'success',
-        title: '¡Despachado a Receptoría!',
-        text: data?.message || 'El viaje ha sido enviado a receptoría para pesaje y control.',
-        confirmButtonColor: '#d97706',
-        timer: 2800,
-        showConfirmButton: false,
-      });
+      const fechaTicketYmd = extraerFechaYmdTicket(viajeActivo);
       queryClient.invalidateQueries({ queryKey: ['rutas-viajes-hoy'] });
       setModalEnviarReceptoria(false);
+      if (canAccessReceptoria) {
+        Swal.fire({
+          icon: 'success',
+          title: '¡Despachado a Receptoría!',
+          text: data?.message || 'El viaje ha sido enviado a receptoría para pesaje y control.',
+          showCancelButton: true,
+          confirmButtonText: `🏭 Ir a Receptoría (${formatearFechaCortaDMY(fechaTicketYmd)})`,
+          cancelButtonText: 'Seguir en Rutas',
+          confirmButtonColor: '#2563eb',
+          cancelButtonColor: '#64748b',
+        }).then((res) => {
+          if (res.isConfirmed) {
+            navigate(`/receptoria?fecha=${encodeURIComponent(fechaTicketYmd)}`);
+          }
+        });
+      } else {
+        Swal.fire({
+          icon: 'success',
+          title: '¡Despachado a Receptoría!',
+          text: data?.message || 'El viaje ha sido enviado a receptoría para pesaje y control.',
+          confirmButtonColor: '#d97706',
+          timer: 2800,
+          showConfirmButton: false,
+        });
+      }
     },
     onError: (err: any) => {
       toast.error(err.response?.data?.message || 'Error al enviar a receptoría');
@@ -2106,17 +2143,35 @@ export const RecoleccionRutasPage: React.FC = () => {
       });
     },
     onSuccess: (data) => {
-      Swal.fire({
-        icon: 'success',
-        title: '¡Entrega Registrada Exitosamente!',
-        text: data?.message || 'Se registraron los despachos a compañía correctamente.',
-        confirmButtonColor: '#059669',
-        timer: 2800,
-        showConfirmButton: false,
-      });
+      const fechaTicketYmd = extraerFechaYmdTicket(viajeActivo);
       queryClient.invalidateQueries({ queryKey: ['rutas-viajes-hoy'] });
       queryClient.invalidateQueries({ queryKey: ['rutas-despachos-hoy'] });
       setModalEnviarCompania(false);
+      if (canAccessReceptoria) {
+        Swal.fire({
+          icon: 'success',
+          title: '¡Entrega Registrada Exitosamente!',
+          text: data?.message || 'Se registraron los despachos a compañía correctamente.',
+          showCancelButton: true,
+          confirmButtonText: `🏭 Ir a Receptoría (${formatearFechaCortaDMY(fechaTicketYmd)})`,
+          cancelButtonText: 'Seguir en Rutas',
+          confirmButtonColor: '#2563eb',
+          cancelButtonColor: '#64748b',
+        }).then((res) => {
+          if (res.isConfirmed) {
+            navigate(`/receptoria?fecha=${encodeURIComponent(fechaTicketYmd)}`);
+          }
+        });
+      } else {
+        Swal.fire({
+          icon: 'success',
+          title: '¡Entrega Registrada Exitosamente!',
+          text: data?.message || 'Se registraron los despachos a compañía correctamente.',
+          confirmButtonColor: '#059669',
+          timer: 2800,
+          showConfirmButton: false,
+        });
+      }
     },
     onError: (err: any) => {
       toast.error(err.response?.data?.message || 'Error al despachar a compañía');
@@ -4291,24 +4346,51 @@ export const RecoleccionRutasPage: React.FC = () => {
 
                       {esRuta && !esFinalizado ? (
                         estaEnReceptoriaOCompania ? (
-                          <span
-                            className="badge"
-                            style={{
-                              background: '#faf5ff',
-                              color: '#7e22ce',
-                              border: '1.5px solid #d8b4fe',
-                              fontWeight: 800,
-                              fontSize: '11.5px',
-                              padding: '6px 14px',
-                              borderRadius: '7px',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '6px',
-                              boxShadow: '0 1px 3px rgba(147, 51, 234, 0.12)',
-                            }}
-                          >
-                            <i className="fa-solid fa-building-circle-check"></i> EN RECEPTORÍA (EN VERIFICACIÓN)
-                          </span>
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                            <span
+                              className="badge"
+                              style={{
+                                background: '#faf5ff',
+                                color: '#7e22ce',
+                                border: '1.5px solid #d8b4fe',
+                                fontWeight: 800,
+                                fontSize: '11.5px',
+                                padding: '6px 14px',
+                                borderRadius: '7px',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '6px',
+                                boxShadow: '0 1px 3px rgba(147, 51, 234, 0.12)',
+                              }}
+                            >
+                              <i className="fa-solid fa-building-circle-check"></i> EN RECEPTORÍA (EN VERIFICACIÓN)
+                            </span>
+                            {canAccessReceptoria && (
+                              <button
+                                type="button"
+                                onClick={() => irAReceptoriaConFecha(item)}
+                                className="btn btn-sm"
+                                style={{
+                                  background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
+                                  color: '#ffffff',
+                                  border: 'none',
+                                  fontWeight: 800,
+                                  fontSize: '11.5px',
+                                  padding: '6px 12px',
+                                  borderRadius: '7px',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '6px',
+                                  cursor: 'pointer',
+                                  boxShadow: '0 2px 6px rgba(37, 99, 235, 0.25)',
+                                }}
+                                title={`Abrir Receptoría en la fecha ${formatearFechaCortaDMY(extraerFechaYmdTicket(item))}`}
+                              >
+                                <i className="fa-solid fa-arrow-up-right-from-square"></i>
+                                Ir a Receptoría ({formatearFechaCortaDMY(extraerFechaYmdTicket(item))})
+                              </button>
+                            )}
+                          </div>
                         ) : (
                           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                             <button
@@ -5343,6 +5425,7 @@ export const RecoleccionRutasPage: React.FC = () => {
                     FINALIZADO
                   </span>
                 ) : timelapseData.estaEnReceptoria ? (
+                  <>
                   <span
                     style={{
                       background: 'rgba(245, 158, 11, 0.15)',
@@ -5361,6 +5444,32 @@ export const RecoleccionRutasPage: React.FC = () => {
                     <i className="fa-solid fa-lock text-[11px]"></i>
                     EN RECEPTORÍA (SOLO LECTURA)
                   </span>
+                  {canAccessReceptoria && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setModalTimelapse(false);
+                        irAReceptoriaConFecha(viajeActivo);
+                      }}
+                      style={{
+                        background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
+                        border: 'none',
+                        color: '#ffffff',
+                        padding: '5px 12px',
+                        borderRadius: '20px',
+                        fontSize: '11px',
+                        fontWeight: 800,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <i className="fa-solid fa-arrow-up-right-from-square"></i>
+                      Ir a Receptoría ({formatearFechaCortaDMY(extraerFechaYmdTicket(viajeActivo))})
+                    </button>
+                  )}
+                  </>
                 ) : (
                   <span
                     style={{
@@ -9402,13 +9511,45 @@ export const RecoleccionRutasPage: React.FC = () => {
                 <div
                   style={{
                     display: 'flex',
-                    justifyContent: 'flex-end',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
                     gap: '10px',
                     padding: '14px 22px',
                     background: '#f8fafc',
                     borderTop: '1px solid #e2e8f0',
                   }}
                 >
+                  <div>
+                    {canAccessReceptoria && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setModalEnviarReceptoria(false);
+                          irAReceptoriaConFecha(viajeActivo);
+                        }}
+                        className="btn btn-sm"
+                        style={{
+                          height: '40px',
+                          padding: '0 14px',
+                          fontWeight: 800,
+                          fontSize: '12.5px',
+                          borderRadius: '10px',
+                          border: '1.5px solid #93c5fd',
+                          background: '#eff6ff',
+                          color: '#1d4ed8',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <i className="fa-solid fa-arrow-up-right-from-square"></i>
+                        Ir a Receptoría ({formatearFechaCortaDMY(extraerFechaYmdTicket(viajeActivo))})
+                      </button>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', gap: '10px' }}>
                   <button
                     type="button"
                     onClick={() => setModalEnviarReceptoria(false)}
@@ -9450,6 +9591,7 @@ export const RecoleccionRutasPage: React.FC = () => {
                     <i className={enviarReceptoriaMutation.isPending ? 'fa-solid fa-circle-notch fa-spin' : 'fa-solid fa-paper-plane'}></i>
                     {enviarReceptoriaMutation.isPending ? 'Enviando...' : 'Confirmar y Enviar'}
                   </button>
+                  </div>
                 </div>
               </form>
             </div>
@@ -9740,7 +9882,37 @@ export const RecoleccionRutasPage: React.FC = () => {
                   </div>
                 </div>
 
-                <div style={{ flexShrink: 0, display: 'flex', justifyContent: 'flex-end', gap: '10px', padding: '14px 22px', background: '#ffffff', borderTop: '1px solid #e2e8f0', borderRadius: '0 0 16px 16px' }}>
+                <div style={{ flexShrink: 0, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', padding: '14px 22px', background: '#ffffff', borderTop: '1px solid #e2e8f0', borderRadius: '0 0 16px 16px' }}>
+                  <div>
+                    {canAccessReceptoria && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setModalEnviarCompania(false);
+                          irAReceptoriaConFecha(viajeActivo);
+                        }}
+                        className="btn btn-sm"
+                        style={{
+                          height: '40px',
+                          padding: '0 14px',
+                          borderRadius: '8px',
+                          fontWeight: 800,
+                          fontSize: '12.5px',
+                          border: '1.5px solid #93c5fd',
+                          background: '#eff6ff',
+                          color: '#1d4ed8',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <i className="fa-solid fa-arrow-up-right-from-square"></i>
+                        Ir a Receptoría ({formatearFechaCortaDMY(extraerFechaYmdTicket(viajeActivo))})
+                      </button>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', gap: '10px' }}>
                   <button
                     type="button"
                     className="btn btn-outline"
@@ -9757,6 +9929,7 @@ export const RecoleccionRutasPage: React.FC = () => {
                   >
                     <i className="fa-solid fa-check-circle"></i> {enviarCompaniaMutation.isPending ? 'Registrando...' : 'Registrar Entrega'}
                   </button>
+                  </div>
                 </div>
               </form>
             </div>

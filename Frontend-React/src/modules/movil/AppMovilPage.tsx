@@ -1840,6 +1840,33 @@ export const AppMovilPage: React.FC = () => {
     else setTabActiva('principal');
   };
 
+  // Permiso dinámico para saltar desde Rutas hacia Receptoría con la fecha del ticket (nunca visible para Chofer puro)
+  const puedeIrAReceptoriaPwa = Boolean(
+    hasTenantModule('MOD_RECEPTORIA') &&
+    (esAdminReal || esReceptoriaReal || canAccessTab('receptoria'))
+  );
+
+  const extraerFechaTicketPwa = (ticket?: any): string => {
+    const raw = ticket?.fecha ? String(ticket.fecha).split('T')[0] : '';
+    return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : hoyStr;
+  };
+
+  const formatearFechaCortaPwa = (ymd: string): string => {
+    const [y, m, d] = ymd.split('-');
+    return y && m && d ? `${d}/${m}/${y}` : ymd;
+  };
+
+  const irAReceptoriaConFechaPwa = (ticket?: any) => {
+    if (!puedeIrAReceptoriaPwa) return;
+    const f = extraerFechaTicketPwa(ticket);
+    setFechaReceptoria(f);
+    setModoActivo('RECEPTORIA');
+    localStorage.setItem('movil_modo_activo', 'RECEPTORIA');
+    setTabActiva('receptoria_entrada');
+    setModalEntregaDirecta(false);
+    cargarDatosReceptoria(f);
+  };
+
   // Chofer efectivo: si es Admin, usa el chofer seleccionado para auditar/supervisar; si no, usa el propio dispositivo
   const choferEfectivoId = esAdminReal ? (choferSimuladoId || 0) : (dispositivo?.id || 0);
   const choferEfectivoNombre = useMemo(() => {
@@ -6995,22 +7022,42 @@ export const AppMovilPage: React.FC = () => {
             localStorage.removeItem('movil_paradas_activo');
           } catch {}
 
+          const fechaTicketDespachado = extraerFechaTicketPwa(viajeActivo);
+
           setViajeActivo(null);
           setViajeSeleccionadoId(null);
           setParadasViajeActivo([]);
 
-          await Swal.fire({
-            icon: 'success',
-            title: '¡Despacho Registrado Exitosamente!',
-            text: resp?.message || 'Los litros fueron enviados a su destino. Tu cisterna ha quedado libre para iniciar tu siguiente turno.',
-            confirmButtonColor: '#059669',
-            timer: 2800,
-            showConfirmButton: false,
-          });
-
           setModalEntregaDirecta(false);
           await cargarDespachoActivo();
           await cargarEntregasChofer();
+
+          if (puedeIrAReceptoriaPwa) {
+            const swalRes = await Swal.fire({
+              icon: 'success',
+              title: '¡Despacho Registrado Exitosamente!',
+              text: resp?.message || 'Los litros fueron enviados a su destino. Tu cisterna ha quedado libre para iniciar tu siguiente turno.',
+              showCancelButton: true,
+              confirmButtonText: `🏭 Ir a Receptoría (${formatearFechaCortaPwa(fechaTicketDespachado)})`,
+              cancelButtonText: 'Seguir en Rutas',
+              confirmButtonColor: '#2563eb',
+              cancelButtonColor: '#64748b',
+            });
+            if (swalRes.isConfirmed) {
+              irAReceptoriaConFechaPwa({ fecha: fechaTicketDespachado });
+              return;
+            }
+          } else {
+            await Swal.fire({
+              icon: 'success',
+              title: '¡Despacho Registrado Exitosamente!',
+              text: resp?.message || 'Los litros fueron enviados a su destino. Tu cisterna ha quedado libre para iniciar tu siguiente turno.',
+              confirmButtonColor: '#059669',
+              timer: 2800,
+              showConfirmButton: false,
+            });
+          }
+
           setTabActiva('principal');
           return;
         } catch (errApi: any) {
@@ -9820,6 +9867,30 @@ export const AppMovilPage: React.FC = () => {
                           <p style={{ margin: '4px 0 0 0', fontSize: '11.5px', color: '#64748b' }}>
                             El volumen del camión ya fue entregado a Planta / Compañías. Opciones de despacho finalizadas.
                           </p>
+                          {puedeIrAReceptoriaPwa && (
+                            <button
+                              type="button"
+                              onClick={() => irAReceptoriaConFechaPwa(viajeActivo)}
+                              style={{
+                                marginTop: '10px',
+                                background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
+                                color: '#ffffff',
+                                border: 'none',
+                                borderRadius: '10px',
+                                padding: '9px 14px',
+                                fontSize: '12px',
+                                fontWeight: 800,
+                                cursor: 'pointer',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '7px',
+                                boxShadow: '0 3px 10px rgba(37,99,235,0.28)',
+                              }}
+                            >
+                              <i className="fa-solid fa-arrow-up-right-from-square"></i>
+                              Ir a Receptoría ({formatearFechaCortaPwa(extraerFechaTicketPwa(viajeActivo))})
+                            </button>
+                          )}
                         </div>
                       );
                     }
@@ -21422,9 +21493,9 @@ export const AppMovilPage: React.FC = () => {
                 {/* Footer flotante para móvil */}
                 <div
                   style={{
-                    display: 'grid',
-                    gridTemplateColumns: '1fr 2fr',
-                    gap: '10px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '8px',
                     padding: '12px 16px',
                     background: '#ffffff',
                     borderTop: '1px solid #e2e8f0',
@@ -21432,6 +21503,31 @@ export const AppMovilPage: React.FC = () => {
                     boxShadow: '0 -4px 12px rgba(0,0,0,0.04)',
                   }}
                 >
+                  {puedeIrAReceptoriaPwa && (
+                    <button
+                      type="button"
+                      onClick={() => irAReceptoriaConFechaPwa(viajeActivo)}
+                      style={{
+                        width: '100%',
+                        height: '40px',
+                        borderRadius: '11px',
+                        fontWeight: 800,
+                        border: '1.5px solid #93c5fd',
+                        background: '#eff6ff',
+                        color: '#1d4ed8',
+                        cursor: 'pointer',
+                        fontSize: '12.5px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '7px',
+                      }}
+                    >
+                      <i className="fa-solid fa-arrow-up-right-from-square"></i>
+                      Ir a Receptoría ({formatearFechaCortaPwa(extraerFechaTicketPwa(viajeActivo))})
+                    </button>
+                  )}
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '10px' }}>
                   <button
                     type="button"
                     onClick={() => setModalEntregaDirecta(false)}
@@ -21470,6 +21566,7 @@ export const AppMovilPage: React.FC = () => {
                     <i className="fa-solid fa-check-circle"></i>
                     {guardandoEntregaDirecta ? 'Registrando...' : 'Registrar Entrega'}
                   </button>
+                  </div>
                 </div>
               </form>
             </div>

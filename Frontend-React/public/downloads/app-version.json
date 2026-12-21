@@ -1,5 +1,5 @@
 {
-  "version": "2.0.39",
+  "version": "2.0.40",
   "apkUrl": "https://transporte-base.vercel.app/downloads/trazalac-app-movil.apk",
-  "notas": "v2.0.39: Registro automático offline-first de aperturas y reanudaciones de la aplicación (sincronizado al Historial de Accesos en Web sin requerir nuevo inicio de sesión)."
+  "notas": "v2.0.40: Botón directo Ir a Receptoría con la fecha exacta del ticket desde Rutas (al confirmar envío, en el modal de despacho y en tickets enviados), controlado por permisos RBAC."
 }

@@ -4916,6 +4916,7 @@ export const AppMovilPage: React.FC = () => {
     try {
       const res = await authApi.vincularDispositivo({
         codigo: clean,
+        deviceId: 'PWA Web Móvil',
         deviceInfo: `${navigator.userAgent} (${navigator.platform})`,
       });
 

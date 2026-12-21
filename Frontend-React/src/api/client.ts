@@ -141,8 +141,6 @@ export const isSessionExpiredString = (text?: string | null): boolean => {
     s.includes('invalid token') ||
     s.includes('token vencido') ||
     s.includes('token no proporcionado') ||
-    s.includes('unauthorized') ||
-    s.includes('no autorizado') ||
     s.includes('debe iniciar sesión') ||
     s.includes('debe iniciar sesion') ||
     s.includes('inicia sesión nuevamente') ||
@@ -266,6 +264,8 @@ apiClient.interceptors.request.use(
 // Interceptor de Respuestas: Manejo global de 401/403 y normalización de errores
 apiClient.interceptors.response.use(
   (response) => {
+    // En terminal móvil / PWA nunca cerrar sesión por coincidencias de texto en respuestas HTTP 200
+    if (isMobileOrPwaContext()) return response;
     // Si el backend devolvió HTTP 200 pero el cuerpo indica que la sesión se cerró
     const data = response?.data;
     if (data && !response.config?.url?.includes('/auth/login')) {
@@ -313,12 +313,15 @@ apiClient.interceptors.response.use(
       return Promise.reject(error);
     }
 
-    // Manejo global estricto: solo 401 (no autenticado/token inválido) o mensaje explícito de sesión cerrada
-    // redirige a /login. Un 403 Forbidden significa falta de permiso en ese endpoint puntual, NO sesión expirada.
+    // Manejo global estricto:
+    // - Un 403 Forbidden es falta de permiso puntual en un endpoint (NO sesión vencida), salvo que
+    //   el servidor indique explícitamente usuarioInactivo=true.
+    // - En PWA/móvil solo se expulsa ante 401 real o usuarioInactivo=true.
+    const usuarioInactivoExplicito = status === 403 && Boolean((serverData as any)?.usuarioInactivo);
     const isSessionClosed =
       status === 401 ||
-      (status !== 403 && isSessionExpiredString(dataStr)) ||
-      (status === 403 && isSessionExpiredString(dataStr));
+      usuarioInactivoExplicito ||
+      (status !== 403 && isSessionExpiredString(dataStr));
 
     // Sin conexión real jamás se cierra la sesión (puede ser un 503 sintético del Service Worker)
     const sinRedAhora = typeof navigator !== 'undefined' && navigator.onLine === false;

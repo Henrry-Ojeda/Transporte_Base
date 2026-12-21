@@ -1,5 +1,5 @@
 {
-  "version": "2.0.38",
+  "version": "2.0.39",
   "apkUrl": "https://transporte-base.vercel.app/downloads/trazalac-app-movil.apk",
-  "notas": "v2.0.38: Blindaje definitivo anti-cierre inesperado de sesión (auto-sanación de token ante fallos del Android Keystore al reiniciar, cero expulsiones por falsos positivos 401/403 y registro exacto de versión en vinculación)."
+  "notas": "v2.0.39: Registro automático offline-first de aperturas y reanudaciones de la aplicación (sincronizado al Historial de Accesos en Web sin requerir nuevo inicio de sesión)."
 }

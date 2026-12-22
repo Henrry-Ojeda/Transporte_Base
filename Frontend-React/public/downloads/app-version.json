@@ -1,5 +1,5 @@
 {
-  "version": "2.0.41",
+  "version": "2.0.42",
   "apkUrl": "https://transporte-base.vercel.app/downloads/trazalac-app-movil.apk",
-  "notas": "v2.0.41: Bloqueo estricto de tipo de leche por finca y por ticket (Solo Vaca fija Vaca, Solo Búfala fija Búfala, y en finca Dual bloquea el tipo ya registrado en el mismo ticket dejando habilitado solo el faltante)."
+  "notas": "v2.0.42: Verificación automática con Gemini IA de los litros en la foto del recibo de finca (online y offline con notificación al chofer al sincronizar) + alerta visual en Receptoría cuando recibo y litros no coinciden."
 }

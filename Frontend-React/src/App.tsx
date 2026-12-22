@@ -16,6 +16,7 @@ import { TenantModuleMonitor } from '@/components/common/TenantModuleMonitor';
 import { ErrorBoundary } from '@/components/common/ErrorBoundary';
 import { TrazaLacLoader } from '@/components/common/TrazaLacLoader';
 import { setOnLogoutListener, useAuthStore } from '@/stores/authStore';
+import { registerLiveSyncQueryClient } from '@/utils/liveDataSync';
 
 // Helper para lazy-loading limpio con auto-recuperación silenciosa si un deploy nuevo invalidó chunks previos
 const lazyNamed = <T extends Record<string, any>>(
@@ -120,11 +121,14 @@ const queryClient: QueryClient = new QueryClient({
     queries: {
       refetchOnWindowFocus: true,
       refetchOnMount: 'always',
+      refetchOnReconnect: true,
       retry: 1,
       staleTime: 0,
     },
   },
 });
+
+registerLiveSyncQueryClient(queryClient);
 
 setOnLogoutListener(() => {
   queryClient.clear();

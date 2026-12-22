@@ -22,11 +22,11 @@ export interface VersionInfo {
 export const VERSION_DATA: VersionInfo = {
   major: 3,
   minor: 113,
-  patch: 0,
-  tag: 'v3.113.0',
+  patch: 1,
+  tag: 'v3.113.1',
   ultimaActualizacion: '2026-12-22',
   tipoUltimoCambio: 'DISEÑO_LOGICA',
-  descripcion: 'v3.113.0: Blindaje autoritativo de TipoLeche en Backend (fuerza VACA/BUFALA según finca fija y precio Búfala) + ocultación del selector en fincas no Duales en Web/PWA/Expo; y verificación IA Gemini para recibos de entrega a compañías (Few-Shot por compañía, botón 1 clic "Usar X L del recibo", análisis en segundo plano + Push y alerta roja en Receptoría).',
+  descripcion: 'v3.113.1: Fix cálculo real YA PAGADO / POR PAGAR y saldo restante por fila al pagar parcialmente Vaca o Búfala en fincas Duales (Web, PWA y Expo) + sincronización global automática en vivo (liveDataSync + BroadcastChannel + interceptor apiClient) para que cualquier cambio en Adelantos, Rutas, Receptoría o Finanzas se refleje sin F5 en toda la app y entre pestañas.',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

@@ -1,4 +1,5 @@
 import axios, { type AxiosError, type AxiosInstance, type InternalAxiosRequestConfig } from 'axios';
+import { notifyGlobalDataMutated } from '@/utils/liveDataSync';
 import {
   AUTH_TOKEN_KEY,
   SESSION_LAST_ACTIVITY_KEY,
@@ -261,9 +262,13 @@ apiClient.interceptors.request.use(
   (error) => Promise.reject(error)
 );
 
-// Interceptor de Respuestas: Manejo global de 401/403 y normalización de errores
+// Interceptor de Respuestas: Manejo global de 401/403, normalización de errores y sincronización en vivo
 apiClient.interceptors.response.use(
   (response) => {
+    // Notificar globalmente cualquier escritura (POST/PUT/PATCH/DELETE) exitosa para refrescar
+    // todas las vistas y pestañas abiertas del sistema sin necesidad de recargar (F5).
+    notifyGlobalDataMutated(response.config?.url, response.config?.method);
+
     // En terminal móvil / PWA nunca cerrar sesión por coincidencias de texto en respuestas HTTP 200
     if (isMobileOrPwaContext()) return response;
     // Si el backend devolvió HTTP 200 pero el cuerpo indica que la sesión se cerró

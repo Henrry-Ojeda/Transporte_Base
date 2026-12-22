@@ -213,6 +213,10 @@ export const LiquidacionesPage: React.FC = () => {
     queryKey: ['preliquidacion', cicloSeleccionadoId || cicloActivo?.id],
     queryFn: () => finanzasApi.getPreliquidacion(cicloSeleccionadoId || cicloActivo?.id),
     enabled: !!(cicloSeleccionadoId || cicloActivo?.id),
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
+    refetchInterval: 30000,
+    refetchIntervalInBackground: false,
   });
 
   // Mutación Pago
@@ -329,22 +333,84 @@ export const LiquidacionesPage: React.FC = () => {
     return Array.from(setBancos).sort();
   }, [preliquidacion]);
 
-  // Métricas
+  // Desglose real de Pagado vs Por Pagar por finca (soporta pagos parciales Vaca / Búfala en fincas Duales como Samanes)
+  const calcularPagadoYPendienteFinca = (p: PreliquidacionFincaDto) => {
+    const netoTotalUSD = Number(p.totalNetoUSD || 0);
+    const netoTotalBs = Number(p.totalNetoBs || 0);
+    const esPagadoTotal = Boolean(p.pagado) && !Boolean(p.esPagadoParcial);
+
+    if (esPagadoTotal) {
+      return { pagadoUSD: netoTotalUSD, pagadoBs: netoTotalBs, pendienteUSD: 0, pendienteBs: 0 };
+    }
+
+    const vPagada = Boolean(p.esPagadoVaca);
+    const bPagada = Boolean(p.esPagadoBufala);
+    const esParcial = Boolean(p.esPagadoParcial) || vPagada || bPagada;
+
+    if (esParcial) {
+      const brutoVaca = Number(p.totalVacaUSD || 0);
+      const brutoBufala = Number(p.totalBufalaUSD || 0);
+      const adelanto = Number(p.totalAdelantosUSD || 0);
+      // Regla de negocio: los adelantos/cuotas se descuentan sobre Vaca
+      const netoVaca = Math.max(0, brutoVaca - adelanto);
+      const netoBufala = Math.max(0, brutoBufala);
+
+      const pagadoCalcUSD = (vPagada ? netoVaca : 0) + (bPagada ? netoBufala : 0);
+      const pagadoFincaUSD = Math.min(netoTotalUSD, Math.max(0, Math.round(pagadoCalcUSD * 100) / 100));
+      const pendienteFincaUSD = Math.max(0, Math.round((netoTotalUSD - pagadoFincaUSD) * 100) / 100);
+
+      const tasa = Number(p.tasaBCV || (netoTotalUSD > 0 ? netoTotalBs / netoTotalUSD : 0));
+      const pagadoFincaBs = tasa > 0
+        ? Math.min(netoTotalBs, Math.max(0, Math.round(pagadoFincaUSD * tasa * 100) / 100))
+        : (netoTotalUSD > 0 ? Math.round((netoTotalBs * (pagadoFincaUSD / netoTotalUSD)) * 100) / 100 : 0);
+      const pendienteFincaBs = Math.max(0, Math.round((netoTotalBs - pagadoFincaBs) * 100) / 100);
+
+      return {
+        pagadoUSD: pagadoFincaUSD,
+        pagadoBs: pagadoFincaBs,
+        pendienteUSD: pendienteFincaUSD,
+        pendienteBs: pendienteFincaBs,
+      };
+    }
+
+    return { pagadoUSD: 0, pagadoBs: 0, pendienteUSD: netoTotalUSD, pendienteBs: netoTotalBs };
+  };
+
+  // Métricas (incluyendo aportes parciales de Vaca / Búfala ya pagados en fincas Duales)
   const totalLitros = preliquidacion.reduce((acc, p) => acc + (p.totalLitros || 0), 0);
   const totalNetoUSD = preliquidacion.reduce((acc, p) => acc + (p.totalNetoUSD || 0), 0);
   const totalNetoBs = preliquidacion.reduce((acc, p) => acc + (p.totalNetoBs || 0), 0);
 
-  const pagados = useMemo(() => preliquidacion.filter((p) => p.pagado), [preliquidacion]);
-  const pendientes = useMemo(() => preliquidacion.filter((p) => !p.pagado), [preliquidacion]);
+  const pagados = useMemo(() => preliquidacion.filter((p) => p.pagado && !p.esPagadoParcial), [preliquidacion]);
+  const pendientes = useMemo(() => preliquidacion.filter((p) => !p.pagado || p.esPagadoParcial), [preliquidacion]);
 
-  const pagadoUSD = pagados.reduce((acc, p) => acc + (p.totalNetoUSD || 0), 0);
-  const pagadoBs = pagados.reduce((acc, p) => acc + (p.totalNetoBs || 0), 0);
-
-  const pendienteUSD = pendientes.reduce((acc, p) => acc + (p.totalNetoUSD || 0), 0);
-  const pendienteBs = pendientes.reduce((acc, p) => acc + (p.totalNetoBs || 0), 0);
+  const { pagadoUSD, pagadoBs, pendienteUSD, pendienteBs } = useMemo(() => {
+    let pUSD = 0;
+    let pBs = 0;
+    let pendUSD = 0;
+    let pendBs = 0;
+    preliquidacion.forEach((p) => {
+      const m = calcularPagadoYPendienteFinca(p);
+      pUSD += m.pagadoUSD;
+      pBs += m.pagadoBs;
+      pendUSD += m.pendienteUSD;
+      pendBs += m.pendienteBs;
+    });
+    return {
+      pagadoUSD: Math.round(pUSD * 100) / 100,
+      pagadoBs: Math.round(pBs * 100) / 100,
+      pendienteUSD: Math.round(pendUSD * 100) / 100,
+      pendienteBs: Math.round(pendBs * 100) / 100,
+    };
+  }, [preliquidacion]);
 
   const totalPagados = pagados.length;
-  const porcentajeProgreso = preliquidacion.length > 0 ? Math.round((totalPagados / preliquidacion.length) * 100) : 0;
+  const porcentajeProgreso =
+    totalNetoUSD > 0
+      ? Math.min(100, Math.round((pagadoUSD / totalNetoUSD) * 100))
+      : preliquidacion.length > 0
+        ? Math.round((totalPagados / preliquidacion.length) * 100)
+        : 0;
 
   // Formato texto semana
   const semanaTextoFormateada = useMemo(() => {
@@ -865,23 +931,44 @@ export const LiquidacionesPage: React.FC = () => {
       header: 'TOTAL NETO ($)',
       accessorKey: 'totalNetoUSD',
       sortable: true,
-      cell: (row) => (
-        <span style={{ fontWeight: 800, color: '#059669', fontSize: '14px', fontFamily: 'monospace' }}>
-          ${(row.totalNetoUSD || 0).toFixed(2)}
-        </span>
-      ),
+      cell: (row) => {
+        const esParcial = Boolean(row.esPagadoParcial) && !row.pagado;
+        const m = esParcial ? calcularPagadoYPendienteFinca(row) : null;
+        return (
+          <div>
+            <span style={{ fontWeight: 800, color: '#059669', fontSize: '14px', fontFamily: 'monospace' }}>
+              ${(row.totalNetoUSD || 0).toFixed(2)}
+            </span>
+            {esParcial && m && (
+              <div style={{ fontSize: '10px', fontFamily: 'monospace', marginTop: '2px', lineHeight: 1.25 }}>
+                <div style={{ color: '#047857', fontWeight: 800 }}>Pagado: ${m.pagadoUSD.toFixed(2)}</div>
+                <div style={{ color: '#b45309', fontWeight: 800 }}>Resta: ${m.pendienteUSD.toFixed(2)}</div>
+              </div>
+            )}
+          </div>
+        );
+      },
     },
     {
       header: 'MONTO BS (TASA BCV)',
       accessorKey: 'totalNetoBs',
-      cell: (row) => (
-        <div>
-          <div style={{ fontWeight: 800, color: '#b45309', fontSize: '13px', fontFamily: 'monospace' }}>
-            Bs. {(row.totalNetoBs || 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+      cell: (row) => {
+        const esParcial = Boolean(row.esPagadoParcial) && !row.pagado;
+        const m = esParcial ? calcularPagadoYPendienteFinca(row) : null;
+        return (
+          <div>
+            <div style={{ fontWeight: 800, color: '#b45309', fontSize: '13px', fontFamily: 'monospace' }}>
+              Bs. {(row.totalNetoBs || 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </div>
+            {esParcial && m && (
+              <div style={{ fontSize: '10px', fontWeight: 800, color: '#b45309', fontFamily: 'monospace' }}>
+                Resta: Bs. {m.pendienteBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </div>
+            )}
+            <span style={{ fontSize: '10.5px', color: '#94a3b8' }}>Tasa: {row.tasaBCV || 0}</span>
           </div>
-          <span style={{ fontSize: '10.5px', color: '#94a3b8' }}>Tasa: {row.tasaBCV || 0}</span>
-        </div>
-      ),
+        );
+      },
     },
     {
       header: 'ESTADO',

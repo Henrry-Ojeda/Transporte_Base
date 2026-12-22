@@ -125,15 +125,23 @@ export const AdminLiquidacionesMovilView: React.FC<Props> = ({
     let pendientes = 0;
     let tasaRef = 0;
     fincas.forEach((f) => {
+      const netoF = Number(f.totalNetoUSD || 0);
       totalLitros += Number(f.totalLitros || 0);
-      totalNetoUSD += Number(f.totalNetoUSD || 0);
+      totalNetoUSD += netoF;
       totalNetoBs += Number(f.totalNetoBs || 0);
       if (!tasaRef && Number(f.tasaBCV || 0) > 0) tasaRef = Number(f.tasaBCV);
       if (f.pagado && !f.esPagadoParcial) {
         pagadas++;
       } else {
         pendientes++;
-        pendienteUSD += Number(f.totalNetoUSD || 0);
+        if (f.esPagadoParcial || f.esPagadoVaca || f.esPagadoBufala) {
+          const netoVaca = Math.max(0, Number(f.totalVacaUSD || 0) - Number(f.totalAdelantosUSD || 0));
+          const netoBufala = Math.max(0, Number(f.totalBufalaUSD || 0));
+          const pagadoParc = (f.esPagadoVaca ? netoVaca : 0) + (f.esPagadoBufala ? netoBufala : 0);
+          pendienteUSD += Math.max(0, Math.round((netoF - Math.min(netoF, pagadoParc)) * 100) / 100);
+        } else {
+          pendienteUSD += netoF;
+        }
       }
     });
     return { totalLitros, totalNetoUSD, totalNetoBs, pendienteUSD, pagadas, pendientes, tasaRef };

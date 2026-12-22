@@ -1,5 +1,5 @@
 {
-  "version": "2.0.44",
+  "version": "2.0.45",
   "apkUrl": "https://transporte-base.vercel.app/downloads/trazalac-app-movil.apk",
-  "notas": "v2.0.44: Fincas fijas (Solo Vaca o Solo Búfala) ocultan selector de tipo de leche y el servidor fuerza el tipo correcto; Gemini IA ahora también valida recibos de entrega a compañías (botón 1 toque Usar X L del recibo + alertas en Receptoría)."
+  "notas": "v2.0.45: Corrección en Liquidaciones Móvil para descontar automáticamente en Por Pagar los pagos parciales de Vaca o Búfala en fincas Duales."
 }

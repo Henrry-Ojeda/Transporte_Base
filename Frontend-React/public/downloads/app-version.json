@@ -1,5 +1,5 @@
 {
-  "version": "2.0.40",
+  "version": "2.0.41",
   "apkUrl": "https://transporte-base.vercel.app/downloads/trazalac-app-movil.apk",
-  "notas": "v2.0.40: Botón directo Ir a Receptoría con la fecha exacta del ticket desde Rutas (al confirmar envío, en el modal de despacho y en tickets enviados), controlado por permisos RBAC."
+  "notas": "v2.0.41: Bloqueo estricto de tipo de leche por finca y por ticket (Solo Vaca fija Vaca, Solo Búfala fija Búfala, y en finca Dual bloquea el tipo ya registrado en el mismo ticket dejando habilitado solo el faltante)."
 }

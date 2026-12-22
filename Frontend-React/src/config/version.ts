@@ -22,11 +22,11 @@ export interface VersionInfo {
 export const VERSION_DATA: VersionInfo = {
   major: 3,
   minor: 112,
-  patch: 0,
-  tag: 'v3.112.0',
+  patch: 1,
+  tag: 'v3.112.1',
   ultimaActualizacion: '2026-12-22',
   tipoUltimoCambio: 'DISEÑO_LOGICA',
-  descripcion: 'v3.112.0: Verificación IA (Gemini) de litros en foto del recibo de finca con aprendizaje automático (few-shot) desde recibos previos de la empresa/finca, confirmación online en Expo/PWA, análisis en segundo plano + notificación Push al chofer tras sync offline, alerta visual en rojo en Receptoría y control ON/OFF en SISTEMA.',
+  descripcion: 'v3.112.1: Edición de fecha y ruta logística para chofer estrictamente en tickets ABIERTO creados por él mismo (Backend RBAC + PWA + Expo), flujo guiado 1-2-3 redirigiendo a Inicio al crear ticket, y blindaje offline en Expo (caché SQLite viajes_hoy_cache, restauración al cancelar, fusión de tickets locales y confirmación anti-toque accidental).',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

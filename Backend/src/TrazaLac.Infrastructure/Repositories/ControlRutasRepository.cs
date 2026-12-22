@@ -524,31 +524,82 @@ namespace TrazaLac.Infrastructure.Repositories
             }
         }
 
+        private async Task<bool> ValidarPermisoModificarTicketAbiertoAsync(
+            SqlConnection connection,
+            dynamic control,
+            int usuarioId,
+            string rol,
+            string accionTexto)
+        {
+            // Validación RBAC 100% dinámica (Cero hardcodeo de roles):
+            bool tienePermisoGlobalEditar = await TieneAccesoAdminOPermisoAsync(
+                connection, usuarioId, rol, "CONTROL_RUTAS_EDITAR", "RUTAS_EDITAR");
+            bool esSoloPropios = !EsRolAdmin(rol) && await TieneAccesoAdminOPermisoAsync(
+                connection, usuarioId, rol, "DASHBOARD_SOLO_PROPIOS", "REPORTES_SOLO_PROPIOS");
+            bool puedeEditarComoAdmin = tienePermisoGlobalEditar && !esSoloPropios;
+
+            if (puedeEditarComoAdmin) return true;
+
+            if ((int)control.UsuarioId != usuarioId)
+                throw new UnauthorizedAccessException($"No tienes permiso para {accionTexto} controles de otros conductores.");
+
+            int? creadoPor = control.CreatedBy != null ? (int?)Convert.ToInt32(control.CreatedBy) : null;
+            if (!creadoPor.HasValue || creadoPor.Value != usuarioId)
+                throw new UnauthorizedAccessException($"Solo puedes {accionTexto} tickets creados por ti. Los tickets asignados por Administración no pueden ser modificados por el chofer.");
+
+            string estadoActual = ((string?)control.Estado ?? "").Trim().ToUpperInvariant();
+            int procesoId = control.ProcesoActualId != null ? Convert.ToInt32(control.ProcesoActualId) : 1;
+            bool devueltoReceptoria = control.DevueltoReceptoria != null && Convert.ToBoolean(control.DevueltoReceptoria);
+            int litrosRecibidosReceptoria = control.LitrosRecibidosReceptoria != null ? Convert.ToInt32(control.LitrosRecibidosReceptoria) : 0;
+            int totalLitrosReceptoria = control.TotalLitrosReceptoria != null ? Convert.ToInt32(control.TotalLitrosReceptoria) : 0;
+            bool tieneFechaReceptoria = control.FechaLlegadaReceptoria != null || control.FechaEntregaCompania != null;
+
+            bool estadoBloqueado =
+                estadoActual.Contains("RECEPT") ||
+                estadoActual.Contains("FINAL") ||
+                estadoActual.Contains("CERRAD") ||
+                estadoActual.Contains("ENTREG") ||
+                estadoActual.Contains("COMPAN") ||
+                estadoActual.Contains("VERIFIC") ||
+                estadoActual.Contains("AUDIT") ||
+                estadoActual.Contains("CUADRAD");
+
+            bool esAbiertoPuro =
+                procesoId <= 1 &&
+                !estadoBloqueado &&
+                !devueltoReceptoria &&
+                litrosRecibidosReceptoria <= 0 &&
+                totalLitrosReceptoria <= 0 &&
+                !tieneFechaReceptoria;
+
+            if (!esAbiertoPuro)
+                throw new InvalidOperationException($"Solo puedes {accionTexto} tickets en estado ABIERTO. Los tickets devueltos, en Receptoría o Finalizados no pueden ser modificados.");
+
+            return false;
+        }
+
         public async Task<bool> EditarControlAsync(long id, EditarControlRutaDto dto, int usuarioId, string rol)
         {
             using var connection = new SqlConnection(_connectionString);
             var control = await connection.QueryFirstOrDefaultAsync<dynamic>("SELECT * FROM TB_CONTROL_RUTAS WHERE Id = @id", new { id });
             if (control == null) return false;
 
-            if (rol.Equals("CHOFER", StringComparison.OrdinalIgnoreCase))
-            {
-                if ((int)control.UsuarioId != usuarioId)
-                    throw new UnauthorizedAccessException("No tienes permiso para editar controles de otros conductores.");
-                if ((int)(control.ProcesoActualId ?? 1) != 1)
-                    throw new InvalidOperationException("Solo puedes modificar el ticket mientras estÃ© ABIERTO en recolecciÃ³n.");
-            }
+            bool esEdicionAdmin = await ValidarPermisoModificarTicketAbiertoAsync(connection, control, usuarioId, rol, "editar");
 
             DateTime fecha = dto.Fecha ?? (DateTime)control.Fecha;
-            int usuarioIdControl = dto.UsuarioId ?? (int)control.UsuarioId;
-            int totalFinca = dto.TotalLitrosFinca ?? (int)control.TotalLitrosFinca;
-            int totalReceptoria = dto.TotalLitrosReceptoria ?? (int)control.TotalLitrosReceptoria;
-            int? litrosRecibidos = dto.LitrosRecibidosReceptoria ?? (int?)control.LitrosRecibidosReceptoria;
+            // Si no es admin, el chofer solo puede cambiar Fecha, RutaLogisticaId y Observación (nunca reasignar conductor ni alterar estado/litros)
+            int usuarioIdControl = esEdicionAdmin ? (dto.UsuarioId ?? (int)control.UsuarioId) : (int)control.UsuarioId;
+            int totalFinca = esEdicionAdmin ? (dto.TotalLitrosFinca ?? (int)control.TotalLitrosFinca) : (int)control.TotalLitrosFinca;
+            int totalReceptoria = esEdicionAdmin ? (dto.TotalLitrosReceptoria ?? (int)control.TotalLitrosReceptoria) : (int)control.TotalLitrosReceptoria;
+            int? litrosRecibidos = esEdicionAdmin ? (dto.LitrosRecibidosReceptoria ?? (int?)control.LitrosRecibidosReceptoria) : (int?)control.LitrosRecibidosReceptoria;
 
             int ltsParaDiferencia = litrosRecibidos ?? totalReceptoria;
             int diferencia = totalFinca - ltsParaDiferencia;
             decimal porcentaje = totalFinca > 0 ? Math.Round((Math.Abs(diferencia) * 100.0m) / totalFinca, 2) : 0;
-            string estado = dto.Estado ?? (string)control.Estado ?? (diferencia == 0 ? "CUADRADO" : (porcentaje > 5 ? "MERMA_EXCESIVA" : "PENDIENTE"));
-            int? procesoActualId = dto.ProcesoActualId ?? (int?)control.ProcesoActualId;
+            string estado = esEdicionAdmin
+                ? (dto.Estado ?? (string)control.Estado ?? (diferencia == 0 ? "CUADRADO" : (porcentaje > 5 ? "MERMA_EXCESIVA" : "PENDIENTE")))
+                : ((string)control.Estado ?? "ABIERTO");
+            int? procesoActualId = esEdicionAdmin ? (dto.ProcesoActualId ?? (int?)control.ProcesoActualId) : (int?)control.ProcesoActualId;
 
             // Obtener el CicloId correspondiente a la fecha efectiva
             var nuevoCicloId = await connection.ExecuteScalarAsync<int?>(
@@ -662,8 +713,7 @@ namespace TrazaLac.Infrastructure.Repositories
             var control = await connection.QueryFirstOrDefaultAsync<dynamic>("SELECT * FROM TB_CONTROL_RUTAS WHERE Id = @id", new { id });
             if (control == null) return false;
 
-            if (rol == "CHOFER" && (int)control.UsuarioId != usuarioId)
-                throw new UnauthorizedAccessException("No tienes permiso para modificar rutas de otro chofer.");
+            await ValidarPermisoModificarTicketAbiertoAsync(connection, control, usuarioId, rol, "modificar las rutas de");
 
             int? primaryRutaId = dto.RutaLogisticaId;
             if (dto.RutasLogisticasIds != null && dto.RutasLogisticasIds.Any(x => x > 0))

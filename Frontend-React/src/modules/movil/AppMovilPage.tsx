@@ -2028,11 +2028,14 @@ export const AppMovilPage: React.FC = () => {
   });
 
   const abrirModalEditarTicket = () => {
-    if (!viajeActivo || !esTicketAbiertoEnRuta(viajeActivo)) return;
+    if (!viajeActivo || !puedeEliminarTicketAbiertoPwa(viajeActivo)) {
+      toast.error('Solo puedes editar la fecha o ruta de tickets en estado ABIERTO creados por ti.');
+      return;
+    }
     setEditTicketForm({
       fecha: viajeActivo.fecha ? String(viajeActivo.fecha).split('T')[0] : hoyStr,
       rutaLogisticaId: Number(viajeActivo.rutaLogisticaId || 0),
-      observacion: String(viajeActivo.observacion || '').replace(/\[LOCAL:[A-Za-z0-9\-]+\]\s*/g, '').trim(),
+      observacion: String(viajeActivo.observacion || '').replace(/\[LOCAL:[A-Za-z0-9\-]+\]\s*/g, '').replace(/\s*\[RUTAS:[^\]]*\]/g, '').trim(),
     });
     setModalEditarTicketChofer(true);
   };
@@ -2040,36 +2043,47 @@ export const AppMovilPage: React.FC = () => {
   const handleGuardarEditarTicket = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!viajeActivo || guardandoEditarTicket) return;
+    if (!puedeEliminarTicketAbiertoPwa(viajeActivo)) {
+      toast.error('Solo puedes editar tickets en estado ABIERTO creados por ti.');
+      setModalEditarTicketChofer(false);
+      return;
+    }
     setGuardandoEditarTicket(true);
     try {
-      const rutaObj = rutasLogisticas.find((r) => r.id === Number(editTicketForm.rutaLogisticaId));
+      const rutaIdNuevo = Number(editTicketForm.rutaLogisticaId || 0);
+      const rutaObj = rutasLogisticas.find((r) => r.id === rutaIdNuevo);
       const nuevaFechaYmd = String(editTicketForm.fecha || '').split('T')[0];
       if (viajeActivo.id < 0) {
         ticketsLocales.actualizarPaquete(viajeActivo.id, {
           fecha: editTicketForm.fecha,
-          rutaLogisticaId: editTicketForm.rutaLogisticaId > 0 ? editTicketForm.rutaLogisticaId : null,
+          rutaLogisticaId: rutaIdNuevo > 0 ? rutaIdNuevo : null,
           rutaNombre: rutaObj?.nombre,
           observacion: editTicketForm.observacion,
         });
-        setViajeActivo((prev) =>
-          prev
-            ? {
-                ...prev,
-                fecha: editTicketForm.fecha,
-                rutaLogisticaId: editTicketForm.rutaLogisticaId > 0 ? editTicketForm.rutaLogisticaId : undefined,
-                rutaLogisticaNombre: rutaObj?.nombre,
-                observacion: editTicketForm.observacion,
-              }
-            : prev
-        );
+        const actualizadoLocal: ControlRutaDto = {
+          ...viajeActivo,
+          fecha: editTicketForm.fecha,
+          rutaLogisticaId: rutaIdNuevo > 0 ? rutaIdNuevo : undefined,
+          rutaLogisticaNombre: rutaObj?.nombre,
+          observacion: editTicketForm.observacion,
+        };
+        setViajeActivo(actualizadoLocal);
+        setViajesChofer((prev) => prev.map((v) => (v.id === viajeActivo.id ? actualizadoLocal : v)));
         toast.success('Ticket local actualizado');
         setModalEditarTicketChofer(false);
       } else {
         await operacionesApi.editarControl(viajeActivo.id, {
           fecha: editTicketForm.fecha,
-          rutaLogisticaId: Number(editTicketForm.rutaLogisticaId || 0),
+          rutaLogisticaId: rutaIdNuevo,
           observacion: editTicketForm.observacion,
         });
+        // Sincronizar también la ruta logística en [RUTAS:...] y planificación vinculada
+        await operacionesApi
+          .asignarRutasLogisticas(viajeActivo.id, {
+            rutaLogisticaId: rutaIdNuevo,
+            rutasLogisticasIds: rutaIdNuevo > 0 ? [rutaIdNuevo] : [],
+          })
+          .catch(() => {});
         toast.success(`Ticket #${viajeActivo.codigoTicket || viajeActivo.id} actualizado`);
         setModalEditarTicketChofer(false);
         await cargarViajeActivo(choferEfectivoId, viajeActivo.id);
@@ -3738,7 +3752,9 @@ export const AppMovilPage: React.FC = () => {
       setModalNuevoViajeChofer(false);
       setRutaNuevoViajeId(null);
       setObsNuevoViaje('');
-      toast.info(`${turnoNombre} iniciado en el teléfono (sin conexión). Se enviará a la central al tener señal.`);
+      // Flujo guiado 1-2-3: tras crear el ticket, siempre dirigir a Inicio de Chofer
+      setTabActiva('principal');
+      toast.info(`${turnoNombre} creado en el teléfono (sin conexión). Ahora puedes presionar "Agregar Fincas" en tu ticket.`);
     };
 
     try {
@@ -3749,19 +3765,20 @@ export const AppMovilPage: React.FC = () => {
 
       const res = await operacionesApi.iniciarViaje(payloadViaje);
 
+      setModalNuevoViajeChofer(false);
+      setRutaNuevoViajeId(null);
+      setObsNuevoViaje('');
+      setTabActiva('principal');
+      await cargarViajeActivo(choferEfectivoId, res.id);
+
       await Swal.fire({
         icon: 'success',
         title: `¡${turnoNombre} Creado!`,
-        text: `Se ha generado el Ticket #${res.id || ''} para la fecha ${fFinal}.`,
+        text: `Ticket #${res.id || ''} creado (${fFinal}). Ahora puedes presionar "Agregar Fincas" en tu ticket cuando estés listo.`,
         confirmButtonColor: '#059669',
         timer: 2500,
         showConfirmButton: false,
       });
-
-      setModalNuevoViajeChofer(false);
-      setRutaNuevoViajeId(null);
-      setObsNuevoViaje('');
-      await cargarViajeActivo(choferEfectivoId, res.id);
     } catch (err: any) {
       const status = err?.response?.status;
       const sinRespuestaDelServidor = !err?.response || status === 0 || status === 502 || status === 503 || status === 504;
@@ -9285,49 +9302,51 @@ export const AppMovilPage: React.FC = () => {
                     </div>
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
-                      <button
-                        type="button"
-                        onClick={abrirModalEditarTicket}
-                        style={{
-                          background: '#eff6ff',
-                          border: '1.5px solid #bfdbfe',
-                          color: '#1d4ed8',
-                          borderRadius: '8px',
-                          padding: '4px 9px',
-                          fontSize: '11px',
-                          fontWeight: 800,
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '4px',
-                        }}
-                        title="Modificar fecha, ruta o nota de este ticket"
-                      >
-                        <i className="fa-solid fa-pen-to-square"></i>
-                        <span>Editar</span>
-                      </button>
                       {puedeEliminarTicketAbiertoPwa(viajeActivo) && (
-                        <button
-                          type="button"
-                          onClick={() => handleEliminarTicketCeroLitros(viajeActivo)}
-                          style={{
-                            background: '#fef2f2',
-                            border: '1.5px solid #fca5a5',
-                            color: '#dc2626',
-                            borderRadius: '8px',
-                            padding: '4px 9px',
-                            fontSize: '11px',
-                            fontWeight: 800,
-                            cursor: 'pointer',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '4px',
-                          }}
-                          title="Eliminar ticket abierto creado por ti"
-                        >
-                          <i className="fa-solid fa-trash-can"></i>
-                          <span>Eliminar</span>
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={abrirModalEditarTicket}
+                            style={{
+                              background: '#eff6ff',
+                              border: '1.5px solid #bfdbfe',
+                              color: '#1d4ed8',
+                              borderRadius: '8px',
+                              padding: '4px 9px',
+                              fontSize: '11px',
+                              fontWeight: 800,
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                            }}
+                            title="Modificar fecha, ruta o nota de este ticket abierto creado por ti"
+                          >
+                            <i className="fa-solid fa-pen-to-square"></i>
+                            <span>Editar</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleEliminarTicketCeroLitros(viajeActivo)}
+                            style={{
+                              background: '#fef2f2',
+                              border: '1.5px solid #fca5a5',
+                              color: '#dc2626',
+                              borderRadius: '8px',
+                              padding: '4px 9px',
+                              fontSize: '11px',
+                              fontWeight: 800,
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                            }}
+                            title="Eliminar ticket abierto creado por ti"
+                          >
+                            <i className="fa-solid fa-trash-can"></i>
+                            <span>Eliminar</span>
+                          </button>
+                        </>
                       )}
                       {tienePermisoCrearRuta && (
                         <button
@@ -10337,11 +10356,32 @@ export const AppMovilPage: React.FC = () => {
                     {todasLasParadas.length} parada(s)
                   </div>
                   {puedeEliminarTicketAbiertoPwa(viajeActivo) && (
+                    <div style={{ display: 'flex', gap: '5px', marginTop: '2px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                      <button
+                        type="button"
+                        onClick={abrirModalEditarTicket}
+                        style={{
+                          background: '#eff6ff',
+                          color: '#1d4ed8',
+                          border: '1px solid #bfdbfe',
+                          borderRadius: '7px',
+                          padding: '3px 8px',
+                          fontSize: '10.5px',
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                        }}
+                        title="Editar fecha o ruta logística"
+                      >
+                        <i className="fa-solid fa-pen-to-square"></i>
+                        <span>Editar</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => handleEliminarTicketCeroLitros(viajeActivo)}
                         style={{
-                          marginTop: '2px',
                           background: '#fef2f2',
                           color: '#dc2626',
                           border: '1px solid #fca5a5',
@@ -10357,9 +10397,10 @@ export const AppMovilPage: React.FC = () => {
                         title="Eliminar ticket abierto creado por ti"
                       >
                         <i className="fa-solid fa-trash-can"></i>
-                        <span>Eliminar Ticket</span>
+                        <span>Eliminar</span>
                       </button>
-                    )}
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -22876,18 +22917,19 @@ export const AppMovilPage: React.FC = () => {
                 <label style={{ display: 'block', fontSize: '12px', fontWeight: 800, color: '#334155', marginBottom: '6px' }}>
                   Ruta / Modo de Recolección
                 </label>
-                <select
+                <SearchableSelect
+                  options={[
+                    { value: 0, label: '🥛 Modo Libre (Sin Ruta Fija)' },
+                    ...rutasLogisticas.map((r) => ({
+                      value: r.id,
+                      label: `📍 ${r.nombre}`,
+                    })),
+                  ]}
                   value={editTicketForm.rutaLogisticaId}
-                  onChange={(e) => setEditTicketForm((f) => ({ ...f, rutaLogisticaId: Number(e.target.value) }))}
-                  style={{ width: '100%', height: '42px', borderRadius: '12px', border: '1.5px solid #cbd5e1', padding: '0 12px', fontSize: '13px', fontWeight: 700, color: '#0f172a', background: '#ffffff' }}
-                >
-                  <option value={0}>🥛 Modo Libre (Sin Ruta Fija)</option>
-                  {rutasLogisticas.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      📍 {r.nombre}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => setEditTicketForm((f) => ({ ...f, rutaLogisticaId: Number(val) || 0 }))}
+                  placeholder="Seleccionar ruta..."
+                  searchPlaceholder="Buscar ruta logística..."
+                />
               </div>
               <div>
                 <label style={{ display: 'block', fontSize: '12px', fontWeight: 800, color: '#334155', marginBottom: '6px' }}>

@@ -1,5 +1,5 @@
 {
-  "version": "2.0.42",
+  "version": "2.0.43",
   "apkUrl": "https://transporte-base.vercel.app/downloads/trazalac-app-movil.apk",
-  "notas": "v2.0.42: Verificación automática con Gemini IA de los litros en la foto del recibo de finca (online y offline con notificación al chofer al sincronizar) + alerta visual en Receptoría cuando recibo y litros no coinciden."
+  "notas": "v2.0.43: El chofer ahora puede editar fecha y ruta logística de tickets ABIERTO creados por él mismo; flujo guiado 1-2-3 regresando a Inicio tras crear ticket; y blindaje 100% offline para que nunca desaparezcan los Tickets de Hoy ni se pierda el ticket en curso."
 }

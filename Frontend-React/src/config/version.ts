@@ -22,11 +22,11 @@ export interface VersionInfo {
 export const VERSION_DATA: VersionInfo = {
   major: 3,
   minor: 111,
-  patch: 1,
-  tag: 'v3.111.1',
-  ultimaActualizacion: '2026-12-21',
+  patch: 2,
+  tag: 'v3.111.2',
+  ultimaActualizacion: '2026-12-22',
   tipoUltimoCambio: 'DISEÑO_LOGICA',
-  descripcion: 'v3.111.1: Acceso directo Ir a Receptoría con la fecha exacta del ticket desde Rutas (Web, PWA y App Expo) al enviar a Receptoría/Compañía y en tickets enviados, protegido dinámicamente por permisos RBAC.',
+  descripcion: 'v3.111.2: Bloqueo estricto de tipo de leche por finca y por ticket en Expo, PWA y Web (Solo Vaca fija Vaca, Solo Búfala fija Búfala, y en finca Dual bloquea automáticamente el tipo ya registrado en el mismo ticket dejando solo el restante).',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

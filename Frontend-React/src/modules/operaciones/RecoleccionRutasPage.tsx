@@ -19,7 +19,7 @@ import { useModulePermissions } from '@/hooks/useModulePermissions';
 import type { ControlRutaDto, FincaDto, CamionDto, CompaniaDto, DespachoCompaniaDto, PlanificacionRutaChoferDto } from '@/types';
 import { PlanificacionRutasChoferesPage } from './PlanificacionRutasChoferesPage';
 import { getTimestampParada, formatFechaHoraParada } from '@/utils/timelapseUtils';
-import { esReceptoriaPrincipal, getPermisosTipoLecheFinca } from '@/utils/procesoViaje';
+import { esReceptoriaPrincipal, getEstadoTipoLecheEnTicket, getPermisosTipoLecheFinca } from '@/utils/procesoViaje';
 import { buscarDuplicadoDiarioFincaLitros, normalizarTipoLeche } from '@/utils/recoleccionRules';
 import {
   EvidenciasFincaSection,
@@ -6899,11 +6899,15 @@ export const RecoleccionRutasPage: React.FC = () => {
                     })()}
                     onChange={(id) => {
                       const fMatch = fincas.find((f) => f.id === id);
-                      const permisos = getPermisosTipoLecheFinca(fMatch);
+                      const paradasTicketAct = viajeActivo ? (fincasTicketsMap[viajeActivo.id] || []) : [];
+                      const tiposUsados = paradasTicketAct
+                        .filter((p: any) => Number(p.fincaId || p.FincaId) === Number(id) && Number(p.litros || p.Litros || 0) > 0)
+                        .map((p: any) => String(p.tipoLeche || p.TipoLeche || 'VACA'));
+                      const estadoTl = getEstadoTipoLecheEnTicket(fMatch, tiposUsados, { tieneModuloBufala: hasBufala });
                       setFormFinca({
                         ...formFinca,
                         fincaId: id,
-                        tipoLeche: permisos.defaultTipo,
+                        tipoLeche: estadoTl.defaultTipo,
                       });
                     }}
                     required
@@ -6913,7 +6917,11 @@ export const RecoleccionRutasPage: React.FC = () => {
                 {/* 3. LITROS RECOLECTADOS & TIPO DE LECHE */}
                 {(() => {
                   const fSel = fincas.find((f) => Number(f.id) === Number(formFinca.fincaId));
-                  const permisosTl = getPermisosTipoLecheFinca(fSel);
+                  const paradasTicketAct = viajeActivo ? (fincasTicketsMap[viajeActivo.id] || []) : [];
+                  const tiposUsados = paradasTicketAct
+                    .filter((p: any) => Number(p.fincaId || p.FincaId) === Number(formFinca.fincaId) && Number(p.litros || p.Litros || 0) > 0)
+                    .map((p: any) => String(p.tipoLeche || p.TipoLeche || 'VACA'));
+                  const permisosTl = getEstadoTipoLecheEnTicket(fSel, tiposUsados, { tieneModuloBufala: hasBufala });
                   return (
                 <div className={`grid ${hasBufala ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'} gap-3.5`}>
                   <div className="space-y-1.5">
@@ -6945,12 +6953,18 @@ export const RecoleccionRutasPage: React.FC = () => {
                           <i className="fa-solid fa-cow text-sky-600"></i>
                           Tipo de Leche *
                         </span>
-                        {!permisosTl.esDual && formFinca.fincaId > 0 && (
+                        {formFinca.fincaId > 0 && (
                           <span
-                            title="Asignado automáticamente según la finca"
-                            className="text-[10px] font-semibold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded whitespace-nowrap shrink-0"
+                            title={permisosTl.etiquetaEstado}
+                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap shrink-0 ${
+                              permisosTl.ambosRegistrados
+                                ? 'text-rose-700 bg-rose-50 border border-rose-200'
+                                : permisosTl.yaTieneVaca || permisosTl.yaTieneBufala
+                                  ? 'text-amber-800 bg-amber-50 border border-amber-200'
+                                  : 'text-slate-600 bg-slate-100'
+                            }`}
                           >
-                            Automático
+                            {permisosTl.etiquetaEstado}
                           </span>
                         )}
                       </label>
@@ -6959,7 +6973,7 @@ export const RecoleccionRutasPage: React.FC = () => {
                           type="button"
                           disabled={!permisosTl.permiteVaca}
                           onClick={() => permisosTl.permiteVaca && setFormFinca({ ...formFinca, tipoLeche: 'VACA' })}
-                          title={!permisosTl.permiteVaca ? 'Esta finca solo produce leche de Búfala' : undefined}
+                          title={permisosTl.motivoBloqueoVaca}
                           className={`h-full rounded-xl border-[1.5px] font-bold text-xs flex items-center justify-center gap-1.5 transition-all ${
                             !permisosTl.permiteVaca
                               ? 'bg-slate-100 border-slate-200 text-slate-300 cursor-not-allowed opacity-50'
@@ -6975,7 +6989,7 @@ export const RecoleccionRutasPage: React.FC = () => {
                           type="button"
                           disabled={!permisosTl.permiteBufala}
                           onClick={() => permisosTl.permiteBufala && setFormFinca({ ...formFinca, tipoLeche: 'BUFALA' })}
-                          title={!permisosTl.permiteBufala ? 'Esta finca solo produce leche de Vaca' : undefined}
+                          title={permisosTl.motivoBloqueoBufala}
                           className={`h-full rounded-xl border-[1.5px] font-bold text-xs flex items-center justify-center gap-1.5 transition-all ${
                             !permisosTl.permiteBufala
                               ? 'bg-slate-100 border-slate-200 text-slate-300 cursor-not-allowed opacity-50'
@@ -9049,7 +9063,19 @@ export const RecoleccionRutasPage: React.FC = () => {
 
                   {hasBufala && (() => {
                     const fSelEdit = fincas.find((f) => Number(f.id) === Number(formEditar.fincaId));
-                    const permisosTlEdit = getPermisosTipoLecheFinca(fSelEdit);
+                    const paradasTicketEdit = viajeActivo ? (fincasTicketsMap[viajeActivo.id] || []) : [];
+                    const tiposUsadosEdit = paradasTicketEdit
+                      .filter(
+                        (p: any) =>
+                          Number(p.fincaId || p.FincaId) === Number(formEditar.fincaId) &&
+                          Number(p.id || p.Id) !== Number((formEditar as any)?.id || 0) &&
+                          Number(p.litros || p.Litros || 0) > 0
+                      )
+                      .map((p: any) => String(p.tipoLeche || p.TipoLeche || 'VACA'));
+                    const permisosTlEdit = getEstadoTipoLecheEnTicket(fSelEdit, tiposUsadosEdit, {
+                      tieneModuloBufala: hasBufala,
+                      tipoActualEdicion: formEditar.tipoLeche === 'BUFALA' ? 'BUFALA' : 'VACA',
+                    });
                     return (
                     <div className="space-y-1.5">
                       <label className="text-xs font-bold text-slate-800 flex items-center justify-between gap-1.5 min-h-[22px]">
@@ -9057,12 +9083,12 @@ export const RecoleccionRutasPage: React.FC = () => {
                           <i className="fa-solid fa-cow text-sky-600"></i>
                           Tipo de Leche *
                         </span>
-                        {!permisosTlEdit.esDual && formEditar.fincaId > 0 && (
+                        {formEditar.fincaId > 0 && (
                           <span
-                            title="Asignado automáticamente según la finca"
+                            title={permisosTlEdit.etiquetaEstado}
                             className="text-[10px] font-semibold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded whitespace-nowrap shrink-0"
                           >
-                            Automático
+                            {permisosTlEdit.etiquetaEstado}
                           </span>
                         )}
                       </label>
@@ -9071,7 +9097,7 @@ export const RecoleccionRutasPage: React.FC = () => {
                           type="button"
                           disabled={!permisosTlEdit.permiteVaca}
                           onClick={() => permisosTlEdit.permiteVaca && setFormEditar({ ...formEditar, tipoLeche: 'VACA' })}
-                          title={!permisosTlEdit.permiteVaca ? 'Esta finca solo produce leche de Búfala' : undefined}
+                          title={permisosTlEdit.motivoBloqueoVaca}
                           className={`h-full rounded-xl border-[1.5px] font-bold text-xs flex items-center justify-center gap-1.5 transition-all ${
                             !permisosTlEdit.permiteVaca
                               ? 'bg-slate-100 border-slate-200 text-slate-300 cursor-not-allowed opacity-50'
@@ -9087,7 +9113,7 @@ export const RecoleccionRutasPage: React.FC = () => {
                           type="button"
                           disabled={!permisosTlEdit.permiteBufala}
                           onClick={() => permisosTlEdit.permiteBufala && setFormEditar({ ...formEditar, tipoLeche: 'BUFALA' })}
-                          title={!permisosTlEdit.permiteBufala ? 'Esta finca solo produce leche de Vaca' : undefined}
+                          title={permisosTlEdit.motivoBloqueoBufala}
                           className={`h-full rounded-xl border-[1.5px] font-bold text-xs flex items-center justify-center gap-1.5 transition-all ${
                             !permisosTlEdit.permiteBufala
                               ? 'bg-slate-100 border-slate-200 text-slate-300 cursor-not-allowed opacity-50'

@@ -24,7 +24,7 @@ const AdminGestionHubLazy = React.lazy(() =>
 );
 import { useAuthStore } from '@/stores/authStore';
 import { updateAppIcon } from '@/utils/pwaIcons';
-import { getPermisosTipoLecheFinca } from '@/utils/procesoViaje';
+import { getEstadoTipoLecheEnTicket, getPermisosTipoLecheFinca } from '@/utils/procesoViaje';
 import {
   MAX_TICKETS_NORMALES_ABIERTOS_DIA,
   buscarDuplicadoDiarioFincaLitros,
@@ -1034,6 +1034,41 @@ export const AppMovilPage: React.FC = () => {
       modalAdminCargarLitros.paradaExistente?.id &&
       Number(modalAdminCargarLitros.paradaExistente.id) > 0 &&
       !modalAdminCargarLitros.paradaExistente.esPlanificada;
+    const fObjAdminVal = fincas.find((f) => Number(f.id) === fId);
+    const tiposAdminEnTicketVal = [
+      ...(paradasTimelapseMovil || []).filter(
+        (p: any) =>
+          Number(p.fincaId || p.FincaId) === fId &&
+          Number(p.litros || p.Litros || 0) > 0 &&
+          (!esEdicionPreCheck || Number(p.id || p.Id) !== Number(modalAdminCargarLitros.paradaExistente?.id || 0))
+      ),
+      ...(recoleccionesHoy || []).filter(
+        (r: any) =>
+          Number(r.controlRutaId || r.ControlRutaId || 0) === Number(ticketId) &&
+          Number(r.fincaId || r.FincaId) === fId &&
+          Number(r.litros || r.Litros || 0) > 0 &&
+          (!esEdicionPreCheck || Number(r.id || r.Id) !== Number(modalAdminCargarLitros.paradaExistente?.id || 0))
+      ),
+    ].map((x: any) => String(x.tipoLeche || x.TipoLeche || 'VACA'));
+    const estadoTlAdminVal = getEstadoTipoLecheEnTicket(fObjAdminVal, tiposAdminEnTicketVal, {
+      tieneModuloBufala,
+      tipoActualEdicion: esEdicionPreCheck
+        ? (String(modalAdminCargarLitros.paradaExistente?.tipoLeche || 'VACA').toUpperCase().includes('BUFAL') ? 'BUFALA' : 'VACA')
+        : null,
+    });
+    const tipoAdminNorm = String(formAdminLitros.tipoLeche || 'VACA').toUpperCase().includes('BUFAL') ? 'BUFALA' : 'VACA';
+    if (estadoTlAdminVal.ambosRegistrados) {
+      toast.error('Esta finca ya tiene registrados los tipos de leche permitidos en este ticket.');
+      return;
+    }
+    if ((tipoAdminNorm === 'VACA' && !estadoTlAdminVal.permiteVaca) || (tipoAdminNorm === 'BUFALA' && !estadoTlAdminVal.permiteBufala)) {
+      toast.error(
+        tipoAdminNorm === 'VACA'
+          ? estadoTlAdminVal.motivoBloqueoVaca || 'Tipo de leche Vaca no permitido para esta finca en este ticket.'
+          : estadoTlAdminVal.motivoBloqueoBufala || 'Tipo de leche Búfala no permitido para esta finca en este ticket.'
+      );
+      return;
+    }
     const dupAdmin = buscarDuplicadoDiarioFincaLitros(
       (recoleccionesHoy || []).map((r: any) => ({ ...r, fecha: fechaTicketAdmin })),
       {
@@ -2492,7 +2527,96 @@ export const AppMovilPage: React.FC = () => {
       }
     }
     prevBufalaRef.current = tieneModuloBufala;
-  }, [tieneModuloBufala, formCarga.tipoLeche, formAdminLitros.tipoLeche]);
+    // Auto-fijar tipo de leche válido para Chofer (Solo Vaca / Solo Búfala / Dual con exclusión del tipo ya cargado en el mismo ticket)
+    if (formCarga.fincaId > 0) {
+      const fObj = fincas.find((f) => Number(f.id) === Number(formCarga.fincaId));
+      const rawTk = viajeActivo?.id || viajeSeleccionadoId || 0;
+      const tkResuelto = ticketsLocales.resolverId(rawTk) || rawTk;
+      const esEdicionModal = Boolean(fincaFijadaParaModal?.parada?.id || fincaFijadaParaModal?.soloLectura);
+      const tipoEditModal = esEdicionModal
+        ? (String(fincaFijadaParaModal?.parada?.tipoLeche || formCarga.tipoLeche || 'VACA').toUpperCase().includes('BUFAL') ? 'BUFALA' : 'VACA')
+        : null;
+      const tiposUsadosCarga: string[] = [];
+      (paradasViajeActivo || []).forEach((p: any) => {
+        if (Number(p.fincaId || p.FincaId) === Number(formCarga.fincaId) && Number(p.litros || p.Litros || 0) > 0) {
+          tiposUsadosCarga.push(String(p.tipoLeche || p.TipoLeche || 'VACA'));
+        }
+      });
+      (cargas || []).forEach((c) => {
+        const cTk = ticketsLocales.resolverId(Number(c.serverTicketId || 0)) || Number(c.serverTicketId || 0);
+        const mismoTicket = !tkResuelto || cTk === tkResuelto || Number(c.serverTicketId || 0) === Number(rawTk);
+        if (mismoTicket && Number(c.fincaId) === Number(formCarga.fincaId) && Number(c.litros || 0) > 0) {
+          tiposUsadosCarga.push(String(c.tipoLeche || 'VACA'));
+        }
+      });
+      const est = getEstadoTipoLecheEnTicket(fObj, tiposUsadosCarga, {
+        tieneModuloBufala,
+        tipoActualEdicion: tipoEditModal,
+      });
+      const currTipo = String(formCarga.tipoLeche || 'VACA').toUpperCase().includes('BUFAL') ? 'BUFALA' : 'VACA';
+      if ((currTipo === 'VACA' && !est.permiteVaca && est.permiteBufala) || (currTipo === 'BUFALA' && !est.permiteBufala && est.permiteVaca) || (!est.esDual && currTipo !== est.defaultTipo)) {
+        setFormCarga((prev) => ({ ...prev, tipoLeche: est.defaultTipo }));
+      }
+    }
+
+    // Auto-fijar tipo de leche válido para Admin móvil
+    if (modalAdminCargarLitros.open && formAdminLitros.fincaId > 0) {
+      const fObjAdm = fincas.find((f) => Number(f.id) === Number(formAdminLitros.fincaId));
+      const tkIdAdm = Number(modalAdminCargarLitros.ticket?.id || 0);
+      const esEdAdm = Boolean(
+        modalAdminCargarLitros.paradaExistente?.id &&
+          Number(modalAdminCargarLitros.paradaExistente.id) > 0 &&
+          !modalAdminCargarLitros.paradaExistente.esPlanificada
+      );
+      const tiposAdm: string[] = [];
+      (paradasTimelapseMovil || []).forEach((p: any) => {
+        if (
+          Number(p.fincaId || p.FincaId) === Number(formAdminLitros.fincaId) &&
+          Number(p.litros || p.Litros || 0) > 0 &&
+          (!esEdAdm || Number(p.id || p.Id) !== Number(modalAdminCargarLitros.paradaExistente?.id || 0))
+        ) {
+          tiposAdm.push(String(p.tipoLeche || p.TipoLeche || 'VACA'));
+        }
+      });
+      (recoleccionesHoy || []).forEach((r: any) => {
+        if (
+          Number(r.controlRutaId || r.ControlRutaId || 0) === tkIdAdm &&
+          Number(r.fincaId || r.FincaId) === Number(formAdminLitros.fincaId) &&
+          Number(r.litros || r.Litros || 0) > 0 &&
+          (!esEdAdm || Number(r.id || r.Id) !== Number(modalAdminCargarLitros.paradaExistente?.id || 0))
+        ) {
+          tiposAdm.push(String(r.tipoLeche || r.TipoLeche || 'VACA'));
+        }
+      });
+      const estAdm = getEstadoTipoLecheEnTicket(fObjAdm, tiposAdm, {
+        tieneModuloBufala,
+        tipoActualEdicion: esEdAdm
+          ? (String(modalAdminCargarLitros.paradaExistente?.tipoLeche || 'VACA').toUpperCase().includes('BUFAL') ? 'BUFALA' : 'VACA')
+          : null,
+      });
+      const currAdm = String(formAdminLitros.tipoLeche || 'VACA').toUpperCase().includes('BUFAL') ? 'BUFALA' : 'VACA';
+      if ((currAdm === 'VACA' && !estAdm.permiteVaca && estAdm.permiteBufala) || (currAdm === 'BUFALA' && !estAdm.permiteBufala && estAdm.permiteVaca) || (!estAdm.esDual && currAdm !== estAdm.defaultTipo)) {
+        setFormAdminLitros((prev) => ({ ...prev, tipoLeche: estAdm.defaultTipo }));
+      }
+    }
+  }, [
+    tieneModuloBufala,
+    formCarga.fincaId,
+    formCarga.tipoLeche,
+    formAdminLitros.fincaId,
+    formAdminLitros.tipoLeche,
+    modalAdminCargarLitros.open,
+    modalAdminCargarLitros.ticket?.id,
+    modalAdminCargarLitros.paradaExistente?.id,
+    fincas,
+    paradasViajeActivo,
+    paradasTimelapseMovil,
+    cargas,
+    recoleccionesHoy,
+    viajeActivo?.id,
+    viajeSeleccionadoId,
+    fincaFijadaParaModal,
+  ]);
 
   // =========================================================================
   // ESTADOS MODAL ENTREGA DIRECTA A COMPAÑÍAS / RECEPTORÍA (1:1 V2_3_11_26)
@@ -6231,6 +6355,42 @@ export const AppMovilPage: React.FC = () => {
     const fechaAUsarPre = (viajeActivo?.fecha ? viajeActivo.fecha.split('T')[0] : (formCarga.fecha || hoyStr)).split('T')[0];
     const rawTicketPre = viajeActivo?.id || viajeSeleccionadoId || (viajesChofer.length > 0 ? viajesChofer[0].id : 0);
     const ticketIdPre = ticketsLocales.resolverId(rawTicketPre) || rawTicketPre;
+
+    // Validación estricta de tipo de leche por finca y exclusión en finca Dual dentro del mismo ticket
+    const fObjGuardar = fincas.find((f) => Number(f.id) === Number(formCarga.fincaId));
+    const esEdicionCargaPre = Boolean(fincaFijadaParaModal?.parada?.id);
+    const tiposUsadosGuardar: string[] = [];
+    (paradasViajeActivo || []).forEach((p: any) => {
+      if (Number(p.fincaId || p.FincaId) === Number(formCarga.fincaId) && Number(p.litros || p.Litros || 0) > 0) {
+        tiposUsadosGuardar.push(String(p.tipoLeche || p.TipoLeche || 'VACA'));
+      }
+    });
+    (cargas || []).forEach((c) => {
+      const cTk = ticketsLocales.resolverId(Number(c.serverTicketId || 0)) || Number(c.serverTicketId || 0);
+      const mismoTicket = !ticketIdPre || cTk === ticketIdPre || Number(c.serverTicketId || 0) === Number(rawTicketPre);
+      if (mismoTicket && Number(c.fincaId) === Number(formCarga.fincaId) && Number(c.litros || 0) > 0) {
+        tiposUsadosGuardar.push(String(c.tipoLeche || 'VACA'));
+      }
+    });
+    const estadoTlGuardar = getEstadoTipoLecheEnTicket(fObjGuardar, tiposUsadosGuardar, {
+      tieneModuloBufala,
+      tipoActualEdicion: esEdicionCargaPre
+        ? (String(fincaFijadaParaModal?.parada?.tipoLeche || formCarga.tipoLeche || 'VACA').toUpperCase().includes('BUFAL') ? 'BUFALA' : 'VACA')
+        : null,
+    });
+    const tipoGuardarNorm = String(formCarga.tipoLeche || 'VACA').toUpperCase().includes('BUFAL') ? 'BUFALA' : 'VACA';
+    if (!esEdicionCargaPre && estadoTlGuardar.ambosRegistrados) {
+      toast.error('Esta finca ya completó los tipos de leche permitidos en este ticket.');
+      return;
+    }
+    if ((tipoGuardarNorm === 'VACA' && !estadoTlGuardar.permiteVaca) || (tipoGuardarNorm === 'BUFALA' && !estadoTlGuardar.permiteBufala)) {
+      toast.error(
+        tipoGuardarNorm === 'VACA'
+          ? estadoTlGuardar.motivoBloqueoVaca || 'Esta finca no permite leche de Vaca en este ticket.'
+          : estadoTlGuardar.motivoBloqueoBufala || 'Esta finca no permite leche de Búfala en este ticket.'
+      );
+      return;
+    }
 
     // REGLA 3: Si otro chofer ya recolectó esta finca hoy y su ticket sigue ABIERTO, bloquear (salvo Admin o solicitud aprobada)
     if (!esAdminReal) {
@@ -17530,51 +17690,96 @@ export const AppMovilPage: React.FC = () => {
               {/* Tipo de Leche */}
               {(() => {
                 const fincaActual = fincas.find((f) => Number(f.id) === Number(formCarga.fincaId));
-                const permisosTipo = getPermisosTipoLecheFinca(fincaActual);
+                const rawTkUi = viajeActivo?.id || viajeSeleccionadoId || 0;
+                const tkResUi = ticketsLocales.resolverId(rawTkUi) || rawTkUi;
+                const esEdUi = Boolean(fincaFijadaParaModal?.parada?.id || fincaFijadaParaModal?.soloLectura);
+                const tiposUsadosUi: string[] = [];
+                (paradasViajeActivo || []).forEach((p: any) => {
+                  if (Number(p.fincaId || p.FincaId) === Number(formCarga.fincaId) && Number(p.litros || p.Litros || 0) > 0) {
+                    tiposUsadosUi.push(String(p.tipoLeche || p.TipoLeche || 'VACA'));
+                  }
+                });
+                (cargas || []).forEach((c) => {
+                  const cTk = ticketsLocales.resolverId(Number(c.serverTicketId || 0)) || Number(c.serverTicketId || 0);
+                  const mismoTk = !tkResUi || cTk === tkResUi || Number(c.serverTicketId || 0) === Number(rawTkUi);
+                  if (mismoTk && Number(c.fincaId) === Number(formCarga.fincaId) && Number(c.litros || 0) > 0) {
+                    tiposUsadosUi.push(String(c.tipoLeche || 'VACA'));
+                  }
+                });
+                const permisosTipo = getEstadoTipoLecheEnTicket(fincaActual, tiposUsadosUi, {
+                  tieneModuloBufala,
+                  tipoActualEdicion: esEdUi
+                    ? (String(fincaFijadaParaModal?.parada?.tipoLeche || formCarga.tipoLeche || 'VACA').toUpperCase().includes('BUFAL') ? 'BUFALA' : 'VACA')
+                    : null,
+                });
                 return (
               <div style={{ marginBottom: '16px' }}>
-                <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 800, color: '#1e293b', marginBottom: '6px' }}>
-                  Tipo de Leche {!permisosTipo.esDual && formCarga.fincaId > 0 && (
-                    <span style={{ fontSize: '10px', fontWeight: 700, color: '#64748b', marginLeft: '6px' }}>(Automático por Finca)</span>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '6px', flexWrap: 'wrap' }}>
+                  <label style={{ fontSize: '12.5px', fontWeight: 800, color: '#1e293b' }}>
+                    Tipo de Leche
+                  </label>
+                  {formCarga.fincaId > 0 && (
+                    <span
+                      style={{
+                        fontSize: '10.5px',
+                        fontWeight: 800,
+                        padding: '2px 8px',
+                        borderRadius: '999px',
+                        background: permisosTipo.ambosRegistrados
+                          ? '#fee2e2'
+                          : permisosTipo.yaTieneVaca || permisosTipo.yaTieneBufala
+                            ? '#fef3c7'
+                            : '#f1f5f9',
+                        color: permisosTipo.ambosRegistrados
+                          ? '#b91c1c'
+                          : permisosTipo.yaTieneVaca || permisosTipo.yaTieneBufala
+                            ? '#92400e'
+                            : '#475569',
+                      }}
+                    >
+                      {permisosTipo.etiquetaEstado}
+                    </span>
                   )}
-                </label>
+                </div>
                 <div style={{ display: 'grid', gridTemplateColumns: tieneModuloBufala ? '1fr 1fr' : '1fr', gap: '8px' }}>
                   <button
                     type="button"
                     disabled={!permisosTipo.permiteVaca}
+                    title={permisosTipo.motivoBloqueoVaca}
                     onClick={() => permisosTipo.permiteVaca && setFormCarga({ ...formCarga, tipoLeche: 'VACA' })}
                     style={{
                       height: '42px',
                       borderRadius: '10px',
                       border: !permisosTipo.permiteVaca ? '1px solid #e2e8f0' : (formCarga.tipoLeche === 'VACA' ? '2px solid #2563eb' : '1px solid #cbd5e1'),
                       background: !permisosTipo.permiteVaca ? '#f1f5f9' : (formCarga.tipoLeche === 'VACA' ? '#eff6ff' : '#ffffff'),
-                      color: !permisosTipo.permiteVaca ? '#cbd5e1' : (formCarga.tipoLeche === 'VACA' ? '#1d4ed8' : '#64748b'),
+                      color: !permisosTipo.permiteVaca ? '#94a3b8' : (formCarga.tipoLeche === 'VACA' ? '#1d4ed8' : '#64748b'),
                       fontSize: '13px',
                       fontWeight: 800,
                       cursor: !permisosTipo.permiteVaca ? 'not-allowed' : 'pointer',
-                      opacity: !permisosTipo.permiteVaca ? 0.55 : 1,
+                      opacity: !permisosTipo.permiteVaca ? 0.5 : 1,
                     }}
                   >
-                    🥛 Vaca (Estándar)
+                    🥛 Vaca {!permisosTipo.permiteVaca && permisosTipo.yaTieneVaca ? '(Ya reg.)' : ''}
                   </button>
                   {tieneModuloBufala && (
                     <button
                       type="button"
                       disabled={!permisosTipo.permiteBufala}
+                      title={permisosTipo.motivoBloqueoBufala}
                       onClick={() => permisosTipo.permiteBufala && setFormCarga({ ...formCarga, tipoLeche: 'BUFALA' })}
                       style={{
                         height: '42px',
                         borderRadius: '10px',
                         border: !permisosTipo.permiteBufala ? '1px solid #e2e8f0' : (formCarga.tipoLeche === 'BUFALA' ? '2px solid #ea580c' : '1px solid #cbd5e1'),
                         background: !permisosTipo.permiteBufala ? '#f1f5f9' : (formCarga.tipoLeche === 'BUFALA' ? '#fff7ed' : '#ffffff'),
-                        color: !permisosTipo.permiteBufala ? '#cbd5e1' : (formCarga.tipoLeche === 'BUFALA' ? '#c2410c' : '#64748b'),
+                        color: !permisosTipo.permiteBufala ? '#94a3b8' : (formCarga.tipoLeche === 'BUFALA' ? '#c2410c' : '#64748b'),
                         fontSize: '13px',
                         fontWeight: 800,
                         cursor: !permisosTipo.permiteBufala ? 'not-allowed' : 'pointer',
-                        opacity: !permisosTipo.permiteBufala ? 0.55 : 1,
+                        opacity: !permisosTipo.permiteBufala ? 0.5 : 1,
                       }}
                     >
-                      🐃 Búfala
+                      🐃 Búfala {!permisosTipo.permiteBufala && permisosTipo.yaTieneBufala ? '(Ya reg.)' : ''}
                     </button>
                   )}
                 </div>
@@ -23425,49 +23630,106 @@ export const AppMovilPage: React.FC = () => {
                 {/* Tipo de Leche (Vaca vs Búfala) */}
                 {(() => {
                   const fAdminSel = fincas.find((f) => Number(f.id) === Number(formAdminLitros.fincaId));
-                  const permisosAdminTl = getPermisosTipoLecheFinca(fAdminSel);
+                  const tkIdAdmUi = Number(modalAdminCargarLitros.ticket?.id || 0);
+                  const esEdAdmUi = Boolean(
+                    modalAdminCargarLitros.paradaExistente?.id &&
+                      Number(modalAdminCargarLitros.paradaExistente.id) > 0 &&
+                      !modalAdminCargarLitros.paradaExistente.esPlanificada
+                  );
+                  const tiposAdmUi: string[] = [];
+                  (paradasTimelapseMovil || []).forEach((p: any) => {
+                    if (
+                      Number(p.fincaId || p.FincaId) === Number(formAdminLitros.fincaId) &&
+                      Number(p.litros || p.Litros || 0) > 0 &&
+                      (!esEdAdmUi || Number(p.id || p.Id) !== Number(modalAdminCargarLitros.paradaExistente?.id || 0))
+                    ) {
+                      tiposAdmUi.push(String(p.tipoLeche || p.TipoLeche || 'VACA'));
+                    }
+                  });
+                  (recoleccionesHoy || []).forEach((r: any) => {
+                    if (
+                      Number(r.controlRutaId || r.ControlRutaId || 0) === tkIdAdmUi &&
+                      Number(r.fincaId || r.FincaId) === Number(formAdminLitros.fincaId) &&
+                      Number(r.litros || r.Litros || 0) > 0 &&
+                      (!esEdAdmUi || Number(r.id || r.Id) !== Number(modalAdminCargarLitros.paradaExistente?.id || 0))
+                    ) {
+                      tiposAdmUi.push(String(r.tipoLeche || r.TipoLeche || 'VACA'));
+                    }
+                  });
+                  const permisosAdminTl = getEstadoTipoLecheEnTicket(fAdminSel, tiposAdmUi, {
+                    tieneModuloBufala,
+                    tipoActualEdicion: esEdAdmUi
+                      ? (String(modalAdminCargarLitros.paradaExistente?.tipoLeche || 'VACA').toUpperCase().includes('BUFAL') ? 'BUFALA' : 'VACA')
+                      : null,
+                  });
                   return (
                 <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 800, color: '#334155', marginBottom: '4px' }}>
-                    Tipo de Leche
-                  </label>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '4px', flexWrap: 'wrap' }}>
+                    <label style={{ fontSize: '12px', fontWeight: 800, color: '#334155' }}>
+                      Tipo de Leche
+                    </label>
+                    {formAdminLitros.fincaId > 0 && (
+                      <span
+                        style={{
+                          fontSize: '10px',
+                          fontWeight: 800,
+                          padding: '2px 7px',
+                          borderRadius: '999px',
+                          background: permisosAdminTl.ambosRegistrados
+                            ? '#fee2e2'
+                            : permisosAdminTl.yaTieneVaca || permisosAdminTl.yaTieneBufala
+                              ? '#fef3c7'
+                              : '#f1f5f9',
+                          color: permisosAdminTl.ambosRegistrados
+                            ? '#b91c1c'
+                            : permisosAdminTl.yaTieneVaca || permisosAdminTl.yaTieneBufala
+                              ? '#92400e'
+                              : '#475569',
+                        }}
+                      >
+                        {permisosAdminTl.etiquetaEstado}
+                      </span>
+                    )}
+                  </div>
                   <div style={{ display: 'grid', gridTemplateColumns: tieneModuloBufala ? '1fr 1fr' : '1fr', gap: '8px' }}>
                     <button
                       type="button"
                       disabled={!permisosAdminTl.permiteVaca}
+                      title={permisosAdminTl.motivoBloqueoVaca}
                       onClick={() => permisosAdminTl.permiteVaca && setFormAdminLitros((prev) => ({ ...prev, tipoLeche: 'VACA' }))}
                       style={{
                         padding: '9px',
                         borderRadius: '10px',
                         border: !permisosAdminTl.permiteVaca ? '1px solid #e2e8f0' : (formAdminLitros.tipoLeche === 'VACA' ? '2px solid #0284c7' : '1.5px solid #cbd5e1'),
                         background: !permisosAdminTl.permiteVaca ? '#f1f5f9' : (formAdminLitros.tipoLeche === 'VACA' ? '#f0f9ff' : '#ffffff'),
-                        color: !permisosAdminTl.permiteVaca ? '#cbd5e1' : (formAdminLitros.tipoLeche === 'VACA' ? '#0369a1' : '#64748b'),
+                        color: !permisosAdminTl.permiteVaca ? '#94a3b8' : (formAdminLitros.tipoLeche === 'VACA' ? '#0369a1' : '#64748b'),
                         fontWeight: 800,
                         fontSize: '12.5px',
                         cursor: !permisosAdminTl.permiteVaca ? 'not-allowed' : 'pointer',
-                        opacity: !permisosAdminTl.permiteVaca ? 0.55 : 1,
+                        opacity: !permisosAdminTl.permiteVaca ? 0.5 : 1,
                       }}
                     >
-                      🥛 Leche de Vaca
+                      🥛 Vaca {!permisosAdminTl.permiteVaca && permisosAdminTl.yaTieneVaca ? '(Ya reg.)' : ''}
                     </button>
                     {tieneModuloBufala && (
                       <button
                         type="button"
                         disabled={!permisosAdminTl.permiteBufala}
+                        title={permisosAdminTl.motivoBloqueoBufala}
                         onClick={() => permisosAdminTl.permiteBufala && setFormAdminLitros((prev) => ({ ...prev, tipoLeche: 'BUFALA' }))}
                         style={{
                           padding: '9px',
                           borderRadius: '10px',
                           border: !permisosAdminTl.permiteBufala ? '1px solid #e2e8f0' : (formAdminLitros.tipoLeche === 'BUFALA' ? '2px solid #ea580c' : '1.5px solid #cbd5e1'),
                           background: !permisosAdminTl.permiteBufala ? '#f1f5f9' : (formAdminLitros.tipoLeche === 'BUFALA' ? '#fff7ed' : '#ffffff'),
-                          color: !permisosAdminTl.permiteBufala ? '#cbd5e1' : (formAdminLitros.tipoLeche === 'BUFALA' ? '#c2410c' : '#64748b'),
+                          color: !permisosAdminTl.permiteBufala ? '#94a3b8' : (formAdminLitros.tipoLeche === 'BUFALA' ? '#c2410c' : '#64748b'),
                           fontWeight: 800,
                           fontSize: '12.5px',
                           cursor: !permisosAdminTl.permiteBufala ? 'not-allowed' : 'pointer',
-                          opacity: !permisosAdminTl.permiteBufala ? 0.55 : 1,
+                          opacity: !permisosAdminTl.permiteBufala ? 0.5 : 1,
                         }}
                       >
-                        🐃 Leche de Búfala
+                        🐃 Búfala {!permisosAdminTl.permiteBufala && permisosAdminTl.yaTieneBufala ? '(Ya reg.)' : ''}
                       </button>
                     )}
                   </div>

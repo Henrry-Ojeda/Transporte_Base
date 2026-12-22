@@ -54,9 +54,9 @@ export function getPermisosTipoLecheFinca(finca: any): {
   esDual: boolean;
 } {
   if (!finca) return { permiteVaca: true, permiteBufala: true, defaultTipo: 'VACA', esDual: true };
-  const tipo = String(finca.tipoLeche || finca.TipoLeche || '').toUpperCase().trim();
+  const tipo = String(finca.tipoLeche || finca.TipoLeche || finca.tipo_leche || '').toUpperCase().trim();
   const dual =
-    Boolean(finca.tieneDosTiposLeche || finca.TieneDosTiposLeche) ||
+    Boolean(finca.tieneDosTiposLeche || finca.TieneDosTiposLeche || Number(finca.tiene_dos_tipos_leche || 0) === 1) ||
     tipo.includes('AMBO') ||
     tipo.includes('AMBA') ||
     tipo.includes('DUAL') ||
@@ -68,6 +68,134 @@ export function getPermisosTipoLecheFinca(finca: any): {
     return { permiteVaca: false, permiteBufala: true, defaultTipo: 'BUFALA', esDual: false };
   }
   return { permiteVaca: true, permiteBufala: false, defaultTipo: 'VACA', esDual: false };
+}
+
+export interface EstadoTipoLecheEnTicket {
+  permiteVaca: boolean;
+  permiteBufala: boolean;
+  defaultTipo: 'VACA' | 'BUFALA';
+  esDual: boolean;
+  yaTieneVaca: boolean;
+  yaTieneBufala: boolean;
+  ambosRegistrados: boolean;
+  motivoBloqueoVaca?: string;
+  motivoBloqueoBufala?: string;
+  etiquetaEstado: string;
+}
+
+/**
+ * Calcula las opciones válidas de tipo de leche (VACA / BUFALA) para una finca dentro de un ticket:
+ * - Solo Vaca: bloquea Búfala y fija VACA.
+ * - Solo Búfala: bloquea Vaca y fija BUFALA.
+ * - Dual (Ambas): permite elegir libremente en la 1.ª carga; si ya registró VACA en ese ticket,
+ *   bloquea VACA y fuerza BUFALA (y viceversa). Si ya registró ambos, bloquea ambos.
+ */
+export function getEstadoTipoLecheEnTicket(
+  finca: any,
+  tiposYaRegistradosEnTicket: Iterable<string> = [],
+  opts?: { tieneModuloBufala?: boolean; tipoActualEdicion?: 'VACA' | 'BUFALA' | null }
+): EstadoTipoLecheEnTicket {
+  const tieneModuloBufala = opts?.tieneModuloBufala !== false;
+  const tipoActualEdicion = opts?.tipoActualEdicion || null;
+
+  const setRegistrados = new Set<'VACA' | 'BUFALA'>();
+  for (const raw of tiposYaRegistradosEnTicket) {
+    const norm = String(raw || 'VACA').toUpperCase().includes('BUFAL') ? 'BUFALA' : 'VACA';
+    setRegistrados.add(norm);
+  }
+
+  const yaTieneVaca = setRegistrados.has('VACA') && tipoActualEdicion !== 'VACA';
+  const yaTieneBufala = setRegistrados.has('BUFALA') && tipoActualEdicion !== 'BUFALA';
+
+  if (!tieneModuloBufala) {
+    return {
+      permiteVaca: !yaTieneVaca,
+      permiteBufala: false,
+      defaultTipo: 'VACA',
+      esDual: false,
+      yaTieneVaca,
+      yaTieneBufala: false,
+      ambosRegistrados: yaTieneVaca,
+      motivoBloqueoVaca: yaTieneVaca ? 'Esta finca ya fue registrada en este ticket' : undefined,
+      motivoBloqueoBufala: 'Módulo de Búfala no habilitado',
+      etiquetaEstado: yaTieneVaca ? 'Ya registrada en este ticket' : 'Fijo: Solo Vaca',
+    };
+  }
+
+  if (!finca) {
+    return {
+      permiteVaca: true,
+      permiteBufala: true,
+      defaultTipo: 'VACA',
+      esDual: true,
+      yaTieneVaca: false,
+      yaTieneBufala: false,
+      ambosRegistrados: false,
+      etiquetaEstado: 'Selecciona una finca',
+    };
+  }
+
+  const base = getPermisosTipoLecheFinca(finca);
+
+  if (!base.esDual) {
+    if (base.permiteBufala && !base.permiteVaca) {
+      return {
+        permiteVaca: false,
+        permiteBufala: !yaTieneBufala,
+        defaultTipo: 'BUFALA',
+        esDual: false,
+        yaTieneVaca: false,
+        yaTieneBufala,
+        ambosRegistrados: yaTieneBufala,
+        motivoBloqueoVaca: 'Esta finca solo produce leche de Búfala',
+        motivoBloqueoBufala: yaTieneBufala ? 'Búfala ya registrada en este ticket' : undefined,
+        etiquetaEstado: yaTieneBufala ? 'Búfala ya registrada en este ticket' : 'Fijo: Solo Búfala',
+      };
+    }
+    return {
+      permiteVaca: !yaTieneVaca,
+      permiteBufala: false,
+      defaultTipo: 'VACA',
+      esDual: false,
+      yaTieneVaca,
+      yaTieneBufala: false,
+      ambosRegistrados: yaTieneVaca,
+      motivoBloqueoVaca: yaTieneVaca ? 'Vaca ya registrada en este ticket' : undefined,
+      motivoBloqueoBufala: 'Esta finca solo produce leche de Vaca',
+      etiquetaEstado: yaTieneVaca ? 'Vaca ya registrada en este ticket' : 'Fijo: Solo Vaca',
+    };
+  }
+
+  // Finca Dual (Vaca y Búfala)
+  const permiteVaca = !yaTieneVaca;
+  const permiteBufala = !yaTieneBufala;
+  const ambosRegistrados = yaTieneVaca && yaTieneBufala;
+
+  let defaultTipo: 'VACA' | 'BUFALA' = tipoActualEdicion || 'VACA';
+  if (defaultTipo === 'VACA' && !permiteVaca && permiteBufala) defaultTipo = 'BUFALA';
+  if (defaultTipo === 'BUFALA' && !permiteBufala && permiteVaca) defaultTipo = 'VACA';
+
+  let etiquetaEstado = 'Finca Dual (Vaca o Búfala)';
+  if (ambosRegistrados) {
+    etiquetaEstado = 'Vaca y Búfala ya registradas en este ticket';
+  } else if (yaTieneVaca) {
+    etiquetaEstado = 'Vaca ya registrada ➔ Solo Búfala';
+  } else if (yaTieneBufala) {
+    etiquetaEstado = 'Búfala ya registrada ➔ Solo Vaca';
+  }
+
+  return {
+    permiteVaca,
+    permiteBufala,
+    defaultTipo,
+    esDual: true,
+    yaTieneVaca,
+    yaTieneBufala,
+    ambosRegistrados,
+    motivoBloqueoVaca: yaTieneVaca ? 'Ya se registró Vaca para esta finca en este ticket' : undefined,
+    motivoBloqueoBufala: yaTieneBufala ? 'Ya se registró Búfala para esta finca en este ticket' : undefined,
+    etiquetaEstado,
+  };
 }
 
 /**

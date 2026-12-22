@@ -1,0 +1,13 @@
+-- Migración 43: Columnas de verificación IA (Gemini) de recibo en entregas a compañías (TB_CONTROL_COMPANIAS)
+IF COL_LENGTH('dbo.TB_CONTROL_COMPANIAS', 'OcrReciboEstado') IS NULL
+    ALTER TABLE dbo.TB_CONTROL_COMPANIAS ADD OcrReciboEstado NVARCHAR(20) NULL;
+GO
+IF COL_LENGTH('dbo.TB_CONTROL_COMPANIAS', 'OcrReciboLitrosDetectados') IS NULL
+    ALTER TABLE dbo.TB_CONTROL_COMPANIAS ADD OcrReciboLitrosDetectados DECIMAL(12,2) NULL;
+GO
+IF COL_LENGTH('dbo.TB_CONTROL_COMPANIAS', 'OcrReciboMensaje') IS NULL
+    ALTER TABLE dbo.TB_CONTROL_COMPANIAS ADD OcrReciboMensaje NVARCHAR(500) NULL;
+GO
+IF COL_LENGTH('dbo.TB_CONTROL_COMPANIAS', 'OcrReciboVerificadoAt') IS NULL
+    ALTER TABLE dbo.TB_CONTROL_COMPANIAS ADD OcrReciboVerificadoAt DATETIME NULL;
+GO

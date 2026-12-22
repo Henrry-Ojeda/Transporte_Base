@@ -2693,11 +2693,14 @@ namespace TrazaLac.Infrastructure.Repositories
                   WHERE r.Id = @rutaId AND r.ControlRutaId = @controlRutaId", new { rutaId, controlRutaId });
             if (rutaActual == null) throw new InvalidOperationException("La recolecciÃ³n de finca no pertenece a este ticket o no existe.");
 
-            string tipoLeche = string.IsNullOrWhiteSpace(dto.TipoLeche) ? ((string?)rutaActual.TipoLeche ?? "VACA") : dto.TipoLeche.Trim().ToUpper();
-
             var fincaNueva = await connection.QueryFirstOrDefaultAsync<dynamic>(
-                "SELECT Id, Nombre, PrecioLitroUSD, PrecioLitroAcidaUSD, TieneDosTiposLeche, PrecioBufalaLitroUSD, UPPER(ISNULL(NULLIF(LTRIM(RTRIM(TipoLeche)), ''), 'VACA')) AS TipoLecheFinca FROM TB_FINCAS WHERE Id = @FincaId", new { dto.FincaId });
+                "SELECT Id, Nombre, PrecioLitroUSD, PrecioLitroAcidaUSD, ISNULL(TieneDosTiposLeche, 0) AS TieneDosTiposLeche, ISNULL(PrecioBufalaLitroUSD, 0) AS PrecioBufalaLitroUSD, UPPER(ISNULL(NULLIF(LTRIM(RTRIM(TipoLeche)), ''), 'VACA')) AS TipoLecheFinca FROM TB_FINCAS WHERE Id = @FincaId", new { dto.FincaId });
             if (fincaNueva == null) throw new InvalidOperationException("La finca seleccionada no existe.");
+
+            string tipoSolicitado = string.IsNullOrWhiteSpace(dto.TipoLeche) ? ((string?)rutaActual.TipoLeche ?? "VACA") : dto.TipoLeche.Trim().ToUpper();
+            bool fincaNuevaDual = fincaNueva.TieneDosTiposLeche != null && Convert.ToBoolean(fincaNueva.TieneDosTiposLeche);
+            string tipoLeche = ValidacionRecoleccionHelper.ResolverTipoLecheSegunFinca(
+                Convert.ToString(fincaNueva.TipoLecheFinca ?? "VACA"), fincaNuevaDual, tipoSolicitado);
 
             decimal precioBufalaNueva = (decimal)(fincaNueva.PrecioBufalaLitroUSD ?? 0m);
             decimal precioAplicado;
@@ -2777,7 +2780,7 @@ namespace TrazaLac.Infrastructure.Repositories
                 throw new InvalidOperationException("Este ticket ya fue enviado a Receptoría o cerrado; solo un Administrador puede modificarlo.");
 
             var rutaActual = await connection.QueryFirstOrDefaultAsync<dynamic>(
-                @"SELECT r.*, f.Nombre AS FincaNombre, f.PrecioLitroUSD, f.PrecioLitroAcidaUSD, f.TieneDosTiposLeche, f.PrecioBufalaLitroUSD
+                @"SELECT r.*, f.Nombre AS FincaNombre, f.PrecioLitroUSD, f.PrecioLitroAcidaUSD, ISNULL(f.TieneDosTiposLeche, 0) AS TieneDosTiposLeche, ISNULL(f.PrecioBufalaLitroUSD, 0) AS PrecioBufalaLitroUSD, UPPER(ISNULL(NULLIF(LTRIM(RTRIM(f.TipoLeche)), ''), 'VACA')) AS TipoLecheFinca
                   FROM TB_RUTAS_RECOLECCION r
                   INNER JOIN TB_FINCAS f ON r.FincaId = f.Id
                   WHERE r.Id = @rutaId AND r.ControlRutaId = @controlRutaId", new { rutaId, controlRutaId });
@@ -2788,10 +2791,12 @@ namespace TrazaLac.Infrastructure.Repositories
             if (litrosFinal <= 0) throw new ArgumentException("La cantidad de litros debe ser mayor a 0.");
 
             bool esAcidaFinal = dto.EsAcida ?? (rutaActual.EsAcida != null && (bool)rutaActual.EsAcida);
-            string tipoLecheFinal = !string.IsNullOrWhiteSpace(dto.TipoLeche)
+            string tipoSolMovil = !string.IsNullOrWhiteSpace(dto.TipoLeche)
                 ? dto.TipoLeche.Trim().ToUpperInvariant()
                 : (Convert.ToString(rutaActual.TipoLeche ?? "VACA").Trim().ToUpperInvariant());
-            if (string.IsNullOrWhiteSpace(tipoLecheFinal)) tipoLecheFinal = "VACA";
+            bool fincaMovilDual = rutaActual.TieneDosTiposLeche != null && Convert.ToBoolean(rutaActual.TieneDosTiposLeche);
+            string tipoLecheFinal = ValidacionRecoleccionHelper.ResolverTipoLecheSegunFinca(
+                Convert.ToString(rutaActual.TipoLecheFinca ?? "VACA"), fincaMovilDual, tipoSolMovil);
 
             string obsBase = dto.Observacion != null
                 ? dto.Observacion.Trim()

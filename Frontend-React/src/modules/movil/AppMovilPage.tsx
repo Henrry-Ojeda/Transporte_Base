@@ -2868,6 +2868,12 @@ export const AppMovilPage: React.FC = () => {
     fotoReciboUrl: '',
   });
   const [guardandoConfirmacionDespacho, setGuardandoConfirmacionDespacho] = useState(false);
+  const [analizandoReciboDespacho, setAnalizandoReciboDespacho] = useState(false);
+  const [ocrReciboDespacho, setOcrReciboDespacho] = useState<{
+    estado?: 'COINCIDE' | 'DISCREPANCIA' | 'ILEGIBLE' | null;
+    litrosDetectados?: number | null;
+    mensaje?: string | null;
+  } | null>(null);
   const inputFotoReciboDespachoRef = useRef<HTMLInputElement | null>(null);
 
   const handleSubirFotoReciboDespacho = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -2876,7 +2882,31 @@ export const AppMovilPage: React.FC = () => {
     try {
       const base64 = await comprimirImagenMovil(file);
       setFormConfirmacionDespacho((prev) => ({ ...prev, fotoReciboUrl: base64 }));
+      setOcrReciboDespacho(null);
       toast.success('Foto del comprobante/recibo capturada');
+      if (navigator.onLine && isOnline && modalConfirmarDespachoChofer) {
+        setAnalizandoReciboDespacho(true);
+        const ltsAct = Number(formConfirmacionDespacho.litrosRecibidos || modalConfirmarDespachoChofer.litrosDespachados || 0);
+        operacionesApi
+          .ocrReciboCompania({
+            imagenBase64: base64,
+            companiaId: Number(modalConfirmarDespachoChofer.companiaId || 0) || undefined,
+            litrosIngresados: ltsAct > 0 ? ltsAct : undefined,
+            litrosDespachados: Number(modalConfirmarDespachoChofer.litrosDespachados || 0) || undefined,
+            companiaNombre: modalConfirmarDespachoChofer.nombreCompania || '',
+          })
+          .then((res) => {
+            if (res?.activo) {
+              setOcrReciboDespacho({
+                estado: res.estado ?? null,
+                litrosDetectados: res.litrosDetectados ?? null,
+                mensaje: res.mensaje ?? null,
+              });
+            }
+          })
+          .catch(() => {})
+          .finally(() => setAnalizandoReciboDespacho(false));
+      }
     } catch {
       toast.error('No se pudo procesar la foto del recibo');
     }
@@ -2886,11 +2916,98 @@ export const AppMovilPage: React.FC = () => {
   const handleConfirmarEntregaChofer = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!modalConfirmarDespachoChofer) return;
-    const litrosNum = Number(formConfirmacionDespacho.litrosRecibidos);
+    let litrosNum = Number(formConfirmacionDespacho.litrosRecibidos);
     if (!litrosNum || litrosNum <= 0) {
       toast.error('Por favor ingresa los litros reales recibidos en planta');
       return;
     }
+
+    let estadoOcrFinal: string | null = ocrReciboDespacho?.estado || null;
+    let litrosOcrFinal: number | null = ocrReciboDespacho?.litrosDetectados ?? null;
+    let msgOcrFinal: string | null = ocrReciboDespacho?.mensaje || null;
+
+    // Verificación IA (Gemini) si hay foto del recibo de compañía y hay internet
+    if (formConfirmacionDespacho.fotoReciboUrl && navigator.onLine && isOnline) {
+      let resOcr = ocrReciboDespacho;
+      if (!resOcr) {
+        setAnalizandoReciboDespacho(true);
+        try {
+          const r = await operacionesApi.ocrReciboCompania({
+            imagenBase64: formConfirmacionDespacho.fotoReciboUrl,
+            companiaId: Number(modalConfirmarDespachoChofer.companiaId || 0) || undefined,
+            litrosIngresados: litrosNum,
+            litrosDespachados: Number(modalConfirmarDespachoChofer.litrosDespachados || 0) || undefined,
+            companiaNombre: modalConfirmarDespachoChofer.nombreCompania || '',
+          });
+          if (r?.activo) {
+            resOcr = {
+              estado: r.estado ?? null,
+              litrosDetectados: r.litrosDetectados ?? null,
+              mensaje: r.mensaje ?? null,
+            };
+            setOcrReciboDespacho(resOcr);
+          }
+        } catch {
+          // Offline / timeout: el backend verificará en segundo plano
+        } finally {
+          setAnalizandoReciboDespacho(false);
+        }
+      }
+
+      if (resOcr?.litrosDetectados && resOcr.litrosDetectados > 0) {
+        const diffIa = Math.abs(resOcr.litrosDetectados - litrosNum);
+        if (diffIa > 0.5) {
+          const ltsRecibo = Math.round(resOcr.litrosDetectados);
+          const difMerma = ltsRecibo - litrosNum;
+          const compNom = modalConfirmarDespachoChofer.nombreCompania || 'la compañía';
+          const sw = await Swal.fire({
+            icon: 'warning',
+            title: '⚠️ Recibo No Coincide',
+            html: `<div style="text-align:left;font-size:13.5px;line-height:1.5">
+              <p style="margin:0 0 8px">El recibo de <strong>${compNom}</strong> indica <strong>${ltsRecibo.toLocaleString('es-VE')} L</strong>, pero ingresaste <strong>${litrosNum.toLocaleString('es-VE')} L</strong> (diferencia: <strong>${difMerma > 0 ? `+${difMerma}` : difMerma} L</strong>).</p>
+              <p style="margin:0;color:#475569;font-size:12.5px">¿Deseas usar los <strong>${ltsRecibo.toLocaleString('es-VE')} L</strong> del recibo?</p>
+            </div>`,
+            showDenyButton: true,
+            showCancelButton: true,
+            confirmButtonText: `✅ Usar ${ltsRecibo.toLocaleString('es-VE')} L del recibo`,
+            denyButtonText: `Mantener ${litrosNum.toLocaleString('es-VE')} L`,
+            cancelButtonText: 'Cancelar',
+            confirmButtonColor: '#059669',
+            denyButtonColor: '#d97706',
+          });
+          if (sw.isDismissed) return;
+          if (sw.isConfirmed) {
+            litrosNum = ltsRecibo;
+            setFormConfirmacionDespacho((prev) => ({ ...prev, litrosRecibidos: String(ltsRecibo) }));
+            estadoOcrFinal = 'COINCIDE';
+            litrosOcrFinal = ltsRecibo;
+            msgOcrFinal = `Litros corregidos según recibo IA (${ltsRecibo} L).`;
+          } else if (sw.isDenied) {
+            estadoOcrFinal = 'DISCREPANCIA';
+            litrosOcrFinal = resOcr.litrosDetectados;
+            msgOcrFinal = `Litros registrados (${litrosNum} L) y recibo (${ltsRecibo} L) no coinciden.`;
+          }
+        } else {
+          estadoOcrFinal = 'COINCIDE';
+          litrosOcrFinal = resOcr.litrosDetectados;
+          msgOcrFinal = resOcr.mensaje || `Recibo verificado con IA (${resOcr.litrosDetectados} L).`;
+        }
+      } else if (resOcr?.estado === 'ILEGIBLE') {
+        const swIleg = await Swal.fire({
+          icon: 'question',
+          title: '🔎 Confirmar Litros',
+          text: `${resOcr.mensaje || 'No se pudo leer con claridad el recibo.'}\n\n¿Confirmas que se entregaron exactamente ${litrosNum.toLocaleString('es-VE')} L?`,
+          showCancelButton: true,
+          confirmButtonText: `Sí, confirmar ${litrosNum.toLocaleString('es-VE')} L`,
+          cancelButtonText: 'Revisar',
+          confirmButtonColor: '#2563eb',
+        });
+        if (!swIleg.isConfirmed) return;
+        estadoOcrFinal = 'ILEGIBLE';
+        msgOcrFinal = resOcr.mensaje || 'Recibo poco legible; confirmado manualmente.';
+      }
+    }
+
     setGuardandoConfirmacionDespacho(true);
     try {
       const item = modalConfirmarDespachoChofer as any;
@@ -2908,10 +3025,14 @@ export const AppMovilPage: React.FC = () => {
           observacion: formConfirmacionDespacho.observacion || 'Confirmado por chofer desde App Móvil',
           observaciones: formConfirmacionDespacho.observacion || 'Confirmado por chofer desde App Móvil',
           fotoReciboUrl: formConfirmacionDespacho.fotoReciboUrl || undefined,
+          ocrReciboEstado: estadoOcrFinal,
+          ocrReciboLitrosDetectados: litrosOcrFinal,
+          ocrReciboMensaje: msgOcrFinal,
         });
       }
       toast.success(res?.message || '¡Entrega confirmada y recibo enviado exitosamente!');
       setModalConfirmarDespachoChofer(null);
+      setOcrReciboDespacho(null);
       setFormConfirmacionDespacho({ litrosRecibidos: '', observacion: '', fotoReciboUrl: '' });
       await cargarEntregasChofer();
       await cargarDespachoActivo();
@@ -11584,6 +11705,7 @@ export const AppMovilPage: React.FC = () => {
                                   type="button"
                                   onClick={() => {
                                     setModalConfirmarDespachoChofer(d);
+                                    setOcrReciboDespacho(null);
                                     setFormConfirmacionDespacho({
                                       litrosRecibidos: desp || '',
                                       observacion: '',
@@ -11653,6 +11775,28 @@ export const AppMovilPage: React.FC = () => {
                                     </button>
                                   )}
                                 </div>
+                                {(() => {
+                                  const ocrEst = String((d as any).ocrReciboEstado || '').toUpperCase();
+                                  if (ocrEst !== 'DISCREPANCIA' && ocrEst !== 'ILEGIBLE') return null;
+                                  const ltsDet = (d as any).ocrReciboLitrosDetectados;
+                                  return (
+                                    <div
+                                      style={{
+                                        background: ocrEst === 'DISCREPANCIA' ? '#fef2f2' : '#fffbeb',
+                                        border: `1.5px solid ${ocrEst === 'DISCREPANCIA' ? '#fca5a5' : '#fcd34d'}`,
+                                        borderRadius: '10px',
+                                        padding: '7px 10px',
+                                        fontSize: '11px',
+                                        fontWeight: 800,
+                                        color: ocrEst === 'DISCREPANCIA' ? '#b91c1c' : '#92400e',
+                                      }}
+                                    >
+                                      {ocrEst === 'DISCREPANCIA'
+                                        ? `⚠️ LITROS Y RECIBO DE COMPAÑÍA NO COINCIDEN${ltsDet ? ` (Recibo IA: ${Number(ltsDet).toLocaleString()} L)` : ''} — POR FAVOR VALIDAR`
+                                        : '⚠️ RECIBO POCO LEGIBLE — POR FAVOR VALIDAR'}
+                                    </div>
+                                  );
+                                })()}
                               </div>
                             )}
 
@@ -11901,6 +12045,67 @@ export const AppMovilPage: React.FC = () => {
                         />
 
                         {formConfirmacionDespacho.fotoReciboUrl ? (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                          {analizandoReciboDespacho && (
+                            <div style={{ fontSize: '12px', fontWeight: 700, color: '#1d4ed8', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '10px', padding: '8px 10px' }}>
+                              <i className="fa-solid fa-spinner fa-spin mr-1.5"></i> Gemini IA leyendo litros del recibo...
+                            </div>
+                          )}
+                          {!analizandoReciboDespacho && ocrReciboDespacho && (() => {
+                            const det = ocrReciboDespacho.litrosDetectados;
+                            const ltsAct = Number(formConfirmacionDespacho.litrosRecibidos || 0);
+                            const difIa = det && det > 0 ? Math.abs(det - ltsAct) : null;
+                            const coincideVivo = difIa !== null ? difIa <= 0.5 : ocrReciboDespacho.estado === 'COINCIDE';
+                            const esDisc = difIa !== null ? difIa > 0.5 : ocrReciboDespacho.estado === 'DISCREPANCIA';
+                            return (
+                              <div
+                                style={{
+                                  fontSize: '12px',
+                                  fontWeight: 800,
+                                  borderRadius: '10px',
+                                  padding: '9px 11px',
+                                  background: coincideVivo ? '#f0fdf4' : esDisc ? '#fef2f2' : '#fffbeb',
+                                  border: `1.5px solid ${coincideVivo ? '#86efac' : esDisc ? '#fca5a5' : '#fcd34d'}`,
+                                  color: coincideVivo ? '#166534' : esDisc ? '#b91c1c' : '#92400e',
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  gap: '6px',
+                                }}
+                              >
+                                <div>
+                                  {coincideVivo
+                                    ? `✅ Recibo verificado con IA: coincide con ${det ? Math.round(det).toLocaleString() : ltsAct.toLocaleString()} L.`
+                                    : esDisc && det
+                                      ? `⚠️ El recibo indica ${Math.round(det).toLocaleString()} L, pero ingresaste ${ltsAct.toLocaleString()} L (diferencia: ${Math.round(det) - ltsAct} L).`
+                                      : `🔎 ${ocrReciboDespacho.mensaje || 'Recibo poco legible. Por favor confirma los litros.'}`}
+                                </div>
+                                {esDisc && det && det > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setFormConfirmacionDespacho((prev) => ({
+                                        ...prev,
+                                        litrosRecibidos: String(Math.round(det)),
+                                      }))
+                                    }
+                                    style={{
+                                      alignSelf: 'flex-start',
+                                      background: '#059669',
+                                      color: '#ffffff',
+                                      border: 'none',
+                                      borderRadius: '8px',
+                                      padding: '6px 12px',
+                                      fontSize: '12px',
+                                      fontWeight: 900,
+                                      cursor: 'pointer',
+                                    }}
+                                  >
+                                    ✅ Usar {Math.round(det).toLocaleString()} L del recibo
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })()}
                           <div
                             style={{
                               border: '2px solid #86efac',
@@ -11973,7 +12178,10 @@ export const AppMovilPage: React.FC = () => {
                               </button>
                               <button
                                 type="button"
-                                onClick={() => setFormConfirmacionDespacho((prev) => ({ ...prev, fotoReciboUrl: '' }))}
+                                onClick={() => {
+                                  setFormConfirmacionDespacho((prev) => ({ ...prev, fotoReciboUrl: '' }));
+                                  setOcrReciboDespacho(null);
+                                }}
                                 style={{
                                   background: '#fee2e2',
                                   border: '1px solid #fca5a5',
@@ -11988,6 +12196,7 @@ export const AppMovilPage: React.FC = () => {
                                 Quitar
                               </button>
                             </div>
+                          </div>
                           </div>
                         ) : (
                           <button
@@ -15223,14 +15432,59 @@ export const AppMovilPage: React.FC = () => {
                                 fontWeight: 800,
                                 padding: '2px 6px',
                                 borderRadius: '5px',
-                                background: d.estado === 'RECIBIDO' ? '#dcfce7' : '#eff6ff',
-                                color: d.estado === 'RECIBIDO' ? '#15803d' : '#1d4ed8',
+                                background: d.estado === 'RECIBIDO' || d.estado === 'FINALIZADO' ? '#dcfce7' : '#eff6ff',
+                                color: d.estado === 'RECIBIDO' || d.estado === 'FINALIZADO' ? '#15803d' : '#1d4ed8',
                               }}
                             >
                               {d.estado || 'DESPACHADO'}
                             </span>
                           </div>
                         </div>
+                        {(() => {
+                          const ocrEst = String((d as any).ocrReciboEstado || '').toUpperCase();
+                          if (ocrEst !== 'DISCREPANCIA' && ocrEst !== 'ILEGIBLE') return null;
+                          const ltsDet = (d as any).ocrReciboLitrosDetectados;
+                          const fotoRec = (d as any).fotoReciboCompania || (d as any).fotoReciboUrl;
+                          return (
+                            <div
+                              style={{
+                                marginTop: '10px',
+                                background: ocrEst === 'DISCREPANCIA' ? '#fef2f2' : '#fffbeb',
+                                border: `1.5px solid ${ocrEst === 'DISCREPANCIA' ? '#fca5a5' : '#fcd34d'}`,
+                                borderRadius: '10px',
+                                padding: '8px 10px',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '6px',
+                              }}
+                            >
+                              <div style={{ fontSize: '11.5px', fontWeight: 900, color: ocrEst === 'DISCREPANCIA' ? '#b91c1c' : '#92400e' }}>
+                                {ocrEst === 'DISCREPANCIA'
+                                  ? `⚠️ LITROS Y RECIBO DE COMPAÑÍA NO COINCIDEN${ltsDet ? ` (Recibo IA: ${Number(ltsDet).toLocaleString()} L vs Reg: ${Number(d.litrosRecibidosCompania || d.litrosDespachados || 0).toLocaleString()} L)` : ''} — POR FAVOR VALIDAR`
+                                  : '⚠️ RECIBO DE COMPAÑÍA POCO LEGIBLE — POR FAVOR VALIDAR'}
+                              </div>
+                              {fotoRec && (
+                                <button
+                                  type="button"
+                                  onClick={() => setFotoReciboVerModal(fotoRec)}
+                                  style={{
+                                    alignSelf: 'flex-start',
+                                    background: '#ffffff',
+                                    color: '#b91c1c',
+                                    border: '1px solid #fca5a5',
+                                    borderRadius: '8px',
+                                    padding: '4px 10px',
+                                    fontSize: '11px',
+                                    fontWeight: 800,
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  <i className="fa-solid fa-camera mr-1"></i> Ver Recibo
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     );
                   })}
@@ -17949,27 +18203,27 @@ export const AppMovilPage: React.FC = () => {
                     </span>
                   )}
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: tieneModuloBufala ? '1fr 1fr' : '1fr', gap: '8px' }}>
-                  <button
-                    type="button"
-                    disabled={!permisosTipo.permiteVaca}
-                    title={permisosTipo.motivoBloqueoVaca}
-                    onClick={() => permisosTipo.permiteVaca && setFormCarga({ ...formCarga, tipoLeche: 'VACA' })}
-                    style={{
-                      height: '42px',
-                      borderRadius: '10px',
-                      border: !permisosTipo.permiteVaca ? '1px solid #e2e8f0' : (formCarga.tipoLeche === 'VACA' ? '2px solid #2563eb' : '1px solid #cbd5e1'),
-                      background: !permisosTipo.permiteVaca ? '#f1f5f9' : (formCarga.tipoLeche === 'VACA' ? '#eff6ff' : '#ffffff'),
-                      color: !permisosTipo.permiteVaca ? '#94a3b8' : (formCarga.tipoLeche === 'VACA' ? '#1d4ed8' : '#64748b'),
-                      fontSize: '13px',
-                      fontWeight: 800,
-                      cursor: !permisosTipo.permiteVaca ? 'not-allowed' : 'pointer',
-                      opacity: !permisosTipo.permiteVaca ? 0.5 : 1,
-                    }}
-                  >
-                    🥛 Vaca {!permisosTipo.permiteVaca && permisosTipo.yaTieneVaca ? '(Ya reg.)' : ''}
-                  </button>
-                  {tieneModuloBufala && (
+                {permisosTipo.esDual && tieneModuloBufala ? (
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                    <button
+                      type="button"
+                      disabled={!permisosTipo.permiteVaca}
+                      title={permisosTipo.motivoBloqueoVaca}
+                      onClick={() => permisosTipo.permiteVaca && setFormCarga({ ...formCarga, tipoLeche: 'VACA' })}
+                      style={{
+                        height: '42px',
+                        borderRadius: '10px',
+                        border: !permisosTipo.permiteVaca ? '1px solid #e2e8f0' : (formCarga.tipoLeche === 'VACA' ? '2px solid #2563eb' : '1px solid #cbd5e1'),
+                        background: !permisosTipo.permiteVaca ? '#f1f5f9' : (formCarga.tipoLeche === 'VACA' ? '#eff6ff' : '#ffffff'),
+                        color: !permisosTipo.permiteVaca ? '#94a3b8' : (formCarga.tipoLeche === 'VACA' ? '#1d4ed8' : '#64748b'),
+                        fontSize: '13px',
+                        fontWeight: 800,
+                        cursor: !permisosTipo.permiteVaca ? 'not-allowed' : 'pointer',
+                        opacity: !permisosTipo.permiteVaca ? 0.5 : 1,
+                      }}
+                    >
+                      🥛 Vaca {!permisosTipo.permiteVaca && permisosTipo.yaTieneVaca ? '(Ya reg.)' : ''}
+                    </button>
                     <button
                       type="button"
                       disabled={!permisosTipo.permiteBufala}
@@ -17989,8 +18243,31 @@ export const AppMovilPage: React.FC = () => {
                     >
                       🐃 Búfala {!permisosTipo.permiteBufala && permisosTipo.yaTieneBufala ? '(Ya reg.)' : ''}
                     </button>
-                  )}
-                </div>
+                  </div>
+                ) : (
+                  <div
+                    style={{
+                      height: '42px',
+                      borderRadius: '10px',
+                      border: permisosTipo.defaultTipo === 'BUFALA' ? '1.5px solid #fdba74' : '1.5px solid #bfdbfe',
+                      background: permisosTipo.defaultTipo === 'BUFALA' ? '#fff7ed' : '#eff6ff',
+                      color: permisosTipo.defaultTipo === 'BUFALA' ? '#c2410c' : '#1d4ed8',
+                      fontSize: '13px',
+                      fontWeight: 800,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '6px',
+                    }}
+                  >
+                    <span>{permisosTipo.defaultTipo === 'BUFALA' ? '🐃' : '🥛'}</span>
+                    <span>
+                      {permisosTipo.defaultTipo === 'BUFALA'
+                        ? 'Leche de Búfala (Fijo por finca)'
+                        : 'Leche de Vaca (Fijo por finca)'}
+                    </span>
+                  </div>
+                )}
               </div>
                 );
               })()}
@@ -23958,27 +24235,27 @@ export const AppMovilPage: React.FC = () => {
                       </span>
                     )}
                   </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: tieneModuloBufala ? '1fr 1fr' : '1fr', gap: '8px' }}>
-                    <button
-                      type="button"
-                      disabled={!permisosAdminTl.permiteVaca}
-                      title={permisosAdminTl.motivoBloqueoVaca}
-                      onClick={() => permisosAdminTl.permiteVaca && setFormAdminLitros((prev) => ({ ...prev, tipoLeche: 'VACA' }))}
-                      style={{
-                        padding: '9px',
-                        borderRadius: '10px',
-                        border: !permisosAdminTl.permiteVaca ? '1px solid #e2e8f0' : (formAdminLitros.tipoLeche === 'VACA' ? '2px solid #0284c7' : '1.5px solid #cbd5e1'),
-                        background: !permisosAdminTl.permiteVaca ? '#f1f5f9' : (formAdminLitros.tipoLeche === 'VACA' ? '#f0f9ff' : '#ffffff'),
-                        color: !permisosAdminTl.permiteVaca ? '#94a3b8' : (formAdminLitros.tipoLeche === 'VACA' ? '#0369a1' : '#64748b'),
-                        fontWeight: 800,
-                        fontSize: '12.5px',
-                        cursor: !permisosAdminTl.permiteVaca ? 'not-allowed' : 'pointer',
-                        opacity: !permisosAdminTl.permiteVaca ? 0.5 : 1,
-                      }}
-                    >
-                      🥛 Vaca {!permisosAdminTl.permiteVaca && permisosAdminTl.yaTieneVaca ? '(Ya reg.)' : ''}
-                    </button>
-                    {tieneModuloBufala && (
+                  {permisosAdminTl.esDual && tieneModuloBufala ? (
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                      <button
+                        type="button"
+                        disabled={!permisosAdminTl.permiteVaca}
+                        title={permisosAdminTl.motivoBloqueoVaca}
+                        onClick={() => permisosAdminTl.permiteVaca && setFormAdminLitros((prev) => ({ ...prev, tipoLeche: 'VACA' }))}
+                        style={{
+                          padding: '9px',
+                          borderRadius: '10px',
+                          border: !permisosAdminTl.permiteVaca ? '1px solid #e2e8f0' : (formAdminLitros.tipoLeche === 'VACA' ? '2px solid #0284c7' : '1.5px solid #cbd5e1'),
+                          background: !permisosAdminTl.permiteVaca ? '#f1f5f9' : (formAdminLitros.tipoLeche === 'VACA' ? '#f0f9ff' : '#ffffff'),
+                          color: !permisosAdminTl.permiteVaca ? '#94a3b8' : (formAdminLitros.tipoLeche === 'VACA' ? '#0369a1' : '#64748b'),
+                          fontWeight: 800,
+                          fontSize: '12.5px',
+                          cursor: !permisosAdminTl.permiteVaca ? 'not-allowed' : 'pointer',
+                          opacity: !permisosAdminTl.permiteVaca ? 0.5 : 1,
+                        }}
+                      >
+                        🥛 Vaca {!permisosAdminTl.permiteVaca && permisosAdminTl.yaTieneVaca ? '(Ya reg.)' : ''}
+                      </button>
                       <button
                         type="button"
                         disabled={!permisosAdminTl.permiteBufala}
@@ -23998,8 +24275,25 @@ export const AppMovilPage: React.FC = () => {
                       >
                         🐃 Búfala {!permisosAdminTl.permiteBufala && permisosAdminTl.yaTieneBufala ? '(Ya reg.)' : ''}
                       </button>
-                    )}
-                  </div>
+                    </div>
+                  ) : (
+                    <div
+                      style={{
+                        padding: '9px 12px',
+                        borderRadius: '10px',
+                        border: permisosAdminTl.defaultTipo === 'BUFALA' ? '1.5px solid #fdba74' : '1.5px solid #bae6fd',
+                        background: permisosAdminTl.defaultTipo === 'BUFALA' ? '#fff7ed' : '#f0f9ff',
+                        color: permisosAdminTl.defaultTipo === 'BUFALA' ? '#c2410c' : '#0369a1',
+                        fontWeight: 800,
+                        fontSize: '12.5px',
+                        textAlign: 'center',
+                      }}
+                    >
+                      {permisosAdminTl.defaultTipo === 'BUFALA'
+                        ? '🐃 Leche de Búfala (Fijo por finca)'
+                        : '🥛 Leche de Vaca (Fijo por finca)'}
+                    </div>
+                  )}
                 </div>
                   );
                 })()}

@@ -6968,40 +6968,57 @@ export const RecoleccionRutasPage: React.FC = () => {
                           </span>
                         )}
                       </label>
-                      <div className="grid grid-cols-2 gap-2 h-11">
-                        <button
-                          type="button"
-                          disabled={!permisosTl.permiteVaca}
-                          onClick={() => permisosTl.permiteVaca && setFormFinca({ ...formFinca, tipoLeche: 'VACA' })}
-                          title={permisosTl.motivoBloqueoVaca}
-                          className={`h-full rounded-xl border-[1.5px] font-bold text-xs flex items-center justify-center gap-1.5 transition-all ${
-                            !permisosTl.permiteVaca
-                              ? 'bg-slate-100 border-slate-200 text-slate-300 cursor-not-allowed opacity-50'
-                              : formFinca.tipoLeche === 'VACA'
-                                ? 'bg-blue-50 border-blue-500 text-blue-800 shadow-2xs font-extrabold ring-1 ring-blue-500/20 cursor-pointer'
-                                : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer'
+                      {permisosTl.esDual ? (
+                        <div className="grid grid-cols-2 gap-2 h-11">
+                          <button
+                            type="button"
+                            disabled={!permisosTl.permiteVaca}
+                            onClick={() => permisosTl.permiteVaca && setFormFinca({ ...formFinca, tipoLeche: 'VACA' })}
+                            title={permisosTl.motivoBloqueoVaca}
+                            className={`h-full rounded-xl border-[1.5px] font-bold text-xs flex items-center justify-center gap-1.5 transition-all ${
+                              !permisosTl.permiteVaca
+                                ? 'bg-slate-100 border-slate-200 text-slate-300 cursor-not-allowed opacity-50'
+                                : formFinca.tipoLeche === 'VACA'
+                                  ? 'bg-blue-50 border-blue-500 text-blue-800 shadow-2xs font-extrabold ring-1 ring-blue-500/20 cursor-pointer'
+                                  : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer'
+                            }`}
+                          >
+                            <span>🥛</span>
+                            <span>Vaca</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!permisosTl.permiteBufala}
+                            onClick={() => permisosTl.permiteBufala && setFormFinca({ ...formFinca, tipoLeche: 'BUFALA' })}
+                            title={permisosTl.motivoBloqueoBufala}
+                            className={`h-full rounded-xl border-[1.5px] font-bold text-xs flex items-center justify-center gap-1.5 transition-all ${
+                              !permisosTl.permiteBufala
+                                ? 'bg-slate-100 border-slate-200 text-slate-300 cursor-not-allowed opacity-50'
+                                : formFinca.tipoLeche === 'BUFALA'
+                                  ? 'bg-purple-50 border-purple-500 text-purple-800 shadow-2xs font-extrabold ring-1 ring-purple-500/20 cursor-pointer'
+                                  : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer'
+                            }`}
+                          >
+                            <span>🐃</span>
+                            <span>Búfala</span>
+                          </button>
+                        </div>
+                      ) : (
+                        <div
+                          className={`h-11 rounded-xl border-[1.5px] font-extrabold text-xs flex items-center justify-center gap-1.5 ${
+                            permisosTl.defaultTipo === 'BUFALA'
+                              ? 'bg-purple-50 border-purple-300 text-purple-800'
+                              : 'bg-blue-50 border-blue-300 text-blue-800'
                           }`}
                         >
-                          <span>🥛</span>
-                          <span>Vaca</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={!permisosTl.permiteBufala}
-                          onClick={() => permisosTl.permiteBufala && setFormFinca({ ...formFinca, tipoLeche: 'BUFALA' })}
-                          title={permisosTl.motivoBloqueoBufala}
-                          className={`h-full rounded-xl border-[1.5px] font-bold text-xs flex items-center justify-center gap-1.5 transition-all ${
-                            !permisosTl.permiteBufala
-                              ? 'bg-slate-100 border-slate-200 text-slate-300 cursor-not-allowed opacity-50'
-                              : formFinca.tipoLeche === 'BUFALA'
-                                ? 'bg-purple-50 border-purple-500 text-purple-800 shadow-2xs font-extrabold ring-1 ring-purple-500/20 cursor-pointer'
-                                : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer'
-                          }`}
-                        >
-                          <span>🐃</span>
-                          <span>Búfala</span>
-                        </button>
-                      </div>
+                          <span>{permisosTl.defaultTipo === 'BUFALA' ? '🐃' : '🥛'}</span>
+                          <span>
+                            {permisosTl.defaultTipo === 'BUFALA'
+                              ? 'Leche de Búfala (Fijo por finca)'
+                              : 'Leche de Vaca (Fijo por finca)'}
+                          </span>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

@@ -514,7 +514,41 @@ export const operacionesApi = {
     return res.data;
   },
 
-  validarEntregaCompania: async (id: number, dto: { litrosConfirmados?: number; litrosRecibidosCompania?: number; observaciones?: string; observacion?: string; tipoLeche?: string; fotoReciboUrl?: string; fotoExamenLeche?: string; fotoReciboCompania?: string; examenLeche?: any }): Promise<{ success: boolean; message: string }> => {
+  ocrReciboCompania: async (dto: {
+    imagenBase64: string;
+    companiaId?: number;
+    litrosIngresados?: number;
+    litrosDespachados?: number;
+    companiaNombre?: string;
+  }): Promise<{
+    activo: boolean;
+    exito: boolean;
+    legible: boolean;
+    litrosDetectados?: number | null;
+    coincide?: boolean | null;
+    estado?: 'COINCIDE' | 'DISCREPANCIA' | 'ILEGIBLE' | null;
+    confianza?: string | null;
+    mensaje?: string | null;
+    ejemplosUsados?: number;
+  }> => {
+    const res = await apiClient.post('/control-companias/ocr-recibo', dto, { timeout: 35000 });
+    return res.data;
+  },
+
+  validarEntregaCompania: async (id: number, dto: {
+    litrosConfirmados?: number;
+    litrosRecibidosCompania?: number;
+    observaciones?: string;
+    observacion?: string;
+    tipoLeche?: string;
+    fotoReciboUrl?: string;
+    fotoExamenLeche?: string;
+    fotoReciboCompania?: string;
+    ocrReciboEstado?: string | null;
+    ocrReciboLitrosDetectados?: number | null;
+    ocrReciboMensaje?: string | null;
+    examenLeche?: any;
+  }): Promise<{ success: boolean; message: string }> => {
     const lts = Number(dto.litrosRecibidosCompania ?? dto.litrosConfirmados ?? 0);
     const obs = dto.observaciones ?? dto.observacion ?? '';
     const res = await apiClient.post(`/controlcompanias/${id}/validar-entrega`, {
@@ -526,6 +560,9 @@ export const operacionesApi = {
       fotoReciboUrl: dto.fotoReciboUrl,
       fotoExamenLeche: dto.fotoExamenLeche,
       fotoReciboCompania: dto.fotoReciboCompania,
+      ocrReciboEstado: dto.ocrReciboEstado || undefined,
+      ocrReciboLitrosDetectados: dto.ocrReciboLitrosDetectados ?? undefined,
+      ocrReciboMensaje: dto.ocrReciboMensaje || undefined,
       examenLeche: dto.examenLeche,
     });
     return res.data;

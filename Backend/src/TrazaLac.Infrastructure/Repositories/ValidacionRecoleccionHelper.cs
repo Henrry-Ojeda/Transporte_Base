@@ -17,6 +17,30 @@ namespace TrazaLac.Infrastructure.Repositories
     /// </summary>
     internal static class ValidacionRecoleccionHelper
     {
+        /// <summary>
+        /// Regla autoritativa de dominio para Tipo de Leche por finca:
+        /// - Finca fija Solo Vaca -> SIEMPRE 'VACA' (ignora cualquier valor distinto enviado por clientes desactualizados).
+        /// - Finca fija Solo Búfala -> SIEMPRE 'BUFALA'.
+        /// - Finca Dual (AMBOS / TieneDosTiposLeche=1) -> respeta la elección solicitada ('VACA' o 'BUFALA').
+        /// </summary>
+        public static string ResolverTipoLecheSegunFinca(string? tipoLecheFinca, bool tieneDosTiposLeche, string? tipoLecheSolicitado)
+        {
+            var fincaNorm = (tipoLecheFinca ?? string.Empty).Trim().ToUpperInvariant();
+            bool esDual = tieneDosTiposLeche
+                || fincaNorm.Contains("AMBO")
+                || fincaNorm.Contains("AMBA")
+                || fincaNorm.Contains("DUAL")
+                || (fincaNorm.Contains("VACA") && fincaNorm.Contains("BUFAL"));
+
+            if (!esDual)
+            {
+                return fincaNorm.Contains("BUFAL") ? "BUFALA" : "VACA";
+            }
+
+            var solNorm = (tipoLecheSolicitado ?? string.Empty).Trim().ToUpperInvariant();
+            return solNorm.Contains("BUFAL") ? "BUFALA" : "VACA";
+        }
+
         public static async Task ValidarDuplicadoDiarioFincaLitrosAsync(
             SqlConnection connection,
             SqlTransaction? tx,

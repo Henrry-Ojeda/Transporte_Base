@@ -510,6 +510,10 @@ namespace TrazaLac.Core.DTOs
         public string? FotoReciboUrl { get; set; }
         public string? FotoExamenLeche { get; set; }
         public string? FotoReciboCompania { get; set; }
+        public string? OcrReciboEstado { get; set; }
+        public decimal? OcrReciboLitrosDetectados { get; set; }
+        public string? OcrReciboMensaje { get; set; }
+        public DateTime? OcrReciboVerificadoAt { get; set; }
         public DateTime CreatedAt { get; set; }
     }
 
@@ -545,8 +549,20 @@ namespace TrazaLac.Core.DTOs
         public string? FotoReciboUrl { get; set; }
         public string? FotoExamenLeche { get; set; }
         public string? FotoReciboCompania { get; set; }
+        public string? OcrReciboEstado { get; set; }
+        public decimal? OcrReciboLitrosDetectados { get; set; }
+        public string? OcrReciboMensaje { get; set; }
         public GuardarExamenLecheDto? ExamenLeche { get; set; }
         public List<DesgloseEntregaCompaniaDto>? Desgloses { get; set; }
+    }
+
+    public class OcrReciboCompaniaRequestDto
+    {
+        public string ImagenBase64 { get; set; } = string.Empty;
+        public int? CompaniaId { get; set; }
+        public decimal? LitrosIngresados { get; set; }
+        public decimal? LitrosDespachados { get; set; }
+        public string? CompaniaNombre { get; set; }
     }
 
     public class EditarControlCompaniaDto

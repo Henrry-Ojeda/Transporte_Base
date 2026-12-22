@@ -219,17 +219,33 @@ namespace TrazaLac.Infrastructure.Repositories
             if ((int)viaje.ProcesoActualId != 1)
                 throw new InvalidOperationException("El viaje no estÃ¡ en estado ABIERTO. No se pueden agregar mÃ¡s fincas.");
 
-            // Obtener datos de la finca
+            // Obtener datos de la finca (incluyendo TipoLeche, TieneDosTiposLeche y PrecioBufalaLitroUSD para regla autoritativa)
             var finca = await connection.QueryFirstOrDefaultAsync<dynamic>(
-                "SELECT PrecioLitroUSD, PrecioLitroAcidaUSD, PropietarioId, TipoServicioId FROM TB_FINCAS WHERE Id = @FincaId",
+                @"SELECT PrecioLitroUSD,
+                         PrecioLitroAcidaUSD,
+                         ISNULL(PrecioBufalaLitroUSD, 0) AS PrecioBufalaLitroUSD,
+                         ISNULL(TieneDosTiposLeche, 0) AS TieneDosTiposLeche,
+                         UPPER(ISNULL(NULLIF(LTRIM(RTRIM(TipoLeche)), ''), 'VACA')) AS TipoLecheFinca,
+                         PropietarioId,
+                         TipoServicioId
+                  FROM TB_FINCAS WHERE Id = @FincaId",
                 new { dto.FincaId });
             if (finca == null) throw new InvalidOperationException("La finca seleccionada no existe.");
 
-            var tasaActual = await connection.ExecuteScalarAsync<decimal?>("SELECT TOP 1 TasaDolarBs FROM TB_HISTORIAL_BCV ORDER BY Fecha DESC") ?? 1.0m;
-            decimal precioAplicado = dto.EsAcida ? (decimal)(finca.PrecioLitroAcidaUSD ?? finca.PrecioLitroUSD ?? 0.0m) : (decimal)(finca.PrecioLitroUSD ?? 0.0m);
-
             DateTime fechaEfectiva = dto.Fecha ?? (DateTime)viaje.Fecha;
-            string tipoLecheEfectivo = string.IsNullOrWhiteSpace(dto.TipoLeche) ? "VACA" : dto.TipoLeche.ToUpper();
+            bool fincaEsDual = finca.TieneDosTiposLeche != null && Convert.ToBoolean(finca.TieneDosTiposLeche);
+            string tipoLecheFinca = Convert.ToString(finca.TipoLecheFinca ?? "VACA");
+            string tipoLecheEfectivo = ValidacionRecoleccionHelper.ResolverTipoLecheSegunFinca(
+                tipoLecheFinca, fincaEsDual, dto.TipoLeche);
+
+            var tasaActual = await connection.ExecuteScalarAsync<decimal?>("SELECT TOP 1 TasaDolarBs FROM TB_HISTORIAL_BCV ORDER BY Fecha DESC") ?? 1.0m;
+            decimal precioBufalaFinca = (decimal)(finca.PrecioBufalaLitroUSD ?? 0.0m);
+            decimal precioBase = (tipoLecheEfectivo == "BUFALA" && precioBufalaFinca > 0m)
+                ? precioBufalaFinca
+                : (decimal)(finca.PrecioLitroUSD ?? 0.0m);
+            decimal precioAplicado = dto.EsAcida
+                ? (decimal)(finca.PrecioLitroAcidaUSD ?? precioBase)
+                : precioBase;
             bool esDiferidoEfectivo = dto.EsDiferido;
 
             // Resolver CicloId y ChoferId efectivos para cumplir restricciones de NOT NULL en TB_RUTAS_RECOLECCION

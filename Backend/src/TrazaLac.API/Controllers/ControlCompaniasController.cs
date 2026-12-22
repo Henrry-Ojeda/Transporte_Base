@@ -1,9 +1,11 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using TrazaLac.API.Security;
 using TrazaLac.Core.DTOs;
 using TrazaLac.Infrastructure.Repositories;
+using TrazaLac.Infrastructure.Services;
 
 namespace TrazaLac.API.Controllers
 {
@@ -15,11 +17,51 @@ namespace TrazaLac.API.Controllers
     {
         private readonly IControlCompaniasRepository _controlCompaniasRepository;
         private readonly IExamenesLecheRepository? _examenesLecheRepository;
+        private readonly IGeminiOcrService? _geminiOcrService;
 
-        public ControlCompaniasController(IControlCompaniasRepository controlCompaniasRepository, IExamenesLecheRepository? examenesLecheRepository = null)
+        public ControlCompaniasController(
+            IControlCompaniasRepository controlCompaniasRepository,
+            IExamenesLecheRepository? examenesLecheRepository = null,
+            IGeminiOcrService? geminiOcrService = null)
         {
             _controlCompaniasRepository = controlCompaniasRepository;
             _examenesLecheRepository = examenesLecheRepository;
+            _geminiOcrService = geminiOcrService;
+        }
+
+        /// <summary>
+        /// Verifica con Gemini IA (Few-Shot con recibos reales previos) los litros netos recibidos en la foto del recibo de entrega en compañía.
+        /// </summary>
+        [HttpPost("ocr-recibo")]
+        [EnableRateLimiting("ai-ocr-strict")]
+        public async Task<IActionResult> VerificarReciboEntregaIa([FromBody] OcrReciboCompaniaRequestDto dto)
+        {
+            if (dto == null || string.IsNullOrWhiteSpace(dto.ImagenBase64))
+                return BadRequest(new { message = "Debe proporcionar la imagen del recibo de entrega en compañía." });
+
+            if (_geminiOcrService == null)
+                return Ok(new OcrReciboResponseDto { Activo = false, Exito = true, Legible = true, Mensaje = "Servicio OCR IA no disponible." });
+
+            try
+            {
+                var res = await _geminiOcrService.LeerLitrosReciboCompaniaAsync(
+                    dto.ImagenBase64,
+                    dto.CompaniaId,
+                    dto.LitrosIngresados,
+                    dto.CompaniaNombre);
+                return Ok(res);
+            }
+            catch (Exception ex)
+            {
+                return Ok(new OcrReciboResponseDto
+                {
+                    Activo = true,
+                    Exito = false,
+                    Legible = false,
+                    Estado = "ILEGIBLE",
+                    Mensaje = $"No se pudo verificar el recibo con IA: {ex.Message}"
+                });
+            }
         }
 
         /// <summary>

@@ -97,6 +97,12 @@ export const ReceptoriaPage: React.FC = () => {
   const [litrosConfirmadosInput, setLitrosConfirmadosInput] = useState<number>(0);
   const [obsConfirmacionInput, setObsConfirmacionInput] = useState<string>('');
   const [fotoReciboConfirmar, setFotoReciboConfirmar] = useState<string>('');
+  const [analizandoReciboCompania, setAnalizandoReciboCompania] = useState<boolean>(false);
+  const [ocrReciboCompania, setOcrReciboCompania] = useState<{
+    estado?: 'COINCIDE' | 'DISCREPANCIA' | 'ILEGIBLE' | null;
+    litrosDetectados?: number | null;
+    mensaje?: string | null;
+  } | null>(null);
 
   // Formulario rápido de entrega directa
   const [formEntrega, setFormEntrega] = useState({
@@ -600,13 +606,32 @@ export const ReceptoriaPage: React.FC = () => {
   });
 
   const validarMutation = useMutation({
-    mutationFn: ({ id, litros, obs, fotoReciboUrl }: { id: number; litros: number; obs: string; fotoReciboUrl?: string }) =>
+    mutationFn: ({
+      id,
+      litros,
+      obs,
+      fotoReciboUrl,
+      ocrReciboEstado,
+      ocrReciboLitrosDetectados,
+      ocrReciboMensaje,
+    }: {
+      id: number;
+      litros: number;
+      obs: string;
+      fotoReciboUrl?: string;
+      ocrReciboEstado?: string | null;
+      ocrReciboLitrosDetectados?: number | null;
+      ocrReciboMensaje?: string | null;
+    }) =>
       operacionesApi.validarEntregaCompania(id, {
         litrosConfirmados: litros,
         litrosRecibidosCompania: litros,
         observaciones: obs,
         observacion: obs,
         fotoReciboUrl: fotoReciboUrl || undefined,
+        ocrReciboEstado: ocrReciboEstado || undefined,
+        ocrReciboLitrosDetectados: ocrReciboLitrosDetectados ?? undefined,
+        ocrReciboMensaje: ocrReciboMensaje || undefined,
       }),
     onSuccess: (data) => {
       toast.success(data.message || 'Entrega validada y conciliada');
@@ -619,6 +644,7 @@ export const ReceptoriaPage: React.FC = () => {
       queryClient.invalidateQueries({ queryKey: ['controles-rutas-hoy'] });
       queryClient.invalidateQueries({ queryKey: ['receptoria-balance'] });
       setFotoReciboConfirmar('');
+      setOcrReciboCompania(null);
       setModalConfirmar(false);
     },
     onError: (err: any) => {
@@ -3684,6 +3710,36 @@ export const ReceptoriaPage: React.FC = () => {
                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '2px' }}>
                           <small style={{ color: '#475569', fontWeight: 600 }}>{e.encargado || meta.subLabel}</small>
                         </div>
+                        {(() => {
+                          const despMatch: any = despachosCompanias.find(
+                            (d: any) =>
+                              (meta.ctrlCompId && Number(d.id) === Number(meta.ctrlCompId)) ||
+                              (meta.ticketId && Number(d.controlRutaId) === Number(meta.ticketId) && Number(d.companiaId) === Number(e.companiaId))
+                          );
+                          const ocrEst = String(despMatch?.ocrReciboEstado || '').toUpperCase();
+                          if (ocrEst !== 'DISCREPANCIA' && ocrEst !== 'ILEGIBLE') return null;
+                          const ltsDet = despMatch?.ocrReciboLitrosDetectados;
+                          return (
+                            <div
+                              style={{
+                                marginTop: '5px',
+                                background: ocrEst === 'DISCREPANCIA' ? '#fef2f2' : '#fffbeb',
+                                border: `1px solid ${ocrEst === 'DISCREPANCIA' ? '#fca5a5' : '#fcd34d'}`,
+                                color: ocrEst === 'DISCREPANCIA' ? '#b91c1c' : '#92400e',
+                                borderRadius: '6px',
+                                padding: '3px 7px',
+                                fontSize: '10.5px',
+                                fontWeight: 800,
+                                display: 'inline-block',
+                              }}
+                              title={despMatch?.ocrReciboMensaje || 'Validar litros contra foto del recibo'}
+                            >
+                              {ocrEst === 'DISCREPANCIA'
+                                ? `⚠️ LITROS Y RECIBO NO COINCIDEN${ltsDet ? ` (Recibo IA: ${Number(ltsDet).toLocaleString('es-VE')} L)` : ''} — VALIDAR`
+                                : '⚠️ RECIBO POCO LEGIBLE — POR FAVOR VALIDAR'}
+                            </div>
+                          );
+                        })()}
                       </td>
 
                       {/* 3. CONDUCTOR */}
@@ -4410,17 +4466,111 @@ export const ReceptoriaPage: React.FC = () => {
               </div>
 
               <form
-                onSubmit={(e) => {
+                onSubmit={async (e) => {
                   e.preventDefault();
-                  const ltsAConfirmar = Number(litrosConfirmadosInput) > 0
+                  let ltsAConfirmar = Number(litrosConfirmadosInput) > 0
                     ? Number(litrosConfirmadosInput)
                     : Number(despachoSeleccionado.litrosDespachados || (despachoSeleccionado as any).LitrosDespachados || 0);
+
+                  let estadoOcrFinal: string | null = ocrReciboCompania?.estado || null;
+                  let litrosOcrFinal: number | null = ocrReciboCompania?.litrosDetectados ?? null;
+                  let msgOcrFinal: string | null = ocrReciboCompania?.mensaje || null;
+
+                  // Verificación Gemini IA antes de confirmar si hay foto del recibo de compañía
+                  if (fotoReciboConfirmar && navigator.onLine) {
+                    let resOcr = ocrReciboCompania;
+                    if (!resOcr) {
+                      setAnalizandoReciboCompania(true);
+                      try {
+                        const r = await operacionesApi.ocrReciboCompania({
+                          imagenBase64: fotoReciboConfirmar,
+                          companiaId: despachoSeleccionado.companiaId,
+                          litrosIngresados: ltsAConfirmar,
+                          litrosDespachados: despachados,
+                          companiaNombre: despachoSeleccionado.nombreCompania || '',
+                        });
+                        if (r?.activo) {
+                          resOcr = {
+                            estado: r.estado ?? null,
+                            litrosDetectados: r.litrosDetectados ?? null,
+                            mensaje: r.mensaje ?? null,
+                          };
+                          setOcrReciboCompania(resOcr);
+                        }
+                      } catch {
+                        // Continuar sin bloquear si falla red
+                      } finally {
+                        setAnalizandoReciboCompania(false);
+                      }
+                    }
+
+                    if (resOcr?.litrosDetectados && resOcr.litrosDetectados > 0) {
+                      const diffIa = Math.abs(resOcr.litrosDetectados - ltsAConfirmar);
+                      if (diffIa > 0.5) {
+                        const ltsRecibo = Math.round(resOcr.litrosDetectados);
+                        const difMerma = ltsRecibo - ltsAConfirmar;
+                        const compNom = despachoSeleccionado.nombreCompania || 'la compañía';
+                        const sw = await Swal.fire({
+                          icon: 'warning',
+                          title: '⚠️ Recibo de Compañía No Coincide',
+                          html: `<div style="text-align:left;font-size:13.5px;line-height:1.5">
+                            <p style="margin:0 0 8px">Gemini IA leyó el recibo de <strong>${compNom}</strong>:</p>
+                            <div style="background:#fef2f2;border:1.5px solid #fca5a5;border-radius:10px;padding:10px 12px;margin-bottom:8px">
+                              <div>📄 <strong>Recibo indica:</strong> <span style="color:#059669;font-weight:900;font-size:15px">${ltsRecibo.toLocaleString('es-VE')} L</span></div>
+                              <div>⌨️ <strong>Ingresaste:</strong> <span style="color:#dc2626;font-weight:900">${ltsAConfirmar.toLocaleString('es-VE')} L</span></div>
+                              <div>📉 <strong>Diferencia:</strong> <strong>${difMerma > 0 ? `+${difMerma}` : difMerma} L</strong></div>
+                            </div>
+                            <p style="margin:0;color:#475569;font-size:12.5px">¿Deseas corregir automáticamente a los <strong>${ltsRecibo.toLocaleString('es-VE')} L</strong> del recibo?</p>
+                          </div>`,
+                          showDenyButton: true,
+                          showCancelButton: true,
+                          confirmButtonText: `✅ Usar ${ltsRecibo.toLocaleString('es-VE')} L del recibo`,
+                          denyButtonText: `Mantener ${ltsAConfirmar.toLocaleString('es-VE')} L`,
+                          cancelButtonText: 'Cancelar',
+                          confirmButtonColor: '#059669',
+                          denyButtonColor: '#d97706',
+                        });
+                        if (sw.isDismissed) return;
+                        if (sw.isConfirmed) {
+                          ltsAConfirmar = ltsRecibo;
+                          setLitrosConfirmadosInput(ltsRecibo);
+                          estadoOcrFinal = 'COINCIDE';
+                          litrosOcrFinal = ltsRecibo;
+                          msgOcrFinal = `Litros ajustados automáticamente según recibo IA (${ltsRecibo} L).`;
+                        } else if (sw.isDenied) {
+                          estadoOcrFinal = 'DISCREPANCIA';
+                          litrosOcrFinal = resOcr.litrosDetectados;
+                          msgOcrFinal = `Litros registrados (${ltsAConfirmar} L) y recibo (${ltsRecibo} L) no coinciden.`;
+                        }
+                      } else {
+                        estadoOcrFinal = 'COINCIDE';
+                        litrosOcrFinal = resOcr.litrosDetectados;
+                        msgOcrFinal = resOcr.mensaje || `Recibo verificado con IA (${resOcr.litrosDetectados} L).`;
+                      }
+                    } else if (resOcr?.estado === 'ILEGIBLE') {
+                      const swIleg = await Swal.fire({
+                        icon: 'question',
+                        title: '🔎 Confirmar Litros del Recibo',
+                        text: `${resOcr.mensaje || 'No se pudo leer con claridad el recibo.'}\n\n¿Confirmas que la compañía recibió exactamente ${ltsAConfirmar.toLocaleString('es-VE')} L?`,
+                        showCancelButton: true,
+                        confirmButtonText: `Sí, confirmar ${ltsAConfirmar.toLocaleString('es-VE')} L`,
+                        cancelButtonText: 'Revisar',
+                        confirmButtonColor: '#2563eb',
+                      });
+                      if (!swIleg.isConfirmed) return;
+                      estadoOcrFinal = 'ILEGIBLE';
+                      msgOcrFinal = resOcr.mensaje || 'Recibo poco legible; confirmado manualmente.';
+                    }
+                  }
 
                   validarMutation.mutate({
                     id: despachoSeleccionado.id,
                     litros: ltsAConfirmar,
                     obs: obsConfirmacionInput,
                     fotoReciboUrl: fotoReciboConfirmar || undefined,
+                    ocrReciboEstado: estadoOcrFinal,
+                    ocrReciboLitrosDetectados: litrosOcrFinal,
+                    ocrReciboMensaje: msgOcrFinal,
                   });
                 }}
                 style={{ padding: '20px', maxHeight: '85vh', overflowY: 'auto' }}
@@ -4542,8 +4692,33 @@ export const ReceptoriaPage: React.FC = () => {
                       const file = e.target.files?.[0];
                       if (!file) return;
                       try {
-                        setFotoReciboConfirmar(await comprimirImagenArchivo(file));
+                        const base64 = await comprimirImagenArchivo(file);
+                        setFotoReciboConfirmar(base64);
+                        setOcrReciboCompania(null);
                         toast.success('Imagen adjuntada correctamente');
+                        if (navigator.onLine && despachoSeleccionado) {
+                          setAnalizandoReciboCompania(true);
+                          const ltsAct = Number(litrosConfirmadosInput || despachoSeleccionado.litrosDespachados || 0);
+                          operacionesApi
+                            .ocrReciboCompania({
+                              imagenBase64: base64,
+                              companiaId: despachoSeleccionado.companiaId,
+                              litrosIngresados: ltsAct > 0 ? ltsAct : undefined,
+                              litrosDespachados: despachados,
+                              companiaNombre: despachoSeleccionado.nombreCompania || '',
+                            })
+                            .then((res) => {
+                              if (res?.activo) {
+                                setOcrReciboCompania({
+                                  estado: res.estado ?? null,
+                                  litrosDetectados: res.litrosDetectados ?? null,
+                                  mensaje: res.mensaje ?? null,
+                                });
+                              }
+                            })
+                            .catch(() => {})
+                            .finally(() => setAnalizandoReciboCompania(false));
+                        }
                       } catch {
                         toast.error('No se pudo procesar la imagen');
                       }
@@ -4551,15 +4726,75 @@ export const ReceptoriaPage: React.FC = () => {
                     style={{ fontSize: '12px', width: '100%' }}
                   />
                   {fotoReciboConfirmar && (
-                    <div style={{ marginTop: '8px', display: 'flex', alignItems: 'center', gap: '10px' }}>
-                      <img src={fotoReciboConfirmar} alt="Recibo de salida" style={{ height: '56px', borderRadius: '6px', border: '1px solid #cbd5e1' }} />
-                      <button
-                        type="button"
-                        onClick={() => setFotoReciboConfirmar('')}
-                        style={{ fontSize: '11.5px', color: '#e11d48', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 700 }}
-                      >
-                        Quitar imagen
-                      </button>
+                    <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                        <img src={fotoReciboConfirmar} alt="Recibo de salida" style={{ height: '56px', borderRadius: '6px', border: '1px solid #cbd5e1' }} />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFotoReciboConfirmar('');
+                            setOcrReciboCompania(null);
+                          }}
+                          style={{ fontSize: '11.5px', color: '#e11d48', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 700 }}
+                        >
+                          Quitar imagen
+                        </button>
+                      </div>
+                      {analizandoReciboCompania && (
+                        <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#1d4ed8', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '8px', padding: '7px 10px' }}>
+                          <i className="fa-solid fa-spinner fa-spin mr-1.5"></i> Gemini IA leyendo litros del recibo de compañía...
+                        </div>
+                      )}
+                      {!analizandoReciboCompania && ocrReciboCompania && (() => {
+                        const det = ocrReciboCompania.litrosDetectados;
+                        const ltsAct = Number(litrosConfirmadosInput || 0);
+                        const difIa = det && det > 0 ? Math.abs(det - ltsAct) : null;
+                        const coincideVivo = difIa !== null ? difIa <= 0.5 : ocrReciboCompania.estado === 'COINCIDE';
+                        const esDisc = difIa !== null ? difIa > 0.5 : ocrReciboCompania.estado === 'DISCREPANCIA';
+                        return (
+                          <div
+                            style={{
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              borderRadius: '10px',
+                              padding: '8px 10px',
+                              background: coincideVivo ? '#f0fdf4' : esDisc ? '#fef2f2' : '#fffbeb',
+                              border: `1.5px solid ${coincideVivo ? '#86efac' : esDisc ? '#fca5a5' : '#fcd34d'}`,
+                              color: coincideVivo ? '#166534' : esDisc ? '#b91c1c' : '#92400e',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: '6px',
+                            }}
+                          >
+                            <div>
+                              {coincideVivo
+                                ? `✅ Recibo verificado con IA: coincide con ${det ? Number(det).toLocaleString('es-VE') : ltsAct.toLocaleString('es-VE')} L.`
+                                : esDisc && det
+                                  ? `⚠️ El recibo indica ${Math.round(det).toLocaleString('es-VE')} L, pero tienes escrito ${ltsAct.toLocaleString('es-VE')} L (diferencia: ${(Math.round(det) - ltsAct) > 0 ? '+' : ''}${Math.round(det) - ltsAct} L).`
+                                  : `🔎 ${ocrReciboCompania.mensaje || 'No se pudo leer con claridad el recibo. Confirma los litros.'}`}
+                            </div>
+                            {esDisc && det && det > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setLitrosConfirmadosInput(Math.round(det))}
+                                style={{
+                                  alignSelf: 'flex-start',
+                                  background: '#059669',
+                                  color: '#ffffff',
+                                  border: 'none',
+                                  borderRadius: '8px',
+                                  padding: '5px 12px',
+                                  fontSize: '11.5px',
+                                  fontWeight: 800,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                ✅ Usar {Math.round(det).toLocaleString('es-VE')} L del recibo
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                   )}
                 </div>

@@ -1,5 +1,5 @@
 {
-  "version": "2.0.43",
+  "version": "2.0.44",
   "apkUrl": "https://transporte-base.vercel.app/downloads/trazalac-app-movil.apk",
-  "notas": "v2.0.43: El chofer ahora puede editar fecha y ruta logística de tickets ABIERTO creados por él mismo; flujo guiado 1-2-3 regresando a Inicio tras crear ticket; y blindaje 100% offline para que nunca desaparezcan los Tickets de Hoy ni se pierda el ticket en curso."
+  "notas": "v2.0.44: Fincas fijas (Solo Vaca o Solo Búfala) ocultan selector de tipo de leche y el servidor fuerza el tipo correcto; Gemini IA ahora también valida recibos de entrega a compañías (botón 1 toque Usar X L del recibo + alertas en Receptoría)."
 }

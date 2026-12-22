@@ -25,6 +25,12 @@ namespace TrazaLac.Infrastructure.Services
             decimal? litrosIngresados = null,
             string? fincaNombre = null,
             string? connectionStringOverride = null);
+        Task<OcrReciboResponseDto> LeerLitrosReciboCompaniaAsync(
+            string base64Imagen,
+            int? companiaId = null,
+            decimal? litrosIngresados = null,
+            string? companiaNombre = null,
+            string? connectionStringOverride = null);
     }
 
     public class GeminiOcrService : IGeminiOcrService
@@ -334,6 +340,260 @@ REGLAS ESTRICTAS:
             result.Legible = false;
             result.Estado = "ILEGIBLE";
             result.Mensaje = "No se pudo leer el recibo en este momento. Por favor confirma manualmente los litros ingresados.";
+            return result;
+        }
+
+        public async Task<OcrReciboResponseDto> LeerLitrosReciboCompaniaAsync(
+            string base64Imagen,
+            int? companiaId = null,
+            decimal? litrosIngresados = null,
+            string? companiaNombre = null,
+            string? connectionStringOverride = null)
+        {
+            var connUse = !string.IsNullOrWhiteSpace(connectionStringOverride) ? connectionStringOverride : _connectionString;
+            var result = new OcrReciboResponseDto { Activo = true, Exito = false, Legible = false };
+
+            // 1. Verificar política IA ON/OFF de la empresa
+            if (!string.IsNullOrWhiteSpace(connUse))
+            {
+                try
+                {
+                    using var connPol = new SqlConnection(connUse);
+                    var valPol = await connPol.ExecuteScalarAsync<string?>(
+                        "IF OBJECT_ID('TB_PARAMETROS_SISTEMA') IS NOT NULL SELECT TOP 1 Valor FROM TB_PARAMETROS_SISTEMA WHERE Clave = 'OCR_RECIBO_IA_ACTIVO'");
+                    if (!string.IsNullOrWhiteSpace(valPol))
+                    {
+                        var v = valPol.Trim().ToLowerInvariant();
+                        if (v == "false" || v == "0" || v == "no" || v == "off")
+                        {
+                            return new OcrReciboResponseDto
+                            {
+                                Activo = false,
+                                Exito = true,
+                                Legible = true,
+                                Estado = null,
+                                Mensaje = "Verificación IA de recibos desactivada en configuración."
+                            };
+                        }
+                    }
+                }
+                catch { /* Por defecto activo */ }
+            }
+
+            var cleanBase64 = LimpiarBase64Imagen(base64Imagen);
+            if (string.IsNullOrWhiteSpace(cleanBase64) || cleanBase64.Length < 100)
+            {
+                result.Estado = "ILEGIBLE";
+                result.Mensaje = "La imagen del recibo de compañía no es válida o está vacía.";
+                return result;
+            }
+
+            var apiKeyEfectiva = await ObtenerApiKeyEfectivaAsync(connUse);
+            if (string.IsNullOrWhiteSpace(apiKeyEfectiva))
+            {
+                result.Activo = false;
+                result.Exito = true;
+                result.Mensaje = "Gemini API Key no configurada.";
+                return result;
+            }
+
+            // 2. Few-Shot dinámico: buscar hasta 2 recibos reales recientes en TB_CONTROL_COMPANIAS (prioridad misma compañía)
+            var ejemplos = new List<(string Compania, decimal Litros, string Foto)>();
+            if (!string.IsNullOrWhiteSpace(connUse))
+            {
+                try
+                {
+                    using var connEx = new SqlConnection(connUse);
+                    var rows = await connEx.QueryAsync<dynamic>(@"
+                        SELECT TOP 2
+                            ISNULL(c.Nombre, 'Compañía') AS CompaniaNombre,
+                            cc.LitrosRecibidosCompania AS Litros,
+                            COALESCE(NULLIF(LTRIM(RTRIM(cc.FotoReciboCompania)), ''), cc.FotoReciboUrl) AS FotoRecibo
+                        FROM TB_CONTROL_COMPANIAS cc
+                        LEFT JOIN TB_COMPANIAS c ON c.Id = cc.CompaniaId
+                        WHERE COALESCE(NULLIF(LTRIM(RTRIM(cc.FotoReciboCompania)), ''), cc.FotoReciboUrl) IS NOT NULL
+                          AND DATALENGTH(COALESCE(NULLIF(LTRIM(RTRIM(cc.FotoReciboCompania)), ''), cc.FotoReciboUrl)) > 500
+                          AND DATALENGTH(COALESCE(NULLIF(LTRIM(RTRIM(cc.FotoReciboCompania)), ''), cc.FotoReciboUrl)) < 420000
+                          AND ISNULL(cc.LitrosRecibidosCompania, 0) > 0
+                          AND cc.Estado = 'FINALIZADO'
+                          AND (COL_LENGTH('TB_CONTROL_COMPANIAS', 'OcrReciboEstado') IS NULL OR ISNULL(cc.OcrReciboEstado, 'COINCIDE') = 'COINCIDE')
+                        ORDER BY
+                            CASE WHEN @companiaId IS NOT NULL AND cc.CompaniaId = @companiaId THEN 0 ELSE 1 END,
+                            cc.Id DESC",
+                        new { companiaId });
+
+                    foreach (var row in rows)
+                    {
+                        string fotoEx = (string?)row.FotoRecibo ?? string.Empty;
+                        var cleanEx = LimpiarBase64Imagen(fotoEx);
+                        if (!string.IsNullOrWhiteSpace(cleanEx) && cleanEx.Length > 200 && !string.Equals(cleanEx, cleanBase64, StringComparison.Ordinal))
+                        {
+                            ejemplos.Add(((string?)row.CompaniaNombre ?? "Compañía", Convert.ToDecimal(row.Litros), fotoEx));
+                        }
+                    }
+                }
+                catch { /* Continuar sin ejemplos */ }
+            }
+
+            result.EjemplosUsados = ejemplos.Count;
+
+            var parts = new List<object>
+            {
+                new
+                {
+                    text = @"Eres un auditor experto leyendo recibos / notas de recepción / tickets de báscula de entrega de leche en plantas lácteas y queseras (compañías compradoras) de Venezuela.
+Tu ÚNICA misión es leer el TOTAL DE LITROS REALMENTE RECIBIDOS POR LA PLANTA/COMPAÑÍA en el recibo NUEVO que aparece al final.
+REGLAS ESTRICTAS:
+1. La foto puede estar rotada 90°/180° o inclinada; léela siempre en la orientación correcta.
+2. Puede ser ticket de recepción industrial, nota de entrega, ticket térmico, formato impreso o manuscrito.
+3. Si aparecen varios campos (ej. litros despachados/guía vs litros recibidos/medidos en planta, peso bruto, tara, neto), devuelve SIEMPRE los LITROS NETOS RECIBIDOS/ACEPTADOS por la compañía (los que realmente recibió la planta tras medir/pesar).
+4. Si el recibo expresa la cantidad en litros por compartimientos (ej. Tanque 1 + Tanque 2) y un Total de Litros Recibidos, devuelve el TOTAL DE LITROS RECIBIDOS.
+5. NO confundas los litros con: fecha, número de guía SADA, número de ticket/factura, temperatura, acidez/grasa/proteína, placa del camión o monto en Bs/USD.
+6. Si la imagen está muy borrosa, cortada, oscura, NO es un recibo de entrega de leche o no puedes leer con seguridad los litros recibidos, devuelve ""legible"": false y ""litrosDetectados"": null.
+7. Devuelve ÚNICAMENTE un JSON estricto sin markdown ni texto adicional:
+{
+  ""legible"": true,
+  ""litrosDetectados"": 2830,
+  ""confianza"": ""ALTA"",
+  ""observacion"": ""Se lee Total Recibido: 2.830 Lts en recibo de planta""
+}"
+                }
+            };
+
+            for (int i = 0; i < ejemplos.Count; i++)
+            {
+                var ex = ejemplos[i];
+                parts.Add(new
+                {
+                    text = $"EJEMPLO REAL DE REFERENCIA #{i + 1} (Compañía: {ex.Compania}): en este recibo real los litros recibidos confirmados fueron {ex.Litros:0.##} L. Úsalo solo como guía de formato de esta compañía."
+                });
+                parts.Add(new
+                {
+                    inline_data = new
+                    {
+                        mime_type = DetectarMimeImagen(ex.Foto),
+                        data = LimpiarBase64Imagen(ex.Foto)
+                    }
+                });
+            }
+
+            parts.Add(new
+            {
+                text = $"NUEVO RECIBO DE ENTREGA A COMPAÑÍA{(string.IsNullOrWhiteSpace(companiaNombre) ? "" : $" ({companiaNombre})")}: lee los litros netos recibidos por la compañía y responde solo el JSON."
+            });
+            parts.Add(new
+            {
+                inline_data = new
+                {
+                    mime_type = DetectarMimeImagen(base64Imagen),
+                    data = cleanBase64
+                }
+            });
+
+            var requestPayload = new
+            {
+                contents = new[] { new { parts } },
+                generationConfig = new { temperature = 0.1 }
+            };
+
+            var modelEndpoints = new[]
+            {
+                $"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={apiKeyEfectiva}",
+                $"https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key={apiKeyEfectiva}",
+                $"https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent?key={apiKeyEfectiva}"
+            };
+
+            var httpToUse = !string.IsNullOrWhiteSpace(connectionStringOverride) ? _bgHttpClient : _httpClient;
+
+            foreach (var endpoint in modelEndpoints)
+            {
+                try
+                {
+                    using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(28));
+                    var jsonContent = new StringContent(JsonSerializer.Serialize(requestPayload), Encoding.UTF8, "application/json");
+                    var response = await httpToUse.PostAsync(endpoint, jsonContent, cts.Token);
+                    if (!response.IsSuccessStatusCode) continue;
+
+                    var body = await response.Content.ReadAsStringAsync();
+                    using var doc = JsonDocument.Parse(body);
+                    var text = doc.RootElement
+                        .GetProperty("candidates")[0]
+                        .GetProperty("content")
+                        .GetProperty("parts")[0]
+                        .GetProperty("text")
+                        .GetString();
+
+                    if (string.IsNullOrWhiteSpace(text)) continue;
+
+                    var cleanJson = text.Trim();
+                    var firstBrace = cleanJson.IndexOf('{');
+                    var lastBrace = cleanJson.LastIndexOf('}');
+                    if (firstBrace >= 0 && lastBrace > firstBrace)
+                        cleanJson = cleanJson.Substring(firstBrace, lastBrace - firstBrace + 1);
+
+                    using var parsedDoc = JsonDocument.Parse(cleanJson);
+                    var root = parsedDoc.RootElement;
+
+                    bool legible = root.TryGetProperty("legible", out var legEl) && legEl.ValueKind == JsonValueKind.True;
+                    decimal? litrosLeidos = null;
+                    if (root.TryGetProperty("litrosDetectados", out var ltsEl))
+                    {
+                        if (ltsEl.ValueKind == JsonValueKind.Number && ltsEl.TryGetDecimal(out var decVal) && decVal > 0)
+                            litrosLeidos = Math.Round(decVal, 2);
+                        else if (ltsEl.ValueKind == JsonValueKind.String &&
+                                 decimal.TryParse(ltsEl.GetString()?.Replace(",", "."), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var decStr) &&
+                                 decStr > 0)
+                            litrosLeidos = Math.Round(decStr, 2);
+                    }
+                    string confianza = root.TryGetProperty("confianza", out var confEl) ? (confEl.GetString() ?? "MEDIA").ToUpperInvariant() : "MEDIA";
+                    string obs = root.TryGetProperty("observacion", out var obsEl) ? (obsEl.GetString() ?? string.Empty).Trim() : string.Empty;
+
+                    result.Exito = true;
+                    result.Confianza = confianza;
+
+                    if (!legible || !litrosLeidos.HasValue || litrosLeidos.Value <= 0 || confianza == "BAJA")
+                    {
+                        result.Legible = false;
+                        result.LitrosDetectados = litrosLeidos;
+                        result.Coincide = null;
+                        result.Estado = "ILEGIBLE";
+                        result.Mensaje = string.IsNullOrWhiteSpace(obs)
+                            ? "No se pudo leer con claridad los litros recibidos en el recibo de la compañía. Por favor confirma los litros."
+                            : $"Imagen poco legible ({obs}). Por favor confirma los litros recibidos.";
+                        return result;
+                    }
+
+                    result.Legible = true;
+                    result.LitrosDetectados = litrosLeidos;
+
+                    if (litrosIngresados.HasValue && litrosIngresados.Value > 0)
+                    {
+                        var diff = Math.Abs(litrosLeidos.Value - litrosIngresados.Value);
+                        result.Coincide = diff <= 0.5m;
+                        result.Estado = result.Coincide.Value ? "COINCIDE" : "DISCREPANCIA";
+                        result.Mensaje = result.Coincide.Value
+                            ? $"Recibo de compañía verificado con IA: coincide con {litrosLeidos.Value:0.##} L."
+                            : $"Litros registrados ({litrosIngresados.Value:0.##} L) y recibo de compañía ({litrosLeidos.Value:0.##} L) no coinciden.{(string.IsNullOrWhiteSpace(obs) ? "" : " " + obs)}";
+                    }
+                    else
+                    {
+                        result.Coincide = null;
+                        result.Estado = "COINCIDE";
+                        result.Mensaje = $"Litros recibidos detectados en el recibo: {litrosLeidos.Value:0.##} L.";
+                    }
+
+                    return result;
+                }
+                catch
+                {
+                    // Intentar siguiente modelo fallback
+                }
+            }
+
+            result.Exito = true;
+            result.Legible = false;
+            result.Estado = "ILEGIBLE";
+            result.Mensaje = "No se pudo leer el recibo de compañía en este momento. Por favor confirma manualmente los litros recibidos.";
             return result;
         }
 

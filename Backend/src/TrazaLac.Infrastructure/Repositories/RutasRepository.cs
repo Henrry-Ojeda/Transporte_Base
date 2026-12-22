@@ -161,9 +161,9 @@ namespace TrazaLac.Infrastructure.Repositories
                 "SELECT ISNULL(PrecioLitroUSD, 0) AS PrecioLitroUSD, ISNULL(PrecioLitroAcidaUSD, 0) AS PrecioLitroAcidaUSD, ISNULL(TieneDosTiposLeche, 0) AS TieneDosTiposLeche, ISNULL(PrecioBufalaLitroUSD, 0) AS PrecioBufalaLitroUSD, UPPER(ISNULL(NULLIF(LTRIM(RTRIM(TipoLeche)), ''), 'VACA')) AS TipoLecheFinca FROM TB_FINCAS WHERE Id = @fincaId", new { fincaId = dto.FincaId });
 
             string tipoLecheFinca = Convert.ToString(fincaInfo?.TipoLecheFinca ?? "VACA").Trim().ToUpperInvariant();
-            string tipoLecheEfectivo = !string.IsNullOrWhiteSpace(dto.TipoLeche)
-                ? dto.TipoLeche.Trim().ToUpper()
-                : (tipoLecheFinca == "BUFALA" ? "BUFALA" : "VACA");
+            bool fincaEsDual = fincaInfo?.TieneDosTiposLeche != null && Convert.ToBoolean(fincaInfo.TieneDosTiposLeche);
+            string tipoLecheEfectivo = ValidacionRecoleccionHelper.ResolverTipoLecheSegunFinca(
+                tipoLecheFinca, fincaEsDual, dto.TipoLeche);
             decimal precioBufalaFinca = (decimal)(fincaInfo?.PrecioBufalaLitroUSD ?? 0.0m);
             decimal precioBase = (tipoLecheEfectivo == "BUFALA" && precioBufalaFinca > 0m)
                 ? precioBufalaFinca
@@ -425,9 +425,9 @@ namespace TrazaLac.Infrastructure.Repositories
                         "SELECT ISNULL(PrecioLitroUSD, 0) AS PrecioLitroUSD, ISNULL(PrecioLitroAcidaUSD, 0) AS PrecioLitroAcidaUSD, ISNULL(TieneDosTiposLeche, 0) AS TieneDosTiposLeche, ISNULL(PrecioBufalaLitroUSD, 0) AS PrecioBufalaLitroUSD, UPPER(ISNULL(NULLIF(LTRIM(RTRIM(TipoLeche)), ''), 'VACA')) AS TipoLecheFinca FROM TB_FINCAS WHERE Id = @actualFincaId", new { actualFincaId }, transaction);
 
                     string tipoLecheFinca = Convert.ToString(fincaInfo?.TipoLecheFinca ?? "VACA").Trim().ToUpperInvariant();
-                    string tipoLecheEfectivo = !string.IsNullOrWhiteSpace(item.TipoLeche)
-                        ? item.TipoLeche.Trim().ToUpper()
-                        : (tipoLecheFinca == "BUFALA" ? "BUFALA" : "VACA");
+                    bool fincaEsDualMasivo = fincaInfo?.TieneDosTiposLeche != null && Convert.ToBoolean(fincaInfo.TieneDosTiposLeche);
+                    string tipoLecheEfectivo = ValidacionRecoleccionHelper.ResolverTipoLecheSegunFinca(
+                        tipoLecheFinca, fincaEsDualMasivo, item.TipoLeche);
 
                     // REGLA 3 + REGLA 2 dentro del lote masivo
                     await ValidacionRecoleccionHelper.ValidarFincaBloqueadaPorOtroChoferAbiertoAsync(
@@ -628,12 +628,15 @@ namespace TrazaLac.Infrastructure.Repositories
 
             bool esAcidaFinal = dto.EsAcida ?? (bool)ruta.EsAcida;
             bool esDiferidoFinal = dto.EsDiferido ?? (bool)(ruta.EsDiferido ?? false);
-            string tipoLecheFinal = !string.IsNullOrWhiteSpace(dto.TipoLeche)
-                ? dto.TipoLeche.Trim().ToUpper()
-                : ((string?)ruta.TipoLeche ?? "VACA");
-
             var fincaInfo = await connection.QueryFirstOrDefaultAsync<dynamic>(
                 "SELECT ISNULL(PrecioLitroUSD, 0) AS PrecioLitroUSD, ISNULL(PrecioLitroAcidaUSD, 0) AS PrecioLitroAcidaUSD, ISNULL(TieneDosTiposLeche, 0) AS TieneDosTiposLeche, ISNULL(PrecioBufalaLitroUSD, 0) AS PrecioBufalaLitroUSD, UPPER(ISNULL(NULLIF(LTRIM(RTRIM(TipoLeche)), ''), 'VACA')) AS TipoLecheFinca FROM TB_FINCAS WHERE Id = @fincaFinal", new { fincaFinal });
+
+            string tipoSolicitadoEdit = !string.IsNullOrWhiteSpace(dto.TipoLeche)
+                ? dto.TipoLeche.Trim().ToUpper()
+                : ((string?)ruta.TipoLeche ?? "VACA");
+            bool fincaEditDual = fincaInfo?.TieneDosTiposLeche != null && Convert.ToBoolean(fincaInfo.TieneDosTiposLeche);
+            string tipoLecheFinal = ValidacionRecoleccionHelper.ResolverTipoLecheSegunFinca(
+                Convert.ToString(fincaInfo?.TipoLecheFinca ?? "VACA"), fincaEditDual, tipoSolicitadoEdit);
 
             decimal precioBufalaFinal = (decimal)(fincaInfo?.PrecioBufalaLitroUSD ?? 0m);
             decimal precioBase = (tipoLecheFinal == "BUFALA" && precioBufalaFinal > 0m)

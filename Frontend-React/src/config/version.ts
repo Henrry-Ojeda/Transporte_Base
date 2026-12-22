@@ -21,12 +21,12 @@ export interface VersionInfo {
 
 export const VERSION_DATA: VersionInfo = {
   major: 3,
-  minor: 112,
-  patch: 1,
-  tag: 'v3.112.1',
+  minor: 113,
+  patch: 0,
+  tag: 'v3.113.0',
   ultimaActualizacion: '2026-12-22',
   tipoUltimoCambio: 'DISEÑO_LOGICA',
-  descripcion: 'v3.112.1: Edición de fecha y ruta logística para chofer estrictamente en tickets ABIERTO creados por él mismo (Backend RBAC + PWA + Expo), flujo guiado 1-2-3 redirigiendo a Inicio al crear ticket, y blindaje offline en Expo (caché SQLite viajes_hoy_cache, restauración al cancelar, fusión de tickets locales y confirmación anti-toque accidental).',
+  descripcion: 'v3.113.0: Blindaje autoritativo de TipoLeche en Backend (fuerza VACA/BUFALA según finca fija y precio Búfala) + ocultación del selector en fincas no Duales en Web/PWA/Expo; y verificación IA Gemini para recibos de entrega a compañías (Few-Shot por compañía, botón 1 clic "Usar X L del recibo", análisis en segundo plano + Push y alerta roja en Receptoría).',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

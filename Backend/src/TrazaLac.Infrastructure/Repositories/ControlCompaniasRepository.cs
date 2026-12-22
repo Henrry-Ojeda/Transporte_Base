@@ -5,6 +5,7 @@ using Dapper;
 using Microsoft.Extensions.Configuration;
 using TrazaLac.Core.DTOs;
 using TrazaLac.Core.Entities;
+using TrazaLac.Infrastructure.Services;
 
 namespace TrazaLac.Infrastructure.Repositories
 {
@@ -26,12 +27,17 @@ namespace TrazaLac.Infrastructure.Repositories
         private readonly string _connectionString;
         private readonly ILibroEntregasSyncRepository _libroEntregasSync;
         private readonly IAuditoriaOperativaRepository _auditoria;
+        private readonly IGeminiOcrService? _geminiOcrService;
+        private readonly IFirebaseFcmService? _fcmService;
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _ensuredOcrCompania = new();
 
         public ControlCompaniasRepository(
             IConfiguration configuration,
             TrazaLac.Core.Interfaces.ITenantService? tenantService = null,
             ILibroEntregasSyncRepository? libroEntregasSync = null,
-            IAuditoriaOperativaRepository? auditoria = null)
+            IAuditoriaOperativaRepository? auditoria = null,
+            IGeminiOcrService? geminiOcrService = null,
+            IFirebaseFcmService? fcmService = null)
         {
             _connectionString = tenantService?.GetConnectionString()
                 ?? configuration.GetConnectionString("DefaultConnection")
@@ -39,11 +45,163 @@ namespace TrazaLac.Infrastructure.Repositories
                 ?? "Server=DESKTOP-0F548CM;Database=BD_TRANSPORTE_V2;Trusted_Connection=True;TrustServerCertificate=True;";
             _libroEntregasSync = libroEntregasSync ?? new LibroEntregasSyncRepository();
             _auditoria = auditoria ?? new AuditoriaOperativaRepository(configuration, tenantService);
+            _geminiOcrService = geminiOcrService;
+            _fcmService = fcmService;
+        }
+
+        private async Task EnsureOcrReciboCompaniaColumnsAsync(SqlConnection connection)
+        {
+            var key = connection.ConnectionString ?? "default";
+            if (_ensuredOcrCompania.ContainsKey(key)) return;
+            try
+            {
+                await connection.ExecuteAsync(@"
+                    IF COL_LENGTH('dbo.TB_CONTROL_COMPANIAS', 'OcrReciboEstado') IS NULL
+                        ALTER TABLE dbo.TB_CONTROL_COMPANIAS ADD OcrReciboEstado NVARCHAR(20) NULL;
+                    IF COL_LENGTH('dbo.TB_CONTROL_COMPANIAS', 'OcrReciboLitrosDetectados') IS NULL
+                        ALTER TABLE dbo.TB_CONTROL_COMPANIAS ADD OcrReciboLitrosDetectados DECIMAL(12,2) NULL;
+                    IF COL_LENGTH('dbo.TB_CONTROL_COMPANIAS', 'OcrReciboMensaje') IS NULL
+                        ALTER TABLE dbo.TB_CONTROL_COMPANIAS ADD OcrReciboMensaje NVARCHAR(500) NULL;
+                    IF COL_LENGTH('dbo.TB_CONTROL_COMPANIAS', 'OcrReciboVerificadoAt') IS NULL
+                        ALTER TABLE dbo.TB_CONTROL_COMPANIAS ADD OcrReciboVerificadoAt DATETIME NULL;");
+                _ensuredOcrCompania[key] = true;
+            }
+            catch { /* Tolerante */ }
+        }
+
+        private void DispararVerificacionOcrCompaniaBackground(
+            long controlCompaniaId,
+            int companiaId,
+            string companiaNombre,
+            int choferId,
+            DateTime fechaOperativa,
+            decimal litrosRegistrados,
+            string fotoBase64)
+        {
+            if (_geminiOcrService == null || string.IsNullOrWhiteSpace(fotoBase64) || fotoBase64.Length < 100) return;
+
+            var connStr = _connectionString;
+            var ocrSvc = _geminiOcrService;
+            var fcmSvc = _fcmService;
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var res = await ocrSvc.LeerLitrosReciboCompaniaAsync(
+                        fotoBase64,
+                        companiaId,
+                        litrosRegistrados,
+                        companiaNombre,
+                        connStr);
+
+                    if (!res.Activo || string.IsNullOrWhiteSpace(res.Estado)) return;
+
+                    using var conn = new SqlConnection(connStr);
+                    await conn.OpenAsync();
+                    await EnsureOcrReciboCompaniaColumnsAsync(conn);
+
+                    var msgRecortado = string.IsNullOrWhiteSpace(res.Mensaje)
+                        ? null
+                        : (res.Mensaje.Length > 480 ? res.Mensaje.Substring(0, 480) : res.Mensaje);
+
+                    await conn.ExecuteAsync(@"
+                        UPDATE TB_CONTROL_COMPANIAS
+                        SET OcrReciboEstado = @estado,
+                            OcrReciboLitrosDetectados = @litrosDet,
+                            OcrReciboMensaje = @msg,
+                            OcrReciboVerificadoAt = DATEADD(hour, -4, GETUTCDATE())
+                        WHERE Id = @controlCompaniaId",
+                        new
+                        {
+                            estado = res.Estado,
+                            litrosDet = res.LitrosDetectados,
+                            msg = msgRecortado,
+                            controlCompaniaId
+                        });
+
+                    if (string.Equals(res.Estado, "DISCREPANCIA", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var compNom = string.IsNullOrWhiteSpace(companiaNombre) ? $"Compañía #{companiaId}" : companiaNombre;
+                        var ltsDetTxt = res.LitrosDetectados.HasValue ? $"{res.LitrosDetectados.Value:0.##} L" : "otro valor";
+                        var titulo = $"⚠️ Recibo de entrega no coincide — {compNom}";
+                        var mensaje = $"Entrega #{controlCompaniaId} ({fechaOperativa:dd/MM/yyyy}): se registraron {litrosRegistrados:0.##} L, pero el recibo de {compNom} indica {ltsDetTxt}. Por favor validar en Receptoría.";
+
+                        // Notificar al chofer y a los usuarios con permiso de Receptoría/Admin
+                        var destinatarios = (await conn.QueryAsync<int>(@"
+                            SELECT DISTINCT u.Id
+                            FROM TB_USUARIOS u
+                            LEFT JOIN TB_ROLES r ON r.Nombre = u.Rol
+                            LEFT JOIN TB_ROL_PERMISOS rp ON rp.RolId = r.Id
+                            LEFT JOIN TB_PERMISOS p ON p.Id = rp.PermisoId
+                            WHERE u.Activo = 1
+                              AND (
+                                    u.Id = @choferId
+                                    OR UPPER(ISNULL(u.Rol, '')) IN ('ADMIN', 'SUPERADMIN', 'ADMINISTRADOR')
+                                    OR p.Codigo IN ('ENTREGAS_EDITAR', 'RECEPTORIA_VER')
+                              )",
+                            new { choferId })).Distinct().Where(x => x > 0).ToList();
+
+                        var usuariosNotificados = new List<int>();
+                        foreach (var uid in destinatarios)
+                        {
+                            var ins = await conn.ExecuteAsync(@"
+                                IF NOT EXISTS (
+                                    SELECT 1 FROM TB_NOTIFICACIONES_MOVIL WITH (UPDLOCK, HOLDLOCK)
+                                    WHERE UsuarioId = @UsuarioId
+                                      AND Tipo = 'OCR_RECIBO_COMPANIA_DISCREPANCIA'
+                                      AND ReferenciaId = @ReferenciaId
+                                      AND Mensaje = @Mensaje
+                                      AND CreatedAt >= DATEADD(hour, -24, GETDATE())
+                                )
+                                INSERT INTO TB_NOTIFICACIONES_MOVIL (UsuarioId, Tipo, Titulo, Mensaje, FechaOperativa, ReferenciaId, Leido, CreatedAt)
+                                VALUES (@UsuarioId, 'OCR_RECIBO_COMPANIA_DISCREPANCIA', @Titulo, @Mensaje, @FechaOperativa, @ReferenciaId, 0, GETDATE())",
+                                new
+                                {
+                                    UsuarioId = uid,
+                                    Titulo = titulo,
+                                    Mensaje = mensaje,
+                                    FechaOperativa = fechaOperativa,
+                                    ReferenciaId = controlCompaniaId
+                                });
+                            if (ins > 0) usuariosNotificados.Add(uid);
+                        }
+
+                        if (usuariosNotificados.Count > 0 && fcmSvc != null && fcmSvc.EstaConfigurado)
+                        {
+                            var tokens = (await conn.QueryAsync<string>(@"
+                                IF OBJECT_ID('TB_PUSH_TOKENS') IS NOT NULL
+                                    SELECT DISTINCT Token FROM TB_PUSH_TOKENS WHERE Activo = 1 AND UsuarioId IN @ids",
+                                new { ids = usuariosNotificados })).ToList();
+
+                            var payloadData = new Dictionary<string, string>
+                            {
+                                ["tipo"] = "OCR_RECIBO_COMPANIA_DISCREPANCIA",
+                                ["controlCompaniaId"] = controlCompaniaId.ToString(),
+                                ["companiaId"] = companiaId.ToString()
+                            };
+
+                            foreach (var tk in tokens)
+                            {
+                                var (_, invalido, _) = await fcmSvc.EnviarPushAsync(tk, titulo, mensaje, payloadData);
+                                if (invalido)
+                                {
+                                    await conn.ExecuteAsync(
+                                        "UPDATE TB_PUSH_TOKENS SET Activo = 0, UpdatedAt = GETDATE() WHERE Token = @tk",
+                                        new { tk });
+                                }
+                            }
+                        }
+                    }
+                }
+                catch { /* Nunca bloquear la confirmación de entrega */ }
+            });
         }
 
         public async Task<IEnumerable<ControlCompaniaDto>> ObtenerTodosAsync(DateTime? fecha = null, DateTime? fechaInicio = null, DateTime? fechaFin = null, string? estado = null, int? usuarioId = null, int? companiaId = null, int? cicloId = null)
         {
             using var connection = new SqlConnection(_connectionString);
+            await EnsureOcrReciboCompaniaColumnsAsync(connection);
             var query = @"
                 SELECT 
                     cc.Id,
@@ -70,6 +228,11 @@ namespace TrazaLac.Infrastructure.Repositories
                     END AS CodigoTicket,
                     CAST(ISNULL(c.EsPrincipal, 0) AS BIT) AS EsPrincipal,
                     cc.FotoReciboUrl,
+                    cc.FotoReciboCompania,
+                    cc.OcrReciboEstado,
+                    cc.OcrReciboLitrosDetectados,
+                    cc.OcrReciboMensaje,
+                    cc.OcrReciboVerificadoAt,
                     cc.CreatedAt
                 FROM TB_CONTROL_COMPANIAS cc
                 LEFT JOIN TB_USUARIOS u ON cc.UsuarioId = u.Id
@@ -144,6 +307,7 @@ namespace TrazaLac.Infrastructure.Repositories
         public async Task<ControlCompaniaDto?> ObtenerPorIdAsync(long id)
         {
             using var connection = new SqlConnection(_connectionString);
+            await EnsureOcrReciboCompaniaColumnsAsync(connection);
             var query = @"
                 SELECT 
                     cc.Id,
@@ -169,6 +333,11 @@ namespace TrazaLac.Infrastructure.Repositories
                     END AS CodigoTicket,
                     CAST(ISNULL(c.EsPrincipal, 0) AS BIT) AS EsPrincipal,
                     cc.FotoReciboUrl,
+                    cc.FotoReciboCompania,
+                    cc.OcrReciboEstado,
+                    cc.OcrReciboLitrosDetectados,
+                    cc.OcrReciboMensaje,
+                    cc.OcrReciboVerificadoAt,
                     cc.CreatedAt
                 FROM TB_CONTROL_COMPANIAS cc
                 LEFT JOIN TB_USUARIOS u ON cc.UsuarioId = u.Id
@@ -213,6 +382,7 @@ namespace TrazaLac.Infrastructure.Repositories
         public async Task<IEnumerable<ControlCompaniaDto>> ObtenerTicketsActivosChoferAsync(int choferId, long? controlRutaId = null)
         {
             using var connection = new SqlConnection(_connectionString);
+            await EnsureOcrReciboCompaniaColumnsAsync(connection);
             var query = @"
                 SELECT 
                     cc.Id,
@@ -238,6 +408,11 @@ namespace TrazaLac.Infrastructure.Repositories
                     END AS CodigoTicket,
                     CAST(ISNULL(c.EsPrincipal, 0) AS BIT) AS EsPrincipal,
                     cc.FotoReciboUrl,
+                    cc.FotoReciboCompania,
+                    cc.OcrReciboEstado,
+                    cc.OcrReciboLitrosDetectados,
+                    cc.OcrReciboMensaje,
+                    cc.OcrReciboVerificadoAt,
                     cc.CreatedAt
                 FROM TB_CONTROL_COMPANIAS cc
                 LEFT JOIN TB_USUARIOS u ON cc.UsuarioId = u.Id
@@ -546,6 +721,17 @@ namespace TrazaLac.Infrastructure.Repositories
                 ? dto.Desgloses[0].CompaniaId
                 : control.CompaniaId;
 
+            await EnsureOcrReciboCompaniaColumnsAsync(connection);
+            var fotoReciboEfectiva = !string.IsNullOrWhiteSpace(dto.FotoReciboCompania)
+                ? dto.FotoReciboCompania
+                : dto.FotoReciboUrl;
+            var ocrEstadoNorm = string.IsNullOrWhiteSpace(dto.OcrReciboEstado)
+                ? null
+                : dto.OcrReciboEstado.Trim().ToUpperInvariant();
+            var ocrMsgNorm = string.IsNullOrWhiteSpace(dto.OcrReciboMensaje)
+                ? null
+                : (dto.OcrReciboMensaje.Length > 480 ? dto.OcrReciboMensaje.Substring(0, 480) : dto.OcrReciboMensaje);
+
             var rows = await connection.ExecuteAsync(@"
                 UPDATE TB_CONTROL_COMPANIAS
                 SET CompaniaId = @targetComp,
@@ -559,12 +745,46 @@ namespace TrazaLac.Infrastructure.Repositories
                     FotoReciboUrl = ISNULL(@fotoReciboUrl, FotoReciboUrl),
                     FotoExamenLeche = COALESCE(@fotoExamenLeche, FotoExamenLeche),
                     FotoReciboCompania = COALESCE(@fotoReciboCompania, FotoReciboCompania),
+                    OcrReciboEstado = COALESCE(@ocrEstadoNorm, OcrReciboEstado),
+                    OcrReciboLitrosDetectados = COALESCE(@ocrLitros, OcrReciboLitrosDetectados),
+                    OcrReciboMensaje = COALESCE(@ocrMsgNorm, OcrReciboMensaje),
+                    OcrReciboVerificadoAt = CASE WHEN @ocrEstadoNorm IS NOT NULL THEN DATEADD(hour, -4, GETUTCDATE()) ELSE OcrReciboVerificadoAt END,
                     ModifiedAt = GETDATE(),
                     ModifiedBy = @modificadoPor
                 WHERE Id = @id",
-                new { targetComp, recibidos, diferencia, porcentaje, tipoFinal, obsFinal, fotoReciboUrl = dto.FotoReciboUrl ?? dto.FotoReciboCompania, fotoExamenLeche = dto.FotoExamenLeche, fotoReciboCompania = dto.FotoReciboCompania ?? dto.FotoReciboUrl, modificadoPor, id });
+                new
+                {
+                    targetComp,
+                    recibidos,
+                    diferencia,
+                    porcentaje,
+                    tipoFinal,
+                    obsFinal,
+                    fotoReciboUrl = fotoReciboEfectiva,
+                    fotoExamenLeche = dto.FotoExamenLeche,
+                    fotoReciboCompania = fotoReciboEfectiva,
+                    ocrEstadoNorm,
+                    ocrLitros = dto.OcrReciboLitrosDetectados,
+                    ocrMsgNorm,
+                    modificadoPor,
+                    id
+                });
 
             var compDestino = await connection.ExecuteScalarAsync<string>("SELECT Nombre FROM TB_COMPANIAS WHERE Id = @companiaId", new { companiaId = targetComp }) ?? "compañía";
+
+            // Si se adjuntó foto del recibo de entrega y no vino verificado online (ej. modo offline o cliente anterior),
+            // analizar en segundo plano con Gemini IA y notificar si existe discrepancia.
+            if (rows > 0 && !string.IsNullOrWhiteSpace(fotoReciboEfectiva) && string.IsNullOrWhiteSpace(ocrEstadoNorm))
+            {
+                DispararVerificacionOcrCompaniaBackground(
+                    id,
+                    targetComp,
+                    compDestino,
+                    Convert.ToInt32(control.UsuarioId ?? 0),
+                    (DateTime)control.Fecha,
+                    recibidos,
+                    fotoReciboEfectiva);
+            }
             var compDestinoUpper = compDestino.Trim().ToUpperInvariant();
             bool esDestinoReceptoria = compDestinoUpper.Contains("RECEPTORIA") || compDestinoUpper.Contains("RECEPTORÃA") || compDestinoUpper.Contains("PLANTA PRINCIPAL");
 
@@ -738,6 +958,19 @@ namespace TrazaLac.Infrastructure.Repositories
                 porcentaje = despachados > 0 ? Math.Round((Math.Abs(diferencia) * 100.0m) / despachados, 2) : 0.00m;
             }
 
+            await EnsureOcrReciboCompaniaColumnsAsync(connection);
+            decimal? ocrDetActual = control.OcrReciboLitrosDetectados != null ? Convert.ToDecimal(control.OcrReciboLitrosDetectados) : (decimal?)null;
+            string? ocrEstadoRecalc = (string?)control.OcrReciboEstado;
+            string? ocrMsgRecalc = (string?)control.OcrReciboMensaje;
+            if (recibidos.HasValue && ocrDetActual.HasValue && ocrDetActual.Value > 0)
+            {
+                bool coincideAhora = Math.Abs(ocrDetActual.Value - recibidos.Value) <= 0.5m;
+                ocrEstadoRecalc = coincideAhora ? "COINCIDE" : "DISCREPANCIA";
+                ocrMsgRecalc = coincideAhora
+                    ? $"Recibo verificado: litros corregidos coinciden con {ocrDetActual.Value:0.##} L."
+                    : $"Litros registrados ({recibidos.Value:0.##} L) y recibo ({ocrDetActual.Value:0.##} L) no coinciden.";
+            }
+
             var rows = await connection.ExecuteAsync(@"
                 UPDATE TB_CONTROL_COMPANIAS
                 SET Fecha = @fecha,
@@ -752,10 +985,12 @@ namespace TrazaLac.Infrastructure.Repositories
                     TipoLeche = @tipoLeche,
                     Observacion = @observacion,
                     FotoReciboUrl = ISNULL(@fotoReciboUrl, FotoReciboUrl),
+                    OcrReciboEstado = @ocrEstadoRecalc,
+                    OcrReciboMensaje = @ocrMsgRecalc,
                     ModifiedAt = GETDATE(),
                     ModifiedBy = @modificadoPor
                 WHERE Id = @id",
-                new { fecha, choferId, companiaId, cicloIdEfectivo, despachados, recibidos, diferencia, porcentaje, estado, tipoLeche, observacion, fotoReciboUrl = dto.FotoReciboUrl, modificadoPor, id });
+                new { fecha, choferId, companiaId, cicloIdEfectivo, despachados, recibidos, diferencia, porcentaje, estado, tipoLeche, observacion, fotoReciboUrl = dto.FotoReciboUrl, ocrEstadoRecalc, ocrMsgRecalc, modificadoPor, id });
 
             // Sincronizar SIEMPRE la fecha, CicloId y datos en TB_ENTREGAS_COMPANIA si existe entrega vinculada
             if (rows > 0)

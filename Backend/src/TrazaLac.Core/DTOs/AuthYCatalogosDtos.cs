@@ -194,6 +194,9 @@ namespace TrazaLac.Core.DTOs
         public int? LitrosOriginales { get; set; }
         public string? FotoComprobante { get; set; }
         public string? FotosEvidenciaJson { get; set; }
+        public string? OcrReciboEstado { get; set; }
+        public decimal? OcrReciboLitrosDetectados { get; set; }
+        public string? OcrReciboMensaje { get; set; }
         public DateTime? CreatedAt { get; set; }
         public DateTime? ModifiedAt { get; set; }
     }

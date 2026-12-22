@@ -2488,6 +2488,13 @@ export const AppMovilPage: React.FC = () => {
   });
   const [busquedaFinca, setBusquedaFinca] = useState('');
   const [fotoReciboVerModal, setFotoReciboVerModal] = useState<string | null>(null);
+  const [analizandoReciboIa, setAnalizandoReciboIa] = useState<boolean>(false);
+  const [ocrReciboResultado, setOcrReciboResultado] = useState<{
+    estado?: 'COINCIDE' | 'DISCREPANCIA' | 'ILEGIBLE' | null;
+    litrosDetectados?: number | null;
+    mensaje?: string | null;
+    confirmadoManual?: boolean;
+  } | null>(null);
   const [rotacionFotoModal, setRotacionFotoModal] = useState<number>(0);
   const [abriendoTraspaso, setAbriendoTraspaso] = useState<boolean>(false);
   const [abriendoEntregaDirecta, setAbriendoEntregaDirecta] = useState<boolean>(false);
@@ -2718,7 +2725,121 @@ export const AppMovilPage: React.FC = () => {
     try {
       const base64 = await comprimirImagenMovil(file);
       setFormCarga((prev) => ({ ...prev, fotoRecibo: base64 }));
+      setOcrReciboResultado(null);
       toast.success('Foto del comprobante/recibo adjuntada');
+
+      // Si hay conexión, verificar litros con Gemini IA automáticamente (si no hay señal, guarda normal offline y el servidor valida al sincronizar)
+      if (typeof navigator !== 'undefined' && navigator.onLine) {
+        setAnalizandoReciboIa(true);
+        try {
+          const litrosAct = Number(formCarga.litros || 0);
+          const fObj = fincas.find((f) => Number(f.id) === Number(formCarga.fincaId));
+          const resOcr = await operacionesApi.ocrReciboFinca({
+            imagenBase64: base64,
+            fincaId: formCarga.fincaId > 0 ? Number(formCarga.fincaId) : undefined,
+            litrosIngresados: litrosAct > 0 ? litrosAct : undefined,
+            fincaNombre: fObj?.nombre,
+          });
+          if (!resOcr?.activo) {
+            setOcrReciboResultado(null);
+          } else if (resOcr.legible && resOcr.litrosDetectados && resOcr.litrosDetectados > 0) {
+            if (litrosAct <= 0) {
+              setFormCarga((prev) => ({ ...prev, litros: String(resOcr.litrosDetectados) }));
+              setOcrReciboResultado({
+                estado: 'COINCIDE',
+                litrosDetectados: resOcr.litrosDetectados,
+                mensaje: `Recibo leído con IA: ${resOcr.litrosDetectados} L`,
+                confirmadoManual: true,
+              });
+              toast.success(`🤖 Recibo leído: ${resOcr.litrosDetectados} L asignados automáticamente`);
+            } else if (Math.abs(resOcr.litrosDetectados - litrosAct) <= 0.5) {
+              setOcrReciboResultado({
+                estado: 'COINCIDE',
+                litrosDetectados: resOcr.litrosDetectados,
+                mensaje: resOcr.mensaje || `Recibo verificado: coincide con ${resOcr.litrosDetectados} L`,
+                confirmadoManual: true,
+              });
+              toast.success(`✅ Recibo verificado con IA (${resOcr.litrosDetectados} L)`);
+            } else {
+              const swalDiff = await Swal.fire({
+                icon: 'warning',
+                title: '⚠️ Litros y Recibo NO coinciden',
+                html: `<div style="text-align:left;font-size:13.5px;line-height:1.5;">
+                  <p>Los litros ingresados no coinciden con la lectura del recibo:</p>
+                  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0;">
+                    <div style="background:#f1f5f9;padding:8px;border-radius:8px;text-align:center;">
+                      <div style="font-size:11px;color:#64748b;font-weight:700;">INGRESADO</div>
+                      <div style="font-size:18px;font-weight:900;color:#0f172a;">${litrosAct.toLocaleString('es-VE')} L</div>
+                    </div>
+                    <div style="background:#fef2f2;padding:8px;border-radius:8px;border:1px solid #fca5a5;text-align:center;">
+                      <div style="font-size:11px;color:#b91c1c;font-weight:700;">RECIBO (IA)</div>
+                      <div style="font-size:18px;font-weight:900;color:#dc2626;">${Number(resOcr.litrosDetectados).toLocaleString('es-VE')} L</div>
+                    </div>
+                  </div>
+                  <p style="font-size:12px;color:#475569;">Por favor confirma los litros antes de guardar.</p>
+                </div>`,
+                showDenyButton: true,
+                showCancelButton: true,
+                confirmButtonText: `Usar ${resOcr.litrosDetectados} L del recibo`,
+                denyButtonText: `Confirmar ${litrosAct} L igual`,
+                cancelButtonText: '📸 Otra foto',
+                confirmButtonColor: '#059669',
+                denyButtonColor: '#d97706',
+                cancelButtonColor: '#64748b',
+              });
+              if (swalDiff.isConfirmed) {
+                setFormCarga((prev) => ({ ...prev, litros: String(resOcr.litrosDetectados) }));
+                setOcrReciboResultado({
+                  estado: 'COINCIDE',
+                  litrosDetectados: resOcr.litrosDetectados,
+                  mensaje: `Litros corregidos al valor del recibo (${resOcr.litrosDetectados} L).`,
+                  confirmadoManual: true,
+                });
+              } else if (swalDiff.isDenied) {
+                setOcrReciboResultado({
+                  estado: 'DISCREPANCIA',
+                  litrosDetectados: resOcr.litrosDetectados,
+                  mensaje: resOcr.mensaje || `Ingresado ${litrosAct} L vs Recibo IA ${resOcr.litrosDetectados} L (confirmado manual).`,
+                  confirmadoManual: true,
+                });
+              } else {
+                setFormCarga((prev) => ({ ...prev, fotoRecibo: '' }));
+                setOcrReciboResultado(null);
+              }
+            }
+          } else {
+            // No entendió la imagen: pedir confirmar los litros
+            const swalIleg = await Swal.fire({
+              icon: 'info',
+              title: '📷 No se pudo leer bien el recibo',
+              text:
+                (resOcr?.mensaje || 'La imagen del recibo no se entiende con claridad.') +
+                (litrosAct > 0 ? `\n\n¿Confirmas que los litros correctos son ${litrosAct.toLocaleString('es-VE')} L?` : ''),
+              showCancelButton: true,
+              confirmButtonText: litrosAct > 0 ? `✅ Sí, confirmo ${litrosAct} L` : 'Continuar',
+              cancelButtonText: '📸 Tomar otra foto',
+              confirmButtonColor: '#2563eb',
+              cancelButtonColor: '#64748b',
+            });
+            if (swalIleg.isConfirmed) {
+              setOcrReciboResultado({
+                estado: 'ILEGIBLE',
+                litrosDetectados: null,
+                mensaje: resOcr?.mensaje || 'Imagen poco legible; litros confirmados manualmente.',
+                confirmadoManual: true,
+              });
+            } else {
+              setFormCarga((prev) => ({ ...prev, fotoRecibo: '' }));
+              setOcrReciboResultado(null);
+            }
+          }
+        } catch {
+          // Si falla la red/timeout, nunca bloquear al chofer (el backend validará al sincronizar)
+          setOcrReciboResultado(null);
+        } finally {
+          setAnalizandoReciboIa(false);
+        }
+      }
     } catch (err) {
       toast.error('No se pudo procesar la foto');
     }
@@ -6352,6 +6473,49 @@ export const AppMovilPage: React.FC = () => {
       return;
     }
 
+    // Si hay foto del recibo y el usuario cambió los litros después de la lectura IA, volver a confirmar discrepancia
+    let ocrFinalParaGuardar = ocrReciboResultado;
+    if (formCarga.fotoRecibo && ocrReciboResultado?.litrosDetectados && ocrReciboResultado.litrosDetectados > 0) {
+      const coincideAhora = Math.abs(ocrReciboResultado.litrosDetectados - litrosNum) <= 0.5;
+      if (coincideAhora) {
+        ocrFinalParaGuardar = {
+          ...ocrReciboResultado,
+          estado: 'COINCIDE',
+          confirmadoManual: true,
+        };
+      } else if (!ocrReciboResultado.confirmadoManual || ocrReciboResultado.estado === 'COINCIDE') {
+        const resConf = await Swal.fire({
+          icon: 'warning',
+          title: '⚠️ Confirma los litros vs el recibo',
+          text: `Escribiste ${litrosNum.toLocaleString('es-VE')} L pero el recibo leído indica ${Number(ocrReciboResultado.litrosDetectados).toLocaleString('es-VE')} L. ¿Cómo deseas continuar?`,
+          showDenyButton: true,
+          showCancelButton: true,
+          confirmButtonText: `Usar ${ocrReciboResultado.litrosDetectados} L`,
+          denyButtonText: `Confirmar ${litrosNum} L igual`,
+          cancelButtonText: 'Cancelar',
+          confirmButtonColor: '#059669',
+          denyButtonColor: '#d97706',
+        });
+        if (resConf.isConfirmed) {
+          setFormCarga((prev) => ({ ...prev, litros: String(ocrReciboResultado.litrosDetectados) }));
+          setOcrReciboResultado({ ...ocrReciboResultado, estado: 'COINCIDE', confirmadoManual: true });
+          toast.info(`Litros ajustados a ${ocrReciboResultado.litrosDetectados} L. Presiona Guardar para confirmar.`);
+          return;
+        }
+        if (resConf.isDenied) {
+          ocrFinalParaGuardar = {
+            ...ocrReciboResultado,
+            estado: 'DISCREPANCIA',
+            mensaje: `Ingresado ${litrosNum} L vs Recibo IA ${ocrReciboResultado.litrosDetectados} L.`,
+            confirmadoManual: true,
+          };
+          setOcrReciboResultado(ocrFinalParaGuardar);
+        } else {
+          return;
+        }
+      }
+    }
+
     const fechaAUsarPre = (viajeActivo?.fecha ? viajeActivo.fecha.split('T')[0] : (formCarga.fecha || hoyStr)).split('T')[0];
     const rawTicketPre = viajeActivo?.id || viajeSeleccionadoId || (viajesChofer.length > 0 ? viajesChofer[0].id : 0);
     const ticketIdPre = ticketsLocales.resolverId(rawTicketPre) || rawTicketPre;
@@ -6683,6 +6847,9 @@ export const AppMovilPage: React.FC = () => {
             temperatura: formCarga.temperatura ? Number(formCarga.temperatura) : undefined,
             fotoComprobante: formCarga.fotoRecibo && formCarga.fotoRecibo !== '[EN_INDEXEDDB]' ? formCarga.fotoRecibo : undefined,
             fotosEvidenciaJson: formCarga.fotosEvidencia && formCarga.fotosEvidencia.length > 0 ? JSON.stringify(formCarga.fotosEvidencia) : undefined,
+            ocrReciboEstado: formCarga.fotoRecibo ? ocrFinalParaGuardar?.estado || undefined : undefined,
+            ocrReciboLitrosDetectados: formCarga.fotoRecibo ? ocrFinalParaGuardar?.litrosDetectados ?? undefined : undefined,
+            ocrReciboMensaje: formCarga.fotoRecibo ? ocrFinalParaGuardar?.mensaje || undefined : undefined,
             latitud: gpsCaptura?.latitud,
             longitud: gpsCaptura?.longitud,
             precisionMetros: gpsCaptura?.precisionMetros,
@@ -17888,6 +18055,7 @@ export const AppMovilPage: React.FC = () => {
                 />
 
                 {formCarga.fotoRecibo ? (
+                  <div>
                   <div style={{ position: 'relative', borderRadius: '12px', overflow: 'hidden', border: '1.5px solid #93c5fd', background: '#000' }}>
                     <img
                       src={formCarga.fotoRecibo}
@@ -17896,7 +18064,10 @@ export const AppMovilPage: React.FC = () => {
                     />
                     <button
                       type="button"
-                      onClick={() => setFormCarga((prev) => ({ ...prev, fotoRecibo: '' }))}
+                      onClick={() => {
+                        setFormCarga((prev) => ({ ...prev, fotoRecibo: '' }));
+                        setOcrReciboResultado(null);
+                      }}
                       style={{
                         position: 'absolute',
                         top: '8px',
@@ -17917,6 +18088,33 @@ export const AppMovilPage: React.FC = () => {
                     >
                       <i className="fa-solid fa-xmark"></i>
                     </button>
+                  </div>
+                  {analizandoReciboIa && (
+                    <div style={{ marginTop: '6px', padding: '7px 10px', borderRadius: '8px', background: '#eff6ff', border: '1px solid #93c5fd', fontSize: '11.5px', fontWeight: 800, color: '#1d4ed8', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <i className="fa-solid fa-spinner fa-spin"></i>
+                      <span>Analizando litros del recibo con Gemini IA...</span>
+                    </div>
+                  )}
+                  {!analizandoReciboIa && ocrReciboResultado?.estado && (
+                    <div
+                      style={{
+                        marginTop: '6px',
+                        padding: '7px 10px',
+                        borderRadius: '8px',
+                        fontSize: '11.5px',
+                        fontWeight: 800,
+                        background: ocrReciboResultado.estado === 'COINCIDE' ? '#f0fdf4' : ocrReciboResultado.estado === 'DISCREPANCIA' ? '#fef2f2' : '#fffbeb',
+                        border: ocrReciboResultado.estado === 'COINCIDE' ? '1px solid #86efac' : ocrReciboResultado.estado === 'DISCREPANCIA' ? '1.5px solid #ef4444' : '1px solid #fcd34d',
+                        color: ocrReciboResultado.estado === 'COINCIDE' ? '#15803d' : ocrReciboResultado.estado === 'DISCREPANCIA' ? '#b91c1c' : '#92400e',
+                      }}
+                    >
+                      {ocrReciboResultado.estado === 'COINCIDE'
+                        ? `✅ Recibo IA verificado (${ocrReciboResultado.litrosDetectados ?? formCarga.litros} L)`
+                        : ocrReciboResultado.estado === 'DISCREPANCIA'
+                          ? `⚠️ Recibo IA: ${ocrReciboResultado.litrosDetectados ?? '?'} L no coincide con lo ingresado`
+                          : '📷 Recibo poco legible — litros confirmados manualmente'}
+                    </div>
+                  )}
                   </div>
                 ) : (
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
@@ -20139,12 +20337,34 @@ export const AppMovilPage: React.FC = () => {
                     </div>
                   ) : (
                     <div style={{ maxHeight: '220px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      {fincasVerificarMovil.some((f: any) => String(f.ocrReciboEstado || f.OcrReciboEstado || '').toUpperCase() === 'DISCREPANCIA') && (
+                        <div
+                          style={{
+                            background: '#fef2f2',
+                            border: '1.5px solid #ef4444',
+                            borderRadius: '8px',
+                            padding: '7px 9px',
+                            fontSize: '11px',
+                            fontWeight: 900,
+                            color: '#b91c1c',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                          }}
+                        >
+                          <i className="fa-solid fa-triangle-exclamation"></i>
+                          <span>Hay fincas donde litros y recibo NO coinciden. Por favor validar.</span>
+                        </div>
+                      )}
                       {fincasVerificarMovil.map((f, idx) => {
                         const fid = Number(f.id || f.fincaId || idx);
                         const verificado = fincasVerificadasMovilIds.has(fid);
                         const foto = f.fotoComprobante || f.fotoReciboUrl || f.fotoRecibo || f.fotoTicket || (f as any).foto;
                         const lts = Number(f.litros || f.litrosLeche || 0);
                         const nomFinca = f.fincaNombre || f.nombre || `Finca #${f.fincaId || fid}`;
+                        const ocrEst = String(f.ocrReciboEstado || f.OcrReciboEstado || '').toUpperCase();
+                        const ocrLts = f.ocrReciboLitrosDetectados ?? f.OcrReciboLitrosDetectados;
+                        const esDiscOcr = ocrEst === 'DISCREPANCIA';
 
                         return (
                           <div
@@ -20158,8 +20378,8 @@ export const AppMovilPage: React.FC = () => {
                               });
                             }}
                             style={{
-                              background: verificado ? '#f0fdf4' : '#ffffff',
-                              border: verificado ? '1.5px solid #86efac' : '1px solid #e2e8f0',
+                              background: esDiscOcr ? '#fef2f2' : verificado ? '#f0fdf4' : '#ffffff',
+                              border: esDiscOcr ? '2px solid #ef4444' : verificado ? '1.5px solid #86efac' : '1px solid #e2e8f0',
                               borderRadius: '10px',
                               padding: '8px 10px',
                               display: 'flex',
@@ -20185,12 +20405,17 @@ export const AppMovilPage: React.FC = () => {
                                 onClick={(e) => e.stopPropagation()}
                               />
                               <div style={{ minWidth: 0, flex: 1 }}>
-                                <div style={{ fontSize: '12px', fontWeight: 800, color: '#1e293b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                <div style={{ fontSize: '12px', fontWeight: 800, color: esDiscOcr ? '#991b1b' : '#1e293b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                                   {nomFinca}
                                 </div>
                                 <div style={{ fontSize: '10.5px', color: '#64748b' }}>
                                   {f.propietarioNombre || f.propietario || ''}
                                 </div>
+                                {esDiscOcr && (
+                                  <div style={{ marginTop: '3px', fontSize: '10px', fontWeight: 900, color: '#dc2626', background: '#fee2e2', border: '1px solid #fca5a5', borderRadius: '6px', padding: '2px 6px', display: 'inline-block' }}>
+                                    ⚠️ LITROS Y RECIBO NO COINCIDEN — POR FAVOR VALIDAR{ocrLts != null ? ` (Recibo IA: ${Number(ocrLts).toLocaleString()} L)` : ''}
+                                  </div>
+                                )}
                               </div>
                             </div>
 

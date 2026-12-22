@@ -64,6 +64,7 @@ namespace TrazaLac.Infrastructure.Repositories
         private readonly IAuditoriaOperativaRepository _auditoria;
         private readonly IImportacionViajesExcelRepository _importacionExcel;
         private readonly TrazaLac.Infrastructure.Services.IFirebaseFcmService? _fcmService;
+        private readonly TrazaLac.Infrastructure.Services.IGeminiOcrService? _geminiOcrService;
 
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _ensuredDatabases = new();
         private async Task EnsureTableNotificacionesExistsAsync(IDbConnection connection)
@@ -96,6 +97,22 @@ namespace TrazaLac.Infrastructure.Repositories
                     BEGIN
                         ALTER TABLE TB_RUTAS_RECOLECCION ADD FotosEvidenciaJson NVARCHAR(MAX) NULL;
                     END
+                    IF COL_LENGTH('TB_RUTAS_RECOLECCION', 'OcrReciboEstado') IS NULL
+                    BEGIN
+                        ALTER TABLE TB_RUTAS_RECOLECCION ADD OcrReciboEstado NVARCHAR(30) NULL;
+                    END
+                    IF COL_LENGTH('TB_RUTAS_RECOLECCION', 'OcrReciboLitrosDetectados') IS NULL
+                    BEGIN
+                        ALTER TABLE TB_RUTAS_RECOLECCION ADD OcrReciboLitrosDetectados DECIMAL(10, 2) NULL;
+                    END
+                    IF COL_LENGTH('TB_RUTAS_RECOLECCION', 'OcrReciboMensaje') IS NULL
+                    BEGIN
+                        ALTER TABLE TB_RUTAS_RECOLECCION ADD OcrReciboMensaje NVARCHAR(300) NULL;
+                    END
+                    IF COL_LENGTH('TB_RUTAS_RECOLECCION', 'OcrReciboVerificadoAt') IS NULL
+                    BEGIN
+                        ALTER TABLE TB_RUTAS_RECOLECCION ADD OcrReciboVerificadoAt DATETIME NULL;
+                    END
                     IF COL_LENGTH('TB_CONTROL_RUTAS', 'DevueltoReceptoria') IS NULL
                     BEGIN
                         ALTER TABLE TB_CONTROL_RUTAS ADD DevueltoReceptoria BIT NOT NULL DEFAULT 0;
@@ -116,9 +133,11 @@ namespace TrazaLac.Infrastructure.Repositories
             ILibroEntregasSyncRepository? libroEntregasSync = null,
             IAuditoriaOperativaRepository? auditoria = null,
             IImportacionViajesExcelRepository? importacionExcel = null,
-            TrazaLac.Infrastructure.Services.IFirebaseFcmService? fcmService = null)
+            TrazaLac.Infrastructure.Services.IFirebaseFcmService? fcmService = null,
+            TrazaLac.Infrastructure.Services.IGeminiOcrService? geminiOcrService = null)
         {
             _fcmService = fcmService;
+            _geminiOcrService = geminiOcrService;
             var raw = tenantService?.GetConnectionString() 
                 ?? configuration.GetConnectionString("DefaultConnection")
                 ?? configuration.GetConnectionString("BD_TRANSPORTE")
@@ -1713,6 +1732,36 @@ namespace TrazaLac.Infrastructure.Repositories
                 WHERE Id = @targetRutaId AND ControlRutaId = @controlRutaId",
                 new { finalFotoComprobante, finalEvidenciasJson, usuarioId, targetRutaId, controlRutaId });
 
+            // Si llegó una foto de recibo (ej. cola offline 2G al recuperar señal), verificar litros con Gemini en segundo plano
+            if (rows > 0 && !string.IsNullOrWhiteSpace(finalFotoComprobante))
+            {
+                try
+                {
+                    var infoRuta = await connection.QueryFirstOrDefaultAsync<dynamic>(@"
+                        SELECT r.FincaId, r.Litros, cr.UsuarioId AS ChoferId, cr.CodigoTicket, cr.Fecha,
+                               ISNULL(f.Nombre, 'Finca #' + CAST(r.FincaId AS varchar(10))) AS FincaNombre
+                        FROM TB_RUTAS_RECOLECCION r
+                        INNER JOIN TB_CONTROL_RUTAS cr ON cr.Id = r.ControlRutaId
+                        LEFT JOIN TB_FINCAS f ON f.Id = r.FincaId
+                        WHERE r.Id = @targetRutaId",
+                        new { targetRutaId });
+                    if (infoRuta != null && Convert.ToDecimal(infoRuta.Litros ?? 0) > 0)
+                    {
+                        DispararVerificacionOcrReciboBackground(
+                            controlRutaId,
+                            targetRutaId,
+                            (int)infoRuta.FincaId,
+                            Convert.ToDecimal(infoRuta.Litros),
+                            finalFotoComprobante,
+                            (int)(infoRuta.ChoferId ?? usuarioId),
+                            (string?)infoRuta.FincaNombre,
+                            infoRuta.CodigoTicket?.ToString() ?? controlRutaId.ToString(),
+                            infoRuta.Fecha != null ? (DateTime)infoRuta.Fecha : DateTime.UtcNow.AddHours(-4));
+                    }
+                }
+                catch { /* Tolerante */ }
+            }
+
             return rows > 0;
         }
 
@@ -1771,6 +1820,9 @@ namespace TrazaLac.Infrastructure.Repositories
                     r.Observacion AS Observacion,
                     r.FotoComprobante AS FotoComprobante,
                     r.FotosEvidenciaJson AS FotosEvidenciaJson,
+                    r.OcrReciboEstado AS OcrReciboEstado,
+                    r.OcrReciboLitrosDetectados AS OcrReciboLitrosDetectados,
+                    r.OcrReciboMensaje AS OcrReciboMensaje,
                     r.CicloId AS CicloId,
                     r.CicloLiquidacionId AS CicloLiquidacionId,
                     cl.Codigo AS CicloLiquidacionCodigo,
@@ -2748,6 +2800,26 @@ namespace TrazaLac.Infrastructure.Repositories
                         WHEN @fotosEvidenciaJson IS NOT NULL THEN NULLIF(LTRIM(RTRIM(@fotosEvidenciaJson)), '[]')
                         ELSE FotosEvidenciaJson
                     END,
+                    OcrReciboEstado = CASE
+                        WHEN @eliminarFotoComprobante = 1 THEN NULL
+                        WHEN @ocrEstado IS NOT NULL THEN @ocrEstado
+                        ELSE OcrReciboEstado
+                    END,
+                    OcrReciboLitrosDetectados = CASE
+                        WHEN @eliminarFotoComprobante = 1 THEN NULL
+                        WHEN @ocrEstado IS NOT NULL THEN @ocrLitros
+                        ELSE OcrReciboLitrosDetectados
+                    END,
+                    OcrReciboMensaje = CASE
+                        WHEN @eliminarFotoComprobante = 1 THEN NULL
+                        WHEN @ocrEstado IS NOT NULL THEN @ocrMensaje
+                        ELSE OcrReciboMensaje
+                    END,
+                    OcrReciboVerificadoAt = CASE
+                        WHEN @eliminarFotoComprobante = 1 THEN NULL
+                        WHEN @ocrEstado IS NOT NULL THEN DATEADD(hour, -4, GETUTCDATE())
+                        ELSE OcrReciboVerificadoAt
+                    END,
                     ModifiedAt = GETDATE(),
                     ModifiedBy = @usuarioId
                 WHERE Id = @rutaId",
@@ -2761,6 +2833,9 @@ namespace TrazaLac.Infrastructure.Repositories
                     fotoComprobante = dto.FotoComprobante,
                     eliminarFotoComprobante = dto.EliminarFotoComprobante ? 1 : 0,
                     fotosEvidenciaJson = dto.FotosEvidenciaJson,
+                    ocrEstado = string.IsNullOrWhiteSpace(dto.OcrReciboEstado) ? null : dto.OcrReciboEstado.Trim().ToUpperInvariant(),
+                    ocrLitros = dto.OcrReciboLitrosDetectados,
+                    ocrMensaje = string.IsNullOrWhiteSpace(dto.OcrReciboMensaje) ? null : (dto.OcrReciboMensaje.Length > 300 ? dto.OcrReciboMensaje.Substring(0, 300) : dto.OcrReciboMensaje),
                     usuarioId,
                     rutaId
                 });
@@ -2772,6 +2847,27 @@ namespace TrazaLac.Infrastructure.Repositories
                 new { controlRutaId, rutaId, valAnt, valNue, usuarioId });
 
             await _RecalcularMetricasTicketAsync(connection, controlRutaId, usuarioId);
+
+            // Re-evaluar OCR en segundo plano si se adjuntó foto sin OCR previo o si se cambiaron litros teniendo foto
+            if (!dto.EliminarFotoComprobante && string.IsNullOrWhiteSpace(dto.OcrReciboEstado))
+            {
+                string? fotoFinalParaOcr = !string.IsNullOrWhiteSpace(dto.FotoComprobante)
+                    ? dto.FotoComprobante
+                    : (litrosFinal != litrosActual ? (string?)rutaActual.FotoComprobante : null);
+                if (!string.IsNullOrWhiteSpace(fotoFinalParaOcr) && litrosFinal > 0)
+                {
+                    DispararVerificacionOcrReciboBackground(
+                        controlRutaId,
+                        rutaId,
+                        (int)rutaActual.FincaId,
+                        litrosFinal,
+                        fotoFinalParaOcr,
+                        viaje.UsuarioId != null ? (int)viaje.UsuarioId : usuarioId,
+                        (string?)rutaActual.FincaNombre,
+                        viaje.CodigoTicket?.ToString() ?? controlRutaId.ToString(),
+                        viaje.Fecha != null ? (DateTime)viaje.Fecha : DateTime.UtcNow.AddHours(-4));
+                }
+            }
             return true;
         }
 

@@ -516,4 +516,23 @@ export const sistemaApi = {
     const res = await apiClient.post('/configuracion/gps-politica', { gpsObligatorioApps });
     return res.data;
   },
+
+  getPoliticaOcrRecibo: async (): Promise<{
+    ocrReciboIaActivo: boolean;
+    actualizadoPor?: string | null;
+    fechaActualizacion?: string | null;
+  }> => {
+    const res = await apiClient.get('/configuracion/ocr-recibo-politica');
+    return res.data;
+  },
+
+  guardarPoliticaOcrRecibo: async (ocrReciboIaActivo: boolean): Promise<{
+    ocrReciboIaActivo: boolean;
+    actualizadoPor?: string | null;
+    fechaActualizacion?: string | null;
+    message?: string;
+  }> => {
+    const res = await apiClient.post('/configuracion/ocr-recibo-politica', { ocrReciboIaActivo });
+    return res.data;
+  },
 };

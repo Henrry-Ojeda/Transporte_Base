@@ -1,9 +1,11 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using TrazaLac.API.Security;
 using TrazaLac.Core.DTOs;
 using TrazaLac.Infrastructure.Repositories;
+using TrazaLac.Infrastructure.Services;
 
 namespace TrazaLac.API.Controllers
 {
@@ -15,11 +17,16 @@ namespace TrazaLac.API.Controllers
     {
         private readonly IControlRutasRepository _controlRutasRepository;
         private readonly IExamenesLecheRepository? _examenesLecheRepository;
+        private readonly IGeminiOcrService? _geminiOcrService;
 
-        public ControlRutasController(IControlRutasRepository controlRutasRepository, IExamenesLecheRepository? examenesLecheRepository = null)
+        public ControlRutasController(
+            IControlRutasRepository controlRutasRepository,
+            IExamenesLecheRepository? examenesLecheRepository = null,
+            IGeminiOcrService? geminiOcrService = null)
         {
             _controlRutasRepository = controlRutasRepository;
             _examenesLecheRepository = examenesLecheRepository;
+            _geminiOcrService = geminiOcrService;
         }
 
         /// <summary>
@@ -296,6 +303,30 @@ namespace TrazaLac.API.Controllers
             {
                 return BadRequest(new { message = ex.Message });
             }
+        }
+
+        /// <summary>
+        /// Analiza la foto del recibo de una finca con Gemini IA (aprendiendo de recibos previos de la finca/empresa)
+        /// y verifica si los litros del recibo coinciden con los litros ingresados.
+        /// </summary>
+        [HttpPost("ocr-recibo")]
+        [EnableRateLimiting("ai-ocr-strict")]
+        [RequestSizeLimit(10_485_760)]
+        public async Task<IActionResult> AnalizarReciboFinca([FromBody] OcrReciboRequestDto dto)
+        {
+            if (dto == null || string.IsNullOrWhiteSpace(dto.ImagenBase64))
+                return BadRequest(new { message = "Debe enviar la imagen del recibo." });
+
+            if (_geminiOcrService == null)
+                return Ok(new OcrReciboResponseDto { Activo = false, Exito = true, Mensaje = "Servicio OCR no disponible." });
+
+            var res = await _geminiOcrService.LeerLitrosReciboFincaAsync(
+                dto.ImagenBase64,
+                dto.FincaId,
+                dto.LitrosIngresados,
+                dto.FincaNombre);
+
+            return Ok(res);
         }
 
         /// <summary>

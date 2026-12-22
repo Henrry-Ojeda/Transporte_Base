@@ -150,6 +150,61 @@ namespace TrazaLac.API.Controllers
         }
 
         // ====================================================================
+        // POLÍTICA DE VERIFICACIÓN IA (GEMINI) DE RECIBOS EN APPS MÓVILES
+        // ====================================================================
+        private const string CLAVE_OCR_RECIBO_IA_ACTIVO = "OCR_RECIBO_IA_ACTIVO";
+
+        [HttpGet("ocr-recibo-politica")]
+        public async Task<IActionResult> ObtenerPoliticaOcrRecibo()
+        {
+            var param = await _configRepo.ObtenerParametroPorClaveAsync(CLAVE_OCR_RECIBO_IA_ACTIVO);
+            bool activo = true; // Activo por defecto
+            if (param != null && !string.IsNullOrWhiteSpace(param.Valor))
+            {
+                var v = param.Valor.Trim().ToLowerInvariant();
+                activo = v != "false" && v != "0" && v != "no" && v != "off";
+            }
+
+            return Ok(new
+            {
+                ocrReciboIaActivo = activo,
+                actualizadoPor = param?.ModificadoPor,
+                fechaActualizacion = param?.FechaModificacion
+            });
+        }
+
+        public sealed class GuardarPoliticaOcrReciboRequest
+        {
+            public bool OcrReciboIaActivo { get; set; }
+        }
+
+        [HttpPost("ocr-recibo-politica")]
+        [RequirePermission("CONFIGURACION_VER", "USUARIOS_VER")]
+        public async Task<IActionResult> GuardarPoliticaOcrRecibo([FromBody] GuardarPoliticaOcrReciboRequest req)
+        {
+            var username = User.Identity?.Name ?? "SISTEMA";
+            var dto = new GuardarParametroDto
+            {
+                Clave = CLAVE_OCR_RECIBO_IA_ACTIVO,
+                Valor = req.OcrReciboIaActivo ? "true" : "false",
+                Categoria = "IA",
+                Descripcion = "Habilita o deshabilita la lectura automática con Gemini IA de los litros en la foto del recibo de finca (online y en segundo plano al sincronizar offline)."
+            };
+            var ok = await _configRepo.GuardarParametroAsync(dto, username);
+            if (!ok) return BadRequest(new { message = "No se pudo actualizar la configuración de verificación IA de recibos." });
+
+            return Ok(new
+            {
+                ocrReciboIaActivo = req.OcrReciboIaActivo,
+                actualizadoPor = username,
+                fechaActualizacion = DateTime.UtcNow,
+                message = req.OcrReciboIaActivo
+                    ? "Verificación IA de recibos HABILITADA para esta empresa."
+                    : "Verificación IA de recibos DESHABILITADA para esta empresa."
+            });
+        }
+
+        // ====================================================================
         // TIPOS DE LECHE Y FACTORES DE PRECIO (CRUD)
         // ====================================================================
         [HttpGet("tipos-leche")]

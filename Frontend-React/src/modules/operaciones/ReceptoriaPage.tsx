@@ -5088,6 +5088,35 @@ export const ReceptoriaPage: React.FC = () => {
                 </div>
               </div>
 
+              {/* Alerta global IA si alguna finca tiene discrepancia entre litros registrados y foto del recibo */}
+              {(() => {
+                const fincasConDiscrepancia = fincasViajeVerificar.filter(
+                  (f: any) => String(f.ocrReciboEstado || f.OcrReciboEstado || '').toUpperCase() === 'DISCREPANCIA'
+                );
+                if (fincasConDiscrepancia.length === 0) return null;
+                return (
+                  <div
+                    style={{
+                      background: '#fef2f2',
+                      border: '2px solid #ef4444',
+                      borderRadius: '10px',
+                      padding: '10px 14px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '10px',
+                      color: '#991b1b',
+                      fontSize: '12.5px',
+                      fontWeight: 800,
+                    }}
+                  >
+                    <i className="fa-solid fa-triangle-exclamation" style={{ fontSize: '18px', color: '#dc2626' }}></i>
+                    <div>
+                      ATENCIÓN: {fincasConDiscrepancia.length} {fincasConDiscrepancia.length === 1 ? 'finca presenta' : 'fincas presentan'} diferencia entre los litros registrados y la foto del recibo. Por favor validar las filas marcadas en rojo.
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* Tabla de Fincas */}
               {cargandoFincasViaje ? (
                 <div style={{ padding: '30px', textAlign: 'center', color: '#64748b', fontSize: '13px' }}>
@@ -5232,6 +5261,10 @@ export const ReceptoriaPage: React.FC = () => {
                                   const prop = f.propietarioNombre || f.propietario || '';
                                   const catF = (fincasCatalogo || []).find((fc: any) => Number(fc.id) === Number(f.fincaId || f.FincaId || f.id));
                                   const esTransp = Number(f.tipoServicioId || catF?.tipoServicioId || 1) === 2;
+                                  const ocrEstado = String(f.ocrReciboEstado || f.OcrReciboEstado || '').toUpperCase();
+                                  const ocrLitros = f.ocrReciboLitrosDetectados ?? f.OcrReciboLitrosDetectados;
+                                  const esDiscrepanciaOcr = ocrEstado === 'DISCREPANCIA';
+                                  const esOcrOk = ocrEstado === 'COINCIDE';
 
                           return (
                             <tr
@@ -5246,8 +5279,15 @@ export const ReceptoriaPage: React.FC = () => {
                                 });
                               }}
                               style={{
-                                borderBottom: '1px solid #f1f5f9',
-                                background: verificado ? '#f0fdf4' : idx % 2 === 0 ? '#ffffff' : '#fafafa',
+                                borderBottom: esDiscrepanciaOcr ? '1.5px solid #fca5a5' : '1px solid #f1f5f9',
+                                borderLeft: esDiscrepanciaOcr ? '4px solid #dc2626' : undefined,
+                                background: esDiscrepanciaOcr
+                                  ? '#fef2f2'
+                                  : verificado
+                                    ? '#f0fdf4'
+                                    : idx % 2 === 0
+                                      ? '#ffffff'
+                                      : '#fafafa',
                                 cursor: isTicketAuditReadOnly ? 'default' : 'pointer',
                                 transition: 'background-color 0.15s',
                               }}
@@ -5287,6 +5327,44 @@ export const ReceptoriaPage: React.FC = () => {
                                   </span>
                                 </div>
                                 {prop && <div style={{ fontSize: '11px', color: '#64748b' }}>{prop}</div>}
+                                {esDiscrepanciaOcr && (
+                                  <div
+                                    style={{
+                                      marginTop: '5px',
+                                      padding: '4px 8px',
+                                      borderRadius: '6px',
+                                      background: '#fee2e2',
+                                      border: '1px solid #f87171',
+                                      color: '#b91c1c',
+                                      fontSize: '10.5px',
+                                      fontWeight: 900,
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '5px',
+                                    }}
+                                  >
+                                    <i className="fa-solid fa-triangle-exclamation"></i>
+                                    <span>
+                                      LITROS Y RECIBO NO COINCIDEN — POR FAVOR VALIDAR
+                                      {ocrLitros != null ? ` (Recibo IA: ${Number(ocrLitros).toLocaleString()} L)` : ''}
+                                    </span>
+                                  </div>
+                                )}
+                                {esOcrOk && (
+                                  <div
+                                    style={{
+                                      marginTop: '3px',
+                                      fontSize: '10px',
+                                      fontWeight: 800,
+                                      color: '#15803d',
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '4px',
+                                    }}
+                                  >
+                                    <i className="fa-solid fa-circle-check"></i> Recibo IA verificado
+                                  </div>
+                                )}
                               </td>
                               <td style={{ padding: '10px', textAlign: 'right', fontWeight: 900, color: '#0284c7', fontSize: '13px' }}>
                                 {lts.toLocaleString()} Lts

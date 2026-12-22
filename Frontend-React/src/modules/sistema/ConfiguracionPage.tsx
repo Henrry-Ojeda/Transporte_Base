@@ -59,6 +59,45 @@ export const ConfiguracionPage: React.FC = () => {
 
   const gpsObligatorioApps = politicaGpsData?.gpsObligatorioApps ?? true;
 
+  // Política de Verificación IA (Gemini) de Recibos de Finca en Apps Móviles
+  const {
+    data: politicaOcrReciboData,
+    refetch: refetchPoliticaOcrRecibo,
+  } = useQuery({
+    queryKey: ['configuracion-ocr-recibo-politica'],
+    queryFn: () => sistemaApi.getPoliticaOcrRecibo(),
+  });
+
+  const ocrReciboIaActivo = politicaOcrReciboData?.ocrReciboIaActivo ?? true;
+
+  const guardarPoliticaOcrReciboMutation = useMutation({
+    mutationFn: (nuevoEstado: boolean) => sistemaApi.guardarPoliticaOcrRecibo(nuevoEstado),
+    onSuccess: (resp) => {
+      queryClient.invalidateQueries({ queryKey: ['configuracion-ocr-recibo-politica'] });
+      queryClient.invalidateQueries({ queryKey: ['configuracion-parametros'] });
+      Swal.fire({
+        icon: 'success',
+        title: resp.ocrReciboIaActivo ? 'Verificación IA de Recibos Habilitada' : 'Verificación IA de Recibos Deshabilitada',
+        text:
+          resp.message ||
+          (resp.ocrReciboIaActivo
+            ? 'Gemini leerá automáticamente la foto del recibo y alertará discrepancias en Apps y Receptoría.'
+            : 'La verificación IA de recibos quedó pausada para esta empresa.'),
+        confirmButtonColor: resp.ocrReciboIaActivo ? '#2563eb' : '#475569',
+        timer: 2600,
+        showConfirmButton: false,
+      });
+    },
+    onError: (err: any) => {
+      Swal.fire({
+        icon: 'error',
+        title: 'Error al actualizar Verificación IA',
+        text: err.response?.data?.message || 'No se pudo actualizar la configuración.',
+        confirmButtonColor: '#ef4444',
+      });
+    },
+  });
+
   const guardarPoliticaGpsMutation = useMutation({
     mutationFn: (nuevoEstado: boolean) => sistemaApi.guardarPoliticaGpsApps(nuevoEstado),
     onSuccess: (resp) => {
@@ -506,7 +545,10 @@ export const ConfiguracionPage: React.FC = () => {
             className="btn btn-outline"
             onClick={() => {
               refetch();
-              if (subTab === 'gps') refetchPoliticaGps();
+              if (subTab === 'gps') {
+                refetchPoliticaGps();
+                refetchPoliticaOcrRecibo();
+              }
               if (subTab === 'tiposLeche') refetchTipos();
               if (subTab === 'navegacion') refetchModulos();
               if (subTab === 'licencia') {
@@ -1572,6 +1614,79 @@ export const ConfiguracionPage: React.FC = () => {
                 <span style={{ fontSize: '11.5px', color: '#64748b', fontWeight: 600 }}>
                   Aplica a todos los teléfonos de esta empresa al abrir o sincronizar la app
                 </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Tarjeta de Control IA Gemini: Validación Automática de Litros en Recibos */}
+          <div
+            className="card"
+            style={{
+              padding: '22px',
+              borderRadius: '16px',
+              border: `2px solid ${ocrReciboIaActivo ? '#3b82f6' : '#cbd5e1'}`,
+              background: ocrReciboIaActivo
+                ? 'linear-gradient(135deg, #eff6ff 0%, #ffffff 70%)'
+                : 'linear-gradient(135deg, #f8fafc 0%, #ffffff 70%)',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '16px', flexWrap: 'wrap' }}>
+              <div style={{ flex: '1 1 320px' }}>
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '4px 12px',
+                    borderRadius: '999px',
+                    fontSize: '11.5px',
+                    fontWeight: 800,
+                    background: ocrReciboIaActivo ? '#2563eb' : '#64748b',
+                    color: '#ffffff',
+                  }}
+                >
+                  <i className="fa-solid fa-wand-magic-sparkles"></i>
+                  {ocrReciboIaActivo ? 'VERIFICACIÓN IA DE RECIBOS HABILITADA' : 'VERIFICACIÓN IA DE RECIBOS DESHABILITADA'}
+                </span>
+                <h2 style={{ margin: '10px 0 4px 0', fontSize: '18px', fontWeight: 900, color: '#0f172a' }}>
+                  Lectura Automática de Recibos con Gemini IA (Apps Móviles & Receptoría)
+                </h2>
+                <p style={{ margin: 0, fontSize: '13px', color: '#475569', lineHeight: 1.5 }}>
+                  {ocrReciboIaActivo
+                    ? 'Cuando el chofer adjunta foto del recibo, Gemini aprende de recibos previos de la empresa/finca y verifica si los litros coinciden. Si se subió sin internet, valida al sincronizar, notifica al chofer y resalta la finca en Receptoría si hay diferencia.'
+                    : 'Pausado: las apps móviles no enviarán fotos de recibos a Gemini IA ni mostrarán alertas automáticas de discrepancia.'}
+                </p>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '6px' }}>
+                <button
+                  type="button"
+                  disabled={guardarPoliticaOcrReciboMutation.isPending}
+                  onClick={() => guardarPoliticaOcrReciboMutation.mutate(!ocrReciboIaActivo)}
+                  style={{
+                    padding: '12px 20px',
+                    borderRadius: '12px',
+                    border: 'none',
+                    cursor: guardarPoliticaOcrReciboMutation.isPending ? 'wait' : 'pointer',
+                    fontWeight: 800,
+                    fontSize: '13.5px',
+                    color: '#ffffff',
+                    background: ocrReciboIaActivo
+                      ? 'linear-gradient(135deg, #64748b, #475569)'
+                      : 'linear-gradient(135deg, #2563eb, #1d4ed8)',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    minWidth: '230px',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <i className={`fa-solid ${ocrReciboIaActivo ? 'fa-toggle-off' : 'fa-toggle-on'}`} style={{ fontSize: '16px' }}></i>
+                  {guardarPoliticaOcrReciboMutation.isPending
+                    ? 'Guardando...'
+                    : ocrReciboIaActivo
+                      ? 'Desactivar Verificación IA'
+                      : 'Activar Verificación IA'}
+                </button>
               </div>
             </div>
           </div>

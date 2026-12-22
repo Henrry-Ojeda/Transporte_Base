@@ -196,6 +196,9 @@ namespace TrazaLac.Core.DTOs
         public string? Observacion { get; set; }
         public string? FotoComprobante { get; set; }
         public string? FotosEvidenciaJson { get; set; }
+        public string? OcrReciboEstado { get; set; }
+        public decimal? OcrReciboLitrosDetectados { get; set; }
+        public string? OcrReciboMensaje { get; set; }
         public decimal? Latitud { get; set; }
         public decimal? Longitud { get; set; }
         public decimal? PrecisionMetros { get; set; }
@@ -214,6 +217,9 @@ namespace TrazaLac.Core.DTOs
         public string? Observacion { get; set; }
         public string? FotoComprobante { get; set; }
         public string? FotosEvidenciaJson { get; set; }
+        public string? OcrReciboEstado { get; set; }
+        public decimal? OcrReciboLitrosDetectados { get; set; }
+        public string? OcrReciboMensaje { get; set; }
         public decimal? Latitud { get; set; }
         public decimal? Longitud { get; set; }
         public decimal? PrecisionMetros { get; set; }
@@ -622,6 +628,30 @@ namespace TrazaLac.Core.DTOs
         public string? FotoComprobante { get; set; }
         public bool EliminarFotoComprobante { get; set; } = false;
         public string? FotosEvidenciaJson { get; set; }
+        public string? OcrReciboEstado { get; set; }
+        public decimal? OcrReciboLitrosDetectados { get; set; }
+        public string? OcrReciboMensaje { get; set; }
+    }
+
+    public class OcrReciboRequestDto
+    {
+        public string ImagenBase64 { get; set; } = string.Empty;
+        public int? FincaId { get; set; }
+        public decimal? LitrosIngresados { get; set; }
+        public string? FincaNombre { get; set; }
+    }
+
+    public class OcrReciboResponseDto
+    {
+        public bool Activo { get; set; } = true;
+        public bool Exito { get; set; }
+        public bool Legible { get; set; }
+        public decimal? LitrosDetectados { get; set; }
+        public bool? Coincide { get; set; }
+        public string? Estado { get; set; } // COINCIDE | DISCREPANCIA | ILEGIBLE | null
+        public string? Confianza { get; set; } // ALTA | MEDIA | BAJA
+        public string? Mensaje { get; set; }
+        public int EjemplosUsados { get; set; }
     }
 
     public class EditarEntregaViajeAuditadoDto

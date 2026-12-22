@@ -172,7 +172,27 @@ export const operacionesApi = {
     return res.data;
   },
 
-  agregarFincaViaje: async (id: number, dto: { choferId?: number; fincaId: number; litrosLeche?: number; litros?: number; esAcida?: boolean; esDiferido?: boolean; fecha?: string; hora?: string; tipoLeche?: string; observacion?: string; temperatura?: number; fotoComprobante?: string; fotosEvidenciaJson?: string }): Promise<{ success: boolean; message: string }> => {
+  ocrReciboFinca: async (dto: {
+    imagenBase64: string;
+    fincaId?: number;
+    litrosIngresados?: number;
+    fincaNombre?: string;
+  }): Promise<{
+    activo: boolean;
+    exito: boolean;
+    legible: boolean;
+    litrosDetectados?: number | null;
+    coincide?: boolean | null;
+    estado?: 'COINCIDE' | 'DISCREPANCIA' | 'ILEGIBLE' | null;
+    confianza?: string | null;
+    mensaje?: string | null;
+    ejemplosUsados?: number;
+  }> => {
+    const res = await apiClient.post('/control-rutas/ocr-recibo', dto, { timeout: 35000 });
+    return res.data;
+  },
+
+  agregarFincaViaje: async (id: number, dto: { choferId?: number; fincaId: number; litrosLeche?: number; litros?: number; esAcida?: boolean; esDiferido?: boolean; fecha?: string; hora?: string; tipoLeche?: string; observacion?: string; temperatura?: number; fotoComprobante?: string; fotosEvidenciaJson?: string; ocrReciboEstado?: string | null; ocrReciboLitrosDetectados?: number | null; ocrReciboMensaje?: string | null }): Promise<{ success: boolean; message: string }> => {
     const payload = {
       controlRutaId: id,
       choferId: dto.choferId || undefined,
@@ -187,6 +207,9 @@ export const operacionesApi = {
       temperatura: dto.temperatura,
       fotoComprobante: dto.fotoComprobante,
       fotosEvidenciaJson: dto.fotosEvidenciaJson,
+      ocrReciboEstado: dto.ocrReciboEstado || undefined,
+      ocrReciboLitrosDetectados: dto.ocrReciboLitrosDetectados ?? undefined,
+      ocrReciboMensaje: dto.ocrReciboMensaje || undefined,
     };
     const res = await apiClient.post(`/control-rutas/${id}/fincas`, payload);
     return res.data;

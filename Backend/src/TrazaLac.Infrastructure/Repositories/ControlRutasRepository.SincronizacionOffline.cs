@@ -538,7 +538,162 @@ namespace TrazaLac.Infrastructure.Repositories
             }
             catch { /* Tolerante */ }
 
+            // Guardar resultado OCR si vino ya verificado online desde App Móvil, o disparar verificación IA en segundo plano si vino de sync offline
+            if (!string.IsNullOrWhiteSpace(dto.OcrReciboEstado))
+            {
+                try
+                {
+                    await connection.ExecuteAsync(@"
+                        UPDATE TB_RUTAS_RECOLECCION
+                        SET OcrReciboEstado = @ocrEstado,
+                            OcrReciboLitrosDetectados = @ocrLitros,
+                            OcrReciboMensaje = @ocrMensaje,
+                            OcrReciboVerificadoAt = DATEADD(hour, -4, GETUTCDATE())
+                        WHERE Id = @nuevaRutaId",
+                        new
+                        {
+                            ocrEstado = dto.OcrReciboEstado.Trim().ToUpperInvariant(),
+                            ocrLitros = dto.OcrReciboLitrosDetectados,
+                            ocrMensaje = string.IsNullOrWhiteSpace(dto.OcrReciboMensaje) ? null : (dto.OcrReciboMensaje.Length > 300 ? dto.OcrReciboMensaje.Substring(0, 300) : dto.OcrReciboMensaje),
+                            nuevaRutaId
+                        });
+                }
+                catch { /* Tolerante */ }
+            }
+            else if (!string.IsNullOrWhiteSpace(dto.FotoComprobante) && dto.Litros > 0)
+            {
+                try
+                {
+                    var nombreFincaOcr = await connection.ExecuteScalarAsync<string>(
+                        "SELECT Nombre FROM TB_FINCAS WHERE Id = @fincaId", new { fincaId = dto.FincaId }) ?? $"Finca #{dto.FincaId}";
+                    var ticketCodOcr = viaje.CodigoTicket != null ? viaje.CodigoTicket.ToString() : viaje.Id.ToString();
+                    DispararVerificacionOcrReciboBackground(
+                        dto.ControlRutaId,
+                        nuevaRutaId,
+                        dto.FincaId,
+                        dto.Litros,
+                        dto.FotoComprobante,
+                        viaje.UsuarioId != null ? (int)viaje.UsuarioId : usuarioId,
+                        nombreFincaOcr,
+                        ticketCodOcr,
+                        fechaEfectiva);
+                }
+                catch { /* Tolerante */ }
+            }
+
             return nuevaRutaId;
+        }
+
+        private void DispararVerificacionOcrReciboBackground(
+            long controlRutaId,
+            long rutaId,
+            int fincaId,
+            decimal litrosRegistrados,
+            string fotoComprobante,
+            int choferId,
+            string? fincaNombre,
+            string? ticketCodigo,
+            DateTime fechaOperativa)
+        {
+            if (_geminiOcrService == null || string.IsNullOrWhiteSpace(fotoComprobante) || litrosRegistrados <= 0) return;
+            var connStr = _connectionString;
+            var ocrSvc = _geminiOcrService;
+            var fcmSvc = _fcmService;
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var res = await ocrSvc.LeerLitrosReciboFincaAsync(
+                        fotoComprobante,
+                        fincaId,
+                        litrosRegistrados,
+                        fincaNombre,
+                        connStr);
+
+                    if (!res.Activo || string.IsNullOrWhiteSpace(res.Estado)) return;
+
+                    using var conn = new SqlConnection(connStr);
+                    await EnsureTableNotificacionesExistsAsync(conn);
+
+                    var msgRecortado = string.IsNullOrWhiteSpace(res.Mensaje)
+                        ? null
+                        : (res.Mensaje.Length > 300 ? res.Mensaje.Substring(0, 300) : res.Mensaje);
+
+                    await conn.ExecuteAsync(@"
+                        UPDATE TB_RUTAS_RECOLECCION
+                        SET OcrReciboEstado = @estado,
+                            OcrReciboLitrosDetectados = @litrosDet,
+                            OcrReciboMensaje = @msg,
+                            OcrReciboVerificadoAt = DATEADD(hour, -4, GETUTCDATE())
+                        WHERE Id = @rutaId",
+                        new
+                        {
+                            estado = res.Estado,
+                            litrosDet = res.LitrosDetectados,
+                            msg = msgRecortado,
+                            rutaId
+                        });
+
+                    // Si los litros y el recibo NO coinciden, enviar NOTIFICACIÓN IMPORTANTE al Chofer (campana + Push FCM)
+                    if (string.Equals(res.Estado, "DISCREPANCIA", StringComparison.OrdinalIgnoreCase) && choferId > 0)
+                    {
+                        var fNom = string.IsNullOrWhiteSpace(fincaNombre) ? $"Finca #{fincaId}" : fincaNombre;
+                        var tCod = string.IsNullOrWhiteSpace(ticketCodigo) ? controlRutaId.ToString() : ticketCodigo;
+                        var ltsDetTxt = res.LitrosDetectados.HasValue ? $"{res.LitrosDetectados.Value:0.##} L" : "otro valor";
+                        var titulo = $"⚠️ Recibo no coincide — {fNom}";
+                        var mensaje = $"Ticket #{tCod}: registraste {litrosRegistrados:0.##} L pero el recibo indica {ltsDetTxt}. Por favor verifica y corrige antes de enviar a Receptoría.";
+
+                        var ins = await conn.ExecuteAsync(@"
+                            IF NOT EXISTS (
+                                SELECT 1 FROM TB_NOTIFICACIONES_MOVIL WITH (UPDLOCK, HOLDLOCK)
+                                WHERE UsuarioId = @UsuarioId
+                                  AND Tipo = 'OCR_RECIBO_DISCREPANCIA'
+                                  AND ReferenciaId = @ReferenciaId
+                                  AND Mensaje = @Mensaje
+                                  AND CreatedAt >= DATEADD(hour, -24, GETDATE())
+                            )
+                            INSERT INTO TB_NOTIFICACIONES_MOVIL (UsuarioId, Tipo, Titulo, Mensaje, FechaOperativa, ReferenciaId, Leido, CreatedAt)
+                            VALUES (@UsuarioId, 'OCR_RECIBO_DISCREPANCIA', @Titulo, @Mensaje, @FechaOperativa, @ReferenciaId, 0, GETDATE())",
+                            new
+                            {
+                                UsuarioId = choferId,
+                                Titulo = titulo,
+                                Mensaje = mensaje,
+                                FechaOperativa = fechaOperativa,
+                                ReferenciaId = controlRutaId
+                            });
+
+                        if (ins > 0 && fcmSvc != null && fcmSvc.EstaConfigurado)
+                        {
+                            var tokens = (await conn.QueryAsync<string>(@"
+                                IF OBJECT_ID('TB_PUSH_TOKENS') IS NOT NULL
+                                    SELECT DISTINCT Token FROM TB_PUSH_TOKENS WHERE Activo = 1 AND UsuarioId = @choferId",
+                                new { choferId })).ToList();
+
+                            var payloadData = new Dictionary<string, string>
+                            {
+                                ["tipo"] = "OCR_RECIBO_DISCREPANCIA",
+                                ["ticketId"] = controlRutaId.ToString(),
+                                ["rutaId"] = rutaId.ToString(),
+                                ["fincaId"] = fincaId.ToString()
+                            };
+
+                            foreach (var tk in tokens)
+                            {
+                                var (_, invalido, _) = await fcmSvc.EnviarPushAsync(tk, titulo, mensaje, payloadData);
+                                if (invalido)
+                                {
+                                    await conn.ExecuteAsync(
+                                        "UPDATE TB_PUSH_TOKENS SET Activo = 0, UpdatedAt = GETDATE() WHERE Token = @tk",
+                                        new { tk });
+                                }
+                            }
+                        }
+                    }
+                }
+                catch { /* Nunca bloquear ni romper sincronización offline */ }
+            });
         }
 
         private void DispararPushFcmBackground(

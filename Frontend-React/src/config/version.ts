@@ -21,12 +21,12 @@ export interface VersionInfo {
 
 export const VERSION_DATA: VersionInfo = {
   major: 3,
-  minor: 111,
-  patch: 2,
-  tag: 'v3.111.2',
+  minor: 112,
+  patch: 0,
+  tag: 'v3.112.0',
   ultimaActualizacion: '2026-12-22',
   tipoUltimoCambio: 'DISEÑO_LOGICA',
-  descripcion: 'v3.111.2: Bloqueo estricto de tipo de leche por finca y por ticket en Expo, PWA y Web (Solo Vaca fija Vaca, Solo Búfala fija Búfala, y en finca Dual bloquea automáticamente el tipo ya registrado en el mismo ticket dejando solo el restante).',
+  descripcion: 'v3.112.0: Verificación IA (Gemini) de litros en foto del recibo de finca con aprendizaje automático (few-shot) desde recibos previos de la empresa/finca, confirmación online en Expo/PWA, análisis en segundo plano + notificación Push al chofer tras sync offline, alerta visual en rojo en Receptoría y control ON/OFF en SISTEMA.',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

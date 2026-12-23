@@ -706,6 +706,182 @@ export const EmpresaPage: React.FC = () => {
                     </label>
                   </div>
                 </div>
+
+                {/* TIPOGRAFÍA: TAMAÑO Y COLOR DE TEXTOS DEL RECIBO */}
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3.5">
+                  <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-2">
+                    <div className="flex items-center gap-2">
+                      <i className="fa-solid fa-text-height text-sky-600 text-xs"></i>
+                      <span className="text-xs font-extrabold text-slate-900">
+                        Tamaño y Color de Textos del Recibo
+                      </span>
+                    </div>
+                    {canEdit && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setReciboConfig((prev) => ({
+                            ...prev,
+                            colorTextoEncabezado: '',
+                            colorSubtextoEncabezado: '',
+                            colorTituloRecibo: '',
+                            colorTextoCuerpo: '#0f172a',
+                            tamanoNombreEmpresa: 18,
+                            tamanoSubtextoEncabezado: 11.5,
+                            tamanoTituloRecibo: 12.5,
+                            tamanoTextoCuerpo: 12,
+                          }))
+                        }
+                        className="text-[11px] font-bold text-sky-700 hover:text-sky-900 bg-transparent border-0 cursor-pointer"
+                      >
+                        Restablecer textos
+                      </button>
+                    )}
+                  </div>
+
+                  {/* TAMAÑOS DE TEXTO */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {[
+                      {
+                        key: 'tamanoNombreEmpresa' as const,
+                        label: 'Nombre de Empresa',
+                        min: 13,
+                        max: 28,
+                        step: 0.5,
+                        def: 18,
+                      },
+                      {
+                        key: 'tamanoSubtextoEncabezado' as const,
+                        label: 'RIF, Contacto y Fecha',
+                        min: 9,
+                        max: 16,
+                        step: 0.5,
+                        def: 11.5,
+                      },
+                      {
+                        key: 'tamanoTituloRecibo' as const,
+                        label: 'Título del Comprobante',
+                        min: 10,
+                        max: 20,
+                        step: 0.5,
+                        def: 12.5,
+                      },
+                      {
+                        key: 'tamanoTextoCuerpo' as const,
+                        label: 'Textos y Tabla del Cuerpo',
+                        min: 10,
+                        max: 16,
+                        step: 0.5,
+                        def: 12,
+                      },
+                    ].map((s) => {
+                      const valActual = Number(reciboConfig[s.key] ?? s.def);
+                      return (
+                        <div key={s.key} className="bg-white border border-slate-200 rounded-lg px-3 py-2">
+                          <div className="flex items-center justify-between text-[11.5px] font-bold text-slate-700 mb-1">
+                            <span>{s.label}</span>
+                            <span className="font-mono text-sky-700 bg-sky-50 px-1.5 py-0.5 rounded">
+                              {valActual}px
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={s.min}
+                            max={s.max}
+                            step={s.step}
+                            disabled={!canEdit}
+                            value={valActual}
+                            onChange={(e) =>
+                              setReciboConfig((prev) => ({
+                                ...prev,
+                                [s.key]: Number(e.target.value),
+                              }))
+                            }
+                            className="w-full accent-sky-600 cursor-pointer"
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* COLORES DE TEXTO */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {[
+                      {
+                        key: 'colorTextoEncabezado' as const,
+                        label: 'Color Nombre y Recibo (Encabezado)',
+                        fallback: reciboConfig.estiloEncabezado === 'limpio-borde' ? '#0f172a' : '#ffffff',
+                        presets: ['#ffffff', '#fef3c7', '#fde68a', '#0f172a'],
+                      },
+                      {
+                        key: 'colorSubtextoEncabezado' as const,
+                        label: 'Color RIF, Teléfono y Emitido',
+                        fallback: reciboConfig.estiloEncabezado === 'limpio-borde' ? '#475569' : '#e2e8f0',
+                        presets: ['#e2e8f0', '#ffffff', '#d1fae5', '#475569'],
+                      },
+                      {
+                        key: 'colorTituloRecibo' as const,
+                        label: 'Color Título del Comprobante',
+                        fallback: reciboConfig.colorAcento || '#0f172a',
+                        presets: ['#065f46', '#0369a1', '#0f172a', '#3730a3'],
+                      },
+                      {
+                        key: 'colorTextoCuerpo' as const,
+                        label: 'Color Texto del Cuerpo y Tabla',
+                        fallback: '#0f172a',
+                        presets: ['#0f172a', '#1e293b', '#334155', '#065f46'],
+                      },
+                    ].map((col) => {
+                      const valor = (reciboConfig[col.key] || '').trim() || col.fallback;
+                      const esAuto = !(reciboConfig[col.key] || '').trim();
+                      return (
+                        <div key={col.key} className="bg-white border border-slate-200 rounded-lg px-3 py-2 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-bold text-slate-700">{col.label}</span>
+                            {!esAuto && canEdit && (
+                              <button
+                                type="button"
+                                onClick={() => setReciboConfig((prev) => ({ ...prev, [col.key]: '' }))}
+                                className="text-[10px] font-bold text-slate-500 hover:text-slate-800 bg-transparent border-0 cursor-pointer"
+                              >
+                                Auto
+                              </button>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {col.presets.map((hex) => (
+                              <button
+                                key={hex}
+                                type="button"
+                                disabled={!canEdit}
+                                onClick={() => setReciboConfig((prev) => ({ ...prev, [col.key]: hex }))}
+                                title={hex}
+                                className={`w-6 h-6 rounded-md border cursor-pointer ${
+                                  valor.toLowerCase() === hex.toLowerCase()
+                                    ? 'ring-2 ring-sky-600 border-slate-900'
+                                    : 'border-slate-300'
+                                }`}
+                                style={{ backgroundColor: hex }}
+                              />
+                            ))}
+                            <label className="h-6 px-2 rounded-md border border-slate-300 bg-slate-50 text-[10.5px] font-bold text-slate-700 inline-flex items-center gap-1 cursor-pointer">
+                              <input
+                                type="color"
+                                disabled={!canEdit}
+                                value={valor}
+                                onChange={(e) =>
+                                  setReciboConfig((prev) => ({ ...prev, [col.key]: e.target.value }))
+                                }
+                                className="w-3.5 h-3.5 border-0 p-0 bg-transparent cursor-pointer"
+                              />
+                              <span>{valor}</span>
+                            </label>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
             )}
 

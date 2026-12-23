@@ -22,11 +22,11 @@ export interface VersionInfo {
 export const VERSION_DATA: VersionInfo = {
   major: 3,
   minor: 113,
-  patch: 1,
-  tag: 'v3.113.1',
+  patch: 2,
+  tag: 'v3.113.2',
   ultimaActualizacion: '2026-12-22',
   tipoUltimoCambio: 'DISEÑO_LOGICA',
-  descripcion: 'v3.113.1: Fix cálculo real YA PAGADO / POR PAGAR y saldo restante por fila al pagar parcialmente Vaca o Búfala en fincas Duales (Web, PWA y Expo) + sincronización global automática en vivo (liveDataSync + BroadcastChannel + interceptor apiClient) para que cualquier cambio en Adelantos, Rutas, Receptoría o Finanzas se refleje sin F5 en toda la app y entre pestañas.',
+  descripcion: 'v3.113.2: Fix contraste de textos blancos/claros en el encabezado del Comprobante de Liquidación Semanal (exclusión de .recibo-visual-root en reglas Light Mode de index.css) + controles de Tamaño y Color de Textos del recibo en Datos de Empresa con vista previa en vivo.',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

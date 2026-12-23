@@ -766,26 +766,26 @@ body {
   box-shadow: var(--t-shadow) !important;
 }
 
-/* Garantizar contraste alto en tarjetas que tenían texto claro heredado de diseño oscuro previo */
-[data-theme="light"] .kpi-card [style*="color: rgb(248, 250, 252)"]:not(button):not(.btn):not(.badge),
-[data-theme="light"] .kpi-card [style*="color: #f8fafc"]:not(button):not(.btn):not(.badge),
-[data-theme="light"] .kpi-card [style*="color: rgb(255, 255, 255)"]:not(button):not(.btn):not(.badge),
-[data-theme="light"] .kpi-card [style*="color: #ffffff"]:not(button):not(.btn):not(.badge),
-[data-theme="light"] .content-card [style*="color: rgb(248, 250, 252)"]:not(button):not(.btn):not(.badge):not([style*="linear-gradient"] *),
-[data-theme="light"] .content-card [style*="color: #f8fafc"]:not(button):not(.btn):not(.badge):not([style*="linear-gradient"] *),
-[data-theme="light"] .content-card [style*="color: rgb(255, 255, 255)"]:not(button):not(.btn):not(.badge):not([style*="linear-gradient"] *),
-[data-theme="light"] .content-card [style*="color: #ffffff"]:not(button):not(.btn):not(.badge):not([style*="linear-gradient"] *) {
+/* Garantizar contraste alto en tarjetas que tenían texto claro heredado de diseño oscuro previo (sin tocar recibos personalizados) */
+[data-theme="light"] .kpi-card [style*="color: rgb(248, 250, 252)"]:not(button):not(.btn):not(.badge):not(.recibo-visual-root *),
+[data-theme="light"] .kpi-card [style*="color: #f8fafc"]:not(button):not(.btn):not(.badge):not(.recibo-visual-root *),
+[data-theme="light"] .kpi-card [style*="color: rgb(255, 255, 255)"]:not(button):not(.btn):not(.badge):not(.recibo-visual-root *),
+[data-theme="light"] .kpi-card [style*="color: #ffffff"]:not(button):not(.btn):not(.badge):not(.recibo-visual-root *),
+[data-theme="light"] .content-card [style*="color: rgb(248, 250, 252)"]:not(button):not(.btn):not(.badge):not([style*="linear-gradient"] *):not(.recibo-visual-root *),
+[data-theme="light"] .content-card [style*="color: #f8fafc"]:not(button):not(.btn):not(.badge):not([style*="linear-gradient"] *):not(.recibo-visual-root *),
+[data-theme="light"] .content-card [style*="color: rgb(255, 255, 255)"]:not(button):not(.btn):not(.badge):not([style*="linear-gradient"] *):not(.recibo-visual-root *),
+[data-theme="light"] .content-card [style*="color: #ffffff"]:not(button):not(.btn):not(.badge):not([style*="linear-gradient"] *):not(.recibo-visual-root *) {
   color: #0f172a !important;
 }
 
-[data-theme="light"] .kpi-card [style*="color: rgb(148, 163, 184)"]:not([style*="linear-gradient"] *),
-[data-theme="light"] .kpi-card [style*="color: #94a3b8"]:not([style*="linear-gradient"] *),
-[data-theme="light"] .kpi-card [style*="color: rgb(203, 213, 225)"]:not([style*="linear-gradient"] *),
-[data-theme="light"] .kpi-card [style*="color: #cbd5e1"]:not([style*="linear-gradient"] *),
-[data-theme="light"] .content-card [style*="color: rgb(148, 163, 184)"]:not([style*="linear-gradient"] *),
-[data-theme="light"] .content-card [style*="color: #94a3b8"]:not([style*="linear-gradient"] *),
-[data-theme="light"] .content-card [style*="color: rgb(203, 213, 225)"]:not([style*="linear-gradient"] *),
-[data-theme="light"] .content-card [style*="color: #cbd5e1"]:not([style*="linear-gradient"] *) {
+[data-theme="light"] .kpi-card [style*="color: rgb(148, 163, 184)"]:not([style*="linear-gradient"] *):not(.recibo-visual-root *),
+[data-theme="light"] .kpi-card [style*="color: #94a3b8"]:not([style*="linear-gradient"] *):not(.recibo-visual-root *),
+[data-theme="light"] .kpi-card [style*="color: rgb(203, 213, 225)"]:not([style*="linear-gradient"] *):not(.recibo-visual-root *),
+[data-theme="light"] .kpi-card [style*="color: #cbd5e1"]:not([style*="linear-gradient"] *):not(.recibo-visual-root *),
+[data-theme="light"] .content-card [style*="color: rgb(148, 163, 184)"]:not([style*="linear-gradient"] *):not(.recibo-visual-root *),
+[data-theme="light"] .content-card [style*="color: #94a3b8"]:not([style*="linear-gradient"] *):not(.recibo-visual-root *),
+[data-theme="light"] .content-card [style*="color: rgb(203, 213, 225)"]:not([style*="linear-gradient"] *):not(.recibo-visual-root *),
+[data-theme="light"] .content-card [style*="color: #cbd5e1"]:not([style*="linear-gradient"] *):not(.recibo-visual-root *) {
   color: #334155 !important;
 }
 

@@ -1,5 +1,5 @@
 {
-  "version": "2.0.49",
+  "version": "2.0.50",
   "apkUrl": "https://transporte-base.vercel.app/downloads/trazalac-app-movil.apk",
-  "notas": "v2.0.49: Botón rojo Eliminar finca disponible directamente dentro de Ver Todo (Timelapse) junto a Editar para tickets propios ABIERTOS y Admin, con auditoría en servidor."
+  "notas": "v2.0.50: Menú Inicio de Chofer más limpio — solo muestra tickets ABIERTOS en recolección; los tickets ya enviados a Receptoría o finalizados se consultan en la pestaña Receptoría."
 }

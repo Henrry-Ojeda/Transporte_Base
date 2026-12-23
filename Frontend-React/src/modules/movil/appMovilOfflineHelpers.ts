@@ -169,23 +169,23 @@ export const leerParadasTicketLocal = (ticketId: number, cargasMemoria?: any[]):
 export const esTicketAbiertoEnRuta = (x: ControlRutaDto | null | undefined): boolean => {
   if (!x || !x.id) return false;
   const est = String(x.estado || '').toUpperCase().trim();
-  if ([
-    'FINALIZADO',
-    'CERRADO',
-    'ENTREGADO',
-    'ENTREGADO_RECEPTORIA',
-    'EN_ESPERA_RECEPTORIA',
-    'EN ESPERA',
-    'EN RECEPTORIA',
-    'RECEPCIONADO',
-    'POR VERIFICACIÓN',
-    'POR VERIFICACION',
-    'EN_RECEPTORIA',
-    'EN SILOS',
-    'EN SILO',
-    'CAMINO A COMPAÑIA',
-    'CAMINO A COMPANIA',
-  ].includes(est)) {
+  if (
+    est.includes('FINAL') ||
+    est.includes('CERRAD') ||
+    est.includes('ENTREG') ||
+    est.includes('RECEPT') ||
+    est.includes('VERIF') ||
+    est.includes('COMPAN') ||
+    est.includes('COMPAÑ') ||
+    est.includes('DESPACH') ||
+    est.includes('PLANTA') ||
+    est.includes('SILO') ||
+    est.includes('AUDIT') ||
+    est.includes('CUADRAD') ||
+    est.includes('ESPERA') ||
+    est.includes('ANULAD') ||
+    est.includes('ELIMINAD')
+  ) {
     return false;
   }
   if (x.procesoActualId != null && Number(x.procesoActualId) >= 2) {

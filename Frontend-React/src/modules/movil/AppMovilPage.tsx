@@ -9467,8 +9467,8 @@ export const AppMovilPage: React.FC = () => {
                       )}
                     </div>
 
-                    {/* Banner Diferenciador de Ticket de Días Anteriores (Requisito 2) */}
-                    {viajeActivo && (viajeActivo.fecha || '').split('T')[0] !== hoyStr && (
+                    {/* Banner Diferenciador de Ticket de Días Anteriores (solo si sigue ABIERTO en recolección) */}
+                    {viajeActivo && esTicketAbiertoEnRuta(viajeActivo) && (viajeActivo.fecha || '').split('T')[0] !== hoyStr && (
                       <div
                         style={{
                           background: 'linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%)',
@@ -9516,70 +9516,7 @@ export const AppMovilPage: React.FC = () => {
                 );
               })()}
 
-              {/* BANNER COMPACTO: DESPACHOS ACTIVOS HACIA PLANTA / COMPAÑÍAS (Si aplica) */}
-              {listaDespachosDashboard.length > 0 && (
-                <div
-                  style={{
-                    background: 'linear-gradient(135deg, #f5f3ff 0%, #faf5ff 100%)',
-                    border: '1.5px solid #d8b4fe',
-                    borderRadius: '16px',
-                    padding: '12px 14px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '10px',
-                    boxShadow: '0 2px 8px rgba(147, 51, 234, 0.08)',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '9px', minWidth: 0 }}>
-                    <div
-                      style={{
-                        width: '34px',
-                        height: '34px',
-                        borderRadius: '9px',
-                        background: '#ede9fe',
-                        color: '#7e22ce',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        fontSize: '15px',
-                        flexShrink: 0,
-                      }}
-                    >
-                      <i className="fa-solid fa-truck-fast"></i>
-                    </div>
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: '12.5px', fontWeight: 900, color: '#6b21a8' }}>
-                        {listaDespachosDashboard.length} Despacho(s) en Curso
-                      </div>
-                      <div style={{ fontSize: '10.5px', color: '#7e22ce' }}>
-                        Pendiente de descarga en Receptoría / Planta
-                      </div>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setTabActiva('entregas')}
-                    style={{
-                      background: 'linear-gradient(135deg, #9333ea, #7e22ce)',
-                      color: '#ffffff',
-                      border: 'none',
-                      borderRadius: '8px',
-                      padding: '7px 12px',
-                      fontSize: '11.5px',
-                      fontWeight: 800,
-                      cursor: 'pointer',
-                      whiteSpace: 'nowrap',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '5px',
-                    }}
-                  >
-                    <span>Ver Entregas</span>
-                    <i className="fa-solid fa-arrow-right text-[10px]"></i>
-                  </button>
-                </div>
-              )}
+              {/* Los tickets ya enviados a Receptoría/Compañía NO se muestran en Inicio Chofer (se consultan en la pestaña Receptoría) */}
 
               {/* PANEL DE CONTROL UNIFICADO: TURNO, TICKET, CISTERNA & BOTÓN SINCRONIZAR */}
               {viajeActivo && esTicketAbiertoEnRuta(viajeActivo) ? (
@@ -9946,6 +9883,24 @@ export const AppMovilPage: React.FC = () => {
                         <i className={`fa-solid fa-rotate ${cargandoViaje ? 'fa-spin' : ''}`}></i>
                         <span>Consultar asignaciones del Admin</span>
                       </button>
+                      {(ticketsEnReceptoriaChofer.length > 0 || listaDespachosDashboard.length > 0) && (
+                        <button
+                          type="button"
+                          onClick={() => setTabActiva('entregas')}
+                          style={{
+                            background: 'transparent',
+                            color: '#94a3b8',
+                            border: 'none',
+                            padding: '4px 6px',
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            textAlign: 'center',
+                          }}
+                        >
+                          Tickets ya enviados se consultan en <span style={{ color: '#38bdf8', textDecoration: 'underline' }}>Receptoría →</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -10544,53 +10499,6 @@ export const AppMovilPage: React.FC = () => {
                               <span style={{ fontSize: '10.5px', color: '#ccfbf1', fontWeight: 600 }}>Transferir Carga</span>
                             </button>
                           </div>
-                        </div>
-                      );
-                    }
-
-                    if (viajeActivo && (viajeBloqueadoPorReceptoria || (totalLitrosCargados > 0 && litrosRestantes <= 0))) {
-                      return (
-                        <div
-                          style={{
-                            marginTop: '16px',
-                            background: '#f8fafc',
-                            border: '1.5px solid #e2e8f0',
-                            borderRadius: '16px',
-                            padding: '14px 16px',
-                            textAlign: 'center',
-                          }}
-                        >
-                          <div style={{ fontSize: '13px', fontWeight: 800, color: '#334155', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
-                            <i className="fa-solid fa-circle-check text-emerald-600"></i>
-                            <span>Carga Despachada / En Receptoría</span>
-                          </div>
-                          <p style={{ margin: '4px 0 0 0', fontSize: '11.5px', color: '#64748b' }}>
-                            El volumen del camión ya fue entregado a Planta / Compañías. Opciones de despacho finalizadas.
-                          </p>
-                          {puedeIrAReceptoriaPwa && (
-                            <button
-                              type="button"
-                              onClick={() => irAReceptoriaConFechaPwa(viajeActivo)}
-                              style={{
-                                marginTop: '10px',
-                                background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
-                                color: '#ffffff',
-                                border: 'none',
-                                borderRadius: '10px',
-                                padding: '9px 14px',
-                                fontSize: '12px',
-                                fontWeight: 800,
-                                cursor: 'pointer',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '7px',
-                                boxShadow: '0 3px 10px rgba(37,99,235,0.28)',
-                              }}
-                            >
-                              <i className="fa-solid fa-arrow-up-right-from-square"></i>
-                              Ir a Receptoría ({formatearFechaCortaPwa(extraerFechaTicketPwa(viajeActivo))})
-                            </button>
-                          )}
                         </div>
                       );
                     }

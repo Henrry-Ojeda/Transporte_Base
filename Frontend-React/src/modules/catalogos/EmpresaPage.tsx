@@ -51,7 +51,8 @@ export const EmpresaPage: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [previewConBufala, setPreviewConBufala] = useState<boolean>(hasBufala);
-  const [tabDisenador, setTabDisenador] = useState<'diseno' | 'posicion' | 'contenido'>('diseno');
+  const [tabPrincipal, setTabPrincipal] = useState<'empresa' | 'recibo'>('empresa');
+  const [tabDisenador, setTabDisenador] = useState<'diseno' | 'tipografia' | 'posicion' | 'contenido'>('diseno');
 
   const [form, setForm] = useState<EmpresaConfigDto>({
     nombreEmpresa: '',
@@ -246,258 +247,414 @@ export const EmpresaPage: React.FC = () => {
   const esHorizontal = reciboConfig.orientacion === 'horizontal';
 
   return (
-    <div className="space-y-4">
-      {/* HEADER COMPACTO */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-extrabold text-slate-900 flex items-center gap-2 m-0">
-            <i className="fa-solid fa-building-circle-check text-sky-600"></i>
-            Empresa, Membrete y Diseñador de Recibo Semanal
-          </h1>
-          <p className="text-xs text-slate-500 mt-0.5 mb-0">
-            Personaliza orientación, posición de bloques, tabla diaria y membrete del recibo enviado al propietario en Liquidación.
-          </p>
-        </div>
+    <div className="space-y-5">
+      {/* HEADER EJECUTIVO + NAVEGACIÓN SEPARADA EMPRESA / RECIBO */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-xs space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-sky-600 to-blue-700 text-white flex items-center justify-center text-lg shadow-xs shrink-0">
+              <i className={`fa-solid ${tabPrincipal === 'empresa' ? 'fa-building' : 'fa-file-invoice-dollar'}`}></i>
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 m-0 leading-tight">
+                {tabPrincipal === 'empresa' ? 'Información de la Empresa' : 'Diseñador de Recibo Semanal'}
+              </h1>
+              <p className="text-xs text-slate-500 mt-0.5 mb-0">
+                {tabPrincipal === 'empresa'
+                  ? 'Datos fiscales, logotipo oficial, contacto e identidad operativa de la empresa.'
+                  : 'Personaliza orientación, tamaño y color de textos, bloques y contenido del comprobante de liquidación.'}
+              </p>
+            </div>
+          </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => refetch()}
-            className="h-9 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-            title="Recargar datos"
-          >
-            <i className={`fa-solid fa-arrows-rotate ${isLoading ? 'fa-spin' : ''}`}></i> Recargar
-          </button>
-          {canEdit && (
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={handleSubmit}
-              disabled={guardarMutation.isPending}
-              className="h-9 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              onClick={() => refetch()}
+              className="h-9 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              title="Recargar datos"
             >
-              <i className="fa-solid fa-floppy-disk"></i>
-              {guardarMutation.isPending ? 'Guardando...' : 'Guardar Cambios'}
+              <i className={`fa-solid fa-arrows-rotate ${isLoading ? 'fa-spin' : ''}`}></i> Recargar
             </button>
-          )}
+            {canEdit && (
+              <button
+                type="button"
+                onClick={handleSubmit}
+                disabled={guardarMutation.isPending}
+                className="h-9 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                <i className="fa-solid fa-floppy-disk"></i>
+                {guardarMutation.isPending ? 'Guardando...' : 'Guardar Cambios'}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* SELECTOR PRINCIPAL SEPARADO: INFORMACIÓN DE EMPRESA vs DISEÑADOR DE RECIBO */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-slate-100">
+          <button
+            type="button"
+            onClick={() => setTabPrincipal('empresa')}
+            className={`flex items-center gap-3 p-3 rounded-xl border text-left transition-all cursor-pointer ${
+              tabPrincipal === 'empresa'
+                ? 'bg-sky-50/90 border-sky-500 ring-2 ring-sky-500/15 shadow-2xs'
+                : 'bg-slate-50/70 border-slate-200 hover:bg-slate-100/70'
+            }`}
+          >
+            <div
+              className={`w-9 h-9 rounded-lg flex items-center justify-center text-sm shrink-0 ${
+                tabPrincipal === 'empresa' ? 'bg-sky-600 text-white' : 'bg-white border border-slate-200 text-slate-500'
+              }`}
+            >
+              <i className="fa-solid fa-building"></i>
+            </div>
+            <div className="min-w-0">
+              <div className={`text-xs sm:text-sm font-extrabold ${tabPrincipal === 'empresa' ? 'text-sky-900' : 'text-slate-700'}`}>
+                Información de la Empresa
+              </div>
+              <div className="text-[11px] text-slate-500 truncate">
+                Logotipo, razón social, nombre corto, RIF, teléfono, correo y dirección
+              </div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setTabPrincipal('recibo')}
+            className={`flex items-center gap-3 p-3 rounded-xl border text-left transition-all cursor-pointer ${
+              tabPrincipal === 'recibo'
+                ? 'bg-emerald-50/90 border-emerald-500 ring-2 ring-emerald-500/15 shadow-2xs'
+                : 'bg-slate-50/70 border-slate-200 hover:bg-slate-100/70'
+            }`}
+          >
+            <div
+              className={`w-9 h-9 rounded-lg flex items-center justify-center text-sm shrink-0 ${
+                tabPrincipal === 'recibo' ? 'bg-emerald-600 text-white' : 'bg-white border border-slate-200 text-slate-500'
+              }`}
+            >
+              <i className="fa-solid fa-file-invoice-dollar"></i>
+            </div>
+            <div className="min-w-0">
+              <div className={`text-xs sm:text-sm font-extrabold ${tabPrincipal === 'recibo' ? 'text-emerald-900' : 'text-slate-700'}`}>
+                Recibo Semanal (Diseñador)
+              </div>
+              <div className="text-[11px] text-slate-500 truncate">
+                Orientación, colores, tamaño de textos, orden de bloques y vista previa
+              </div>
+            </div>
+          </button>
         </div>
       </div>
 
-      {/* GRID ADAPTABLE: En horizontal, la vista previa toma todo el ancho abajo/arriba para verse real */}
-      <div className={`grid grid-cols-1 ${esHorizontal ? 'gap-5' : 'xl:grid-cols-12 gap-5 items-start'}`}>
-        {/* BLOQUE DE FORMULARIOS */}
-        <form
-          onSubmit={handleSubmit}
-          className={esHorizontal ? 'grid grid-cols-1 lg:grid-cols-12 gap-5 items-start' : 'xl:col-span-6 space-y-5'}
-        >
-          {/* TARJETA 1: DATOS DE LA EMPRESA */}
-          <div className={`${esHorizontal ? 'lg:col-span-5' : ''} bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-3.5`}>
-            <div className="flex items-center gap-2.5 border-b border-slate-200 pb-3">
-              <div className="w-8 h-8 rounded-lg bg-sky-50 text-sky-600 flex items-center justify-center text-sm">
-                <i className="fa-solid fa-building"></i>
+      {/* ===================================================================== */}
+      {/* PESTAÑA 1: INFORMACIÓN DE LA EMPRESA (LIMPIA Y DEDICADA)              */}
+      {/* ===================================================================== */}
+      {tabPrincipal === 'empresa' && (
+        <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <div className="lg:col-span-8 space-y-5">
+            {/* CARD A: IDENTIDAD CORPORATIVA Y LOGOTIPO */}
+            <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
+              <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
+                <div className="w-8 h-8 rounded-lg bg-sky-50 text-sky-600 flex items-center justify-center text-sm">
+                  <i className="fa-solid fa-id-card"></i>
+                </div>
+                <div>
+                  <h3 className="m-0 text-sm font-extrabold text-slate-900">Identidad Corporativa y Logotipo</h3>
+                  <span className="text-[11px] text-slate-500">Se refleja en el encabezado del sistema, reportes y membretes</span>
+                </div>
               </div>
-              <div>
-                <h3 className="m-0 text-sm font-extrabold text-slate-900">Datos de la Empresa</h3>
-                <span className="text-[11px] text-slate-500">Información fiscal y logotipo</span>
-              </div>
-            </div>
 
-            {/* LOGOTIPO */}
-            <div className="bg-slate-50 border border-dashed border-slate-300 rounded-xl p-3">
-              <div className="flex items-center gap-3.5">
-                {form.logoUrl ? (
-                  <div className="w-14 h-14 rounded-xl overflow-hidden border border-slate-300 bg-white flex items-center justify-center shrink-0">
-                    <img src={form.logoUrl} alt="Logo Empresa" className="max-w-full max-h-full object-contain" />
-                  </div>
-                ) : (
-                  <div className="w-14 h-14 rounded-xl bg-slate-200 text-slate-500 flex items-center justify-center text-lg shrink-0">
-                    <i className="fa-solid fa-building"></i>
-                  </div>
-                )}
+              {/* LOGOTIPO */}
+              <div className="bg-slate-50 border border-dashed border-slate-300 rounded-xl p-4">
+                <div className="flex flex-wrap items-center gap-4">
+                  {form.logoUrl ? (
+                    <div className="w-20 h-20 rounded-2xl overflow-hidden border border-slate-300 bg-white flex items-center justify-center shrink-0 shadow-2xs p-1.5">
+                      <img src={form.logoUrl} alt="Logo Empresa" className="max-w-full max-h-full object-contain" />
+                    </div>
+                  ) : (
+                    <div className="w-20 h-20 rounded-2xl bg-slate-200 text-slate-500 flex items-center justify-center text-2xl shrink-0">
+                      <i className="fa-solid fa-building"></i>
+                    </div>
+                  )}
 
-                <div className="flex flex-col gap-1.5">
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="image/*"
-                    onChange={handleFileUpload}
-                    className="hidden"
-                  />
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={!canEdit}
-                      onClick={() => fileInputRef.current?.click()}
-                      className="h-8 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                    >
-                      <i className="fa-solid fa-upload"></i> Subir Logo
-                    </button>
-                    {form.logoUrl && canEdit && (
+                  <div className="flex flex-col gap-2">
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/*"
+                      onChange={handleFileUpload}
+                      className="hidden"
+                    />
+                    <div className="text-xs font-extrabold text-slate-800">Logotipo Oficial</div>
+                    <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => setForm({ ...form, logoUrl: '' })}
-                        className="h-8 px-2.5 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 text-rose-600 text-xs font-bold cursor-pointer"
-                        title="Quitar logotipo"
+                        disabled={!canEdit}
+                        onClick={() => fileInputRef.current?.click()}
+                        className="h-8 px-3.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                       >
-                        <i className="fa-solid fa-trash-can"></i>
+                        <i className="fa-solid fa-upload"></i> {form.logoUrl ? 'Cambiar Logo' : 'Subir Logo'}
                       </button>
-                    )}
+                      {form.logoUrl && canEdit && (
+                        <button
+                          type="button"
+                          onClick={() => setForm({ ...form, logoUrl: '' })}
+                          className="h-8 px-3 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 text-rose-600 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                          title="Quitar logotipo"
+                        >
+                          <i className="fa-solid fa-trash-can"></i> Quitar
+                        </button>
+                      )}
+                    </div>
+                    <span className="text-[11px] text-slate-500">Formatos permitidos: PNG, JPG o SVG · Máximo 2 MB</span>
                   </div>
-                  <span className="text-[11px] text-slate-500">PNG, JPG o SVG · Máx. 2 MB</span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Nombre Comercial / Razón Social <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={form.nombreEmpresa}
+                    onChange={(e) => setForm({ ...form, nombreEmpresa: e.target.value })}
+                    placeholder="Ej: Mi Empresa Láctea C.A."
+                    disabled={!canEdit}
+                    className="form-input w-full h-10 text-sm font-bold text-slate-900 rounded-xl"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Nombre Corto (Etiquetas Operativas)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={80}
+                    value={form.nombreCorto || ''}
+                    onChange={(e) => setForm({ ...form, nombreCorto: e.target.value })}
+                    placeholder="Ej: Campo Verde (vacío = usa Nombre Comercial)"
+                    disabled={!canEdit}
+                    className="form-input w-full h-10 text-sm font-bold text-sky-900 rounded-xl"
+                  />
+                  <span className="text-[11px] text-slate-500 mt-1 block">
+                    Se muestra en Dashboard y Administración como &ldquo;Entradas {form.nombreCorto?.trim() || form.nombreEmpresa || 'Empresa'}&rdquo;.
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    RIF / Identificación Fiscal <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={form.rif}
+                    onChange={(e) => setForm({ ...form, rif: e.target.value.toUpperCase() })}
+                    placeholder="Ej: J-50000000-0"
+                    disabled={!canEdit}
+                    className="form-input w-full h-10 text-sm font-mono font-bold text-slate-900 rounded-xl"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Teléfono de Contacto
+                  </label>
+                  <input
+                    type="text"
+                    value={form.telefono}
+                    onChange={(e) => setForm({ ...form, telefono: e.target.value })}
+                    placeholder="Ej: +58 414-0000000"
+                    disabled={!canEdit}
+                    className="form-input w-full h-10 text-sm rounded-xl"
+                  />
                 </div>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Nombre Comercial / Razón Social <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  value={form.nombreEmpresa}
-                  onChange={(e) => setForm({ ...form, nombreEmpresa: e.target.value })}
-                  placeholder="Ej: Mi Empresa Láctea C.A."
-                  disabled={!canEdit}
-                  className="form-input w-full h-9 text-sm font-bold text-slate-900 rounded-lg"
-                  required
-                />
+            {/* CARD B: CONTACTO Y UBICACIÓN */}
+            <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
+              <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
+                <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center text-sm">
+                  <i className="fa-solid fa-location-dot"></i>
+                </div>
+                <div>
+                  <h3 className="m-0 text-sm font-extrabold text-slate-900">Correo y Dirección</h3>
+                  <span className="text-[11px] text-slate-500">Información institucional visible en documentos y comprobantes</span>
+                </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Nombre Corto (Etiquetas Operativas)
-                </label>
-                <input
-                  type="text"
-                  maxLength={80}
-                  value={form.nombreCorto || ''}
-                  onChange={(e) => setForm({ ...form, nombreCorto: e.target.value })}
-                  placeholder="Ej: Campo Verde (vacío = usa Nombre Comercial)"
-                  disabled={!canEdit}
-                  className="form-input w-full h-9 text-sm font-bold text-sky-900 rounded-lg"
-                />
-                <span className="text-[10.5px] text-slate-500">
-                  Se muestra en Dashboard y Administración como &ldquo;Entradas {form.nombreCorto?.trim() || form.nombreEmpresa || 'Empresa'}&rdquo;.
-                </span>
-              </div>
-            </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Correo Institucional
+                  </label>
+                  <input
+                    type="email"
+                    value={form.email}
+                    onChange={(e) => setForm({ ...form, email: e.target.value })}
+                    placeholder="Ej: administracion@empresa.com"
+                    disabled={!canEdit}
+                    className="form-input w-full h-10 text-sm rounded-xl"
+                  />
+                </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  RIF / Identificación <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  value={form.rif}
-                  onChange={(e) => setForm({ ...form, rif: e.target.value.toUpperCase() })}
-                  placeholder="Ej: J-50000000-0"
-                  disabled={!canEdit}
-                  className="form-input w-full h-9 text-xs font-mono font-bold text-slate-900 rounded-lg"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Teléfono
-                </label>
-                <input
-                  type="text"
-                  value={form.telefono}
-                  onChange={(e) => setForm({ ...form, telefono: e.target.value })}
-                  placeholder="Ej: +58 414-0000000"
-                  disabled={!canEdit}
-                  className="form-input w-full h-9 text-xs rounded-lg"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Correo Institucional
-                </label>
-                <input
-                  type="email"
-                  value={form.email}
-                  onChange={(e) => setForm({ ...form, email: e.target.value })}
-                  placeholder="Ej: administracion@empresa.com"
-                  disabled={!canEdit}
-                  className="form-input w-full h-9 text-xs rounded-lg"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Dirección Fiscal / Operativa
-                </label>
-                <input
-                  type="text"
-                  value={form.direccion}
-                  onChange={(e) => setForm({ ...form, direccion: e.target.value })}
-                  placeholder="Ej: Carretera Nacional, Sector El Cruce"
-                  disabled={!canEdit}
-                  className="form-input w-full h-9 text-xs rounded-lg"
-                />
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Dirección Fiscal / Operativa
+                  </label>
+                  <input
+                    type="text"
+                    value={form.direccion}
+                    onChange={(e) => setForm({ ...form, direccion: e.target.value })}
+                    placeholder="Ej: Carretera Nacional, Sector El Cruce"
+                    disabled={!canEdit}
+                    className="form-input w-full h-10 text-sm rounded-xl"
+                  />
+                </div>
               </div>
             </div>
           </div>
 
-          {/* TARJETA 2: DISEÑADOR AVANZADO DEL RECIBO SEMANAL */}
-          <div className={`${esHorizontal ? 'lg:col-span-7' : ''} bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4`}>
-            <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center text-sm">
-                  <i className="fa-solid fa-sliders"></i>
+          {/* COLUMNA DERECHA: RESUMEN DE IDENTIDAD Y ACCESO RÁPIDO AL DISEÑADOR DE RECIBO */}
+          <div className="lg:col-span-4 space-y-4 lg:sticky lg:top-4">
+            <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
+              <div
+                className="p-4 flex items-center gap-3 recibo-visual-root"
+                style={{ background: reciboConfig.colorAcento || '#0f172a' }}
+              >
+                <div className="w-12 h-12 rounded-xl bg-white flex items-center justify-center overflow-hidden shrink-0 p-1">
+                  {form.logoUrl ? (
+                    <img src={form.logoUrl} alt="Logo" className="max-w-full max-h-full object-contain" />
+                  ) : (
+                    <span className="text-sm font-black" style={{ color: reciboConfig.colorAcento || '#0f172a' }}>
+                      {(form.nombreEmpresa || 'TL').slice(0, 2).toUpperCase()}
+                    </span>
+                  )}
                 </div>
-                <div>
-                  <h3 className="m-0 text-sm font-extrabold text-slate-900">
-                    Diseñador del Recibo Semanal
-                  </h3>
-                  <span className="text-[11px] text-slate-500">
-                    Orientación, posición de bloques y contenido del recibo en Liquidación
-                  </span>
+                <div className="min-w-0">
+                  <div className="text-sm font-black uppercase truncate" style={{ color: reciboConfig.colorTextoEncabezado || '#ffffff' }}>
+                    {form.nombreEmpresa || 'NOMBRE DE LA EMPRESA'}
+                  </div>
+                  <div className="text-[11px] font-semibold truncate" style={{ color: reciboConfig.colorSubtextoEncabezado || '#e2e8f0' }}>
+                    {form.rif ? `RIF: ${form.rif}` : 'RIF sin registrar'}
+                  </div>
                 </div>
               </div>
-              {canEdit && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setReciboConfig({
-                      ...DEFAULT_RECIBO_CONFIG,
-                      ordenSecciones: [...DEFAULT_ORDEN_SECCIONES],
-                    })
-                  }
-                  className="text-[11px] font-bold text-slate-500 hover:text-slate-800 cursor-pointer bg-transparent border-0"
-                >
-                  Restaurar
-                </button>
-              )}
-            </div>
 
-            {/* PESTAÑAS DEL DISEÑADOR */}
-            <div className="flex flex-wrap gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200">
-              {[
-                { id: 'diseno' as const, label: '1. Diseño y Orientación', icon: 'fa-table-columns' },
-                { id: 'posicion' as const, label: '2. Posición y Orden', icon: 'fa-arrows-up-down-left-right' },
-                { id: 'contenido' as const, label: '3. Contenido y Textos', icon: 'fa-list-check' },
-              ].map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setTabDisenador(t.id)}
-                  className={`flex-1 min-w-[140px] h-8 px-3 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer border-0 transition-all ${
-                    tabDisenador === t.id
-                      ? 'bg-slate-900 text-white shadow-xs'
-                      : 'bg-transparent text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <i className={`fa-solid ${t.icon}`}></i>
-                  {t.label}
-                </button>
-              ))}
+              <div className="p-4 space-y-2.5 text-xs">
+                <div className="flex items-start gap-2.5 text-slate-700">
+                  <i className="fa-solid fa-tag text-sky-600 mt-0.5 w-4 text-center"></i>
+                  <div>
+                    <div className="text-[10.5px] font-bold text-slate-400 uppercase">Etiqueta Operativa</div>
+                    <div className="font-bold text-slate-800">{form.nombreCorto?.trim() || form.nombreEmpresa || 'Sin definir'}</div>
+                  </div>
+                </div>
+                <div className="flex items-start gap-2.5 text-slate-700">
+                  <i className="fa-solid fa-phone text-emerald-600 mt-0.5 w-4 text-center"></i>
+                  <div>
+                    <div className="text-[10.5px] font-bold text-slate-400 uppercase">Teléfono</div>
+                    <div className="font-semibold text-slate-800">{form.telefono || 'No registrado'}</div>
+                  </div>
+                </div>
+                <div className="flex items-start gap-2.5 text-slate-700">
+                  <i className="fa-solid fa-envelope text-indigo-600 mt-0.5 w-4 text-center"></i>
+                  <div className="min-w-0">
+                    <div className="text-[10.5px] font-bold text-slate-400 uppercase">Correo</div>
+                    <div className="font-semibold text-slate-800 break-all">{form.email || 'No registrado'}</div>
+                  </div>
+                </div>
+                <div className="flex items-start gap-2.5 text-slate-700">
+                  <i className="fa-solid fa-location-dot text-rose-500 mt-0.5 w-4 text-center"></i>
+                  <div>
+                    <div className="text-[10.5px] font-bold text-slate-400 uppercase">Dirección</div>
+                    <div className="font-semibold text-slate-800">{form.direccion || 'No registrada'}</div>
+                  </div>
+                </div>
+
+                <div className="pt-3 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setTabPrincipal('recibo')}
+                    className="w-full h-9 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  >
+                    <i className="fa-solid fa-file-invoice-dollar"></i>
+                    Ir al Diseñador de Recibo Semanal
+                    <i className="fa-solid fa-arrow-right text-[10px]"></i>
+                  </button>
+                </div>
+              </div>
             </div>
+          </div>
+        </form>
+      )}
+
+      {/* ===================================================================== */}
+      {/* PESTAÑA 2: DISEÑADOR DE RECIBO SEMANAL + VISTA PREVIA EN VIVO         */}
+      {/* ===================================================================== */}
+      {tabPrincipal === 'recibo' && (
+        <div className={`grid grid-cols-1 ${esHorizontal ? 'gap-5' : 'xl:grid-cols-12 gap-5 items-start'}`}>
+          <form onSubmit={handleSubmit} className={esHorizontal ? '' : 'xl:col-span-6'}>
+            <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
+              <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center text-sm">
+                    <i className="fa-solid fa-sliders"></i>
+                  </div>
+                  <div>
+                    <h3 className="m-0 text-sm font-extrabold text-slate-900">
+                      Personalización del Recibo Semanal
+                    </h3>
+                    <span className="text-[11px] text-slate-500">
+                      Todos los cambios se previsualizan al instante y se aplican en Liquidaciones
+                    </span>
+                  </div>
+                </div>
+                {canEdit && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setReciboConfig({
+                        ...DEFAULT_RECIBO_CONFIG,
+                        ordenSecciones: [...DEFAULT_ORDEN_SECCIONES],
+                      })
+                    }
+                    className="text-[11px] font-bold text-slate-500 hover:text-slate-800 cursor-pointer bg-transparent border-0"
+                  >
+                    Restaurar todo
+                  </button>
+                )}
+              </div>
+
+              {/* PESTAÑAS DEL DISEÑADOR */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200">
+                {[
+                  { id: 'diseno' as const, label: '1. Diseño', icon: 'fa-table-columns' },
+                  { id: 'tipografia' as const, label: '2. Textos y Color', icon: 'fa-text-height' },
+                  { id: 'posicion' as const, label: '3. Posición', icon: 'fa-arrows-up-down-left-right' },
+                  { id: 'contenido' as const, label: '4. Contenido', icon: 'fa-list-check' },
+                ].map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setTabDisenador(t.id)}
+                    className={`h-8 px-2.5 rounded-lg text-[11.5px] font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer border-0 transition-all ${
+                      tabDisenador === t.id
+                        ? 'bg-slate-900 text-white shadow-xs'
+                        : 'bg-transparent text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <i className={`fa-solid ${t.icon}`}></i>
+                    {t.label}
+                  </button>
+                ))}
+              </div>
 
             {/* TAB 1: DISEÑO Y ORIENTACIÓN */}
             {tabDisenador === 'diseno' && (
@@ -706,8 +863,12 @@ export const EmpresaPage: React.FC = () => {
                     </label>
                   </div>
                 </div>
+              </div>
+            )}
 
-                {/* TIPOGRAFÍA: TAMAÑO Y COLOR DE TEXTOS DEL RECIBO */}
+            {/* TAB 2: TEXTOS Y COLORES DEL RECIBO */}
+            {tabDisenador === 'tipografia' && (
+              <div className="space-y-4">
                 <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3.5">
                   <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-2">
                     <div className="flex items-center gap-2">
@@ -1136,6 +1297,7 @@ export const EmpresaPage: React.FC = () => {
           </p>
         </div>
       </div>
+      )}
     </div>
   );
 };

@@ -22,11 +22,11 @@ export interface VersionInfo {
 export const VERSION_DATA: VersionInfo = {
   major: 3,
   minor: 113,
-  patch: 2,
-  tag: 'v3.113.2',
+  patch: 3,
+  tag: 'v3.113.3',
   ultimaActualizacion: '2026-12-22',
-  tipoUltimoCambio: 'DISEÑO_LOGICA',
-  descripcion: 'v3.113.2: Fix contraste de textos blancos/claros en el encabezado del Comprobante de Liquidación Semanal (exclusión de .recibo-visual-root en reglas Light Mode de index.css) + controles de Tamaño y Color de Textos del recibo en Datos de Empresa con vista previa en vivo.',
+  tipoUltimoCambio: 'DISEÑO',
+  descripcion: 'v3.113.3: Rediseño limpio de Datos de Empresa separando en 2 pestañas dedicadas "Información de la Empresa" (identidad, logotipo, contacto + tarjeta resumen) y "Recibo Semanal (Diseñador)" (4 sub-pestañas: Diseño, Textos y Color, Posición, Contenido + vista previa en vivo).',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

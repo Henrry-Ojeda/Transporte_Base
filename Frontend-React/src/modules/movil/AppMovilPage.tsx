@@ -9587,7 +9587,7 @@ export const AppMovilPage: React.FC = () => {
                     {/* Datos complementarios en una sola línea */}
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: '#64748b', marginTop: '5px' }}>
                       <span>Disponible: <strong style={{ color: '#0284c7' }}>{litrosDisponibles.toLocaleString()} L</strong></span>
-                      <span>Ruta: <strong style={{ color: '#0f172a' }}>{viajeActivo.rutaLogisticaNombre || 'Modo Libre'}</strong></span>
+                      <span>Ruta: <strong style={{ color: '#0f172a' }}>{viajeActivo.rutasLogisticasNombres || viajeActivo.rutaLogisticaNombre || 'LIBRE'}</strong></span>
                       <span>Paradas: <strong style={{ color: '#059669' }}>{todasLasParadas.length}</strong></span>
                     </div>
                   </div>
@@ -9795,7 +9795,7 @@ export const AppMovilPage: React.FC = () => {
                       </span>
                     </div>
                     <div style={{ fontSize: '12.5px', color: '#e2e8f0', lineHeight: 1.4 }}>
-                      Ruta <strong>{viajeActivo.rutaLogisticaNombre || 'Ruta Libre'}</strong> lista. Toca iniciar al salir para activar el GPS en vivo.
+                      Ruta <strong>{viajeActivo.rutasLogisticasNombres || viajeActivo.rutaLogisticaNombre || 'LIBRE'}</strong> lista. Toca iniciar al salir para activar el GPS en vivo.
                     </div>
                     <button
                       type="button"
@@ -9948,7 +9948,7 @@ export const AppMovilPage: React.FC = () => {
                     <div style={{ textAlign: 'center', padding: '24px 16px', background: '#f8fafc', borderRadius: '14px', border: '1.5px dashed #cbd5e1' }}>
                       <div style={{ fontSize: '28px', marginBottom: '8px' }}>🥛</div>
                       <div style={{ fontSize: '14.5px', fontWeight: 800, color: '#1e293b', marginBottom: '4px' }}>
-                        {viajeActivo.rutaLogisticaNombre ? `Ruta: ${viajeActivo.rutaLogisticaNombre}` : 'Modo Libre (Sin Ruta Fija)'}
+                        {viajeActivo.rutasLogisticasNombres || viajeActivo.rutaLogisticaNombre ? `Ruta: ${viajeActivo.rutasLogisticasNombres || viajeActivo.rutaLogisticaNombre}` : 'Ruta: LIBRE'}
                       </div>
                       <p style={{ fontSize: '12px', color: '#64748b', margin: '0 0 14px 0' }}>
                         Selecciona la finca donde estás recolectando leche para registrar los litros.
@@ -10465,7 +10465,7 @@ export const AppMovilPage: React.FC = () => {
                   <div style={{ fontSize: '11.5px', color: '#166534', marginTop: '2px' }}>
                     <span>🚛 {viajeActivo.camionPlaca || dispositivo?.placaCamion || 'Cisterna'}</span>
                     <span style={{ margin: '0 4px', color: '#86efac' }}>•</span>
-                    <span>{viajeActivo.rutaLogisticaNombre ? `Ruta: ${viajeActivo.rutaLogisticaNombre}` : 'Modo Libre'}</span>
+                    <span>{viajeActivo.rutasLogisticasNombres || viajeActivo.rutaLogisticaNombre ? `Ruta: ${viajeActivo.rutasLogisticasNombres || viajeActivo.rutaLogisticaNombre}` : 'Ruta: LIBRE'}</span>
                   </div>
                 </div>
 
@@ -11528,7 +11528,7 @@ export const AppMovilPage: React.FC = () => {
                         const paradas = (t as any).paradas || [];
                         const totalParadas = paradas.length > 0 ? paradas.length : Number((t as any).totalFincas || t.totalFincasVisitadas || (t as any).totalParadas || 1);
                         const choferNom = t.nombreConductor || t.choferNombre || (t as any).conductorNombre || choferEfectivoNombre;
-                        const rutaNom = t.rutaLogisticaNombre || (t as any).rutaNombre || 'TODOS';
+                        const rutaNom = t.rutasLogisticasNombres || t.rutaLogisticaNombre || (t as any).rutaNombre || 'LIBRE';
                         const fStr = t.fecha ? String(t.fecha).split('T')[0] : hoyStr;
                         const horaSalida = t.horaSalida || (t.createdAt ? (parseRawDateComponents(t.createdAt)?.formatted || new Date(t.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })) : 'En ruta');
 
@@ -15048,7 +15048,7 @@ export const AppMovilPage: React.FC = () => {
                           }}
                         >
                           <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
-                            <span>Ruta: {t.rutaLogisticaNombre || 'Modo Libre'}</span>
+                            <span>Ruta: {t.rutasLogisticasNombres || t.rutaLogisticaNombre || 'LIBRE'}</span>
                             <span>
                               {(() => {
                                 const paradasConLitros = paradas.filter((p: any) => Number(p.litros || p.litrosLeche || p.litrosCargados || 0) > 0).length;
@@ -23615,7 +23615,7 @@ export const AppMovilPage: React.FC = () => {
                     🚛 {v.camionPlaca || 'S/P'} • Conductor: {v.nombreConductor || 'Chofer'}
                   </div>
                   <div style={{ fontSize: '11px', color: '#bae6fd', marginTop: '1px', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                    <span>Ruta: {v.rutaLogisticaNombre || 'Modo Libre'} • Fecha: {(v.fecha || '').split('T')[0]}</span>
+                    <span>Ruta: {v.rutasLogisticasNombres || v.rutaLogisticaNombre || 'LIBRE'} • Fecha: {(v.fecha || '').split('T')[0]}</span>
                     {(() => {
                       const sem = verificarSemanaOperativa(v.fecha);
                       return (

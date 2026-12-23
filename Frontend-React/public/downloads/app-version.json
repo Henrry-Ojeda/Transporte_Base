@@ -1,5 +1,5 @@
 {
-  "version": "2.0.45",
+  "version": "2.0.46",
   "apkUrl": "https://transporte-base.vercel.app/downloads/trazalac-app-movil.apk",
-  "notas": "v2.0.45: Corrección en Liquidaciones Móvil para descontar automáticamente en Por Pagar los pagos parciales de Vaca o Búfala en fincas Duales."
+  "notas": "v2.0.46: Los viajes sin Ruta Logística asignada ahora muestran siempre LIBRE (nunca el nombre de una finca) en Inicio, Entregas, Receptoría, Timelapse y Admin."
 }

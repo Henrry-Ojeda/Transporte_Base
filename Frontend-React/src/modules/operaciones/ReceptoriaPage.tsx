@@ -2099,10 +2099,10 @@ export const ReceptoriaPage: React.FC = () => {
                   const capacidad = Number(c.capacidadCamionLitros || camionObj?.capacidadLitros || 5500);
                   const pctCapacidad = capacidad > 0 ? Math.min(100, Math.round((litrosRecogidos / capacidad) * 100)) : 0;
 
-                  // 4. Ruta Logística (o Finca si es Entrada por Tercero)
+                  // 4. Ruta Logística (sin sustituir nunca por nombre de finca; si no seleccionó ruta, mostrar LIBRE)
                   const esEntradaTercero = String(c.observacion || '').includes('[ENTRADA TERCERO]');
                   const fincaTerceroNom = esEntradaTercero && c._fincas?.length > 0 ? (c._fincas[0].fincaNombre || c._fincas[0].nombre) : '';
-                  const rutaNombre = c.rutaLogisticaNombre || fincaTerceroNom || c.rutasLogisticasNombres || c.rutaNombre || 'TODOS';
+                  const rutaNombre = c.rutasLogisticasNombres || c.rutaLogisticaNombre || c.rutaNombre || 'LIBRE';
 
                   // 5. Fechas y Horas
                   const fechaFmt = c.fecha ? new Date(c.fecha).toLocaleDateString('es-VE') : '';
@@ -2206,8 +2206,10 @@ export const ReceptoriaPage: React.FC = () => {
                           </div>
                           <div style={{ fontSize: '12px', color: '#475569', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '4px' }}>
                             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
-                              <i className="fa-solid fa-route" style={{ color: '#64748b' }}></i>
-                              <strong style={{ color: '#334155' }}>Ruta: {rutaNombre}</strong>
+                              <i className={`fa-solid ${esEntradaTercero && fincaTerceroNom ? 'fa-tractor' : 'fa-route'}`} style={{ color: '#64748b' }}></i>
+                              <strong style={{ color: '#334155' }}>
+                                {esEntradaTercero && fincaTerceroNom ? `Tercero (Finca): ${fincaTerceroNom}` : `Ruta: ${rutaNombre}`}
+                              </strong>
                             </span>
                             {totalParadas > 0 && (
                               <span style={{ fontSize: '11px', background: '#e0f2fe', color: '#0369a1', padding: '1px 6px', borderRadius: '4px', fontWeight: 700, border: '1px solid #bae6fd' }}>

@@ -22,11 +22,11 @@ export interface VersionInfo {
 export const VERSION_DATA: VersionInfo = {
   major: 3,
   minor: 113,
-  patch: 3,
-  tag: 'v3.113.3',
+  patch: 4,
+  tag: 'v3.113.4',
   ultimaActualizacion: '2026-12-22',
-  tipoUltimoCambio: 'DISEÑO',
-  descripcion: 'v3.113.3: Rediseño limpio de Datos de Empresa separando en 2 pestañas dedicadas "Información de la Empresa" (identidad, logotipo, contacto + tarjeta resumen) y "Recibo Semanal (Diseñador)" (4 sub-pestañas: Diseño, Textos y Color, Posición, Contenido + vista previa en vivo).',
+  tipoUltimoCambio: 'DISEÑO_LOGICA',
+  descripcion: 'v3.113.4: Corrección crítica SQL en ControlRutasRepository (LIKE sin escapar corchetes mostraba nombre de la primera finca como Ruta Logística) y estandarización de etiqueta LIBRE en columna Ruta/Destino y tarjetas en Web, PWA y App Móvil cuando no se selecciona Ruta Logística.',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

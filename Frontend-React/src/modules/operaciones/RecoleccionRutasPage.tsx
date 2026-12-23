@@ -2774,7 +2774,7 @@ export const RecoleccionRutasPage: React.FC = () => {
       esFinalizado,
       estaEnReceptoria,
       tieneRuta,
-      rutaNombre: nombresRutas || viajeTimelapse.rutaLogisticaNombre || (tieneRuta ? `Ruta #${viajeTimelapse.rutaLogisticaId}` : 'Modo Libre (Sin Ruta)'),
+      rutaNombre: nombresRutas || viajeTimelapse.rutasLogisticasNombres || viajeTimelapse.rutaLogisticaNombre || (tieneRuta ? `Ruta #${viajeTimelapse.rutaLogisticaId}` : 'LIBRE'),
       chofer: viajeTimelapse.choferNombre || viajeTimelapse.nombreConductor || 'Sin Asignar',
       camion: camionMatch ? `${camionMatch.placa} (${camionMatch.capacidadLitros.toLocaleString()} Lts)` : viajeTimelapse.camionPlaca || 'Cisterna',
       capacidadMax,
@@ -3782,7 +3782,7 @@ export const RecoleccionRutasPage: React.FC = () => {
 
                 const esAbierto = !esFinalizado && (item.estado === 'ABIERTO' || item.procesoActualId === 1);
                 const esMiTicket = item.usuarioId === user?.id || item.conductorId === user?.id || (item as any).choferId === user?.id;
-                const tieneRutaLogistica = Boolean((item.rutaLogisticaId && item.rutaLogisticaId > 0) || item.rutaLogisticaNombre || item.rutaNombre);
+                const tieneRutaLogistica = Boolean((item.rutaLogisticaId && item.rutaLogisticaId > 0) || item.rutasLogisticasNombres || item.rutaLogisticaNombre || item.rutaNombre);
                 // Aislamiento estricto por ControlRutaId: nunca mezclar fincas del ticket anterior del mismo chofer
                 const planCorrespondiente = planificaciones.find(
                   (p) => Number(p.controlRutaId) === Number(item.id)
@@ -4089,7 +4089,7 @@ export const RecoleccionRutasPage: React.FC = () => {
                                 }}
                               >
                                 <i className="fa-solid fa-lock mr-1 text-slate-400"></i>
-                                {tieneRutaLogistica ? (item.rutaLogisticaNombre || item.rutaNombre) : 'Modo Libre'}
+                                {tieneRutaLogistica ? (item.rutasLogisticasNombres || item.rutaLogisticaNombre || item.rutaNombre) : 'LIBRE'}
                               </span>
                             ) : tieneRutaLogistica ? (
                               <button
@@ -4111,27 +4111,43 @@ export const RecoleccionRutasPage: React.FC = () => {
                                 }}
                                 title="Clic para cambiar rutas"
                               >
-                                {item.rutaLogisticaNombre || item.rutaNombre}
+                                {item.rutasLogisticasNombres || item.rutaLogisticaNombre || item.rutaNombre}
                                 <i className="fa-solid fa-pen-to-square" style={{ fontSize: '10px', color: '#a855f7' }}></i>
                               </button>
                             ) : (
-                              <button
-                                type="button"
-                                onClick={() => abrirModalAsignarRutas(item)}
-                                className="badge"
-                                style={{
-                                  background: '#ffffff',
-                                  color: '#2563eb',
-                                  border: '1px dashed #93c5fd',
-                                  fontWeight: 700,
-                                  fontSize: '11px',
-                                  padding: '3px 8px',
-                                  borderRadius: '6px',
-                                  cursor: 'pointer',
-                                }}
-                              >
-                                <i className="fa-solid fa-plus mr-1"></i> Asignar Ruta
-                              </button>
+                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                                <span
+                                  className="badge"
+                                  style={{
+                                    background: '#f1f5f9',
+                                    color: '#334155',
+                                    border: '1px solid #cbd5e1',
+                                    fontWeight: 800,
+                                    fontSize: '11px',
+                                    padding: '3px 8px',
+                                    borderRadius: '6px',
+                                  }}
+                                >
+                                  LIBRE
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => abrirModalAsignarRutas(item)}
+                                  className="badge"
+                                  style={{
+                                    background: '#ffffff',
+                                    color: '#2563eb',
+                                    border: '1px dashed #93c5fd',
+                                    fontWeight: 700,
+                                    fontSize: '11px',
+                                    padding: '3px 8px',
+                                    borderRadius: '6px',
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  <i className="fa-solid fa-plus mr-1"></i> Asignar Ruta
+                                </button>
+                              </div>
                             )
                           ) : (
                             <span style={{ fontSize: '11px', color: '#7e22ce', fontWeight: 700 }}>
@@ -4963,7 +4979,7 @@ export const RecoleccionRutasPage: React.FC = () => {
                 : '—';
               const chofer = it.nombreConductor || it.choferNombre || it.conductorNombre || (esR ? 'Sin chofer' : 'Despacho Planta');
               const rutaODestino = esR
-                ? (it.rutaLogisticaNombre || it.rutaNombre || 'Modo Libre')
+                ? (it.rutasLogisticasNombres || it.rutaLogisticaNombre || it.rutaNombre || 'LIBRE')
                 : (it.nombreCompania || it.companiaNombre || it.nombreCompaniaDestino || 'Compañía');
               return {
                 ...it,
@@ -5042,21 +5058,42 @@ export const RecoleccionRutasPage: React.FC = () => {
                 accessorKey: '_rutaODestino',
                 header: 'Ruta / Destino',
                 sortable: true,
-                cell: (r: any) => (
-                  <span
-                    style={{
-                      fontSize: '12.5px',
-                      fontWeight: 700,
-                      color: r._esR ? 'var(--text-primary, #0f172a)' : '#7e22ce',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '6px',
-                    }}
-                  >
-                    {!r._esR && <i className="fa-solid fa-arrow-right text-purple-500"></i>}
-                    {r._rutaODestino}
-                  </span>
-                ),
+                cell: (r: any) => {
+                  const esLibre = r._esR && String(r._rutaODestino || '').trim().toUpperCase() === 'LIBRE';
+                  return esLibre ? (
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '5px',
+                        fontSize: '11.5px',
+                        fontWeight: 800,
+                        padding: '3px 9px',
+                        borderRadius: '999px',
+                        background: '#f1f5f9',
+                        color: '#334155',
+                        border: '1px solid #cbd5e1',
+                        letterSpacing: '0.4px',
+                      }}
+                    >
+                      LIBRE
+                    </span>
+                  ) : (
+                    <span
+                      style={{
+                        fontSize: '12.5px',
+                        fontWeight: 700,
+                        color: r._esR ? 'var(--text-primary, #0f172a)' : '#7e22ce',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                      }}
+                    >
+                      {!r._esR && <i className="fa-solid fa-arrow-right text-purple-500"></i>}
+                      {r._rutaODestino}
+                    </span>
+                  );
+                },
               },
               {
                 accessorKey: '_lts',

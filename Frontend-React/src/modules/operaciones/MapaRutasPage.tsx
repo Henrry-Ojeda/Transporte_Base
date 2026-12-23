@@ -519,7 +519,7 @@ export const MapaRutasPage: React.FC = () => {
     },
     { header: 'Chofer', accessorKey: 'choferNombre' },
     { header: 'Camión', accessorKey: 'camionPlaca', cell: (row) => row.camionPlaca || '-' },
-    { header: 'Ruta', accessorKey: 'rutaNombre', cell: (row) => row.rutaNombre || 'Modo Libre' },
+    { header: 'Ruta', accessorKey: 'rutaNombre', cell: (row) => row.rutaNombre || 'LIBRE' },
     { header: 'Puntos', accessorKey: 'cantidadPuntos' },
     {
       header: 'Dist. (km)',

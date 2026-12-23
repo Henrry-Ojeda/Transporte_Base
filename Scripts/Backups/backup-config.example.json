@@ -1,9 +1,16 @@
 {
-  "vpsHost": "84.247.178.194",
+  "vpsHost": "TU_IP_VPS",
   "vpsUser": "root",
   "vpsBackupDir": "/opt/sql_server/backups",
   "vpsBackupScript": "/opt/sql_server/backup_databases.sh",
-  "localBackupDir": "C:\\Backups\\Transporte_PROD",
+  "localBackupDir": "C:\\Users\\TuUsuario\\Documents\\RESPALDO_CONTABO",
   "localRetentionDays": 30,
-  "sshKeyPath": ""
+  "sshKeyPath": "",
+  "downloadUnmappedDbs": true,
+  "unmappedFolder": "OTRAS_BASES",
+  "dbFolderMap": {
+    "DB_SAAS_MASTER": "SAAS_MANAGER",
+    "DB_PRODUCTO_BASE": "TRAZALAC_BASE",
+    "DB_CLIENTE_A": "CARPETA_CLIENTE_A"
+  }
 }

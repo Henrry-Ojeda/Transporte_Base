@@ -1,14 +1,14 @@
-<#
+﻿<#
 .SYNOPSIS
   Descarga respaldos comprimidos (.bak.gz) y manifiesto SHA256SUMS.txt de todas las bases de datos de PROD
-  desde el VPS Contabo hacia esta laptop, verificando la integridad SHA-256 de cada archivo.
-  Portable a cualquier laptop Windows editando backup-config.json.
+  desde el VPS hacia carpetas organizadas localmente según backup-config.json, verificando SHA-256.
+  100% configurable y portable mediante backup-config.json (cero hardcodeo de empresas o BDs).
 
 .PARAMETER ConfigPath
-  Ruta opcional a un archivo JSON de configuración (por defecto: backup-config.json en la misma carpeta).
+  Ruta opcional al archivo JSON de configuración (por defecto: backup-config.json en la misma carpeta).
 
 .PARAMETER GenerarAhora
-  Si se indica, ejecuta primero /opt/sql_server/backup_databases.sh en el VPS para generar respaldos frescos antes de descargar.
+  Si se indica, ejecuta primero el script de respaldo en el VPS para generar copias frescas antes de descargar.
 #>
 param(
   [string]$ConfigPath = (Join-Path $PSScriptRoot "backup-config.json"),
@@ -21,16 +21,26 @@ if (-not (Test-Path -LiteralPath $ConfigPath)) {
   $examplePath = Join-Path $PSScriptRoot "backup-config.example.json"
   if (Test-Path -LiteralPath $examplePath) {
     Copy-Item -LiteralPath $examplePath -Destination $ConfigPath
-    Write-Host "[Backup] Se creó $ConfigPath desde la plantilla. Edita localBackupDir si deseas otra ruta." -ForegroundColor Yellow
+    Write-Host "[Backup] Se creó $ConfigPath desde la plantilla." -ForegroundColor Yellow
   } else {
     throw "No se encontró el archivo de configuración: $ConfigPath"
   }
 }
 
-$cfg = Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json
+$cfg = Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
 $vpsTarget = "$($cfg.vpsUser)@$($cfg.vpsHost)"
 $localRoot = $cfg.localBackupDir
 $retentionDays = if ($cfg.localRetentionDays -and [int]$cfg.localRetentionDays -gt 0) { [int]$cfg.localRetentionDays } else { 30 }
+$unmappedRootName = if ($null -ne $cfg.unmappedFolder -and [string]$cfg.unmappedFolder -ne "") { [string]$cfg.unmappedFolder } else { "OTRAS_BASES" }
+$downloadUnmapped = if ($null -ne $cfg.downloadUnmappedDbs) { [bool]$cfg.downloadUnmappedDbs } else { $true }
+
+# Mapa dinámico BD -> Carpeta local (leído desde backup-config.json)
+$dbMap = @{}
+if ($cfg.dbFolderMap) {
+  $cfg.dbFolderMap.PSObject.Properties | ForEach-Object {
+    $dbMap[$_.Name.ToUpperInvariant()] = [string]$_.Value
+  }
+}
 
 if (-not (Test-Path -LiteralPath $localRoot)) {
   New-Item -ItemType Directory -Path $localRoot -Force | Out-Null
@@ -49,6 +59,8 @@ if ($cfg.sshKeyPath -and (Test-Path -LiteralPath $cfg.sshKeyPath)) {
   $sshArgs += @("-i", $cfg.sshKeyPath)
 }
 
+$stagingDir = Join-Path $env:TEMP ("trazalac_bak_stage_" + [guid]::NewGuid().ToString("N"))
+
 try {
   if ($GenerarAhora) {
     Write-BackupLog "Generando respaldo fresco en VPS ($vpsTarget)..." "Cyan"
@@ -62,27 +74,24 @@ try {
     throw "No se encontraron respaldos en $($cfg.vpsBackupDir). Ejecuta con -GenerarAhora."
   }
 
-  $destFolder = Join-Path $localRoot $latestFolder
-  if (-not (Test-Path -LiteralPath $destFolder)) {
-    New-Item -ItemType Directory -Path $destFolder -Force | Out-Null
-  }
+  New-Item -ItemType Directory -Path $stagingDir -Force | Out-Null
 
-  Write-BackupLog "Descargando respaldos del día '$latestFolder' en '$destFolder'..." "Cyan"
-  & scp @sshArgs "${vpsTarget}:$($cfg.vpsBackupDir)/$latestFolder/*.bak.gz" "$destFolder\"
+  Write-BackupLog "Descargando respaldos del día '$latestFolder' en área temporal para validar integridad..." "Cyan"
+  & scp @sshArgs "${vpsTarget}:$($cfg.vpsBackupDir)/$latestFolder/*.bak.gz" "$stagingDir\"
   if ($LASTEXITCODE -ne 0) { throw "Falló la descarga de archivos .bak.gz por SCP (exit $LASTEXITCODE)." }
 
-  # Descargar manifiesto SHA256SUMS.txt si existe y verificar integridad local
-  & scp @sshArgs "${vpsTarget}:$($cfg.vpsBackupDir)/$latestFolder/SHA256SUMS.txt" "$destFolder\" 2>$null
-  $shaManifest = Join-Path $destFolder "SHA256SUMS.txt"
-  $verificados = 0
+  & scp @sshArgs "${vpsTarget}:$($cfg.vpsBackupDir)/$latestFolder/SHA256SUMS.txt" "$stagingDir\" 2>$null
+  $shaManifest = Join-Path $stagingDir "SHA256SUMS.txt"
+  $hashByFile = @{}
 
   if (Test-Path -LiteralPath $shaManifest) {
     $shaLines = Get-Content -LiteralPath $shaManifest | Where-Object { $_ -and $_.Trim() -ne "" }
+    $verificados = 0
     foreach ($entry in $shaLines) {
       if ($entry -match '^([0-9a-fA-F]{64})\s+\*?(.+)$') {
         $expectedHash = $Matches[1].ToLowerInvariant()
         $fileName = $Matches[2].Trim()
-        $localFile = Join-Path $destFolder $fileName
+        $localFile = Join-Path $stagingDir $fileName
         if (-not (Test-Path -LiteralPath $localFile)) {
           throw "Archivo faltante según SHA256SUMS.txt: $fileName"
         }
@@ -90,6 +99,7 @@ try {
         if ($actualHash -ne $expectedHash) {
           throw "ERROR DE INTEGRIDAD SHA-256 en $fileName (esperado $expectedHash, obtenido $actualHash)"
         }
+        $hashByFile[$fileName] = $expectedHash
         $verificados++
       }
     }
@@ -98,20 +108,65 @@ try {
     Write-BackupLog "Aviso: el respaldo '$latestFolder' no incluye SHA256SUMS.txt." "Yellow"
   }
 
-  $files = Get-ChildItem -LiteralPath $destFolder -Filter "*.bak.gz"
-  $totalMb = [math]::Round((($files | Measure-Object -Property Length -Sum).Sum / 1MB), 2)
-  Write-BackupLog "Descarga completada: $($files.Count) bases de datos (${totalMb} MB) en $destFolder" "Green"
-  $files | Select-Object Name, @{N='MB';E={[math]::Round($_.Length / 1MB, 2)}}, LastWriteTime | Format-Table -AutoSize
+  # Distribuir cada .bak.gz validado en su carpeta correspondiente
+  $stagedFiles = Get-ChildItem -LiteralPath $stagingDir -Filter "*.bak.gz"
+  $resumen = @()
+  $carpetasUsadas = New-Object System.Collections.Generic.HashSet[string]
 
-  # Limpieza local por retención (solo si la descarga + verificación actual fue exitosa)
-  $cutoff = (Get-Date).AddDays(-$retentionDays)
-  Get-ChildItem -LiteralPath $localRoot -Directory | Where-Object { $_.Name -match '^\d{4}-\d{2}-\d{2}$' -and $_.LastWriteTime -lt $cutoff } | ForEach-Object {
-    Write-BackupLog "Eliminando respaldo local antiguo (> $retentionDays días): $($_.Name)" "DarkGray"
-    Remove-Item -LiteralPath $_.FullName -Recurse -Force
+  foreach ($f in $stagedFiles) {
+    $dbName = $f.Name -replace "_\d{4}-\d{2}-\d{2}\.bak\.gz$", ""
+    $dbKey = $dbName.ToUpperInvariant()
+
+    if ($dbMap.ContainsKey($dbKey)) {
+      $targetDir = Join-Path $localRoot $dbMap[$dbKey]
+    } elseif ($downloadUnmapped) {
+      $targetDir = Join-Path (Join-Path $localRoot $unmappedRootName) $dbName
+    } else {
+      Write-BackupLog "Omitiendo BD no mapeada (downloadUnmappedDbs=false): $dbName" "DarkGray"
+      continue
+    }
+
+    if (-not (Test-Path -LiteralPath $targetDir)) {
+      New-Item -ItemType Directory -Path $targetDir -Force | Out-Null
+    }
+
+    $destFile = Join-Path $targetDir $f.Name
+    Move-Item -LiteralPath $f.FullName -Destination $destFile -Force
+
+    if ($hashByFile.ContainsKey($f.Name)) {
+      Set-Content -LiteralPath ($destFile + ".sha256") -Value "$($hashByFile[$f.Name])  $($f.Name)" -Encoding ASCII
+    }
+
+    [void]$carpetasUsadas.Add($targetDir)
+    $resumen += [PSCustomObject]@{
+      BaseDatos = $dbName
+      Carpeta   = ($targetDir -replace [regex]::Escape($localRoot + "\"), "")
+      Archivo   = $f.Name
+      MB        = [math]::Round((Get-Item -LiteralPath $destFile).Length / 1MB, 2)
+    }
   }
 
-  Write-BackupLog "OK -> $destFolder" "Green"
+  $totalMb = [math]::Round((($resumen | Measure-Object -Property MB -Sum).Sum), 2)
+  Write-BackupLog "Distribución completada: $($resumen.Count) bases de datos (${totalMb} MB) organizadas en '$localRoot'." "Green"
+  $resumen | Format-Table -AutoSize
+
+  # Limpieza local por retención (por archivo .bak.gz/.sha256 antiguo dentro de cada carpeta gestionada)
+  $cutoff = (Get-Date).AddDays(-$retentionDays)
+  foreach ($dir in $carpetasUsadas) {
+    Get-ChildItem -LiteralPath $dir -File | Where-Object {
+      ($_.Name -like "*.bak.gz" -or $_.Name -like "*.bak.gz.sha256") -and $_.LastWriteTime -lt $cutoff
+    } | ForEach-Object {
+      Write-BackupLog "Eliminando respaldo local antiguo (> $retentionDays días): $($_.FullName)" "DarkGray"
+      Remove-Item -LiteralPath $_.FullName -Force
+    }
+  }
+
+  Write-BackupLog "OK -> $localRoot (día $latestFolder)" "Green"
 } catch {
   Write-BackupLog "ERROR: $($_.Exception.Message)" "Red"
   throw
+} finally {
+  if (Test-Path -LiteralPath $stagingDir) {
+    Remove-Item -LiteralPath $stagingDir -Recurse -Force -ErrorAction SilentlyContinue
+  }
 }

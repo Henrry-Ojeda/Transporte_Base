@@ -1447,6 +1447,136 @@ export const AppMovilPage: React.FC = () => {
     return myId > 0 && createdBy > 0 && createdBy === myId;
   };
 
+  // Misma regla estricta para eliminar fincas cargadas en un ticket ABIERTO:
+  // Chofer SOLO en tickets creados por él mismo que sigan ABIERTOS (incluyendo devueltos a ABIERTO para corregir duplicados; nunca en Receptoría ni Finalizados).
+  const puedeEliminarFincaDeTicketPwa = (ticket: any): boolean => {
+    if (!ticket) return false;
+    const idNum = Number(ticket.id || 0);
+    const esLocal = ticketsLocales.esLocal(idNum) || idNum <= 0;
+    const estUpper = String(ticket.estado || '').trim().toUpperCase();
+    const procId = Number(ticket.procesoActualId ?? 1);
+    const ltsRecep = Number(ticket.totalLitrosReceptoria || 0) + Number(ticket.litrosRecibidosReceptoria || 0);
+    const estadoBloqueado =
+      estUpper.includes('RECEPT') ||
+      estUpper.includes('FINAL') ||
+      estUpper.includes('CERRAD') ||
+      estUpper.includes('ENTREG') ||
+      estUpper.includes('COMPAN') ||
+      estUpper.includes('VERIFIC') ||
+      estUpper.includes('AUDIT') ||
+      estUpper.includes('CUADRAD');
+    const esAbierto = procId <= 1 && !estadoBloqueado && ltsRecep <= 0 && !viajeEstaEnviadoAReceptoria(ticket);
+    if (!esAbierto) return false;
+
+    if (esAdminReal) return true;
+    if (!esChoferReal && !puedeEliminarOfflineOCeroLitros) return false;
+    if (esLocal) return ticket.creadoPorChofer !== false;
+    if (ticket.creadoPorChofer === true) return true;
+    const myId = Number(dispositivo?.id || useAuthStore.getState().user?.id || choferEfectivoId || 0);
+    const createdBy = Number(ticket.createdBy || 0);
+    return myId > 0 && createdBy > 0 && createdBy === myId;
+  };
+
+  const handleEliminarFincaDeTicketPwa = async (fincaItem: any) => {
+    if (!fincaItem || !viajeActivo) return;
+    if (!puedeEliminarFincaDeTicketPwa(viajeActivo)) {
+      toast.error('Solo puedes eliminar fincas en tickets ABIERTOS creados por ti. Tickets asignados por Administración, en Receptoría o Finalizados no permiten esta acción.');
+      return;
+    }
+
+    const paradaObj = fincaItem.parada || null;
+    const rawParadaId = Number(paradaObj?.id || fincaItem.serverRutaId || 0);
+    const esParadaServidor = Boolean(paradaObj?.origen !== 'Teléfono' && rawParadaId > 0 && rawParadaId < 1_000_000_000);
+    const ltsMostrar = Number(fincaItem.litrosRecolectados || paradaObj?.litros || 0);
+    const tipoMostrar = String(fincaItem.tipoLeche || paradaObj?.tipoLeche || 'VACA').toUpperCase();
+    const acidaTxt = Boolean(fincaItem.esAcida || paradaObj?.esAcida) ? ' · ÁCIDA' : '';
+
+    const conf = await Swal.fire({
+      icon: 'warning',
+      title: `¿Eliminar "${fincaItem.nombre}"?`,
+      html: `<div style="font-size:13px;color:#334155;line-height:1.5">Se eliminará el registro de <strong>${ltsMostrar.toLocaleString()} L</strong> (${tipoMostrar}${acidaTxt}) del ticket <strong>#${viajeActivo.codigoTicket || viajeActivo.id}</strong>.<br/><span style="color:#64748b;font-size:12px">Esta acción quedará registrada en bitácora.</span></div>`,
+      showCancelButton: true,
+      confirmButtonText: '🗑️ Sí, eliminar finca',
+      cancelButtonText: 'Cancelar',
+      confirmButtonColor: '#dc2626',
+    });
+    if (!conf.isConfirmed) return;
+
+    const rawTicketId = Number(viajeActivo.id || 0);
+    const ticketIdEfectivo = ticketsLocales.resolverId(rawTicketId) || rawTicketId;
+
+    if (esParadaServidor && ticketIdEfectivo > 0) {
+      if (!isOnline || !navigator.onLine) {
+        toast.error('Necesitas conexión a internet para eliminar una finca que ya fue sincronizada con la central.');
+        return;
+      }
+      try {
+        await operacionesApi.eliminarFincaMovil(
+          ticketIdEfectivo,
+          rawParadaId,
+          'Eliminada por el chofer desde App Móvil PWA'
+        );
+      } catch (err: any) {
+        toast.error(err?.response?.data?.message || 'No se pudo eliminar la finca en el servidor.');
+        return;
+      }
+    }
+
+    // Limpiar de estado local, cargas offline, IndexedDB y caché del ticket
+    const fincaIdNum = Number(fincaItem.id || paradaObj?.fincaId || 0);
+    const tipoUpper = tipoMostrar;
+
+    setParadasViajeActivo((prev) => {
+      const next = (Array.isArray(prev) ? prev : []).filter((p) => {
+        if (esParadaServidor && Number(p.id) === rawParadaId) return false;
+        if (!esParadaServidor && Number(p.fincaId || p.FincaId) === fincaIdNum && String(p.tipoLeche || p.TipoLeche || 'VACA').toUpperCase() === tipoUpper && p.origen === 'Teléfono') return false;
+        return true;
+      });
+      try {
+        guardarParadasTicketLocal(rawTicketId || ticketIdEfectivo, next, cargas);
+        localStorage.setItem('movil_paradas_activo', JSON.stringify(next));
+      } catch {}
+      const nuevoTotal = next.reduce((acc, p) => acc + Number(p.litros ?? p.Litros ?? 0), 0);
+      setViajesChofer((prevV) =>
+        prevV.map((v) =>
+          v.id === rawTicketId || v.id === ticketIdEfectivo
+            ? { ...v, totalLitrosFinca: nuevoTotal, totalFincas: next.filter((x) => Number(x.litros ?? x.Litros ?? 0) > 0).length }
+            : v
+        )
+      );
+      return next;
+    });
+
+    const cargasRestantes = cargas.filter((c) => {
+      const cT = ticketsLocales.resolverId(Number(c.serverTicketId || 0)) || Number(c.serverTicketId || 0);
+      const mismoTicket = !c.serverTicketId || cT === ticketIdEfectivo || Number(c.serverTicketId) === rawTicketId;
+      const mismaFinca = Number(c.fincaId) === fincaIdNum;
+      const mismoTipo = String(c.tipoLeche || 'VACA').toUpperCase() === tipoUpper;
+      if (mismoTicket && mismaFinca && mismoTipo && (paradaObj?.localId ? c.localId === paradaObj.localId || !esParadaServidor : true)) {
+        if (c.dbLocalId) {
+          dbLocal.eliminarRecoleccion(c.dbLocalId).catch(() => {});
+        }
+        return false;
+      }
+      return true;
+    });
+    setCargas(cargasRestantes);
+    guardarCargasLocalSeguro(cargasRestantes);
+
+    if (ticketIdEfectivo < 0) {
+      try {
+        ticketsLocales.removerFincaDePaquete(ticketIdEfectivo, fincaIdNum, tipoUpper);
+      } catch {}
+    }
+
+    setModalRegistro(false);
+    setFincaFijadaParaModal(null);
+    toast.success(`Finca "${fincaItem.nombre}" eliminada del ticket.`);
+    if (isOnline && navigator.onLine && ticketIdEfectivo > 0) {
+      cargarViajeActivo(ticketIdEfectivo).catch(() => {});
+    }
+  };
+
   const handleEliminarTicketCeroLitros = async (ticket: any) => {
     if (!ticket) return;
     if (!puedeEliminarTicketAbiertoPwa(ticket)) {
@@ -6219,6 +6349,25 @@ export const AppMovilPage: React.FC = () => {
           };
         };
 
+        // Si esta finca tiene múltiples paradas con litros en el mismo ticket (ej. VACA + BUFALA o Normal + Ácida / duplicado),
+        // mostrar 1 tarjeta independiente por cada parada real para poder editar o eliminar exactamente la deseada.
+        const paradasConLitrosFinca = paradasDeFinca.filter((p) => (Number(p.litros) || 0) > 0);
+        if (paradasConLitrosFinca.length > 1) {
+          return paradasConLitrosFinca.map((pItem, pIdx) => {
+            const pTipo = String(pItem.tipoLeche || (pItem as any).TipoLeche || 'VACA').toUpperCase();
+            const cMatch = cargasDeFinca.find(
+              (c) =>
+                (pItem.localId && c.localId === pItem.localId) ||
+                (String(c.tipoLeche || 'VACA').toUpperCase() === pTipo && Boolean(c.esAcida) === Boolean(pItem.esAcida))
+            );
+            const card = construirTarjeta(pTipo, [pItem], cMatch);
+            return {
+              ...card,
+              cardKey: `${f.id}-p-${pItem.id || pItem.localId || pIdx}`,
+            };
+          });
+        }
+
         // Detectar si esta finca tiene múltiples tipos de leche recolectados en el mismo ticket (ej. VACA + BUFALA)
         const tiposConLitros = new Set<string>();
         paradasDeFinca.forEach((p) => {
@@ -6543,11 +6692,11 @@ export const AppMovilPage: React.FC = () => {
 
   // Abrir modal de carga preseleccionando una finca específica (o libre si es null)
   const abrirCargaParaFinca = (fincaItem: any) => {
-    setFincaFijadaParaModal(fincaItem || null);
     const fechaAUsar = viajeActivo?.fecha ? viajeActivo.fecha.split('T')[0] : hoyStr;
     const idTicketActual = ticketsLocales.resolverId(Number(viajeActivo?.id || 0)) || Number(viajeActivo?.id || 0);
 
     if (!fincaItem) {
+      setFincaFijadaParaModal(null);
       setFormCarga({
         fecha: fechaAUsar,
         fincaId: 0,
@@ -6565,17 +6714,36 @@ export const AppMovilPage: React.FC = () => {
       return;
     }
 
-    // 7.- Cargar los litros que ya se habían colocado en ESTE ticket (offline o servidor)
+    // 7.- Cargar los litros y metadatos de la parada exacta que se está modificando (sin mezclar con otras paradas de la misma finca)
+    const paradaExacta = fincaItem.parada || null;
+    const paradaServidor =
+      (paradaExacta && Number(paradaExacta.id || 0) > 0 && Number(paradaExacta.id || 0) < 1_000_000_000 && paradaExacta.origen !== 'Teléfono'
+        ? (paradasViajeActivo || []).find((p) => Number(p.id) === Number(paradaExacta.id)) || paradaExacta
+        : null) ||
+      (paradasViajeActivo || []).find((p) => Number(p.fincaId || p.FincaId) === Number(fincaItem.id) && Number(p.litros || p.Litros || 0) > 0);
+    const serverRutaIdDetectado =
+      paradaServidor && paradaServidor.origen !== 'Teléfono' && Number(paradaServidor.id || 0) > 0 && Number(paradaServidor.id || 0) < 1_000_000_000
+        ? Number(paradaServidor.id)
+        : 0;
+
+    setFincaFijadaParaModal({
+      ...fincaItem,
+      serverRutaId: serverRutaIdDetectado,
+      parada: paradaExacta || paradaServidor || fincaItem.parada || null,
+    });
+
     const cargaLocal = cargas.find((c) => {
       const cTicket = ticketsLocales.resolverId(Number(c.serverTicketId || 0)) || Number(c.serverTicketId || 0);
       return (
         Number(c.fincaId) === Number(fincaItem.id) &&
-        (!c.serverTicketId || cTicket === idTicketActual || Number(c.serverTicketId) === Number(viajeActivo?.id))
+        (!c.serverTicketId || cTicket === idTicketActual || Number(c.serverTicketId) === Number(viajeActivo?.id)) &&
+        (!paradaExacta?.tipoLeche || String(c.tipoLeche || 'VACA').toUpperCase() === String(paradaExacta.tipoLeche).toUpperCase())
       );
     });
-    const paradaServidor = (paradasViajeActivo || []).find((p) => Number(p.fincaId || p.FincaId) === Number(fincaItem.id));
     let ltsPrevios = '';
-    if (cargaLocal && Number(cargaLocal.litros) > 0) {
+    if (paradaExacta && Number(paradaExacta.litros || 0) > 0) {
+      ltsPrevios = String(paradaExacta.litros);
+    } else if (cargaLocal && Number(cargaLocal.litros) > 0) {
       ltsPrevios = String(cargaLocal.litros);
     } else if (fincaItem.litrosRecolectados && Number(fincaItem.litrosRecolectados) > 0) {
       ltsPrevios = String(fincaItem.litrosRecolectados);
@@ -6585,21 +6753,21 @@ export const AppMovilPage: React.FC = () => {
 
     const permisosTipo = getPermisosTipoLecheFinca(fincaItem);
     setFormCarga((prev) => {
-      const esDiferidoPrev = Boolean(cargaLocal?.esDiferido ?? fincaItem.parada?.esDiferido ?? prev.esDiferido);
+      const esDiferidoPrev = Boolean(paradaExacta?.esDiferido ?? cargaLocal?.esDiferido ?? prev.esDiferido);
       const ltsDiferirPrev = cargaLocal?.litrosDiferir ? String(cargaLocal.litrosDiferir) : (esDiferidoPrev ? ltsPrevios : '');
-      const tipoPrev = cargaLocal?.tipoLeche || fincaItem.parada?.tipoLeche || permisosTipo.defaultTipo;
+      const tipoPrev = paradaExacta?.tipoLeche || cargaLocal?.tipoLeche || permisosTipo.defaultTipo;
       return {
         ...prev,
         fecha: fechaAUsar,
         fincaId: Number(fincaItem.id),
         litros: ltsPrevios,
         tipoLeche: permisosTipo.esDual ? tipoPrev : permisosTipo.defaultTipo,
-        esAcida: Boolean(cargaLocal?.esAcida ?? fincaItem.parada?.esAcida ?? prev.esAcida),
+        esAcida: Boolean(paradaExacta ? paradaExacta.esAcida : (cargaLocal?.esAcida ?? fincaItem.esAcida ?? false)),
         esDiferido: esDiferidoPrev,
         litrosDiferir: ltsDiferirPrev,
-        temperatura: cargaLocal?.temperatura ? String(cargaLocal.temperatura) : '',
-        observacion: cargaLocal?.observacion || '',
-        fotoRecibo: cargaLocal?.fotoRecibo || paradaServidor?.fotoComprobante || (paradaServidor as any)?.FotoComprobante || fincaItem.fotoRecibo || fincaItem.fotoComprobante || '',
+        temperatura: paradaExacta?.temperatura ? String(paradaExacta.temperatura) : (cargaLocal?.temperatura ? String(cargaLocal.temperatura) : ''),
+        observacion: paradaServidor?.observacion || (paradaServidor as any)?.Observacion || cargaLocal?.observacion || '',
+        fotoRecibo: paradaExacta?.fotoRecibo || cargaLocal?.fotoRecibo || paradaServidor?.fotoComprobante || (paradaServidor as any)?.FotoComprobante || fincaItem.fotoRecibo || fincaItem.fotoComprobante || '',
         fotosEvidencia: (cargaLocal as any)?.fotosEvidencia || parseFotosEvidencia((paradaServidor as any)?.fotosEvidenciaJson || (paradaServidor as any)?.FotosEvidenciaJson),
       };
     });
@@ -6896,16 +7064,30 @@ export const AppMovilPage: React.FC = () => {
         console.warn('Error guardando en IndexedDB (tolerante):', errDb);
       }
 
+      const editandoRutaServidorId = Number(
+        fincaFijadaParaModal?.serverRutaId ||
+          (fincaFijadaParaModal?.parada?.origen !== 'Teléfono' &&
+          Number(fincaFijadaParaModal?.parada?.id || 0) > 0 &&
+          Number(fincaFijadaParaModal?.parada?.id || 0) < 1_000_000_000
+            ? fincaFijadaParaModal?.parada?.id
+            : 0)
+      );
+
       const actualizarParadasYResumen = (origenParada: 'Servidor' | 'Teléfono') => {
         const tipoUpper = (formCarga.tipoLeche || 'VACA').toUpperCase();
         setParadasViajeActivo((prev) => {
           const list = Array.isArray(prev) ? [...prev] : [];
-          const idxP = list.findIndex((p) => {
-            if (Number(p.fincaId || p.FincaId) !== Number(formCarga.fincaId)) return false;
-            const pLitros = Number(p.litros ?? p.Litros ?? 0);
-            const pTipo = String(p.tipoLeche || p.TipoLeche || 'VACA').toUpperCase();
-            return pLitros === 0 || pTipo === tipoUpper;
-          });
+          let idxP = editandoRutaServidorId > 0
+            ? list.findIndex((p) => Number(p.id) === editandoRutaServidorId)
+            : -1;
+          if (idxP < 0) {
+            idxP = list.findIndex((p) => {
+              if (Number(p.fincaId || p.FincaId) !== Number(formCarga.fincaId)) return false;
+              const pLitros = Number(p.litros ?? p.Litros ?? 0);
+              const pTipo = String(p.tipoLeche || p.TipoLeche || 'VACA').toUpperCase();
+              return pLitros === 0 || pTipo === tipoUpper;
+            });
+          }
           if (idxP >= 0) {
             list[idxP] = {
               ...list[idxP],
@@ -6983,26 +7165,43 @@ export const AppMovilPage: React.FC = () => {
         syncEngine.marcarEnvioDirectoActivo(ticketIdEfectivo, Number(formCarga.fincaId), formCarga.tipoLeche, true);
         try {
           const obsLimpia = (formCarga.observacion || '').trim();
-          await operacionesApi.agregarFincaViaje(ticketIdEfectivo, {
-            choferId: choferEfectivoId || undefined,
-            fincaId: Number(formCarga.fincaId),
-            litros: litrosNum,
-            esAcida: formCarga.esAcida,
-            esDiferido: formCarga.esDiferido,
-            fecha: fechaAUsar,
-            hora: horaStr,
-            tipoLeche: formCarga.tipoLeche,
-            observacion: obsLimpia || undefined,
-            temperatura: formCarga.temperatura ? Number(formCarga.temperatura) : undefined,
-            fotoComprobante: formCarga.fotoRecibo && formCarga.fotoRecibo !== '[EN_INDEXEDDB]' ? formCarga.fotoRecibo : undefined,
-            fotosEvidenciaJson: formCarga.fotosEvidencia && formCarga.fotosEvidencia.length > 0 ? JSON.stringify(formCarga.fotosEvidencia) : undefined,
-            ocrReciboEstado: formCarga.fotoRecibo ? ocrFinalParaGuardar?.estado || undefined : undefined,
-            ocrReciboLitrosDetectados: formCarga.fotoRecibo ? ocrFinalParaGuardar?.litrosDetectados ?? undefined : undefined,
-            ocrReciboMensaje: formCarga.fotoRecibo ? ocrFinalParaGuardar?.mensaje || undefined : undefined,
-            latitud: gpsCaptura?.latitud,
-            longitud: gpsCaptura?.longitud,
-            precisionMetros: gpsCaptura?.precisionMetros,
-          } as any);
+          const fotoPayload = formCarga.fotoRecibo && formCarga.fotoRecibo !== '[EN_INDEXEDDB]' ? formCarga.fotoRecibo : undefined;
+          const evPayload = formCarga.fotosEvidencia && formCarga.fotosEvidencia.length > 0 ? JSON.stringify(formCarga.fotosEvidencia) : undefined;
+          if (editandoRutaServidorId > 0) {
+            // EDICIÓN REAL EN SITIO (PUT /editar-movil): actualiza la fila existente y NUNCA duplica la finca al cambiar EsAcida/litros
+            await operacionesApi.editarFincaMovil(ticketIdEfectivo, editandoRutaServidorId, {
+              litros: litrosNum,
+              esAcida: formCarga.esAcida,
+              tipoLeche: formCarga.tipoLeche,
+              observacion: obsLimpia,
+              fotoComprobante: fotoPayload && fotoPayload.startsWith('data:image') ? fotoPayload : undefined,
+              fotosEvidenciaJson: evPayload,
+              ocrReciboEstado: formCarga.fotoRecibo ? ocrFinalParaGuardar?.estado || undefined : undefined,
+              ocrReciboLitrosDetectados: formCarga.fotoRecibo ? ocrFinalParaGuardar?.litrosDetectados ?? undefined : undefined,
+              ocrReciboMensaje: formCarga.fotoRecibo ? ocrFinalParaGuardar?.mensaje || undefined : undefined,
+            });
+          } else {
+            await operacionesApi.agregarFincaViaje(ticketIdEfectivo, {
+              choferId: choferEfectivoId || undefined,
+              fincaId: Number(formCarga.fincaId),
+              litros: litrosNum,
+              esAcida: formCarga.esAcida,
+              esDiferido: formCarga.esDiferido,
+              fecha: fechaAUsar,
+              hora: horaStr,
+              tipoLeche: formCarga.tipoLeche,
+              observacion: obsLimpia || undefined,
+              temperatura: formCarga.temperatura ? Number(formCarga.temperatura) : undefined,
+              fotoComprobante: fotoPayload,
+              fotosEvidenciaJson: evPayload,
+              ocrReciboEstado: formCarga.fotoRecibo ? ocrFinalParaGuardar?.estado || undefined : undefined,
+              ocrReciboLitrosDetectados: formCarga.fotoRecibo ? ocrFinalParaGuardar?.litrosDetectados ?? undefined : undefined,
+              ocrReciboMensaje: formCarga.fotoRecibo ? ocrFinalParaGuardar?.mensaje || undefined : undefined,
+              latitud: gpsCaptura?.latitud,
+              longitud: gpsCaptura?.longitud,
+              precisionMetros: gpsCaptura?.precisionMetros,
+            } as any);
+          }
           sincronizadoOnline = true;
 
           // Marcar como sincronizado en localStorage, IndexedDB y UI
@@ -10161,26 +10360,49 @@ export const AppMovilPage: React.FC = () => {
                                       )}
                                     </div>
                                   ) : (
-                                    <button
-                                      type="button"
-                                      onClick={() => abrirCargaParaFinca(f)}
-                                      style={{
-                                        background: '#ffffff',
-                                        border: '1px solid #86efac',
-                                        color: '#16a34a',
-                                        borderRadius: '8px',
-                                        padding: '6px 10px',
-                                        fontSize: '11.5px',
-                                        fontWeight: 800,
-                                        cursor: 'pointer',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: '4px',
-                                      }}
-                                    >
-                                      <i className="fa-solid fa-pen"></i>
-                                      <span>Modificar</span>
-                                    </button>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                                      <button
+                                        type="button"
+                                        onClick={() => abrirCargaParaFinca(f)}
+                                        style={{
+                                          background: '#ffffff',
+                                          border: '1px solid #86efac',
+                                          color: '#16a34a',
+                                          borderRadius: '8px',
+                                          padding: '6px 10px',
+                                          fontSize: '11.5px',
+                                          fontWeight: 800,
+                                          cursor: 'pointer',
+                                          display: 'flex',
+                                          alignItems: 'center',
+                                          gap: '4px',
+                                        }}
+                                      >
+                                        <i className="fa-solid fa-pen"></i>
+                                        <span>Modificar</span>
+                                      </button>
+                                      {puedeEliminarFincaDeTicketPwa(viajeActivo) && (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleEliminarFincaDeTicketPwa(f)}
+                                          title="Eliminar finca de este ticket abierto"
+                                          style={{
+                                            background: '#fef2f2',
+                                            border: '1px solid #fca5a5',
+                                            color: '#dc2626',
+                                            borderRadius: '8px',
+                                            padding: '6px 8px',
+                                            fontSize: '11.5px',
+                                            fontWeight: 800,
+                                            cursor: 'pointer',
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                          }}
+                                        >
+                                          <i className="fa-solid fa-trash-can"></i>
+                                        </button>
+                                      )}
+                                    </div>
                                   )
                                 )}
                               </>
@@ -11028,23 +11250,44 @@ export const AppMovilPage: React.FC = () => {
                                       )}
                                     </div>
                                   ) : (
-                                    <button
-                                      type="button"
-                                      onClick={() => abrirCargaParaFinca(f)}
-                                      style={{
-                                        background: '#ffffff',
-                                        border: '1px solid #86efac',
-                                        color: '#16a34a',
-                                        borderRadius: '8px',
-                                        padding: '5px 8px',
-                                        fontSize: '11px',
-                                        fontWeight: 800,
-                                        cursor: 'pointer',
-                                      }}
-                                      title="Modificar litros"
-                                    >
-                                      <i className="fa-solid fa-pen"></i>
-                                    </button>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                                      <button
+                                        type="button"
+                                        onClick={() => abrirCargaParaFinca(f)}
+                                        style={{
+                                          background: '#ffffff',
+                                          border: '1px solid #86efac',
+                                          color: '#16a34a',
+                                          borderRadius: '8px',
+                                          padding: '5px 8px',
+                                          fontSize: '11px',
+                                          fontWeight: 800,
+                                          cursor: 'pointer',
+                                        }}
+                                        title="Modificar litros"
+                                      >
+                                        <i className="fa-solid fa-pen"></i>
+                                      </button>
+                                      {puedeEliminarFincaDeTicketPwa(viajeActivo) && (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleEliminarFincaDeTicketPwa(f)}
+                                          style={{
+                                            background: '#fef2f2',
+                                            border: '1px solid #fca5a5',
+                                            color: '#dc2626',
+                                            borderRadius: '8px',
+                                            padding: '5px 8px',
+                                            fontSize: '11px',
+                                            fontWeight: 800,
+                                            cursor: 'pointer',
+                                          }}
+                                          title="Eliminar finca de este ticket abierto"
+                                        >
+                                          <i className="fa-solid fa-trash-can"></i>
+                                        </button>
+                                      )}
+                                    </div>
                                   )
                                 )}
                               </div>
@@ -18556,17 +18799,14 @@ export const AppMovilPage: React.FC = () => {
                   Cancelar
                 </button>
                 {fincaFijadaParaModal &&
-                  puedeEliminarOfflineOCeroLitros &&
-                  cargas.some((c) => {
-                    const idT = ticketsLocales.resolverId(Number(viajeActivo?.id || 0)) || Number(viajeActivo?.id || 0);
-                    const cT = ticketsLocales.resolverId(Number(c.serverTicketId || 0)) || Number(c.serverTicketId || 0);
-                    return (!c.synced || ticketsLocales.esLocal(viajeActivo?.id)) && Number(c.fincaId) === Number(fincaFijadaParaModal.id) && (!c.serverTicketId || cT === idT || Number(c.serverTicketId) === Number(viajeActivo?.id));
-                  }) && (
+                  !fincaFijadaParaModal.soloLectura &&
+                  fincaFijadaParaModal.recolectada &&
+                  puedeEliminarFincaDeTicketPwa(viajeActivo) && (
                     <button
                       type="button"
                       disabled={guardandoCarga}
-                      onClick={() => handleEliminarRegistroOffline(Number(fincaFijadaParaModal.id), formCarga.tipoLeche)}
-                      title="Eliminar este registro offline del teléfono"
+                      onClick={() => handleEliminarFincaDeTicketPwa(fincaFijadaParaModal)}
+                      title="Eliminar esta finca del ticket abierto"
                       style={{
                         height: '48px',
                         padding: '0 12px',

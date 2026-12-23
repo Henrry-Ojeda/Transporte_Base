@@ -22,11 +22,11 @@ export interface VersionInfo {
 export const VERSION_DATA: VersionInfo = {
   major: 3,
   minor: 113,
-  patch: 7,
-  tag: 'v3.113.7',
+  patch: 8,
+  tag: 'v3.113.8',
   ultimaActualizacion: '2026-12-23',
   tipoUltimoCambio: 'DISEÑO_LOGICA',
-  descripcion: 'v3.113.7: Validación estricta de Compañía Destino en Salidas a Compañías en Backend, Web y PWA: impide añadir destinos extra o emitir tickets de salida sin seleccionar una compañía válida con nombre real.',
+  descripcion: 'v3.113.8: Fix crítico en PWA donde Modificar una finca llamaba a POST agregar-finca y la duplicaba al cambiar Ácida/litros (ahora usa PUT editar-movil en sitio), separación individual de paradas múltiples por finca, y permiso auditado para que el chofer elimine fincas en tickets propios ABIERTOS en Backend, PWA y Expo.',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

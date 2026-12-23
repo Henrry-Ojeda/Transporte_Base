@@ -108,6 +108,22 @@ export const ticketsLocales = {
     escribir(KEY_PENDIENTES, lista);
   },
 
+  removerFincaDePaquete: (localId: number, fincaId: number, tipoLeche?: string) => {
+    if (localId >= 0) return;
+    const lista = ticketsLocales.listarPendientes();
+    const idx = lista.findIndex((t) => t.localId === localId);
+    if (idx < 0) return;
+    const actual = lista[idx];
+    const tipoTarget = tipoLeche ? tipoLeche.toUpperCase() : null;
+    const fincas = (Array.isArray(actual.fincas) ? actual.fincas : []).filter((f) => {
+      if (Number(f.fincaId) !== Number(fincaId)) return true;
+      if (tipoTarget && (f.tipoLeche || 'VACA').toUpperCase() !== tipoTarget) return true;
+      return false;
+    });
+    lista[idx] = { ...actual, fincas };
+    escribir(KEY_PENDIENTES, lista);
+  },
+
   actualizarPaquete: (localId: number, datos: { fecha?: string; rutaLogisticaId?: number | null; rutaNombre?: string; observacion?: string }) => {
     if (localId >= 0) return;
     const lista = ticketsLocales.listarPendientes();

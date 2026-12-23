@@ -1,5 +1,5 @@
 {
-  "version": "2.0.47",
+  "version": "2.0.48",
   "apkUrl": "https://transporte-base.vercel.app/downloads/trazalac-app-movil.apk",
-  "notas": "v2.0.47: Corrección en Semanas Operativas para mostrar y habilitar el botón Activar en semanas en estado PROGRAMADO y fix en edición de semanas."
+  "notas": "v2.0.48: Chofer puede eliminar fincas registradas en sus propios tickets ABIERTOS con auditoría en servidor y limpieza del botón Ir a Receptoría en el modal previo de despacho."
 }

@@ -699,6 +699,35 @@ namespace TrazaLac.API.Controllers
         }
 
         /// <summary>
+        /// Elimina una recolección de finca desde App Móvil (PWA/Expo):
+        /// permitido para Admin/permiso global o para el chofer dueño en un ticket ABIERTO creado por él mismo.
+        /// </summary>
+        [HttpDelete("{id:long}/fincas/{rutaId:long}/eliminar-movil")]
+        public async Task<IActionResult> EliminarFincaDesdeMovil(
+            [FromRoute] long id,
+            [FromRoute] long rutaId,
+            [FromQuery] string? motivo = null)
+        {
+            var userId = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+            var rol = User.FindFirstValue(ClaimTypes.Role) ?? "CHOFER";
+
+            try
+            {
+                var ok = await _controlRutasRepository.EliminarFincaDesdeMovilAsync(id, rutaId, motivo, userId, rol);
+                if (!ok) return NotFound(new { message = "Registro no encontrado." });
+                return Ok(new { message = "Finca eliminada del ticket correctamente." });
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                return StatusCode(403, new { message = ex.Message });
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(new { message = ex.Message });
+            }
+        }
+
+        /// <summary>
         /// Elimina una finca de un viaje con registro obligatorio en la bitácora de auditoría.
         /// </summary>
         [HttpDelete("{id:long}/fincas/{rutaId:long}/eliminar-auditado")]

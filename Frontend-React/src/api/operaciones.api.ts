@@ -144,6 +144,34 @@ export const operacionesApi = {
     return res.data;
   },
 
+  editarFincaMovil: async (
+    id: number,
+    rutaId: number,
+    dto: {
+      litros?: number;
+      esAcida?: boolean;
+      tipoLeche?: string;
+      observacion?: string;
+      nuevoComentario?: string;
+      fotoComprobante?: string;
+      eliminarFotoComprobante?: boolean;
+      fotosEvidenciaJson?: string;
+      ocrReciboEstado?: string;
+      ocrReciboLitrosDetectados?: number;
+      ocrReciboMensaje?: string;
+    }
+  ): Promise<{ message: string }> => {
+    const res = await apiClient.put(`/control-rutas/${id}/fincas/${rutaId}/editar-movil`, dto);
+    return res.data;
+  },
+
+  eliminarFincaMovil: async (id: number, rutaId: number, motivo?: string): Promise<{ message: string }> => {
+    const res = await apiClient.delete(`/control-rutas/${id}/fincas/${rutaId}/eliminar-movil`, {
+      params: motivo ? { motivo } : undefined,
+    });
+    return res.data;
+  },
+
   editarEntregaViajeAuditado: async (id: number, entregaId: number, dto: { companiaId: number; litros: number; observacion?: string; motivo: string }): Promise<{ message: string }> => {
     const res = await apiClient.put(`/control-rutas/${id}/entregas/${entregaId}/editar-auditado`, dto);
     return res.data;

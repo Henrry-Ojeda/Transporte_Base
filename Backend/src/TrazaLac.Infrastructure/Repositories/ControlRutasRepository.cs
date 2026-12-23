@@ -44,6 +44,7 @@ namespace TrazaLac.Infrastructure.Repositories
         // MÃ©todos de ModificaciÃ³n Auditada desde el Control de Viaje
         Task<bool> EditarFincaDeViajeAuditadoAsync(long controlRutaId, long rutaId, EditarFincaViajeAuditadoDto dto, int usuarioId, string rol);
         Task<bool> EditarFincaDesdeMovilAsync(long controlRutaId, long rutaId, EditarFincaMovilDto dto, int usuarioId, string rol);
+        Task<bool> EliminarFincaDesdeMovilAsync(long controlRutaId, long rutaId, string? motivo, int usuarioId, string rol);
         Task<bool> EliminarFincaDeViajeAuditadoAsync(long controlRutaId, long rutaId, string motivo, int usuarioId, string rol);
         Task<bool> LimpiarFincaTicketAsync(long controlRutaId, long rutaId, int usuarioId, string rol);
         Task<IEnumerable<EntregaItemDto>> ObtenerEntregasDeViajeAsync(long controlRutaId);
@@ -2923,6 +2924,85 @@ namespace TrazaLac.Infrastructure.Repositories
                         viaje.Fecha != null ? (DateTime)viaje.Fecha : DateTime.UtcNow.AddHours(-4));
                 }
             }
+            return true;
+        }
+
+        public async Task<bool> EliminarFincaDesdeMovilAsync(long controlRutaId, long rutaId, string? motivo, int usuarioId, string rol)
+        {
+            using var connection = new SqlConnection(_connectionString);
+
+            var viaje = await connection.QueryFirstOrDefaultAsync<dynamic>(
+                "SELECT * FROM TB_CONTROL_RUTAS WHERE Id = @controlRutaId", new { controlRutaId });
+            if (viaje == null) throw new InvalidOperationException("El Viaje / Ticket no existe.");
+
+            // Validación RBAC 100% dinámica (Cero hardcodeo de roles)
+            bool tienePermisoGlobalEliminar = await TieneAccesoAdminOPermisoAsync(
+                connection, usuarioId, rol, "CONTROL_RUTAS_ELIMINAR", "RUTAS_ELIMINAR");
+            bool esSoloPropios = !EsRolAdmin(rol) && await TieneAccesoAdminOPermisoAsync(
+                connection, usuarioId, rol, "DASHBOARD_SOLO_PROPIOS", "REPORTES_SOLO_PROPIOS");
+            bool puedeEliminarComoAdmin = tienePermisoGlobalEliminar && !esSoloPropios;
+
+            if (!puedeEliminarComoAdmin)
+            {
+                int usuarioViajeId = viaje.UsuarioId != null ? Convert.ToInt32(viaje.UsuarioId) : 0;
+                if (usuarioViajeId != usuarioId)
+                    throw new UnauthorizedAccessException("No tienes permiso para eliminar fincas de tickets de otros conductores.");
+
+                int? creadoPor = viaje.CreatedBy != null ? (int?)Convert.ToInt32(viaje.CreatedBy) : null;
+                if (!creadoPor.HasValue || creadoPor.Value != usuarioId)
+                    throw new UnauthorizedAccessException("Solo puedes eliminar fincas en tickets creados por ti. Los tickets asignados por Administración no permiten esta acción.");
+
+                int procesoId = viaje.ProcesoActualId != null ? Convert.ToInt32(viaje.ProcesoActualId) : 1;
+                string estadoActual = ((string?)viaje.Estado ?? "").Trim().ToUpperInvariant();
+                int litrosRecibidosReceptoria = viaje.LitrosRecibidosReceptoria != null ? Convert.ToInt32(viaje.LitrosRecibidosReceptoria) : 0;
+                int totalLitrosReceptoria = viaje.TotalLitrosReceptoria != null ? Convert.ToInt32(viaje.TotalLitrosReceptoria) : 0;
+                bool estadoBloqueado =
+                    estadoActual.Contains("RECEPT") ||
+                    estadoActual.Contains("FINAL") ||
+                    estadoActual.Contains("CERRAD") ||
+                    estadoActual.Contains("ENTREG") ||
+                    estadoActual.Contains("COMPAN") ||
+                    estadoActual.Contains("VERIFIC") ||
+                    estadoActual.Contains("AUDIT") ||
+                    estadoActual.Contains("CUADRAD");
+
+                if (procesoId > 1 || estadoBloqueado || litrosRecibidosReceptoria > 0 || totalLitrosReceptoria > 0)
+                    throw new InvalidOperationException("Solo puedes eliminar fincas cuando el ticket está ABIERTO. Los tickets en Receptoría o Finalizados no se pueden modificar.");
+            }
+
+            var rutaActual = await connection.QueryFirstOrDefaultAsync<dynamic>(
+                @"SELECT r.*, f.Nombre AS FincaNombre
+                  FROM TB_RUTAS_RECOLECCION r
+                  INNER JOIN TB_FINCAS f ON r.FincaId = f.Id
+                  WHERE r.Id = @rutaId AND r.ControlRutaId = @controlRutaId",
+                new { rutaId, controlRutaId });
+            if (rutaActual == null) throw new InvalidOperationException("La recolección de finca no pertenece a este ticket o no existe.");
+
+            if (!puedeEliminarComoAdmin)
+            {
+                int rutaCreatedBy = rutaActual.CreatedBy != null ? Convert.ToInt32(rutaActual.CreatedBy) : 0;
+                int rutaUsuarioId = rutaActual.UsuarioId != null ? Convert.ToInt32(rutaActual.UsuarioId) : 0;
+                if (rutaCreatedBy > 0 && rutaCreatedBy != usuarioId && rutaUsuarioId != usuarioId)
+                    throw new UnauthorizedAccessException("Solo puedes eliminar fincas registradas por ti en este ticket.");
+            }
+
+            string motivoLimpio = string.IsNullOrWhiteSpace(motivo)
+                ? "Eliminada por el chofer desde App Móvil (ticket propio abierto)"
+                : motivo.Trim();
+            string valAnt = $"Finca: {rutaActual.FincaNombre} (ID: {rutaActual.FincaId}), Tipo: {rutaActual.TipoLeche ?? "VACA"}, Litros: {rutaActual.Litros}, EsAcida: {((rutaActual.EsAcida != null && (bool)rutaActual.EsAcida) ? "SI" : "NO")}, Obs: {rutaActual.Observacion ?? "-"}";
+
+            await connection.ExecuteAsync(
+                "DELETE FROM TB_RUTAS_RECOLECCION WHERE Id = @rutaId AND ControlRutaId = @controlRutaId",
+                new { rutaId, controlRutaId });
+
+            await connection.ExecuteAsync(@"
+                INSERT INTO TB_LOG_MODIFICACIONES_CONTROL
+                (ControlRutaId, TipoEntidad, EntidadId, TipoAccion, ValoresAnteriores, ValoresNuevos, Motivo, UsuarioId, Fecha)
+                VALUES (@controlRutaId, 'FINCA_RUTA', @rutaId, 'ELIMINAR_FINCA_MOVIL', @valAnt, NULL, @motivoLimpio, @usuarioId, GETDATE());",
+                new { controlRutaId, rutaId, valAnt, motivoLimpio, usuarioId });
+
+            await _RecalcularMetricasTicketAsync(connection, controlRutaId, usuarioId);
+
             return true;
         }
 

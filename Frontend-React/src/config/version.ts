@@ -22,11 +22,11 @@ export interface VersionInfo {
 export const VERSION_DATA: VersionInfo = {
   major: 3,
   minor: 113,
-  patch: 4,
-  tag: 'v3.113.4',
-  ultimaActualizacion: '2026-12-22',
+  patch: 5,
+  tag: 'v3.113.5',
+  ultimaActualizacion: '2026-12-23',
   tipoUltimoCambio: 'DISEÑO_LOGICA',
-  descripcion: 'v3.113.4: Corrección crítica SQL en ControlRutasRepository (LIKE sin escapar corchetes mostraba nombre de la primera finca como Ruta Logística) y estandarización de etiqueta LIBRE en columna Ruta/Destino y tarjetas en Web, PWA y App Móvil cuando no se selecciona Ruta Logística.',
+  descripcion: 'v3.113.5: Fix crítico en edición de semanas operativas (eliminada columna inexistente UpdatedAt en CiclosRepository.EditarSemanaAsync) y soporte completo del estado PROGRAMADO para el botón Activar y filtro en Semanas Móvil (PWA y Expo).',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

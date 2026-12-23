@@ -63,7 +63,11 @@ export const AdminSemanasMovilView: React.FC<Props> = ({
     const q = busqueda.trim().toLowerCase();
     return semanas.filter((s) => {
       const est = String(s.estado || '').toUpperCase();
-      if (filtroEstado !== 'TODAS' && est !== filtroEstado) return false;
+      if (filtroEstado === 'PENDIENTE') {
+        if (est === 'ABIERTO' || est === 'CERRADO') return false;
+      } else if (filtroEstado !== 'TODAS' && est !== filtroEstado) {
+        return false;
+      }
       if (!q) return true;
       return (
         String(s.codigo || '').toLowerCase().includes(q) ||
@@ -338,7 +342,7 @@ export const AdminSemanasMovilView: React.FC<Props> = ({
 
                 {puedeEditar && (
                   <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                    {est === 'PENDIENTE' && (
+                    {est !== 'ABIERTO' && est !== 'CERRADO' && (
                       <button
                         type="button"
                         disabled={busy}

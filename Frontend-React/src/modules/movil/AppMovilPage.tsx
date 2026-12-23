@@ -22251,30 +22251,6 @@ export const AppMovilPage: React.FC = () => {
                     boxShadow: '0 -4px 12px rgba(0,0,0,0.04)',
                   }}
                 >
-                  {puedeIrAReceptoriaPwa && (
-                    <button
-                      type="button"
-                      onClick={() => irAReceptoriaConFechaPwa(viajeActivo)}
-                      style={{
-                        width: '100%',
-                        height: '40px',
-                        borderRadius: '11px',
-                        fontWeight: 800,
-                        border: '1.5px solid #93c5fd',
-                        background: '#eff6ff',
-                        color: '#1d4ed8',
-                        cursor: 'pointer',
-                        fontSize: '12.5px',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        gap: '7px',
-                      }}
-                    >
-                      <i className="fa-solid fa-arrow-up-right-from-square"></i>
-                      Ir a Receptoría ({formatearFechaCortaPwa(extraerFechaTicketPwa(viajeActivo))})
-                    </button>
-                  )}
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '10px' }}>
                   <button
                     type="button"

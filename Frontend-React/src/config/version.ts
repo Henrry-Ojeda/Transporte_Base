@@ -22,11 +22,11 @@ export interface VersionInfo {
 export const VERSION_DATA: VersionInfo = {
   major: 3,
   minor: 113,
-  patch: 5,
-  tag: 'v3.113.5',
+  patch: 6,
+  tag: 'v3.113.6',
   ultimaActualizacion: '2026-12-23',
-  tipoUltimoCambio: 'DISEÑO_LOGICA',
-  descripcion: 'v3.113.5: Fix crítico en edición de semanas operativas (eliminada columna inexistente UpdatedAt en CiclosRepository.EditarSemanaAsync) y soporte completo del estado PROGRAMADO para el botón Activar y filtro en Semanas Móvil (PWA y Expo).',
+  tipoUltimoCambio: 'DISEÑO',
+  descripcion: 'v3.113.6: Retirado el botón redundante "Ir a Receptoría" del modal de envío previo (Enviar Viaje a Receptoría / Compañía) en Web, PWA y Expo, manteniéndolo únicamente en el modal de confirmación posterior al envío.',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

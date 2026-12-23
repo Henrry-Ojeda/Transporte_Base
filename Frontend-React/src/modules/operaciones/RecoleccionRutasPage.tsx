@@ -9591,7 +9591,7 @@ export const RecoleccionRutasPage: React.FC = () => {
                 <div
                   style={{
                     display: 'flex',
-                    justifyContent: 'space-between',
+                    justifyContent: 'flex-end',
                     alignItems: 'center',
                     flexWrap: 'wrap',
                     gap: '10px',
@@ -9600,36 +9600,6 @@ export const RecoleccionRutasPage: React.FC = () => {
                     borderTop: '1px solid #e2e8f0',
                   }}
                 >
-                  <div>
-                    {canAccessReceptoria && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setModalEnviarReceptoria(false);
-                          irAReceptoriaConFecha(viajeActivo);
-                        }}
-                        className="btn btn-sm"
-                        style={{
-                          height: '40px',
-                          padding: '0 14px',
-                          fontWeight: 800,
-                          fontSize: '12.5px',
-                          borderRadius: '10px',
-                          border: '1.5px solid #93c5fd',
-                          background: '#eff6ff',
-                          color: '#1d4ed8',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '6px',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        <i className="fa-solid fa-arrow-up-right-from-square"></i>
-                        Ir a Receptoría ({formatearFechaCortaDMY(extraerFechaYmdTicket(viajeActivo))})
-                      </button>
-                    )}
-                  </div>
-                  <div style={{ display: 'flex', gap: '10px' }}>
                   <button
                     type="button"
                     onClick={() => setModalEnviarReceptoria(false)}
@@ -9671,7 +9641,6 @@ export const RecoleccionRutasPage: React.FC = () => {
                     <i className={enviarReceptoriaMutation.isPending ? 'fa-solid fa-circle-notch fa-spin' : 'fa-solid fa-paper-plane'}></i>
                     {enviarReceptoriaMutation.isPending ? 'Enviando...' : 'Confirmar y Enviar'}
                   </button>
-                  </div>
                 </div>
               </form>
             </div>
@@ -9962,37 +9931,7 @@ export const RecoleccionRutasPage: React.FC = () => {
                   </div>
                 </div>
 
-                <div style={{ flexShrink: 0, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', padding: '14px 22px', background: '#ffffff', borderTop: '1px solid #e2e8f0', borderRadius: '0 0 16px 16px' }}>
-                  <div>
-                    {canAccessReceptoria && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setModalEnviarCompania(false);
-                          irAReceptoriaConFecha(viajeActivo);
-                        }}
-                        className="btn btn-sm"
-                        style={{
-                          height: '40px',
-                          padding: '0 14px',
-                          borderRadius: '8px',
-                          fontWeight: 800,
-                          fontSize: '12.5px',
-                          border: '1.5px solid #93c5fd',
-                          background: '#eff6ff',
-                          color: '#1d4ed8',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '6px',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        <i className="fa-solid fa-arrow-up-right-from-square"></i>
-                        Ir a Receptoría ({formatearFechaCortaDMY(extraerFechaYmdTicket(viajeActivo))})
-                      </button>
-                    )}
-                  </div>
-                  <div style={{ display: 'flex', gap: '10px' }}>
+                <div style={{ flexShrink: 0, display: 'flex', justifyContent: 'flex-end', alignItems: 'center', flexWrap: 'wrap', gap: '10px', padding: '14px 22px', background: '#ffffff', borderTop: '1px solid #e2e8f0', borderRadius: '0 0 16px 16px' }}>
                   <button
                     type="button"
                     className="btn btn-outline"
@@ -10009,7 +9948,6 @@ export const RecoleccionRutasPage: React.FC = () => {
                   >
                     <i className="fa-solid fa-check-circle"></i> {enviarCompaniaMutation.isPending ? 'Registrando...' : 'Registrar Entrega'}
                   </button>
-                  </div>
                 </div>
               </form>
             </div>

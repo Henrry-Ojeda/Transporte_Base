@@ -5138,13 +5138,24 @@ export const AppMovilPage: React.FC = () => {
       toast.error('Selecciona la cisterna / camión para el despacho');
       return;
     }
-    const filasValidas = (modalNuevoDespachoSalida.filas || []).filter(
-      (f) => Number(f.litros) > 0 && Number(f.companiaId) > 0
-    );
-    if (filasValidas.length === 0) {
-      toast.error('Debes agregar al menos un destino con litros válidos');
+    const filas = modalNuevoDespachoSalida.filas || [];
+    if (filas.length === 0) {
+      toast.error('Debes agregar al menos un destino con compañía y litros válidos');
       return;
     }
+    for (let i = 0; i < filas.length; i++) {
+      const f = filas[i];
+      const compMatch = companiasReceptoria.find((c) => Number(c.id) === Number(f.companiaId) && Boolean(String(c.nombre || '').trim()));
+      if (!Number(f.companiaId) || Number(f.companiaId) <= 0 || (companiasReceptoria.length > 0 && !compMatch)) {
+        toast.error(`Destino #${i + 1}: no se puede agregar una salida sin seleccionar el nombre de la compañía.`);
+        return;
+      }
+      if (!Number(f.litros) || Number(f.litros) <= 0) {
+        toast.error(`Destino #${i + 1}: debes ingresar litros mayores a 0.`);
+        return;
+      }
+    }
+    const filasValidas = filas;
 
     try {
       for (const f of filasValidas) {
@@ -21272,6 +21283,11 @@ export const AppMovilPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => {
+                      const idxSinComp = (modalNuevoDespachoSalida.filas || []).findIndex((f) => !Number(f.companiaId) || Number(f.companiaId) <= 0);
+                      if (idxSinComp !== -1) {
+                        toast.warning(`Primero selecciona el nombre de la compañía en el Destino #${idxSinComp + 1}.`);
+                        return;
+                      }
                       setModalNuevoDespachoSalida((prev) => {
                         if (!prev) return null;
                         return {
@@ -21280,7 +21296,7 @@ export const AppMovilPage: React.FC = () => {
                             ...prev.filas,
                             {
                               idTemp: String(Date.now() + Math.random()),
-                              companiaId: companiasReceptoria.length > 0 ? companiasReceptoria[0].id : 0,
+                              companiaId: 0,
                               tipoLeche: 'VACA',
                               litros: '',
                               numeroGuiaSADA: '',

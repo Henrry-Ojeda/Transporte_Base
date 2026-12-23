@@ -428,7 +428,24 @@ namespace TrazaLac.Infrastructure.Repositories
 
         public async Task<long> CrearDespachoAsync(CrearControlCompaniaDto dto, int creadoPor)
         {
+            if (dto.CompaniaId <= 0)
+            {
+                throw new InvalidOperationException("No se puede agregar una salida sin seleccionar el nombre de la compañía destino.");
+            }
+            if (dto.LitrosDespachados <= 0)
+            {
+                throw new InvalidOperationException("Los litros despachados deben ser mayores a 0.");
+            }
+
             using var connection = new SqlConnection(_connectionString);
+            var nombreCompaniaValida = await connection.ExecuteScalarAsync<string?>(
+                "SELECT TOP 1 Nombre FROM TB_COMPANIAS WHERE Id = @companiaId AND ISNULL(IsDeleted, 0) = 0 AND Activo = 1",
+                new { companiaId = dto.CompaniaId });
+            if (string.IsNullOrWhiteSpace(nombreCompaniaValida))
+            {
+                throw new InvalidOperationException("La compañía destino seleccionada no existe, está inactiva o no tiene nombre válido.");
+            }
+
             var fecha = dto.Fecha ?? DateTime.Today;
 
             if (dto.UsuarioId <= 0 && dto.CamionId.HasValue && dto.CamionId.Value > 0)

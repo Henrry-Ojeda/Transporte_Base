@@ -22,11 +22,11 @@ export interface VersionInfo {
 export const VERSION_DATA: VersionInfo = {
   major: 3,
   minor: 113,
-  patch: 6,
-  tag: 'v3.113.6',
+  patch: 7,
+  tag: 'v3.113.7',
   ultimaActualizacion: '2026-12-23',
-  tipoUltimoCambio: 'DISEÑO',
-  descripcion: 'v3.113.6: Retirado el botón redundante "Ir a Receptoría" del modal de envío previo (Enviar Viaje a Receptoría / Compañía) en Web, PWA y Expo, manteniéndolo únicamente en el modal de confirmación posterior al envío.',
+  tipoUltimoCambio: 'DISEÑO_LOGICA',
+  descripcion: 'v3.113.7: Validación estricta de Compañía Destino en Salidas a Compañías en Backend, Web y PWA: impide añadir destinos extra o emitir tickets de salida sin seleccionar una compañía válida con nombre real.',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

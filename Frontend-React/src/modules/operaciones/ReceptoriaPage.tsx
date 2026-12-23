@@ -4008,10 +4008,21 @@ export const ReceptoriaPage: React.FC = () => {
                   toast.error('Debe seleccionar el camión cisterna asignado');
                   return;
                 }
-                const invalidDestino = destinosSalida.some((d) => d.companiaId === 0 || d.litrosDespachados <= 0);
-                if (invalidDestino) {
-                  toast.error('Todos los destinos deben tener planta seleccionada y litros mayores a 0');
+                if (destinosSalida.length === 0) {
+                  toast.error('Debe agregar al menos un destino con compañía y litros válidos');
                   return;
+                }
+                for (let i = 0; i < destinosSalida.length; i++) {
+                  const d = destinosSalida[i];
+                  const compMatch = companias.find((c) => Number(c.id) === Number(d.companiaId) && Boolean(String(c.nombre || '').trim()));
+                  if (!d.companiaId || Number(d.companiaId) <= 0 || (companias.length > 0 && !compMatch)) {
+                    toast.error(`Destino #${i + 1}: no se puede agregar una salida sin seleccionar el nombre de la compañía.`);
+                    return;
+                  }
+                  if (!d.litrosDespachados || Number(d.litrosDespachados) <= 0) {
+                    toast.error(`Destino #${i + 1} (${compMatch?.nombre || 'Compañía'}): los litros deben ser mayores a 0.`);
+                    return;
+                  }
                 }
                 crearDespachosMultiMutation.mutate({
                   fecha: fechaDespacho,
@@ -4110,6 +4121,14 @@ export const ReceptoriaPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => {
+                        const idxSinComp = destinosSalida.findIndex((d) => {
+                          const match = companias.find((c) => Number(c.id) === Number(d.companiaId) && Boolean(String(c.nombre || '').trim()));
+                          return !d.companiaId || Number(d.companiaId) <= 0 || (companias.length > 0 && !match);
+                        });
+                        if (idxSinComp !== -1) {
+                          toast.warning(`Primero selecciona el nombre de la compañía en el Destino #${idxSinComp + 1} antes de añadir otro destino.`);
+                          return;
+                        }
                         setDestinosSalida([
                           ...destinosSalida,
                           {
@@ -4153,10 +4172,12 @@ export const ReceptoriaPage: React.FC = () => {
                   </div>
 
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                    {destinosSalida.map((dest, idx) => (
+                    {destinosSalida.map((dest, idx) => {
+                      const compValida = Number(dest.companiaId) > 0 && (companias.length === 0 || companias.some((c) => Number(c.id) === Number(dest.companiaId) && Boolean(String(c.nombre || '').trim())));
+                      return (
                       <div
                         key={dest.id}
-                        className="rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2.5 transition-colors hover:border-purple-300 hover:bg-white"
+                        className={`rounded-xl border px-3 py-2.5 transition-colors ${!compValida ? 'border-amber-300 bg-amber-50/40' : 'border-slate-200 bg-slate-50/80 hover:border-purple-300 hover:bg-white'}`}
                       >
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[32px_minmax(210px,1.75fr)_110px_148px_minmax(145px,1.05fr)_minmax(175px,1.2fr)_34px] items-center gap-2.5">
                           {/* Número de destino */}
@@ -4181,6 +4202,7 @@ export const ReceptoriaPage: React.FC = () => {
                             <label className="mb-0.5 block text-[10.5px] font-bold text-slate-500 lg:hidden">Planta Destino *</label>
                             <CompaniaSelect
                               value={dest.companiaId || undefined}
+                              required
                               onChange={(val) => {
                                 const updated = destinosSalida.map((d) =>
                                   d.id === dest.id ? { ...d, companiaId: val || 0 } : d
@@ -4189,6 +4211,11 @@ export const ReceptoriaPage: React.FC = () => {
                               }}
                               placeholder="-- Seleccionar Planta --"
                             />
+                            {!compValida && (
+                              <span style={{ display: 'block', marginTop: '3px', fontSize: '10.5px', fontWeight: 700, color: '#b45309' }}>
+                                <i className="fa-solid fa-triangle-exclamation mr-1"></i>Selecciona una compañía de la lista
+                              </span>
+                            )}
                           </div>
 
                           {/* Litros */}
@@ -4300,7 +4327,8 @@ export const ReceptoriaPage: React.FC = () => {
                           </div>
                         ) : null}
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               </div>
@@ -4366,7 +4394,21 @@ export const ReceptoriaPage: React.FC = () => {
                   );
                 })()}
 
+                {(() => {
+                  const destinosSinComp = destinosSalida.filter((d) => {
+                    const match = companias.find((c) => Number(c.id) === Number(d.companiaId) && Boolean(String(c.nombre || '').trim()));
+                    return !d.companiaId || Number(d.companiaId) <= 0 || (companias.length > 0 && !match);
+                  }).length;
+                  const destinosSinLitros = destinosSalida.filter((d) => !d.litrosDespachados || Number(d.litrosDespachados) <= 0).length;
+                  const bloqueoEmitir = crearDespachosMultiMutation.isPending || despachoCamionId === 0 || destinosSalida.length === 0 || destinosSinComp > 0 || destinosSinLitros > 0;
+                  return (
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+                  {destinosSinComp > 0 && (
+                    <span style={{ fontSize: '11.5px', color: '#dc2626', fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                      <i className="fa-solid fa-circle-exclamation"></i>
+                      {destinosSinComp === 1 ? 'Falta seleccionar 1 compañía' : `Faltan seleccionar ${destinosSinComp} compañías`}
+                    </span>
+                  )}
                   <button
                     type="button"
                     className="btn btn-outline"
@@ -4377,22 +4419,23 @@ export const ReceptoriaPage: React.FC = () => {
                   </button>
                   <button
                     type="submit"
-                    disabled={crearDespachosMultiMutation.isPending}
+                    disabled={bloqueoEmitir}
+                    title={destinosSinComp > 0 ? 'Debes seleccionar el nombre de la compañía en todos los destinos' : undefined}
                     style={{
                       height: '38px',
                       padding: '0 22px',
                       fontWeight: 800,
                       fontSize: '13px',
                       color: '#ffffff',
-                      background: 'linear-gradient(135deg, #9333ea, #7e22ce)',
+                      background: bloqueoEmitir ? '#94a3b8' : 'linear-gradient(135deg, #9333ea, #7e22ce)',
                       border: 'none',
                       borderRadius: '9px',
-                      boxShadow: '0 4px 12px rgba(147, 51, 234, 0.32)',
+                      boxShadow: bloqueoEmitir ? 'none' : '0 4px 12px rgba(147, 51, 234, 0.32)',
                       display: 'inline-flex',
                       alignItems: 'center',
                       gap: '7px',
-                      cursor: crearDespachosMultiMutation.isPending ? 'not-allowed' : 'pointer',
-                      opacity: crearDespachosMultiMutation.isPending ? 0.7 : 1,
+                      cursor: bloqueoEmitir ? 'not-allowed' : 'pointer',
+                      opacity: bloqueoEmitir ? 0.7 : 1,
                     }}
                   >
                     <i className="fa-solid fa-paper-plane"></i>
@@ -4401,6 +4444,8 @@ export const ReceptoriaPage: React.FC = () => {
                       : `Emitir ${destinosSalida.length > 1 ? `${destinosSalida.length} Tickets de Salida` : 'Ticket de Salida'}`}
                   </button>
                 </div>
+                  );
+                })()}
               </div>
             </form>
           </div>

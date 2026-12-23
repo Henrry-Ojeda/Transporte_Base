@@ -181,6 +181,10 @@ namespace TrazaLac.API.Controllers
 
             try
             {
+                if (dto.CompaniaId <= 0)
+                {
+                    return BadRequest(new { message = "No se puede agregar una salida sin seleccionar el nombre de la compañía destino." });
+                }
                 if (dto.LitrosDespachados <= 0)
                 {
                     return BadRequest(new { message = "Los litros despachados deben ser mayores a 0." });

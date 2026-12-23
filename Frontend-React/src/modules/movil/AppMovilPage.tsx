@@ -24088,6 +24088,65 @@ export const AppMovilPage: React.FC = () => {
                                 <i className="fa-solid fa-eraser text-xs"></i>
                               </button>
                             )}
+
+                            {(esAdminReal || puedeEliminarFincaDeTicketPwa(v)) && !p.esPlanificada && Number(p.id || 0) > 0 && (
+                              <button
+                                type="button"
+                                onClick={async (e) => {
+                                  e.stopPropagation();
+                                  const fNombre = fNom;
+                                  const tipoLabel = esBufala ? 'BÚFALA' : 'VACA';
+                                  const acidaLabel = esAcida ? ' · ÁCIDA' : '';
+                                  const conf = await Swal.fire({
+                                    icon: 'warning',
+                                    title: `¿Eliminar "${fNombre}"?`,
+                                    html: `<div style="font-size:13px;color:#334155;line-height:1.5">Se eliminará el registro de <strong>${ltsParada.toLocaleString()} L</strong> (${tipoLabel}${acidaLabel}) del ticket <strong>#${v.codigoTicket || v.id}</strong>.<br/><span style="color:#64748b;font-size:12px">Esta acción quedará registrada en bitácora.</span></div>`,
+                                    showCancelButton: true,
+                                    confirmButtonText: '🗑️ Sí, eliminar finca',
+                                    cancelButtonText: 'Cancelar',
+                                    confirmButtonColor: '#dc2626',
+                                  });
+                                  if (!conf.isConfirmed) return;
+                                  try {
+                                    await operacionesApi.eliminarFincaMovil(
+                                      Number(v.id),
+                                      Number(p.id),
+                                      esAdminReal
+                                        ? 'Eliminada por Administración desde Timelapse PWA'
+                                        : 'Eliminada por el chofer desde Timelapse PWA'
+                                    );
+                                    setParadasTimelapseMovil((prev) =>
+                                      prev.filter((item) => Number(item.id || 0) !== Number(p.id))
+                                    );
+                                    toast.success(`Finca "${fNombre}" eliminada del ticket.`);
+                                    cargarDatosAdminEnVivo();
+                                    if (viajeActivo && Number(viajeActivo.id) === Number(v.id)) {
+                                      setParadasViajeActivo((prev) =>
+                                        prev.filter((item) => Number(item.id || 0) !== Number(p.id))
+                                      );
+                                      cargarViajeActivo(Number(v.id));
+                                    }
+                                  } catch (err: any) {
+                                    toast.error(err?.response?.data?.message || 'No se pudo eliminar la finca del ticket.');
+                                  }
+                                }}
+                                style={{
+                                  background: '#fef2f2',
+                                  color: '#dc2626',
+                                  border: '1px solid #fca5a5',
+                                  borderRadius: '8px',
+                                  width: '32px',
+                                  height: '32px',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  cursor: 'pointer',
+                                }}
+                                title="Eliminar finca de este ticket"
+                              >
+                                <i className="fa-solid fa-trash-can text-xs"></i>
+                              </button>
+                            )}
                           </div>
                         </div>
                       );

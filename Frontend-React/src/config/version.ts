@@ -22,11 +22,11 @@ export interface VersionInfo {
 export const VERSION_DATA: VersionInfo = {
   major: 3,
   minor: 113,
-  patch: 8,
-  tag: 'v3.113.8',
+  patch: 9,
+  tag: 'v3.113.9',
   ultimaActualizacion: '2026-12-23',
   tipoUltimoCambio: 'DISEÑO_LOGICA',
-  descripcion: 'v3.113.8: Fix crítico en PWA donde Modificar una finca llamaba a POST agregar-finca y la duplicaba al cambiar Ácida/litros (ahora usa PUT editar-movil en sitio), separación individual de paradas múltiples por finca, y permiso auditado para que el chofer elimine fincas en tickets propios ABIERTOS en Backend, PWA y Expo.',
+  descripcion: 'v3.113.9: Botón rojo Eliminar finca agregado también dentro de la vista Ver Todo / Timelapse del ticket tanto en App Expo (v2.0.49) como en PWA (modalTimelapseMovil), con las mismas reglas estrictas RBAC y auditoría en servidor.',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

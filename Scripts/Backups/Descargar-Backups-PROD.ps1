@@ -30,7 +30,13 @@ if (-not (Test-Path -LiteralPath $ConfigPath)) {
 $cfg = Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
 $vpsTarget = "$($cfg.vpsUser)@$($cfg.vpsHost)"
 $localRoot = $cfg.localBackupDir
-$retentionDays = if ($cfg.localRetentionDays -and [int]$cfg.localRetentionDays -gt 0) { [int]$cfg.localRetentionDays } else { 30 }
+$maxBackups = if ($cfg.localMaxBackups -and [int]$cfg.localMaxBackups -gt 0) {
+  [int]$cfg.localMaxBackups
+} elseif ($cfg.localRetentionDays -and [int]$cfg.localRetentionDays -gt 0) {
+  [int]$cfg.localRetentionDays
+} else {
+  7
+}
 $unmappedRootName = if ($null -ne $cfg.unmappedFolder -and [string]$cfg.unmappedFolder -ne "") { [string]$cfg.unmappedFolder } else { "OTRAS_BASES" }
 $downloadUnmapped = if ($null -ne $cfg.downloadUnmappedDbs) { [bool]$cfg.downloadUnmappedDbs } else { $true }
 
@@ -150,14 +156,18 @@ try {
   Write-BackupLog "Distribución completada: $($resumen.Count) bases de datos (${totalMb} MB) organizadas en '$localRoot'." "Green"
   $resumen | Format-Table -AutoSize
 
-  # Limpieza local por retención (por archivo .bak.gz/.sha256 antiguo dentro de cada carpeta gestionada)
-  $cutoff = (Get-Date).AddDays(-$retentionDays)
+  # Limpieza local FIFO exacta: conservar solo los últimos $maxBackups (7) respaldos más recientes por carpeta
   foreach ($dir in $carpetasUsadas) {
-    Get-ChildItem -LiteralPath $dir -File | Where-Object {
-      ($_.Name -like "*.bak.gz" -or $_.Name -like "*.bak.gz.sha256") -and $_.LastWriteTime -lt $cutoff
-    } | ForEach-Object {
-      Write-BackupLog "Eliminando respaldo local antiguo (> $retentionDays días): $($_.FullName)" "DarkGray"
-      Remove-Item -LiteralPath $_.FullName -Force
+    $baks = Get-ChildItem -LiteralPath $dir -File -Filter "*.bak.gz" | Sort-Object Name -Descending
+    if ($baks.Count -gt $maxBackups) {
+      $baks | Select-Object -Skip $maxBackups | ForEach-Object {
+        Write-BackupLog "Eliminando respaldo local antiguo (FIFO > $maxBackups): $($_.FullName)" "DarkGray"
+        Remove-Item -LiteralPath $_.FullName -Force
+        $shaFile = $_.FullName + ".sha256"
+        if (Test-Path -LiteralPath $shaFile) {
+          Remove-Item -LiteralPath $shaFile -Force
+        }
+      }
     }
   }
 

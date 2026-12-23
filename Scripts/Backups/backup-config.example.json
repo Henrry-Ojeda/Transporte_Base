@@ -4,7 +4,7 @@
   "vpsBackupDir": "/opt/sql_server/backups",
   "vpsBackupScript": "/opt/sql_server/backup_databases.sh",
   "localBackupDir": "C:\\Users\\TuUsuario\\Documents\\RESPALDO_CONTABO",
-  "localRetentionDays": 30,
+  "localMaxBackups": 7,
   "sshKeyPath": "",
   "downloadUnmappedDbs": true,
   "unmappedFolder": "OTRAS_BASES",

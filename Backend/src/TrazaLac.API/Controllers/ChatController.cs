@@ -45,6 +45,7 @@ namespace TrazaLac.API.Controllers
                     PuedeLiquidaciones = true,
                     PuedeNomina = true,
                     PuedeAdelantos = true,
+                    PuedeGastos = true,
                     PuedeBcv = true,
                     PuedeFlota = true,
                     PuedeCalidad = true,
@@ -61,6 +62,7 @@ namespace TrazaLac.API.Controllers
             var tLiquidaciones = _authPermisos.TieneAlgunPermisoAsync(userId, rol, new[] { "LIQUIDACIONES_VER", "ADMINISTRACION_VER" });
             var tNomina = _authPermisos.TieneAlgunPermisoAsync(userId, rol, new[] { "PAGOS_PERSONAL_VER", "HISTORIAL_PAGOS_VER", "ADMINISTRACION_VER" });
             var tAdelantos = _authPermisos.TieneAlgunPermisoAsync(userId, rol, new[] { "ADELANTOS_FINCAS_VER", "ADELANTOS_PERSONAL_VER", "ADELANTOS_RECEPTORIA_VER", "ADMINISTRACION_VER" });
+            var tGastos = _authPermisos.TieneAlgunPermisoAsync(userId, rol, new[] { "GASTOS_VER", "GASTOS_CONFIGURAR", "ADMINISTRACION_VER" });
             var tBcv = _authPermisos.TieneAlgunPermisoAsync(userId, rol, new[] { "HISTORIAL_BCV_VER", "ADMINISTRACION_VER", "LIQUIDACIONES_VER" });
             var tFlota = _authPermisos.TieneAlgunPermisoAsync(userId, rol, new[] { "CAMIONES_VER", "COMBUSTIBLE_VER", "HISTORIAL_CAMIONES_VER", "REPUESTOS_VER" });
             var tCalidad = _authPermisos.TieneAlgunPermisoAsync(userId, rol, new[] { "CALIDAD_LECHE_VER", "CALIDAD_VER" });
@@ -71,10 +73,10 @@ namespace TrazaLac.API.Controllers
             var tSistema = _authPermisos.TieneAlgunPermisoAsync(userId, rol, new[] { "USUARIOS_VER", "PERMISOS_VER", "CONFIGURACION_VER" });
 
             await Task.WhenAll(
-                tCobranzas, tLiquidaciones, tNomina, tAdelantos, tBcv,
+                tCobranzas, tLiquidaciones, tNomina, tAdelantos, tGastos, tBcv,
                 tFlota, tCalidad, tReceptoria, tRutas, tReportes, tCatalogos, tSistema);
 
-            var puedeFinanzas = tCobranzas.Result || tLiquidaciones.Result || tNomina.Result || tAdelantos.Result;
+            var puedeFinanzas = tCobranzas.Result || tLiquidaciones.Result || tNomina.Result || tAdelantos.Result || tGastos.Result;
 
             return new ChatUserContextDto
             {
@@ -87,6 +89,7 @@ namespace TrazaLac.API.Controllers
                 PuedeLiquidaciones = tLiquidaciones.Result,
                 PuedeNomina = tNomina.Result,
                 PuedeAdelantos = tAdelantos.Result,
+                PuedeGastos = tGastos.Result,
                 PuedeBcv = tBcv.Result && puedeFinanzas,
                 PuedeFlota = tFlota.Result,
                 PuedeCalidad = tCalidad.Result,

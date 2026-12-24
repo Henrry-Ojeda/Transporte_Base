@@ -96,7 +96,9 @@ export const MainLayout: React.FC = () => {
                 </div>
               }
             >
-              <Outlet key={location.pathname} />
+              <div key={location.pathname} className="tzl-route-crossfade">
+                <Outlet key={location.pathname} />
+              </div>
             </Suspense>
           </ErrorBoundary>
         </main>

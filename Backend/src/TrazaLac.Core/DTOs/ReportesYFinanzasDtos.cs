@@ -353,6 +353,7 @@ namespace TrazaLac.Core.DTOs
         public bool PuedeLiquidaciones { get; set; }
         public bool PuedeNomina { get; set; }
         public bool PuedeAdelantos { get; set; }
+        public bool PuedeGastos { get; set; }
         public bool PuedeBcv { get; set; }
         public bool PuedeFlota { get; set; }
         public bool PuedeCalidad { get; set; }

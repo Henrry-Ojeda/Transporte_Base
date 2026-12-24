@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   Descarga respaldos comprimidos (.bak.gz) y manifiesto SHA256SUMS.txt de todas las bases de datos de PROD
   desde el VPS hacia carpetas organizadas localmente según backup-config.json, verificando SHA-256.

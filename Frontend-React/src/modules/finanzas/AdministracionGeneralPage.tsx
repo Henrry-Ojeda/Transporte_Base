@@ -1338,7 +1338,7 @@ export const AdministracionGeneralPage: React.FC = () => {
         const pctPagadoFincas = costoFincasUSD > 0 ? Math.min(100, Math.round((pagadoFincasUSD / costoFincasUSD) * 1000) / 10) : 0;
         const semanaCobradaCompleta = facturadoUSD > 0 && pctCobrado >= 99.5;
         return (
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3.5">
+          <div className="tzl-kpi-focus grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3.5">
             {/* 1. INGRESOS (VENTA) — ESPERADO + AVANCE COBRANZA */}
             <div
               role="button"
@@ -1537,7 +1537,7 @@ export const AdministracionGeneralPage: React.FC = () => {
 
       {/* TAB 1: RESUMEN P&L + BALANCE DE SILOS */}
       {tab === 'resumen' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="tzl-tab-crossfade grid grid-cols-1 lg:grid-cols-2 gap-4">
           {/* Estado de Resultados (Comparativa Esperado vs. Real en Caja) */}
           <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">

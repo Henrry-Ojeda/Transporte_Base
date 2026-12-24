@@ -1404,7 +1404,7 @@ export const LiquidacionesPage: React.FC = () => {
               </span>
             </div>
 
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', flex: 1, justifyContent: 'flex-end' }}>
+            <div className="tzl-kpi-focus" style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', flex: 1, justifyContent: 'flex-end' }}>
               {/* TOTAL NÓMINA (CLICABLE) */}
               <div
                 role="button"

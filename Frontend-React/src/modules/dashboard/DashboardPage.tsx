@@ -1747,7 +1747,7 @@ export const DashboardPage: React.FC = () => {
 
       {/* TABLERO DE CONTROL: GRÁFICOS ANALÍTICOS (Pestaña 2) */}
       {vistaTab === 'graficos' && puedeVerSeccion('DASHBOARD_GRAFICOS') && (
-        <>
+        <div className="tzl-tab-crossfade">
           {/* 1. GRÁFICO ANCHO COMPLETO: TENDENCIA OPERATIVA HISTÓRICA */}
       <div className="content-card" style={{ marginBottom: '20px', padding: '20px' }}>
         <div
@@ -1951,7 +1951,7 @@ export const DashboardPage: React.FC = () => {
         </div>
       </div>
 
-        </>
+        </div>
       )}
     </section>
   );

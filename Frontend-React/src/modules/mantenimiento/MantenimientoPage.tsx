@@ -943,7 +943,7 @@ export const MantenimientoPage: React.FC = () => {
       </div>
 
       {/* TARJETAS DE INDICADORES (KPIS CLICABLES) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 mb-5">
+      <div className="tzl-kpi-focus grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 mb-5">
         <div
           onClick={() => setActiveTab('evaluacion_flota')}
           role="button"
@@ -1062,7 +1062,7 @@ export const MantenimientoPage: React.FC = () => {
       </div>
 
       {activeTab === 'evaluacion_flota' ? (
-        <div className="space-y-4">
+        <div className="tzl-tab-crossfade space-y-4">
           {/* FILTROS RÁPIDOS DE DECISIÓN DE FLOTA */}
           <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl p-3">
             <div className="flex flex-wrap items-center gap-1.5">

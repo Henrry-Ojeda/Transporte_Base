@@ -11,6 +11,7 @@ using Dapper;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 using TrazaLac.Core.DTOs;
+using TrazaLac.Infrastructure.Services;
 
 namespace TrazaLac.Infrastructure.Repositories
 {
@@ -59,6 +60,10 @@ namespace TrazaLac.Infrastructure.Repositories
                 "Registrar exámenes de calidad Lactoscan S50 (grasa, proteína, densidad, agua añadida, acidez), leer resultados con OCR IA y configurar rangos de parámetros.",
                 "fa-flask-vial", new[] { "calidad", "lactoscan", "examen", "grasa", "proteina", "proteína", "agua", "densidad", "acidez" }, u => u.PuedeCalidad, "MOD_CALIDAD_LECHE"),
 
+            new VistaSistemaInfo("/seguimiento-fincas", "Seguimiento y Observaciones de Fincas", "Operación Diaria",
+                "Gestionar incidencias y observaciones reportadas en ruta (ABIERTO -> EN_SEGUIMIENTO -> RESUELTO), etiquetas dinámicas, evidencias fotográficas y contacto directo por WhatsApp al propietario.",
+                "fa-clipboard-list", new[] { "seguimiento", "incidencia", "incidencias", "observacion", "observaciones", "reincidente", "novedad" }, u => u.PuedeRutas || u.PuedeCatalogos || u.PuedeReportes),
+
             new VistaSistemaInfo("/balance", "Balance Volumétrico de Leche", "Operación Diaria",
                 "Conciliación exacta del ciclo: Stock Inicial + Entradas - Salidas = Stock Final, con Ajuste Inicial y Ajuste Final / Merma en Silo.",
                 "fa-scale-balanced", new[] { "balance", "volumetrico", "volumétrico", "stock", "ajuste inicial", "ajuste final", "conciliacion" }, u => u.PuedeReceptoria, "MOD_BALANCE_LECHE"),
@@ -80,11 +85,23 @@ namespace TrazaLac.Infrastructure.Repositories
                 "fa-cow", new[] { "bufala", "búfala" }, u => u.PuedeRutas || u.PuedeReceptoria, "MOD_LECHE_BUFALA"),
 
             new VistaSistemaInfo("/fincas", "Catálogo de Fincas", "Catálogos",
-                "Crear y editar fincas, propietarios, tipo de servicio (Ruta/Transporte/Ambos), precios y historial de calidad.",
-                "fa-tractor", new[] { "finca", "fincas", "productor", "productores", "crear finca" }, u => u.PuedeCatalogos),
+                "Crear y editar fincas, propietarios, tipo de leche (Solo Vaca, Solo Búfala o Dual), tipo de servicio (Ruta/Transporte/Ambos), coordenadas GPS, precios e historial de calidad.",
+                "fa-tractor", new[] { "finca", "fincas", "productor", "productores", "crear finca", "tipo leche" }, u => u.PuedeCatalogos),
+
+            new VistaSistemaInfo("/propietarios", "Catálogo de Propietarios", "Catálogos",
+                "Administrar propietarios de fincas, cédula/RIF, teléfono WhatsApp y datos bancarios para liquidaciones.",
+                "fa-users", new[] { "propietario", "propietarios", "dueno", "dueño", "duenos", "dueños" }, u => u.PuedeCatalogos),
+
+            new VistaSistemaInfo("/conductores", "Catálogo de Conductores", "Catálogos",
+                "Administrar choferes/conductores, licencias, datos de contacto y asignación habitual de camión.",
+                "fa-id-card", new[] { "conductor", "conductores", "chofer", "choferes", "licencia" }, u => u.PuedeCatalogos),
+
+            new VistaSistemaInfo("/bancos", "Catálogo de Bancos", "Catálogos",
+                "Administrar bancos habilitados para pagos a fincas, nómina y abonos de compañías.",
+                "fa-building-columns", new[] { "banco", "bancos", "cuenta bancaria" }, u => u.PuedeCatalogos),
 
             new VistaSistemaInfo("/companias", "Compañías Destino", "Catálogos",
-                "Administrar compañías/plantas donde se entrega la leche y sus tarifas de compra.",
+                "Administrar compañías/plantas donde se entrega la leche, coordenadas GPS y sus tarifas de compra.",
                 "fa-industry", new[] { "compania", "compañía", "companias", "compañías", "quesera", "planta" }, u => u.PuedeCatalogos),
 
             new VistaSistemaInfo("/camiones", "Flota y Camiones", "Flota y Taller",
@@ -124,8 +141,12 @@ namespace TrazaLac.Infrastructure.Repositories
                 "fa-hand-holding-dollar", new[] { "adelanto", "adelantos", "prestamo", "préstamo", "prestamos", "amortizacion", "amortización" }, u => u.PuedeAdelantos),
 
             new VistaSistemaInfo("/abonos-companias", "Abonos y Cobranzas a Compañías", "Finanzas",
-                "Ver qué compañías deben dinero, registrar abonos/pagos recibidos (USD/Bs con tasa BCV), registrar Deudas Viejas, cancelar viajes y exportar reporte de deudores (Excel/PNG/PDF).",
+                "Ver qué compañías deben dinero, registrar abonos/pagos recibidos (USD/Bs con tasa BCV), registrar Deudas Viejas, imputación inteligente, WhatsApp y exportar reporte de deudores.",
                 "fa-coins", new[] { "abono", "abonos", "cobranza", "cobranzas", "deuda", "deudas", "deudor", "deudores", "deuda vieja", "cobrar" }, u => u.PuedeCobranzas),
+
+            new VistaSistemaInfo("/gastos-operativos", "Gastos WhatsApp (Control de Gastos)", "Reportes y Admin",
+                "Conectar WhatsApp mediante código QR (pestaña WhatsApp), sincronizar grupos de gastos (pestaña Grupos), leer facturas automáticamente con OCR IA, clasificar gastos operativos y ver análisis financiero.",
+                "fa-brands fa-whatsapp", new[] { "whatsapp", "ws", "wa", "gasto", "gastos", "gastos operativos", "gastos whatsapp", "bot whatsapp", "qr whatsapp", "grupo whatsapp", "factura" }, u => u.PuedeGastos || u.PuedeFinanzas, "MOD_CONTROL_GASTOS"),
 
             new VistaSistemaInfo("/reportes", "Centro de Reportes Oficiales", "Reportes y Sistema",
                 "Reportes diarios, por receptoría, relación de fincas, relación de compañías, choferes y exportación Excel/PDF.",
@@ -135,25 +156,37 @@ namespace TrazaLac.Infrastructure.Repositories
                 "Consultar historial de tasa oficial BCV, registrar tasas manuales y sincronizar automáticamente fechas faltantes desde el botón 'Sincronizar Faltantes BCV'.",
                 "fa-dollar-sign", new[] { "bcv", "tasa", "dolar", "dólar", "bolivares", "bolívares", "cambio" }, u => u.PuedeBcv, "MOD_HISTORIAL_BCV"),
 
-            new VistaSistemaInfo("/mi-cuenta", "Mi Cuenta y Datos Bancarios", "Reportes y Sistema",
-                "Editar perfil personal, foto, fecha de nacimiento, contraseña y datos bancarios / Pago Móvil.",
-                "fa-id-badge", new[] { "mi cuenta", "perfil", "contraseña", "clave", "pago movil", "datos bancarios" }, _ => true),
+            new VistaSistemaInfo("/mi-cuenta", "Mi Cuenta, 2FA y Datos Bancarios", "Reportes y Sistema",
+                "Editar perfil personal, foto, contraseña, activar autenticación en dos pasos 2FA (Google Authenticator), configurar tiempo de sesión y datos bancarios / Pago Móvil.",
+                "fa-id-badge", new[] { "mi cuenta", "perfil", "contraseña", "clave", "pago movil", "datos bancarios", "2fa", "autenticador", "google authenticator", "biometrico", "sesion", "sesión" }, _ => true),
+
+            new VistaSistemaInfo("/empresa", "Datos y Branding de Empresa", "Reportes y Sistema",
+                "Editar nombre comercial, RIF, logotipo, dirección y datos institucionales que aparecen en recibos, PDFs y encabezados.",
+                "fa-building-flag", new[] { "empresa", "logo", "logotipo", "rif", "branding", "membrete" }, u => u.PuedeSistema),
 
             new VistaSistemaInfo("/gestion-data", "Gestión de Data (Excel / CSV)", "Reportes y Sistema",
                 "Importar y exportar masivamente catálogos de Fincas, Propietarios, Compañías Destino y Bancos mediante plantillas Excel.",
                 "fa-file-import", new[] { "importar", "plantilla", "excel", "csv", "carga masiva", "gestion data" }, u => u.PuedeSistema),
 
-            new VistaSistemaInfo("/usuarios", "Usuarios y Accesos", "Reportes y Sistema",
-                "Crear/editar usuarios, asignar roles, cambiar contraseñas y generar códigos de vinculación móvil.",
-                "fa-users-gear", new[] { "usuario", "usuarios", "vincular", "codigo movil", "código móvil" }, u => u.PuedeSistema),
+            new VistaSistemaInfo("/usuarios", "Usuarios, Códigos 6D e Historial de Accesos", "Reportes y Sistema",
+                "Crear/editar usuarios, asignar roles, cambiar contraseñas, generar códigos de vinculación móvil de 6 dígitos (con envío directo por WhatsApp) y auditar la pestaña Historial de Accesos (Web, PWA y Expo).",
+                "fa-users-gear", new[] { "usuario", "usuarios", "vincular", "codigo movil", "código móvil", "codigo 6d", "pin", "historial de accesos", "accesos app", "ingresos" }, u => u.PuedeSistema),
 
-            new VistaSistemaInfo("/permisos", "Seguridad, Roles y Permisos", "Reportes y Sistema",
-                "Crear roles, módulos y acciones personalizadas, gestionar la matriz de permisos y visibilidad de métricas del Dashboard.",
-                "fa-shield-halved", new[] { "permiso", "permisos", "rol", "roles", "acceso", "seguridad" }, u => u.PuedeSistema),
+            new VistaSistemaInfo("/permisos", "Seguridad, Módulos, Roles y Permisos", "Reportes y Sistema",
+                "Crear/editar roles, activar o desactivar permisos granulares en la matriz (VER/CREAR/EDITAR/ELIMINAR) y controlar visibilidad de tarjetas y módulos por rol.",
+                "fa-shield-halved", new[] { "permiso", "permisos", "rol", "roles", "acceso", "seguridad", "matriz", "modulo", "módulo", "modulos", "módulos", "activar permiso" }, u => u.PuedeSistema),
 
-            new VistaSistemaInfo("/configuracion", "Configuración Global", "Reportes y Sistema",
-                "Tolerancia de merma, día de cierre de semana, alertas de combustible/km, tipos de leche, licencia y reversión masiva de pagos.",
-                "fa-sliders", new[] { "configuracion", "configuración", "parametro", "parámetro", "tolerancia", "licencia", "revertir pago" }, u => u.PuedeSistema),
+            new VistaSistemaInfo("/configuracion", "Configuración Global (Parámetros y Licencia)", "Reportes y Sistema",
+                "Configurar tolerancia de merma, día de cierre de semana, MAX_SEMANAS_ABIERTAS, clave GEMINI_API_KEY, tipos de leche, licencia/módulos SaaS activos y reversión masiva de pagos.",
+                "fa-sliders", new[] { "configuracion", "configuración", "parametro", "parámetro", "tolerancia", "licencia", "revertir pago", "gemini", "api key", "activar modulo", "habilitar" }, u => u.PuedeSistema),
+
+            new VistaSistemaInfo("/configuracion?tab=gps", "Control GPS Obligatorio & Verificación OCR IA (Apps)", "Reportes y Sistema",
+                "Activar o desactivar por empresa: (1) GPS obligatorio en Apps Móviles (PWA y Expo para Chofer/Admin) y (2) Verificación IA (Gemini OCR) de fotos de recibos de finca y compañía.",
+                "fa-satellite-dish", new[] { "gps", "ubicacion", "ubicación", "activar gps", "desactivar gps", "ocr", "recibo ia", "activar ocr", "politica gps", "política gps", "control gps" }, u => u.PuedeSistema),
+
+            new VistaSistemaInfo("/descargar-app", "Descargar App Móvil (APK Expo / PWA)", "Reportes y Sistema",
+                "Descargar el instalador APK de TrazaLac para Android o instalar la PWA en iPhone/Android con guía rápida y código QR.",
+                "fa-mobile-screen-button", new[] { "descargar app", "apk", "app movil", "app móvil", "pwa", "android", "iphone", "instalar app" }, _ => true),
         };
 
         public ChatRepository(IConfiguration configuration, TrazaLac.Core.Interfaces.ITenantService? tenantService = null)
@@ -285,13 +318,120 @@ namespace TrazaLac.Infrastructure.Repositories
                 .ToList();
         }
 
-        private static (DateTime? Desde, DateTime? Hasta, string Etiqueta) ExtraerRangoFechas(
+        public record BloquePromedioFinca(
+            int NumeroBloque,
+            DateTime FechaInicio,
+            DateTime FechaFin,
+            int DiasCalendario,
+            int DiasConRecoleccion,
+            decimal TotalLitros,
+            decimal PromedioCalendario,
+            decimal PromedioDiaActivo);
+
+        public static DateTime HoyVenezuela() => DateTime.UtcNow.AddHours(-4).Date;
+
+        public static string LimpiarPrefijosFinca(string? nombreNorm)
+        {
+            if (string.IsNullOrWhiteSpace(nombreNorm)) return string.Empty;
+            var s = Regex.Replace(nombreNorm.Trim(), @"[^\p{L}\p{N}\s]", " ");
+            s = Regex.Replace(s, @"\s+", " ").Trim();
+            string[] prefijos = { "finca ", "hacienda ", "hato ", "agropecuaria ", "parcela ", "fundacion ", "la ", "el ", "los ", "las " };
+            bool cambio;
+            do
+            {
+                cambio = false;
+                foreach (var p in prefijos)
+                {
+                    if (s.StartsWith(p, StringComparison.Ordinal) && s.Length > p.Length + 2)
+                    {
+                        s = s.Substring(p.Length).Trim();
+                        cambio = true;
+                    }
+                }
+            } while (cambio);
+            return s;
+        }
+
+        public static bool CoincideNombreFinca(string? nombreFincaDb, string textoNormalizado)
+        {
+            if (string.IsNullOrWhiteSpace(nombreFincaDb) || string.IsNullOrWhiteSpace(textoNormalizado))
+                return false;
+            var nf = NormalizarTexto(nombreFincaDb).Trim();
+            if (nf.Length >= 4 && textoNormalizado.Contains(nf, StringComparison.Ordinal))
+                return true;
+
+            var core = LimpiarPrefijosFinca(nf);
+            if (core.Length >= 4 && Regex.IsMatch(textoNormalizado, $@"(?<!\p{{L}}){Regex.Escape(core)}(?!\p{{L}})"))
+                return true;
+
+            return false;
+        }
+
+        public static int DetectarTamanoBloqueDias(string mensajeNorm)
+        {
+            if (string.IsNullOrWhiteSpace(mensajeNorm)) return 0;
+            var mBloque = Regex.Match(mensajeNorm, @"\b(?:por|cada|de|en bloques de|bloques de|ventanas de)\s+(\d{1,2})\s+dias\b");
+            if (mBloque.Success && int.TryParse(mBloque.Groups[1].Value, out int n) && n >= 2 && n <= 30)
+                return n;
+            if (ContieneAlguno(mensajeNorm, "4 promedios", "cuatro promedios", "por semana", "cada semana", "semanal", "semanales"))
+                return 7;
+            return 0;
+        }
+
+        public static List<BloquePromedioFinca> CalcularPromediosPorBloques(
+            IEnumerable<(DateTime Dia, decimal Litros)> registrosPorDia,
+            DateTime desde,
+            DateTime hasta,
+            int bloqueDias = 7)
+        {
+            var resultado = new List<BloquePromedioFinca>();
+            if (bloqueDias < 1) bloqueDias = 7;
+            var dInicio = desde.Date;
+            var dFin = hasta.Date;
+            if (dFin < dInicio) (dInicio, dFin) = (dFin, dInicio);
+
+            var mapa = registrosPorDia
+                .GroupBy(x => x.Dia.Date)
+                .ToDictionary(g => g.Key, g => g.Sum(x => x.Litros));
+
+            int totalDiasRango = (dFin - dInicio).Days + 1;
+            int cantidadBloques = Math.Max(1, totalDiasRango / bloqueDias);
+            DateTime inicioAlineado = dFin.AddDays(-(cantidadBloques * bloqueDias - 1));
+            if (inicioAlineado < dInicio) inicioAlineado = dInicio;
+
+            for (int i = 0; i < cantidadBloques; i++)
+            {
+                var bIni = inicioAlineado.AddDays(i * bloqueDias);
+                var bFin = bIni.AddDays(bloqueDias - 1);
+                if (bFin > dFin) bFin = dFin;
+                int diasCal = Math.Max(1, (bFin - bIni).Days + 1);
+
+                decimal sumLts = 0m;
+                int diasAct = 0;
+                for (var cur = bIni; cur <= bFin; cur = cur.AddDays(1))
+                {
+                    if (mapa.TryGetValue(cur, out var lts) && lts > 0m)
+                    {
+                        sumLts += lts;
+                        diasAct++;
+                    }
+                }
+
+                decimal promCal = Math.Round(sumLts / diasCal, 2);
+                decimal promAct = diasAct > 0 ? Math.Round(sumLts / diasAct, 2) : 0m;
+                resultado.Add(new BloquePromedioFinca(i + 1, bIni, bFin, diasCal, diasAct, sumLts, promCal, promAct));
+            }
+            return resultado;
+        }
+
+        public static (DateTime? Desde, DateTime? Hasta, string Etiqueta) ExtraerRangoFechas(
             string mensajeOriginal,
             string mensajeNorm,
             DateTime cicloInicio,
-            DateTime cicloFin)
+            DateTime cicloFin,
+            DateTime? hoyOverride = null)
         {
-            var hoy = DateTime.Today;
+            var hoy = (hoyOverride ?? HoyVenezuela()).Date;
 
             // 1. Fechas explícitas: dd/MM/yyyy, dd-MM-yyyy, dd/MM o yyyy-MM-dd
             var fechas = new List<DateTime>();
@@ -320,21 +460,70 @@ namespace TrazaLac.Infrastructure.Repositories
                 return (fechas[0], fechas[0], $"{fechas[0]:dd/MM/yyyy}");
             }
 
-            // 2. Expresiones relativas comunes en español
-            if (ContieneAlguno(mensajeNorm, "de hoy", "hoy"))
-                return (hoy, hoy, "Hoy");
-            if (ContieneAlguno(mensajeNorm, "de ayer", "ayer"))
-                return (hoy.AddDays(-1), hoy.AddDays(-1), "Ayer");
-            if (ContieneAlguno(mensajeNorm, "esta semana", "semana actual", "ciclo actual", "semanal"))
-                return (cicloInicio, cicloFin, "Semana Activa");
-            if (ContieneAlguno(mensajeNorm, "semana pasada", "semana anterior"))
-                return (cicloInicio.AddDays(-7), cicloInicio.AddDays(-1), "Semana Pasada");
-            if (ContieneAlguno(mensajeNorm, "ultimos 7", "7 dias"))
-                return (hoy.AddDays(-6), hoy, "Últimos 7 días");
+            // 2. Expresiones de períodos amplios PRIMERO (evita que "por 7 dias por un mes" se recorte a 7 días)
+            var mMeses = Regex.Match(mensajeNorm, @"\b(?:ultimos?|durante|por)?\s*(\d{1,2})\s+meses\b");
+            if (mMeses.Success && int.TryParse(mMeses.Groups[1].Value, out int nMeses) && nMeses >= 1 && nMeses <= 12)
+                return (hoy.AddMonths(-nMeses).AddDays(1), hoy, $"Últimos {nMeses} meses");
+
+            var mSemanas = Regex.Match(mensajeNorm, @"\b(?:ultimas?|durante|por)?\s*(\d{1,2})\s+semanas\b");
+            if (mSemanas.Success && int.TryParse(mSemanas.Groups[1].Value, out int nSem) && nSem >= 1 && nSem <= 26)
+                return (hoy.AddDays(-(nSem * 7 - 1)), hoy, $"Últimas {nSem} semanas ({nSem * 7} días)");
+
+            if (ContieneAlguno(mensajeNorm, "mes pasado", "mes anterior"))
+            {
+                var iniMesPasado = new DateTime(hoy.Year, hoy.Month, 1).AddMonths(-1);
+                var finMesPasado = new DateTime(hoy.Year, hoy.Month, 1).AddDays(-1);
+                return (iniMesPasado, finMesPasado, "Mes pasado");
+            }
+
+            if (ContieneAlguno(mensajeNorm, "ultimo mes", "ultimos 30 dias", "30 dias", "por un mes", "un mes", "en un mes", "4 promedios", "cuatro promedios"))
+            {
+                bool pideExacto28 = ContieneAlguno(mensajeNorm, "por 7 dias", "cada 7 dias", "4 promedios", "cuatro promedios");
+                return pideExacto28
+                    ? (hoy.AddDays(-27), hoy, "Último mes (28 días / 4 bloques de 7 días)")
+                    : (hoy.AddDays(-29), hoy, "Último mes (30 días)");
+            }
+
+            if (ContieneAlguno(mensajeNorm, "este mes", "mes actual", "mes en curso"))
+                return (new DateTime(hoy.Year, hoy.Month, 1), hoy, "Este mes");
+
+            var mesesEs = new (string Nombre, int Mes)[]
+            {
+                ("enero", 1), ("febrero", 2), ("marzo", 3), ("abril", 4), ("mayo", 5), ("junio", 6),
+                ("julio", 7), ("agosto", 8), ("septiembre", 9), ("setiembre", 9), ("octubre", 10), ("noviembre", 11), ("diciembre", 12)
+            };
+            foreach (var (nombreMes, numMes) in mesesEs)
+            {
+                if (Regex.IsMatch(mensajeNorm, $@"\b{nombreMes}\b"))
+                {
+                    int anio = numMes > hoy.Month ? hoy.Year - 1 : hoy.Year;
+                    var mAnio = Regex.Match(mensajeNorm, $@"\b{nombreMes}\s+(?:de\s+)?(20\d{{2}})\b");
+                    if (mAnio.Success && int.TryParse(mAnio.Groups[1].Value, out int anioExp))
+                        anio = anioExp;
+                    var dIni = new DateTime(anio, numMes, 1);
+                    var dFin = dIni.AddMonths(1).AddDays(-1);
+                    if (dFin > hoy) dFin = hoy;
+                    return (dIni, dFin, $"{CultureInfo.InvariantCulture.TextInfo.ToTitleCase(nombreMes)} {anio}");
+                }
+            }
+
+            var mDias = Regex.Match(mensajeNorm, @"\bultimos?\s+(\d{1,3})\s+dias\b");
+            if (mDias.Success && int.TryParse(mDias.Groups[1].Value, out int nDias) && nDias >= 1 && nDias <= 365)
+                return (hoy.AddDays(-(nDias - 1)), hoy, $"Últimos {nDias} días");
+
+            // 3. Expresiones cortas (quincena, semanas individuales, ayer, hoy)
             if (ContieneAlguno(mensajeNorm, "ultimos 15", "15 dias", "quincena"))
                 return (hoy.AddDays(-14), hoy, "Últimos 15 días");
-            if (ContieneAlguno(mensajeNorm, "este mes", "mes actual"))
-                return (new DateTime(hoy.Year, hoy.Month, 1), hoy, "Este mes");
+            if (ContieneAlguno(mensajeNorm, "semana pasada", "semana anterior"))
+                return (cicloInicio.AddDays(-7), cicloInicio.AddDays(-1), "Semana Pasada");
+            if (ContieneAlguno(mensajeNorm, "esta semana", "semana actual", "ciclo actual"))
+                return (cicloInicio, cicloFin, "Semana Activa");
+            if (ContieneAlguno(mensajeNorm, "ultimos 7", "7 dias"))
+                return (hoy.AddDays(-6), hoy, "Últimos 7 días");
+            if (ContieneAlguno(mensajeNorm, "de ayer", "ayer"))
+                return (hoy.AddDays(-1), hoy.AddDays(-1), "Ayer");
+            if (ContieneAlguno(mensajeNorm, "de hoy", "hoy"))
+                return (hoy, hoy, "Hoy");
 
             return (null, null, string.Empty);
         }
@@ -362,7 +551,7 @@ namespace TrazaLac.Infrastructure.Repositories
 
             bool especificoTipoReporteFinca = ContieneAlguno(
                 mensajeNorm,
-                "general", "balance", "resumen", "litros", "litro", "recoleccion", "merma", "mermas", "calidad", "lactoscan", "acida", "pago", "liquidacion", "adelanto");
+                "general", "balance", "resumen", "litros", "litro", "recoleccion", "merma", "mermas", "calidad", "lactoscan", "acida", "pago", "liquidacion", "adelanto", "promedio", "promedios", "media", "evolucion", "tendencia", "semanas", "ultimo mes", "un mes");
 
             if (pideReporteFinca && !especificoTipoReporteFinca)
             {
@@ -585,15 +774,8 @@ namespace TrazaLac.Infrastructure.Repositories
                         .OrderByDescending(f => ((string)f.Nombre).Length)
                         .ToList();
 
-                    fincaDetectada = ordenadas.FirstOrDefault(f =>
-                    {
-                        var nf = NormalizarTexto((string)f.Nombre);
-                        return nf.Length >= 4 && mensajeNorm.Contains(nf, StringComparison.Ordinal);
-                    }) ?? ordenadas.FirstOrDefault(f =>
-                    {
-                        var nf = NormalizarTexto((string)f.Nombre);
-                        return nf.Length >= 4 && textoHiloUsuarios.Contains(nf, StringComparison.Ordinal);
-                    });
+                    fincaDetectada = ordenadas.FirstOrDefault(f => CoincideNombreFinca((string)f.Nombre, mensajeNorm))
+                                     ?? ordenadas.FirstOrDefault(f => CoincideNombreFinca((string)f.Nombre, textoHiloUsuarios));
                 }
                 catch { }
             }
@@ -659,8 +841,10 @@ namespace TrazaLac.Infrastructure.Repositories
 
                     var resumenHistF = await connection.QueryFirstOrDefaultAsync<dynamic>(@"
                         SELECT ISNULL(SUM(Litros), 0) AS LtsHist,
-                               ISNULL(AVG(CAST(Litros AS FLOAT)), 0) AS PromDiario,
-                               COUNT(1) AS TotalRegistros,
+                               COUNT(DISTINCT CAST(Fecha AS DATE)) AS DiasConRecoleccion,
+                               CASE WHEN COUNT(DISTINCT CAST(Fecha AS DATE)) > 0
+                                    THEN CAST(SUM(Litros) AS FLOAT) / COUNT(DISTINCT CAST(Fecha AS DATE))
+                                    ELSE 0 END AS PromDiario,
                                MIN(Fecha) AS PrimeraFecha,
                                MAX(Fecha) AS UltimaFecha
                         FROM TB_RUTAS_RECOLECCION
@@ -668,86 +852,185 @@ namespace TrazaLac.Infrastructure.Repositories
 
                     hallazgosDirectos.AppendLine($"=== REPORTE DE FINCA: {fNombre} (Propietario: {fProp} | Servicio: {servTxt}) ===");
                     hallazgosDirectos.AppendLine($"• Ciclo Activo ({cicloCodigo}): {(decimal)(resumenCicloF?.LtsCiclo ?? 0m):N0} L en {resumenCicloF?.EntregasCiclo ?? 0} recolección(es) (Ácida: {(decimal)(resumenCicloF?.AcidaCiclo ?? 0m):N0} L{(ModuloSaasActivo("MOD_LECHE_BUFALA") ? $" | Búfala: {(decimal)(resumenCicloF?.BufalaCiclo ?? 0m):N0} L" : "")})");
-                    hallazgosDirectos.AppendLine($"• Acumulado Histórico: {(decimal)(resumenHistF?.LtsHist ?? 0m):N0} L en {resumenHistF?.TotalRegistros ?? 0} días | Promedio diario: {(double)(resumenHistF?.PromDiario ?? 0d):N0} L/día");
+                    hallazgosDirectos.AppendLine($"• Acumulado Histórico: {(decimal)(resumenHistF?.LtsHist ?? 0m):N0} L en {resumenHistF?.DiasConRecoleccion ?? 0} día(s) con recolección | Promedio histórico por día activo: {(double)(resumenHistF?.PromDiario ?? 0d):N2} L/día");
 
                     if (userCtx.PuedeFinanzas)
                     {
-                        decimal precioVaca = (decimal)(fincaDetectada.PrecioLitroUSD ?? 0m);
-                        decimal ltsCicloF = (decimal)(resumenCicloF?.LtsCiclo ?? 0m);
-                        hallazgosDirectos.AppendLine($"• Tarifa configurada: ${precioVaca:N4}/L | Estimado ciclo activo: ${(ltsCicloF * precioVaca):N2} USD");
-                        if (userCtx.PuedeAdelantos && PuedeTabla("TB_ADELANTOS_FINCAS"))
+                        try
                         {
-                            var deudaAdel = await connection.ExecuteScalarAsync<decimal?>(
-                                "SELECT ISNULL(SUM(SaldoPendienteUSD), 0) FROM TB_ADELANTOS_FINCAS WHERE FincaId = @fId AND Estado = 'ACTIVO'",
-                                new { fId }) ?? 0m;
-                            if (deudaAdel > 0)
-                                hallazgosDirectos.AppendLine($"• Adelantos activos pendientes: ${deudaAdel:N2} USD");
-                        }
-                    }
-
-                    if (tieneRangoFechas)
-                    {
-                        var detalleRango = (await connection.QueryAsync<dynamic>(@"
-                            SELECT CAST(r.Fecha AS DATE) AS Dia, SUM(r.Litros) AS Litros,
-                                   SUM(CASE WHEN r.EsAcida = 1 THEN r.Litros ELSE 0 END) AS Acida,
-                                   MAX(ISNULL(r.TipoLeche, 'VACA')) AS TipoLeche,
-                                   MAX(ISNULL(u.NombreCompleto, 'N/A')) AS Chofer
-                            FROM TB_RUTAS_RECOLECCION r
-                            LEFT JOIN TB_USUARIOS u ON r.UsuarioId = u.Id
-                            WHERE r.FincaId = @fId AND CAST(r.Fecha AS DATE) BETWEEN @d1 AND @d2
-                            GROUP BY CAST(r.Fecha AS DATE)
-                            ORDER BY Dia ASC",
-                            new { fId, d1 = rangoDesde!.Value.Date, d2 = rangoHasta!.Value.Date })).ToList();
-
-                        decimal totalRangoF = detalleRango.Sum(x => (decimal)(x.Litros ?? 0m));
-                        if (detalleRango.Count == 0)
-                        {
-                            hallazgosDirectos.AppendLine($"• Litros en rango ({rangoDesde.Value:dd/MM/yyyy} al {rangoHasta.Value:dd/MM/yyyy}): 0 L — NO EXISTEN registros de recolección en la base de datos para {fNombre} en esas fechas.");
-                        }
-                        else
-                        {
-                            hallazgosDirectos.AppendLine($"• Litros en rango ({rangoDesde.Value:dd/MM/yyyy} al {rangoHasta.Value:dd/MM/yyyy}): {totalRangoF:N0} L en {detalleRango.Count} día(s):");
-                            foreach (var d in detalleRango.Take(31))
+                            decimal precioVaca = (decimal)(fincaDetectada.PrecioLitroUSD ?? 0m);
+                            decimal ltsCicloF = (decimal)(resumenCicloF?.LtsCiclo ?? 0m);
+                            hallazgosDirectos.AppendLine($"• Tarifa configurada: ${precioVaca:N4}/L | Estimado ciclo activo: ${(ltsCicloF * precioVaca):N2} USD");
+                            if (userCtx.PuedeAdelantos && PuedeTabla("TB_ADELANTOS", "MOD_LIQUIDACIONES"))
                             {
-                                string diaStr = ((DateTime)d.Dia).ToString("dd/MM/yyyy");
-                                hallazgosDirectos.AppendLine($"  - {diaStr}: {(decimal)(d.Litros ?? 0m):N0} L ({d.TipoLeche}{(Convert.ToDecimal(d.Acida ?? 0m) > 0 ? $" • Ácida: {d.Acida} L" : "")}) | Chofer: {d.Chofer}");
+                                var deudaAdel = await connection.ExecuteScalarAsync<decimal?>(@"
+                                    SELECT ISNULL(SUM(MontoPendienteUSD), 0)
+                                    FROM TB_ADELANTOS
+                                    WHERE UPPER(ISNULL(TipoEntidad, 'FINCA')) = 'FINCA'
+                                      AND EntidadId = @fId
+                                      AND Estado = 'ACTIVO'
+                                      AND MontoPendienteUSD > 0",
+                                    new { fId }) ?? 0m;
+                                if (deudaAdel > 0)
+                                    hallazgosDirectos.AppendLine($"• Adelantos activos pendientes: ${deudaAdel:N2} USD");
                             }
                         }
+                        catch { }
+                    }
+
+                    bool pidePromediosOBloques = ContieneAlguno(
+                        textoHiloUsuarios,
+                        "promedio", "promedios", "media", "por 7 dias", "cada 7 dias", "4 promedios", "cuatro promedios",
+                        "ultimo mes", "un mes", "semanas", "semanal", "evolucion", "tendencia", "mensual");
+                    int tamBloque = DetectarTamanoBloqueDias(textoHiloUsuarios);
+
+                    DateTime? consultaDesde = rangoDesde;
+                    DateTime? consultaHasta = rangoHasta;
+                    string consultaEtiqueta = etiquetaRango;
+                    if (!consultaDesde.HasValue && pidePromediosOBloques)
+                    {
+                        var hoyVe = HoyVenezuela();
+                        consultaDesde = hoyVe.AddDays(-27);
+                        consultaHasta = hoyVe;
+                        consultaEtiqueta = "Últimos 28 días (4 bloques de 7 días)";
+                    }
+
+                    if (consultaDesde.HasValue && consultaHasta.HasValue)
+                    {
+                        try
+                        {
+                            var detalleRango = (await connection.QueryAsync<dynamic>(@"
+                                SELECT CAST(r.Fecha AS DATE) AS Dia,
+                                       SUM(r.Litros) AS Litros,
+                                       SUM(CASE WHEN r.EsAcida = 1 THEN r.Litros ELSE 0 END) AS Acida,
+                                       SUM(CASE WHEN UPPER(ISNULL(r.TipoLeche, 'VACA')) = 'BUFALA' THEN r.Litros ELSE 0 END) AS Bufala,
+                                       MAX(ISNULL(r.TipoLeche, 'VACA')) AS TipoLeche,
+                                       MAX(ISNULL(u.NombreCompleto, 'N/A')) AS Chofer
+                                FROM TB_RUTAS_RECOLECCION r
+                                LEFT JOIN TB_USUARIOS u ON r.UsuarioId = u.Id
+                                WHERE r.FincaId = @fId AND CAST(r.Fecha AS DATE) BETWEEN @d1 AND @d2
+                                GROUP BY CAST(r.Fecha AS DATE)
+                                ORDER BY Dia ASC",
+                                new { fId, d1 = consultaDesde.Value.Date, d2 = consultaHasta.Value.Date })).ToList();
+
+                            decimal totalRangoF = detalleRango.Sum(x => (decimal)(x.Litros ?? 0m));
+                            int diasCalRango = Math.Max(1, (consultaHasta.Value.Date - consultaDesde.Value.Date).Days + 1);
+
+                            if (detalleRango.Count == 0)
+                            {
+                                hallazgosDirectos.AppendLine($"• Litros en rango ({consultaDesde.Value:dd/MM/yyyy} al {consultaHasta.Value:dd/MM/yyyy}): 0 L — NO EXISTEN registros de recolección en la base de datos para {fNombre} en esas fechas.");
+                            }
+                            else
+                            {
+                                decimal promCalRango = Math.Round(totalRangoF / diasCalRango, 2);
+                                decimal promActRango = Math.Round(totalRangoF / detalleRango.Count, 2);
+                                hallazgosDirectos.AppendLine($"• Resumen período {consultaEtiqueta} ({consultaDesde.Value:dd/MM/yyyy} al {consultaHasta.Value:dd/MM/yyyy}): Total {totalRangoF:N0} L en {detalleRango.Count} día(s) con recolección de {diasCalRango} días calendario | Promedio/día calendario: {promCalRango:N2} L | Promedio/día con recolección: {promActRango:N2} L");
+
+                                int bloqueEfectivo = tamBloque > 0 ? tamBloque : (diasCalRango >= 14 && pidePromediosOBloques ? 7 : 0);
+                                if (bloqueEfectivo > 0 && diasCalRango >= bloqueEfectivo)
+                                {
+                                    var seriesDiarias = detalleRango.Select(d => (((DateTime)d.Dia).Date, (decimal)(d.Litros ?? 0m))).ToList();
+                                    var bloques = CalcularPromediosPorBloques(seriesDiarias, consultaDesde.Value, consultaHasta.Value, bloqueEfectivo);
+                                    hallazgosDirectos.AppendLine($"• DESGLOSE EXACTO EN {bloques.Count} PROMEDIOS POR BLOQUES DE {bloqueEfectivo} DÍAS ({fNombre}):");
+                                    foreach (var b in bloques)
+                                    {
+                                        hallazgosDirectos.AppendLine(
+                                            $"  - Bloque {b.NumeroBloque} ({b.FechaInicio:dd/MM/yyyy} al {b.FechaFin:dd/MM/yyyy}): Total {b.TotalLitros:N0} L | Días con recolección: {b.DiasConRecoleccion}/{b.DiasCalendario} | Promedio ({b.DiasCalendario} días calendario): {b.PromedioCalendario:N2} L/día | Promedio (días activos): {b.PromedioDiaActivo:N2} L/día");
+                                    }
+                                    decimal promDePromediosCal = Math.Round(bloques.Average(b => b.PromedioCalendario), 2);
+                                    var bloquesConDatos = bloques.Where(b => b.DiasConRecoleccion > 0).ToList();
+                                    decimal promDePromediosAct = bloquesConDatos.Count > 0 ? Math.Round(bloquesConDatos.Average(b => b.PromedioDiaActivo), 2) : 0m;
+                                    hallazgosDirectos.AppendLine($"  - Promedio general de los {bloques.Count} bloques: {promDePromediosCal:N2} L/día (calendario) | {promDePromediosAct:N2} L/día (días activos)");
+                                }
+
+                                hallazgosDirectos.AppendLine($"• Detalle diario ({consultaDesde.Value:dd/MM/yyyy} al {consultaHasta.Value:dd/MM/yyyy}):");
+                                foreach (var d in detalleRango.Take(35))
+                                {
+                                    string diaStr = ((DateTime)d.Dia).ToString("dd/MM/yyyy");
+                                    hallazgosDirectos.AppendLine($"  - {diaStr}: {(decimal)(d.Litros ?? 0m):N0} L ({d.TipoLeche}{(Convert.ToDecimal(d.Acida ?? 0m) > 0 ? $" • Ácida: {d.Acida} L" : "")}) | Chofer: {d.Chofer}");
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+
+                    if (pidePromediosOBloques && PuedeTabla("TB_CICLOS_OPERATIVOS"))
+                    {
+                        try
+                        {
+                            var ultimasSemanasF = (await connection.QueryAsync<dynamic>(@"
+                                SELECT TOP 6
+                                    co.Id, co.Codigo, co.FechaInicio, co.FechaFin,
+                                    ISNULL(SUM(r.Litros), 0) AS TotalLitros,
+                                    COUNT(DISTINCT CAST(r.Fecha AS DATE)) AS DiasConRecoleccion
+                                FROM TB_CICLOS_OPERATIVOS co
+                                LEFT JOIN TB_RUTAS_RECOLECCION r ON r.CicloId = co.Id AND r.FincaId = @fId
+                                WHERE co.FechaInicio <= @hoyVe
+                                GROUP BY co.Id, co.Codigo, co.FechaInicio, co.FechaFin
+                                ORDER BY co.FechaInicio DESC, co.Id DESC",
+                                new { fId, hoyVe = HoyVenezuela() })).ToList();
+
+                            if (ultimasSemanasF.Any())
+                            {
+                                hallazgosDirectos.AppendLine($"• DESGLOSE POR SEMANAS OPERATIVAS DE TRAZALAC (últimas {ultimasSemanasF.Count} semanas para {fNombre}):");
+                                foreach (var sem in ultimasSemanasF.OrderBy(s => (DateTime)s.FechaInicio))
+                                {
+                                    DateTime sIni = ((DateTime)sem.FechaInicio).Date;
+                                    DateTime sFin = ((DateTime)sem.FechaFin).Date;
+                                    int diasSem = Math.Max(1, (sFin - sIni).Days + 1);
+                                    decimal ltsSem = (decimal)(sem.TotalLitros ?? 0m);
+                                    int diasActSem = (int)(sem.DiasConRecoleccion ?? 0);
+                                    decimal promSemCal = Math.Round(ltsSem / diasSem, 2);
+                                    decimal promSemAct = diasActSem > 0 ? Math.Round(ltsSem / diasActSem, 2) : 0m;
+                                    hallazgosDirectos.AppendLine(
+                                        $"  - {sem.Codigo} ({sIni:dd/MM/yyyy} al {sFin:dd/MM/yyyy}): Total {ltsSem:N0} L | Días: {diasActSem}/{diasSem} | Promedio ({diasSem} días): {promSemCal:N2} L/día | Promedio (días activos): {promSemAct:N2} L/día");
+                                }
+                            }
+                        }
+                        catch { }
                     }
 
                     if (pideMermaSemanal || pideMermaGeneral)
                     {
-                        var whereCiclo = pideMermaSemanal ? "AND cr.CicloId = @cicloId" : "";
-                        var mermasF = (await connection.QueryAsync<dynamic>($@"
-                            SELECT TOP 10 cr.Id, cr.Fecha, co.Codigo AS CicloCodigo, u.NombreCompleto AS Conductor,
-                                   cr.TotalLitrosFinca, cr.LitrosRecibidosReceptoria, cr.DiferenciaLitros, cr.PorcentajeMerma
-                            FROM TB_CONTROL_RUTAS cr
-                            INNER JOIN (SELECT DISTINCT ControlRutaId FROM TB_RUTAS_RECOLECCION WHERE FincaId = @fId AND ControlRutaId IS NOT NULL) rf ON rf.ControlRutaId = cr.Id
-                            LEFT JOIN TB_USUARIOS u ON cr.UsuarioId = u.Id
-                            LEFT JOIN TB_CICLOS_OPERATIVOS co ON cr.CicloId = co.Id
-                            WHERE 1=1 {whereCiclo}
-                            ORDER BY cr.Fecha DESC, cr.Id DESC", new { fId, cicloId })).ToList();
-
-                        if (mermasF.Any())
+                        try
                         {
-                            decimal sumMermaF = mermasF.Sum(m => (decimal)(m.DiferenciaLitros ?? 0m));
-                            hallazgosDirectos.AppendLine($"• Merma en tickets donde participó {fNombre} ({(pideMermaSemanal ? "Semanal" : "General últimas 10 rutas")}): Total Dif = {sumMermaF:+0;-0;0} L");
-                            foreach (var m in mermasF.Take(8))
+                            var whereCiclo = pideMermaSemanal ? "AND cr.CicloId = @cicloId" : "";
+                            var mermasF = (await connection.QueryAsync<dynamic>($@"
+                                SELECT TOP 10 cr.Id, cr.Fecha, co.Codigo AS CicloCodigo, u.NombreCompleto AS Conductor,
+                                       cr.TotalLitrosFinca, cr.LitrosRecibidosReceptoria, cr.DiferenciaLitros, cr.PorcentajeMerma
+                                FROM TB_CONTROL_RUTAS cr
+                                INNER JOIN (SELECT DISTINCT ControlRutaId FROM TB_RUTAS_RECOLECCION WHERE FincaId = @fId AND ControlRutaId IS NOT NULL) rf ON rf.ControlRutaId = cr.Id
+                                LEFT JOIN TB_USUARIOS u ON cr.UsuarioId = u.Id
+                                LEFT JOIN TB_CICLOS_OPERATIVOS co ON cr.CicloId = co.Id
+                                WHERE 1=1 {whereCiclo}
+                                ORDER BY cr.Fecha DESC, cr.Id DESC", new { fId, cicloId })).ToList();
+
+                            if (mermasF.Any())
                             {
-                                hallazgosDirectos.AppendLine($"  - Ticket #{m.Id} ({((DateTime)m.Fecha):dd/MM/yyyy} • {m.CicloCodigo}): Campo {(decimal)(m.TotalLitrosFinca ?? 0m):N0} L -> Recep {(decimal)(m.LitrosRecibidosReceptoria ?? 0m):N0} L | Dif {(decimal)(m.DiferenciaLitros ?? 0m):+0;-0;0} L ({(decimal)(m.PorcentajeMerma ?? 0m):N2}%)");
+                                decimal sumMermaF = mermasF.Sum(m => (decimal)(m.DiferenciaLitros ?? 0m));
+                                hallazgosDirectos.AppendLine($"• Merma en tickets donde participó {fNombre} ({(pideMermaSemanal ? "Semanal" : "General últimas 10 rutas")}): Total Dif = {sumMermaF:+0;-0;0} L");
+                                foreach (var m in mermasF.Take(8))
+                                {
+                                    hallazgosDirectos.AppendLine($"  - Ticket #{m.Id} ({((DateTime)m.Fecha):dd/MM/yyyy} • {m.CicloCodigo}): Campo {(decimal)(m.TotalLitrosFinca ?? 0m):N0} L -> Recep {(decimal)(m.LitrosRecibidosReceptoria ?? 0m):N0} L | Dif {(decimal)(m.DiferenciaLitros ?? 0m):+0;-0;0} L ({(decimal)(m.PorcentajeMerma ?? 0m):N2}%)");
+                                }
                             }
                         }
+                        catch { }
                     }
 
                     if (userCtx.PuedeCalidad && ModuloSaasActivo("MOD_CALIDAD_LECHE") && PuedeTabla("TB_EXAMENES_LECHE", "MOD_CALIDAD_LECHE"))
                     {
-                        var ultEx = await connection.QueryFirstOrDefaultAsync<dynamic>(@"
-                            SELECT TOP 1 Fecha, Grasa, Proteina, Densidad, AguaAnadida, EstadoGeneral
-                            FROM TB_EXAMENES_LECHE WHERE FincaId = @fId ORDER BY Fecha DESC, Id DESC", new { fId });
-                        if (ultEx != null)
+                        try
                         {
-                            hallazgosDirectos.AppendLine($"• Último Examen Calidad ({((DateTime)ultEx.Fecha):dd/MM/yyyy}): Grasa {ultEx.Grasa}% | Prot {ultEx.Proteina}% | Dens {ultEx.Densidad} | Agua {ultEx.AguaAnadida}% | Estado: {ultEx.EstadoGeneral}");
+                            var ultEx = await connection.QueryFirstOrDefaultAsync<dynamic>(@"
+                                SELECT TOP 1 Fecha, Grasa, Proteina, Densidad, AguaAnadida, EstadoResultado
+                                FROM TB_EXAMENES_LECHE WHERE FincaId = @fId ORDER BY Fecha DESC, Id DESC", new { fId });
+                            if (ultEx != null)
+                            {
+                                hallazgosDirectos.AppendLine($"• Último Examen Calidad ({((DateTime)ultEx.Fecha):dd/MM/yyyy}): Grasa {ultEx.Grasa}% | Prot {ultEx.Proteina}% | Dens {ultEx.Densidad} | Agua {ultEx.AguaAnadida}% | Estado: {ultEx.EstadoResultado}");
+                            }
                         }
+                        catch { }
                     }
                     hallazgosDirectos.AppendLine();
                 }
@@ -1232,13 +1515,44 @@ namespace TrazaLac.Infrastructure.Repositories
                 catch { }
             }
 
-            // 8. Mapa de Navegación y Guía de Gráficos (filtrado 100% por permisos del usuario)
+            // 8. Mapa de Navegación, Guía de Activación de Módulos y Gráficos (filtrado 100% por permisos del usuario)
             ctx.AppendLine("--- PANTALLAS HABILITADAS PARA ESTE USUARIO EN TRAZALAC ---");
             foreach (var v in MapaVistas.Where(v => v.Permitida(userCtx) && ModuloSaasActivo(v.ModuloSaas)))
             {
                 ctx.AppendLine($"• [{v.Grupo}] {v.Nombre} (`{v.Ruta}`): {v.Descripcion}");
             }
             ctx.AppendLine();
+
+            if (pideGuiaONavegacion || ContieneAlguno(mensajeNorm, "activar", "desactivar", "habilitar", "configurar", "conectar", "vincular", "whatsapp", "ws", "gps", "ocr", "2fa", "modulo", "permiso", "apk", "app", "ayuda", "guia"))
+            {
+                ctx.AppendLine("--- GUÍA REAL DE ACTIVACIÓN Y CONFIGURACIÓN DE MÓDULOS EN TRAZALAC ---");
+                if ((userCtx.PuedeGastos || userCtx.PuedeFinanzas) && ModuloSaasActivo("MOD_CONTROL_GASTOS"))
+                {
+                    ctx.AppendLine("• **Activar / Vincular Gastos WhatsApp (WS)** (`/gastos-operativos`):");
+                    ctx.AppendLine("  1. Entra a **Reportes & Admin -> Gastos WhatsApp** (`/gastos-operativos`).");
+                    ctx.AppendLine("  2. Abre la pestaña **WhatsApp**, pulsa conectar/vincular y escanea el **código QR** desde tu WhatsApp (Dispositivos vinculados).");
+                    ctx.AppendLine("  3. Luego abre la pestaña **Grupos**, sincroniza tus grupos de WhatsApp y vincula los grupos donde el equipo reporta gastos/facturas (elige si el bot responde en el grupo).");
+                    ctx.AppendLine("  4. Los gastos enviados por texto o foto en esos grupos se procesan con IA (Gemini OCR) y aparecen en la pestaña **Gastos**, **Análisis** y en **Administración General**.");
+                }
+                if (userCtx.PuedeSistema)
+                {
+                    ctx.AppendLine("• **Activar / Desactivar Control GPS Obligatorio en Apps (PWA y Expo)** (`/configuracion?tab=gps`):");
+                    ctx.AppendLine("  1. Ve a **Sistema -> Control GPS (Apps)** (`/configuracion?tab=gps`).");
+                    ctx.AppendLine("  2. Activa o desactiva el switch de **GPS Obligatorio en Apps Móviles** (cuando está activo aplica a Chofer en ruta y Admin; si está apagado no exige GPS a ningún usuario).");
+                    ctx.AppendLine("• **Activar / Desactivar Verificación OCR IA de Recibos (Finca y Compañía)** (`/configuracion?tab=gps`):");
+                    ctx.AppendLine("  1. En **Sistema -> Control GPS (Apps)** (`/configuracion?tab=gps`), activa o desactiva **Verificación IA de Recibos** para que Gemini valide automáticamente litros en fotos de recibos.");
+                    ctx.AppendLine("• **Activar / Configurar Permisos de Módulos por Rol** (`/permisos`):");
+                    ctx.AppendLine("  1. Ve a **Sistema -> Módulos & Permisos** (`/permisos`), selecciona el rol y marca/desmarca permisos (`VER`, `CREAR`, `EDITAR`, `ELIMINAR`) por módulo.");
+                    ctx.AppendLine("  2. Nota SaaS: si un módulo completo (`MOD_CONTROL_GASTOS`, `MOD_CALIDAD_LECHE`, `MOD_COMBUSTIBLE`, `MOD_LECHE_BUFALA`, etc.) no aparece en el menú, revisa **Sistema -> Parametrización Global -> Licencia** (`/configuracion?tab=licencia`); la activación del módulo SaaS de la empresa la realiza el SuperAdmin del SaaS.");
+                    ctx.AppendLine("• **Configurar Parámetros Globales / Clave Gemini IA / Semanas Abiertas** (`/configuracion`):");
+                    ctx.AppendLine("  1. En **Sistema -> Parametrización Global** (`/configuracion?tab=parametros`) puedes configurar tolerancia de merma, `MAX_SEMANAS_ABIERTAS`, alertas y `GEMINI_API_KEY` de la empresa.");
+                    ctx.AppendLine("• **Vincular App Móvil (Código 6D por WhatsApp) y Ver Historial de Accesos** (`/usuarios`):");
+                    ctx.AppendLine("  1. En **Sistema -> Usuarios & Roles** (`/usuarios`) genera un PIN de 6 dígitos (vigencia 48h) y envíalo directo por WhatsApp al chofer/usuario; en la pestaña **Historial de Accesos** auditas ingresos Web, PWA y Expo.");
+                }
+                ctx.AppendLine("• **Activar 2FA (Google Authenticator) y Datos Bancarios** (`/mi-cuenta`): entra a **Sistema -> Mi Perfil & Sesión** (`/mi-cuenta`) para activar autenticación de dos factores y editar tus datos.");
+                ctx.AppendLine("• **Instalar App Móvil** (`/descargar-app`): descarga el APK de Android o sigue la guía de instalación PWA en iPhone/Android.");
+                ctx.AppendLine();
+            }
 
             if (pideGuiaONavegacion || ContieneAlguno(mensajeNorm, "grafico", "graficos", "tendencia", "dashboard", "evolucion"))
             {
@@ -1262,6 +1576,42 @@ namespace TrazaLac.Infrastructure.Repositories
                     geminiKeyEfectiva = keyDb.Trim();
             }
             catch { }
+
+            // ====================================================
+            // 9. MOTOR SQL DINÁMICO SEGURO DE SOLO LECTURA (RBAC COMPLETO)
+            // Admin tiene acceso de solo lectura a TODA la BD de negocio de la empresa;
+            // otros roles solo a las tablas y columnas autorizadas por sus permisos.
+            // ====================================================
+            bool esSoloNavegacionOGuia = pideGuiaONavegacion &&
+                !ContieneAlguno(mensajeNorm,
+                    "cuanto", "cuantos", "cuanta", "cuantas", "total", "suma", "promedio", "promedios", "lista", "listar",
+                    "dame", "muestrame", "muéstrame", "cuales", "cuáles", "quien", "quién", "quienes", "top", "mayor",
+                    "menor", "peor", "mejor", "compar", "diferencia", "saldo", "deuda", "gasto", "gastos", "litros",
+                    "viajes", "finca", "fincas", "camion", "chofer", "compania", "calidad", "merma", "seguimiento", "ultimo", "ultima", "mes", "semana", "hoy", "ayer");
+
+            if (!esSoloNavegacionOGuia && !string.IsNullOrWhiteSpace(geminiKeyEfectiva))
+            {
+                try
+                {
+                    var sqlDinamicoResultado = await PlanificarYEjecutarSqlDinamicoAsync(
+                        connection,
+                        mensaje,
+                        request?.Historial,
+                        userCtx,
+                        cicloCodigo,
+                        cicloInicio,
+                        cicloFin,
+                        hallazgosDirectos.ToString(),
+                        geminiKeyEfectiva);
+
+                    if (!string.IsNullOrWhiteSpace(sqlDinamicoResultado))
+                    {
+                        ctx.AppendLine(sqlDinamicoResultado);
+                        hallazgosDirectos.AppendLine(sqlDinamicoResultado);
+                    }
+                }
+                catch { }
+            }
 
             // ====================================================
             // LLAMADA A GEMINI CON MEMORIA CONVERSACIONAL
@@ -1314,10 +1664,48 @@ namespace TrazaLac.Infrastructure.Repositories
                 contextoHilo = $"{mensajeNorm} {ultimos}";
             }
 
-            bool pidePasoAPaso = ContieneAlguno(mensajeNorm, "paso", "como ", "donde ", "agregar", "registrar", "crear", "hacer", "explica", "grafico", "graficos");
+            bool pidePasoAPaso = ContieneAlguno(mensajeNorm, "paso", "como ", "donde ", "agregar", "registrar", "crear", "hacer", "explica", "grafico", "graficos", "activar", "desactivar", "vincular", "conectar", "habilitar", "configurar");
 
             if (pidePasoAPaso)
             {
+                if ((userCtx.PuedeGastos || userCtx.PuedeFinanzas) && ModuloSaasActivo("MOD_CONTROL_GASTOS") &&
+                    ContieneAlguno(contextoHilo, "whatsapp", "ws", "wa", "gastos whatsapp", "gasto", "gastos", "qr whatsapp", "bot whatsapp"))
+                {
+                    sb.AppendLine("### 💬 Paso a paso: Activar y Usar Gastos WhatsApp (`/gastos-operativos`)");
+                    sb.AppendLine("1. Abre **Reportes & Admin ➔ Gastos WhatsApp** (`/gastos-operativos`) con el botón de abajo.");
+                    sb.AppendLine("2. Entra en la pestaña **`WhatsApp`**, inicia la conexión y escanea el **código QR** desde tu teléfono (Dispositivos vinculados).");
+                    sb.AppendLine("3. Cuando aparezca conectado, abre la pestaña **`Grupos`**, sincroniza tus grupos de WhatsApp y vincula el/los grupos donde reportan gastos o fotos de facturas.");
+                    sb.AppendLine("4. A partir de ahí, los gastos enviados en esos grupos se leen con IA (Gemini OCR) y se reflejan en **`Gastos`**, **`Análisis`** y **`Administración General`**.");
+                    return sb.ToString();
+                }
+
+                if (userCtx.PuedeSistema && ContieneAlguno(contextoHilo, "gps", "ocr", "recibo ia", "activar gps", "desactivar gps"))
+                {
+                    sb.AppendLine("### 🛰️ Paso a paso: Activar/Desactivar Control GPS y Verificación OCR IA (`/configuracion?tab=gps`)");
+                    sb.AppendLine("1. Ve a **Sistema ➔ Control GPS (Apps)** (`/configuracion?tab=gps`).");
+                    sb.AppendLine("2. Usa el interruptor **GPS Obligatorio en Apps Móviles** para habilitarlo o deshabilitarlo para tu empresa.");
+                    sb.AppendLine("3. En la misma pantalla puedes activar o desactivar la **Verificación IA (Gemini) de Recibos** para fotos de finca y compañías.");
+                    return sb.ToString();
+                }
+
+                if (userCtx.PuedeSistema && ContieneAlguno(contextoHilo, "permiso", "permisos", "rol", "roles", "activar modulo", "modulo", "modulos"))
+                {
+                    sb.AppendLine("### 🛡️ Paso a paso: Gestionar Roles, Módulos y Permisos (`/permisos`)");
+                    sb.AppendLine("1. Ve a **Sistema ➔ Módulos & Permisos** (`/permisos`).");
+                    sb.AppendLine("2. Selecciona el rol deseado (o crea uno nuevo) y activa/desactiva los permisos (`VER`, `CREAR`, `EDITAR`, `ELIMINAR`) de cada módulo.");
+                    sb.AppendLine("3. Si un módulo SaaS completo no aparece en tu plan, puedes verificar los módulos habilitados de tu empresa en **Sistema ➔ Parametrización Global ➔ Licencia** (`/configuracion?tab=licencia`).");
+                    return sb.ToString();
+                }
+
+                if (ContieneAlguno(contextoHilo, "2fa", "autenticador", "google authenticator", "mi cuenta", "datos bancarios"))
+                {
+                    sb.AppendLine("### 🔐 Paso a paso: Activar 2FA y Configurar Mi Cuenta (`/mi-cuenta`)");
+                    sb.AppendLine("1. Ve a **Sistema ➔ Mi Perfil & Sesión** (`/mi-cuenta`).");
+                    sb.AppendLine("2. En la sección de Seguridad activa **2FA (Google Authenticator)** escaneando el código QR y confirmando el código de 6 dígitos.");
+                    sb.AppendLine("3. En las demás pestañas puedes actualizar tu foto, contraseña, datos bancarios/Pago Móvil y tiempo de sesión.");
+                    return sb.ToString();
+                }
+
                 if (userCtx.PuedeCobranzas && ContieneAlguno(contextoHilo, "abono", "abonos", "cobranza", "deuda", "deudores", "deuda vieja"))
                 {
                     sb.AppendLine("### 💰 Paso a paso: Registrar Abonos o Deudas Viejas (`/abonos-companias`)");
@@ -1423,9 +1811,14 @@ namespace TrazaLac.Infrastructure.Repositories
                 ? "El usuario tiene acceso financiero autorizado. Puedes mostrar precios, USD, Bs, tasa BCV, saldos por cobrar, liquidaciones, nómina y adelantos con total exactitud."
                 : "REGLA DE SEGURIDAD CRÍTICA: Este usuario NO tiene permisos financieros. ESTÁ ESTRICTAMENTE PROHIBIDO mencionar, estimar o responder sobre precios de leche, dólares ($), bolívares, tasa BCV, sueldos, pagos, abonos, deudas o ganancias. Si pregunta algo relacionado, indícale amablemente que esa información es exclusiva de Finanzas/Administración.";
 
-            string systemPrompt = $@"Eres el Asistente Virtual Experto de **TrazaLac** (sistema de recolección, receptoría, calidad, flota y liquidación láctea).
+            string reglaAccesoDatos = userCtx.EsAdmin
+                ? "El usuario es ADMINISTRADOR: tienes acceso de lectura a TODA la base de datos de negocio de esta empresa (vía contexto y consultas SQL dinámicas) y debes orientarlo en TODOS los módulos habilitados, activaciones (Gastos WhatsApp/WS, GPS, OCR IA, 2FA, Permisos, Semanas, etc.) y análisis."
+                : "El usuario tiene un rol operativo con permisos específicos: respeta estrictamente sus permisos RBAC, muestra solo las pantallas de 'PANTALLAS HABILITADAS PARA ESTE USUARIO' y los datos provistos en el contexto.";
+
+            string systemPrompt = $@"Eres el Asistente Virtual Experto de **TrazaLac** (sistema de recolección, receptoría, calidad, flota, gastos WhatsApp y liquidación láctea).
 Responde SIEMPRE en español claro, profesional, directo y conciso.
 
+{reglaAccesoDatos}
 {reglaFinanciera}
 
 === REGLA #0 — CERO INVENCIÓN DE DATOS (OBLIGATORIA, SIN EXCEPCIONES) ===
@@ -1444,7 +1837,7 @@ REGLAS DE RESPUESTA:
 1. **Clarificación Inteligente (MUY IMPORTANTE):** Si el usuario hace una petición amplia o ambigua (ej. ""dame un reporte de finca"", ""quiero ver mermas"", ""reporte de compañía"") sin especificar tipo, alcance o fechas, **pregunta primero de forma breve y estructurada** qué variante necesita (ej. General, Litros con rango de fechas, o Merma General/Semanal). Si ya dio los datos completos, responde directo sin preguntar de más.
 2. **Navegación ('¿Dónde hago X?', '¿Cómo voy a Y?'):** Indica exactamente la ruta habilitada (ej. `/abonos-companias`, `/reportes`, `/liquidaciones`) y los pasos cortos y concretos dentro de esa pantalla. NUNCA recomiendes pantallas que no aparezcan en 'PANTALLAS HABILITADAS PARA ESTE USUARIO'.
 3. **Explicación de Gráficos:** Cuando pidan explicar gráficos, explica qué mide cada gráfico en lenguaje sencillo y qué decisión operativa permite tomar, usando SOLO los datos reales del contexto cuando estén disponibles.
-4. **Análisis y Auditoría:** Cita cifras exactas, tickets (#), fincas, choferes o compañías reales del contexto SQL. Si falta información para responder con certeza, dilo directamente.
+4. **Análisis y Auditoría:** Cita cifras exactas, tickets (#), fincas, choferes o compañías reales del contexto SQL. Cuando el contexto incluya `DESGLOSE EXACTO EN N PROMEDIOS POR BLOQUES DE 7 DÍAS` o `DESGLOSE POR SEMANAS OPERATIVAS`, preséntalos en una tabla Markdown clara con los totales y ambos promedios (sobre 7 días calendario y sobre días con recolección). Si falta información para responder con certeza, dilo directamente.
 5. **Formato limpio:** Usa negritas, listas cortas y tablas Markdown compactas solo cuando ayuden a comparar cifras.";
 
             var contents = new List<object>();
@@ -1539,6 +1932,258 @@ REGLAS DE RESPUESTA:
             }
 
             throw ultimoError ?? new Exception("No se pudo obtener respuesta del modelo de IA.");
+        }
+
+        private record SqlPlanConsulta(string Titulo, string Sql);
+
+        private async Task<string> PlanificarYEjecutarSqlDinamicoAsync(
+            SqlConnection connection,
+            string pregunta,
+            List<ChatHistoryItemDto>? historial,
+            ChatUserContextDto userCtx,
+            string cicloCodigo,
+            DateTime cicloInicio,
+            DateTime cicloFin,
+            string hallazgosPrevios,
+            string apiKeyEfectiva)
+        {
+            var esquema = await ChatSqlSeguroHelper.CargarEsquemaPermitidoAsync(
+                connection,
+                _connectionString,
+                userCtx,
+                (tabla, mod) => PuedeTabla(tabla, mod));
+
+            if (esquema.Count == 0) return string.Empty;
+
+            var tablasPermitidas = new HashSet<string>(esquema.Keys, StringComparer.OrdinalIgnoreCase);
+            var esquemaCompacto = ChatSqlSeguroHelper.FormatearEsquemaCompacto(esquema);
+
+            var consultas = await PlanificarSqlConGeminiAsync(
+                esquemaCompacto,
+                pregunta,
+                historial,
+                userCtx,
+                cicloCodigo,
+                cicloInicio,
+                cicloFin,
+                hallazgosPrevios,
+                errorPrevio: null,
+                apiKeyEfectiva);
+
+            if (consultas.Count == 0) return string.Empty;
+
+            var sb = new StringBuilder();
+            sb.AppendLine("=== RESULTADOS SQL DINÁMICOS EN TIEMPO REAL (SOLO LECTURA) ===");
+            int ejecutadasOk = 0;
+
+            foreach (var item in consultas.Take(2))
+            {
+                var validacion = ChatSqlSeguroHelper.ValidarSqlSoloLectura(item.Sql, tablasPermitidas, userCtx);
+                if (!validacion.Valido) continue;
+
+                try
+                {
+                    var tablaMd = await EjecutarConsultaSoloLecturaAsync(connection, validacion.SqlLimpio);
+                    sb.AppendLine($"### {item.Titulo}");
+                    sb.AppendLine(tablaMd);
+                    sb.AppendLine();
+                    ejecutadasOk++;
+                }
+                catch (Exception exSql)
+                {
+                    // Reintento único de auto-corrección pasando el error exacto de SQL Server al planificador
+                    try
+                    {
+                        var corregidas = await PlanificarSqlConGeminiAsync(
+                            esquemaCompacto,
+                            pregunta,
+                            historial,
+                            userCtx,
+                            cicloCodigo,
+                            cicloInicio,
+                            cicloFin,
+                            hallazgosPrevios,
+                            errorPrevio: $"La consulta anterior falló con error SQL Server: {exSql.Message}. SQL fallido: {validacion.SqlLimpio}",
+                            apiKeyEfectiva);
+
+                        var retryItem = corregidas.FirstOrDefault();
+                        if (retryItem != null)
+                        {
+                            var valRetry = ChatSqlSeguroHelper.ValidarSqlSoloLectura(retryItem.Sql, tablasPermitidas, userCtx);
+                            if (valRetry.Valido)
+                            {
+                                var tablaMd = await EjecutarConsultaSoloLecturaAsync(connection, valRetry.SqlLimpio);
+                                sb.AppendLine($"### {retryItem.Titulo}");
+                                sb.AppendLine(tablaMd);
+                                sb.AppendLine();
+                                ejecutadasOk++;
+                            }
+                        }
+                    }
+                    catch { }
+                }
+            }
+
+            return ejecutadasOk > 0 ? sb.ToString() : string.Empty;
+        }
+
+        private async Task<List<SqlPlanConsulta>> PlanificarSqlConGeminiAsync(
+            string esquemaCompacto,
+            string pregunta,
+            List<ChatHistoryItemDto>? historial,
+            ChatUserContextDto userCtx,
+            string cicloCodigo,
+            DateTime cicloInicio,
+            DateTime cicloFin,
+            string hallazgosPrevios,
+            string? errorPrevio,
+            string apiKeyEfectiva)
+        {
+            var hoyVe = HoyVenezuela();
+            var hiloBreve = historial != null && historial.Count > 0
+                ? string.Join(" | ", historial.TakeLast(3).Select(h => $"{h.Role}: {(h.Text?.Length > 180 ? h.Text.Substring(0, 180) : h.Text)}"))
+                : "(sin historial previo)";
+
+            string resumenHallazgos = string.IsNullOrWhiteSpace(hallazgosPrevios)
+                ? "(ningún dato específico precargado todavía)"
+                : (hallazgosPrevios.Length > 1800 ? hallazgosPrevios.Substring(0, 1800) + "..." : hallazgosPrevios);
+
+            string promptPlanner = $@"Eres un planificador experto de T-SQL (Microsoft SQL Server) de SOLO LECTURA para el sistema TrazaLac.
+Fecha actual (Venezuela UTC-4): {hoyVe:yyyy-MM-dd}
+Ciclo operativo activo: {cicloCodigo} ({cicloInicio:yyyy-MM-dd} al {cicloFin:yyyy-MM-dd})
+Perfil usuario: Rol={userCtx.Rol} | EsAdmin={userCtx.EsAdmin} | PuedeFinanzas={userCtx.PuedeFinanzas}
+
+ESQUEMA AUTORIZADO (usa EXCLUSIVAMENTE estas tablas y columnas exactas):
+{esquemaCompacto}
+
+DATOS YA PRECARGADOS PARA ESTA PREGUNTA:
+{resumenHallazgos}
+
+HISTORIAL RECIENTE: {hiloBreve}
+PREGUNTA DEL USUARIO: {pregunta}
+{(string.IsNullOrWhiteSpace(errorPrevio) ? "" : $"\nCORRECCIÓN REQUERIDA: {errorPrevio}")}
+
+REGLAS ESTRICTAS:
+1. Si los DATOS YA PRECARGADOS ya responden de forma completa y exacta la pregunta del usuario, devuelve {{""necesita_sql"": false, ""consultas"": []}}.
+2. Si faltan datos reales de la base de datos para responder con exactitud (promedios personalizados, rankings, filtros, comparativas entre meses/semanas, gastos WhatsApp, seguimiento de fincas, combustible, mantenimiento, repuestos, calidad, cobranzas, pagos, usuarios/accesos, fincas sin recolección, etc.), genera 1 o máximo 2 consultas T-SQL SELECT (o WITH ... SELECT).
+3. NUNCA uses INSERT, UPDATE, DELETE, DROP, ALTER, EXEC, INTO, comentarios (-- o /* */) ni punto y coma (;).
+4. Usa siempre TOP 50 (o agregaciones GROUP BY) para resultados limpios y rápidos. Usa CAST(Fecha AS DATE) al comparar fechas.
+5. Si el usuario pregunta por un nombre (finca, chofer, compañía, camión), usa LIKE '%texto%' en lugar de igualdad rígida.
+6. Devuelve ÚNICAMENTE JSON válido con este formato exacto:
+{{""necesita_sql"": true, ""consultas"": [{{""titulo"": ""Resumen..."", ""sql"": ""SELECT TOP 50 ...""}}]}}";
+
+            var body = new
+            {
+                contents = new[] { new { role = "user", parts = new[] { new { text = promptPlanner } } } },
+                generationConfig = new
+                {
+                    temperature = 0.0,
+                    maxOutputTokens = 1200,
+                    responseMimeType = "application/json"
+                }
+            };
+
+            string jsonBody = JsonSerializer.Serialize(body);
+            string[] modelos = { "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.5-flash" };
+
+            foreach (var modelo in modelos)
+            {
+                try
+                {
+                    using var content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
+                    string url = $"https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent?key={apiKeyEfectiva}";
+                    var resp = await _httpClient.PostAsync(url, content);
+                    if (!resp.IsSuccessStatusCode) continue;
+
+                    string respBody = await resp.Content.ReadAsStringAsync();
+                    using var doc = JsonDocument.Parse(respBody);
+                    var candidates = doc.RootElement.GetProperty("candidates");
+                    if (candidates.GetArrayLength() == 0) continue;
+
+                    var parts = candidates[0].GetProperty("content").GetProperty("parts");
+                    var rawJson = new StringBuilder();
+                    foreach (var p in parts.EnumerateArray())
+                    {
+                        if (p.TryGetProperty("text", out var t) && !p.TryGetProperty("thought", out _))
+                            rawJson.Append(t.GetString());
+                    }
+
+                    string text = rawJson.ToString().Trim();
+                    if (text.StartsWith("```", StringComparison.Ordinal))
+                    {
+                        text = Regex.Replace(text, @"^```[a-zA-Z]*\s*", "");
+                        text = Regex.Replace(text, @"\s*```$", "").Trim();
+                    }
+
+                    using var planDoc = JsonDocument.Parse(text);
+                    var root = planDoc.RootElement;
+                    bool necesita = root.TryGetProperty("necesita_sql", out var necEl) && necEl.ValueKind == JsonValueKind.True;
+                    if (!necesita) return new List<SqlPlanConsulta>();
+
+                    var list = new List<SqlPlanConsulta>();
+                    if (root.TryGetProperty("consultas", out var arr) && arr.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var el in arr.EnumerateArray())
+                        {
+                            string tit = el.TryGetProperty("titulo", out var tEl) ? (tEl.GetString() ?? "Consulta SQL") : "Consulta SQL";
+                            string sql = el.TryGetProperty("sql", out var sEl) ? (sEl.GetString() ?? "") : "";
+                            if (!string.IsNullOrWhiteSpace(sql))
+                                list.Add(new SqlPlanConsulta(tit, sql));
+                        }
+                    }
+                    return list;
+                }
+                catch { }
+            }
+            return new List<SqlPlanConsulta>();
+        }
+
+        private static async Task<string> EjecutarConsultaSoloLecturaAsync(SqlConnection connection, string sqlValidado)
+        {
+            var filas = new List<IDictionary<string, object>>();
+            try
+            {
+                await connection.ExecuteAsync("SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED; SET ROWCOUNT 60;", commandTimeout: 5);
+                var rawRows = await connection.QueryAsync(sqlValidado, commandTimeout: 8);
+                foreach (var row in rawRows)
+                {
+                    if (row is IDictionary<string, object> dict)
+                        filas.Add(dict);
+                }
+            }
+            finally
+            {
+                try { await connection.ExecuteAsync("SET ROWCOUNT 0;", commandTimeout: 5); } catch { }
+            }
+
+            if (filas.Count == 0)
+                return "(Sin registros en la base de datos para esta consulta)";
+
+            var cols = filas[0].Keys.Take(12).ToList();
+            var sb = new StringBuilder();
+            sb.AppendLine("| " + string.Join(" | ", cols) + " |");
+            sb.AppendLine("| " + string.Join(" | ", cols.Select(_ => "---")) + " |");
+
+            foreach (var row in filas.Take(50))
+            {
+                var vals = cols.Select(c =>
+                {
+                    row.TryGetValue(c, out var v);
+                    if (v == null || v == DBNull.Value) return "-";
+                    if (v is DateTime dt) return dt.TimeOfDay == TimeSpan.Zero ? dt.ToString("dd/MM/yyyy") : dt.ToString("dd/MM/yyyy HH:mm");
+                    if (v is decimal dec) return dec.ToString("N2", CultureInfo.InvariantCulture);
+                    if (v is double dbl) return dbl.ToString("N2", CultureInfo.InvariantCulture);
+                    var s = Convert.ToString(v, CultureInfo.InvariantCulture) ?? "-";
+                    s = s.Replace("|", "/").Replace("\r", " ").Replace("\n", " ").Trim();
+                    return s.Length > 90 ? s.Substring(0, 90) + "…" : s;
+                });
+                sb.AppendLine("| " + string.Join(" | ", vals) + " |");
+            }
+
+            if (filas.Count > 50)
+                sb.AppendLine($"*(Mostrando 50 de {filas.Count} filas devueltas)*");
+
+            return sb.ToString();
         }
     }
 }

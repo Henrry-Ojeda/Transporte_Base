@@ -977,7 +977,7 @@ export const GastosOperativosPage: React.FC = () => {
       </div>
 
       {/* 4 KPIS PRINCIPALES CON ACENTO SUPERIOR Y ALTO CONTRASTE (LUZ & OSCURO) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="tzl-kpi-focus grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs relative overflow-hidden">
           <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-emerald-500 to-teal-400" />
           <div className="flex items-center justify-between">
@@ -1069,7 +1069,7 @@ export const GastosOperativosPage: React.FC = () => {
           PESTAÑA 1: BANDEJA DE GASTOS
       ====================================================================== */}
       {tab === 'gastos' && (
-        <div className="space-y-4">
+        <div className="tzl-tab-crossfade space-y-4">
           <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 text-xs">
               <div>
@@ -1153,7 +1153,7 @@ export const GastosOperativosPage: React.FC = () => {
           PESTAÑA 2: GRUPOS Y LÍMITES DIARIOS
       ====================================================================== */}
       {tab === 'grupos' && (
-        <div className="space-y-4">
+        <div className="tzl-tab-crossfade space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
             <div className="text-xs text-slate-600">
               Vincula cada grupo de WhatsApp con su <strong>Límite Diario USD</strong>. Solo los grupos aquí vinculados son escuchados por TrazaLac.
@@ -1201,7 +1201,7 @@ export const GastosOperativosPage: React.FC = () => {
           PESTAÑA 3: CONEXIÓN WHATSAPP (QR + CAMBIO DE NÚMERO)
       ====================================================================== */}
       {tab === 'whatsapp' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div className="tzl-tab-crossfade grid grid-cols-1 lg:grid-cols-2 gap-5">
           <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-4">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-base font-extrabold text-slate-900 m-0 flex items-center gap-2">
@@ -1364,7 +1364,7 @@ export const GastosOperativosPage: React.FC = () => {
           PESTAÑA 4: ANÁLISIS Y REPORTES
       ====================================================================== */}
       {tab === 'analisis' && (
-        <div className="space-y-5">
+        <div className="tzl-tab-crossfade space-y-5">
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
             {/* Por Grupo */}
             <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-3">

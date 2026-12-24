@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   Motor automático de migraciones SQL versionadas (__SchemaVersions) para todas las BDs activas de TrazaLac (PROD_TRANSPORTE).
 .DESCRIPTION

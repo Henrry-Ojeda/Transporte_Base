@@ -22,11 +22,11 @@ export interface VersionInfo {
 export const VERSION_DATA: VersionInfo = {
   major: 3,
   minor: 113,
-  patch: 12,
-  tag: 'v3.113.12',
+  patch: 13,
+  tag: 'v3.113.13',
   ultimaActualizacion: '2026-12-24',
-  tipoUltimoCambio: 'DISEÑO',
-  descripcion: 'v3.113.12: Mayor margen superior y lateral en Header Carbono Fleet Pro (66px) y corrección integral de contraste en Modo Oscuro en todo el ERP (títulos .view-title, valores .kpi-value, íconos .kpi-icon-wrap, badges #f1f5f9/#fef3c7/#fee2e2, tablas y diálogos, preservando recibos personalizados).',
+  tipoUltimoCambio: 'DISEÑO_LOGICA',
+  descripcion: 'v3.113.13: Layout autoflex fijo en escritorio/tablet (>=769px) sin doble scroll externo (Header y Sidebar fijos + scroll fino interno), Header responsivo en 2 filas limpias <=1120px sin solapar BCV/Semana, y Asistente Virtual IA 100% flotante arrastrable y minimizable a pestaña lateral derecha.',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

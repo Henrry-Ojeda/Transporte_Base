@@ -150,9 +150,47 @@ export const ChatAssistantWidget: React.FC = () => {
   const prevHabilitadoRef = useRef(habilitado);
 
   const storageKey = `trazalac_chat_history_${user?.id || 'anon'}`;
+  const btnPosKey = `trazalac_chat_btn_pos_${user?.id || 'anon'}`;
+  const minKey = `trazalac_chat_minimized_${user?.id || 'anon'}`;
+  const minTopKey = `trazalac_chat_min_top_${user?.id || 'anon'}`;
 
   const [isOpen, setIsOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [minimized, setMinimized] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(minKey) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [btnPos, setBtnPos] = useState<{ x: number; y: number } | null>(() => {
+    try {
+      const raw = localStorage.getItem(btnPosKey);
+      if (raw) {
+        const p = JSON.parse(raw);
+        if (typeof p?.x === 'number' && typeof p?.y === 'number') return p;
+      }
+    } catch {}
+    return null;
+  });
+  const [minTop, setMinTop] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem(minTopKey));
+      if (!isNaN(saved) && saved >= 80) return saved;
+    } catch {}
+    return typeof window !== 'undefined' ? Math.max(120, Math.round(window.innerHeight * 0.62)) : 320;
+  });
+  const [winPos, setWinPos] = useState<{ x: number; y: number } | null>(null);
+  const [draggingTarget, setDraggingTarget] = useState<'btn' | 'win' | 'min' | null>(null);
+  const dragMetaRef = useRef<{
+    target: 'btn' | 'win' | 'min';
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    moved: boolean;
+  } | null>(null);
+  const winRef = useRef<HTMLDivElement | null>(null);
   const [messages, setMessages] = useState<Message[]>(() => {
     try {
       const saved = localStorage.getItem(storageKey);
@@ -234,6 +272,110 @@ export const ChatAssistantWidget: React.FC = () => {
     prevHabilitadoRef.current = habilitado;
   }, [habilitado, isOpen]);
 
+  // Guardar estado minimizado
+  useEffect(() => {
+    try {
+      localStorage.setItem(minKey, String(minimized));
+    } catch {}
+  }, [minimized, minKey]);
+
+  // Mantener posiciones dentro del viewport al cambiar tamaño de ventana
+  useEffect(() => {
+    const clampAll = () => {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      setBtnPos((prev) => {
+        if (!prev) return prev;
+        return {
+          x: Math.max(8, Math.min(vw - 54, prev.x)),
+          y: Math.max(72, Math.min(vh - 54, prev.y)),
+        };
+      });
+      setMinTop((prev) => Math.max(80, Math.min(vh - 96, prev)));
+      setWinPos((prev) => {
+        if (!prev) return prev;
+        const w = winRef.current?.offsetWidth || 420;
+        const h = winRef.current?.offsetHeight || 540;
+        return {
+          x: Math.max(8, Math.min(vw - Math.min(w, vw - 16) - 8, prev.x)),
+          y: Math.max(70, Math.min(vh - Math.min(h, vh - 86) - 8, prev.y)),
+        };
+      });
+    };
+    window.addEventListener('resize', clampAll);
+    return () => window.removeEventListener('resize', clampAll);
+  }, []);
+
+  // Gestión unificada de arrastre flotante (Botón, Pestaña Minimizada y Ventana)
+  useEffect(() => {
+    if (!draggingTarget) return;
+
+    const onMove = (e: PointerEvent) => {
+      const meta = dragMetaRef.current;
+      if (!meta) return;
+      const dx = e.clientX - meta.startX;
+      const dy = e.clientY - meta.startY;
+      if (!meta.moved && Math.hypot(dx, dy) > 5) {
+        meta.moved = true;
+      }
+      if (!meta.moved) return;
+
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+
+      if (meta.target === 'btn') {
+        const nx = Math.max(8, Math.min(vw - 54, meta.origX + dx));
+        const ny = Math.max(72, Math.min(vh - 54, meta.origY + dy));
+        setBtnPos({ x: nx, y: ny });
+      } else if (meta.target === 'min') {
+        const ny = Math.max(80, Math.min(vh - 96, meta.origY + dy));
+        setMinTop(ny);
+      } else if (meta.target === 'win') {
+        const w = winRef.current?.offsetWidth || 420;
+        const h = winRef.current?.offsetHeight || 560;
+        const nx = Math.max(8, Math.min(vw - w - 8, meta.origX + dx));
+        const ny = Math.max(68, Math.min(vh - h - 8, meta.origY + dy));
+        setWinPos({ x: nx, y: ny });
+      }
+    };
+
+    const onUp = () => {
+      const meta = dragMetaRef.current;
+      if (meta?.moved) {
+        if (meta.target === 'btn') {
+          setBtnPos((cur) => {
+            if (cur) {
+              try {
+                localStorage.setItem(btnPosKey, JSON.stringify(cur));
+              } catch {}
+            }
+            return cur;
+          });
+        } else if (meta.target === 'min') {
+          setMinTop((cur) => {
+            try {
+              localStorage.setItem(minTopKey, String(cur));
+            } catch {}
+            return cur;
+          });
+        }
+      }
+      setDraggingTarget(null);
+      setTimeout(() => {
+        dragMetaRef.current = null;
+      }, 0);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+  }, [draggingTarget, btnPosKey, minTopKey]);
+
   if (!habilitado) return null;
 
   const handleSendMessage = async (textToSend?: string) => {
@@ -303,37 +445,223 @@ export const ChatAssistantWidget: React.FC = () => {
     }
   };
 
-  return (
-    <div className="chatbot-container">
-      {/* BOTÓN FLOTANTE TRIGGER */}
-      <button
-        type="button"
-        className="chatbot-trigger-btn"
-        onClick={() => setIsOpen((prev) => !prev)}
-        title="Asistente Virtual IA (TrazaLac)"
-        aria-label="Abrir Asistente Virtual IA"
-      >
-        <div className="chatbot-trigger-icon">
-          <i className="fa-solid fa-robot"></i>
-        </div>
-        <span className="chatbot-online-indicator"></span>
-      </button>
+  const startDragButton = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    dragMetaRef.current = {
+      target: 'btn',
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: rect.left,
+      origY: rect.top,
+      moved: false,
+    };
+    setDraggingTarget('btn');
+  };
 
-      {/* VENTANA DEL CHAT */}
+  const startDragMinimized = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0) return;
+    dragMetaRef.current = {
+      target: 'min',
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: 0,
+      origY: minTop,
+      moved: false,
+    };
+    setDraggingTarget('min');
+  };
+
+  const startDragWindow = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const targetEl = e.target as HTMLElement;
+    if (targetEl.closest('button')) return;
+    const rect = winRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    dragMetaRef.current = {
+      target: 'win',
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: rect.left,
+      origY: rect.top,
+      moved: false,
+    };
+    setWinPos({ x: rect.left, y: rect.top });
+    setDraggingTarget('win');
+  };
+
+  const handleToggleOpenFromTrigger = () => {
+    if (dragMetaRef.current?.moved) return;
+    setIsOpen((prev) => !prev);
+  };
+
+  const handleOpenFromMinimized = () => {
+    if (dragMetaRef.current?.moved) return;
+    setMinimized(false);
+    setIsOpen(true);
+  };
+
+  const handleMinimizarAsistente = () => {
+    setIsOpen(false);
+    setMinimized(true);
+  };
+
+  return (
+    <>
+      {/* ESTADO MINIMIZADO: PESTAÑA ULTRA-DISCRETA EN BORDE DERECHO (ARRASTRABLE VERTICAL) */}
+      {minimized && !isOpen ? (
+        <button
+          type="button"
+          onPointerDown={startDragMinimized}
+          onClick={handleOpenFromMinimized}
+          title="Asistente IA minimizado — clic para abrir o arrastra para mover"
+          aria-label="Restaurar Asistente Virtual IA"
+          style={{
+            position: 'fixed',
+            right: 0,
+            top: `${minTop}px`,
+            zIndex: 9999,
+            width: '32px',
+            padding: '10px 4px',
+            borderRadius: '12px 0 0 12px',
+            background: 'linear-gradient(180deg, #0f172a 0%, #1e293b 100%)',
+            border: '1px solid rgba(52, 211, 153, 0.45)',
+            borderRight: 'none',
+            boxShadow: '-4px 4px 16px rgba(2, 6, 23, 0.4)',
+            color: '#f8fafc',
+            cursor: draggingTarget === 'min' ? 'grabbing' : 'pointer',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: '5px',
+            touchAction: 'none',
+            userSelect: 'none',
+          }}
+        >
+          <span
+            style={{
+              width: '7px',
+              height: '7px',
+              borderRadius: '999px',
+              background: '#10b981',
+              boxShadow: '0 0 6px rgba(16, 185, 129, 0.85)',
+            }}
+          />
+          <i className="fa-solid fa-robot" style={{ fontSize: '13px', color: '#38bdf8' }}></i>
+          <span
+            style={{
+              fontSize: '9px',
+              fontWeight: 900,
+              letterSpacing: '0.5px',
+              color: '#34d399',
+            }}
+          >
+            IA
+          </span>
+        </button>
+      ) : (
+        /* BOTÓN FLOTANTE ARRASTRABLE + MICRO-BOTÓN MINIMIZAR */
+        <div
+          className="chatbot-container"
+          style={
+            btnPos
+              ? {
+                  left: `${btnPos.x}px`,
+                  top: `${btnPos.y}px`,
+                  right: 'auto',
+                  bottom: 'auto',
+                }
+              : undefined
+          }
+        >
+          <div style={{ position: 'relative', display: 'inline-flex' }}>
+            <button
+              type="button"
+              className="chatbot-trigger-btn"
+              onPointerDown={startDragButton}
+              onClick={handleToggleOpenFromTrigger}
+              title="Asistente Virtual IA (clic para abrir · arrastra para mover)"
+              aria-label="Abrir Asistente Virtual IA"
+              style={{
+                cursor: draggingTarget === 'btn' ? 'grabbing' : 'grab',
+                touchAction: 'none',
+                userSelect: 'none',
+              }}
+            >
+              <div className="chatbot-trigger-icon">
+                <i className="fa-solid fa-robot"></i>
+              </div>
+              <span className="chatbot-online-indicator"></span>
+            </button>
+            {!isOpen && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleMinimizarAsistente();
+                }}
+                title="Minimizar asistente al borde derecho"
+                aria-label="Minimizar asistente"
+                style={{
+                  position: 'absolute',
+                  top: '-6px',
+                  left: '-6px',
+                  width: '18px',
+                  height: '18px',
+                  borderRadius: '999px',
+                  background: '#0f172a',
+                  border: '1px solid rgba(148, 163, 184, 0.5)',
+                  color: '#e2e8f0',
+                  fontSize: '9px',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                  boxShadow: '0 2px 6px rgba(0,0,0,0.45)',
+                  zIndex: 2,
+                }}
+              >
+                <i className="fa-solid fa-minus"></i>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* VENTANA FLOTANTE DEL CHAT (ARRASTRABLE DESDE EL ENCABEZADO) */}
       <div
+        ref={winRef}
         className={`chatbot-window ${isOpen ? '' : 'hidden'}`}
-        style={
-          expanded
+        style={{
+          ...(expanded
             ? {
                 width: 'min(740px, calc(100vw - 32px))',
                 height: 'min(82vh, 720px)',
                 maxWidth: '740px',
               }
-            : undefined
-        }
+            : {}),
+          ...(winPos
+            ? {
+                left: `${winPos.x}px`,
+                top: `${winPos.y}px`,
+                right: 'auto',
+                bottom: 'auto',
+              }
+            : {}),
+          ...(draggingTarget === 'win' ? { transition: 'none' } : {}),
+        }}
       >
-        {/* HEADER */}
-        <div className="chatbot-header">
+        {/* HEADER (ZONA DE ARRASTRE) */}
+        <div
+          className="chatbot-header"
+          onPointerDown={startDragWindow}
+          title="Arrastra desde aquí para mover la ventana"
+          style={{
+            cursor: draggingTarget === 'win' ? 'grabbing' : 'grab',
+            userSelect: 'none',
+            touchAction: 'none',
+          }}
+        >
           <div className="chatbot-header-info">
             <div className="chatbot-avatar">
               <i className="fa-solid fa-brain"></i>
@@ -352,7 +680,19 @@ export const ChatAssistantWidget: React.FC = () => {
             <button
               type="button"
               className="chatbot-action-btn"
-              onClick={() => setExpanded((e) => !e)}
+              onClick={handleMinimizarAsistente}
+              title="Minimizar a pestaña lateral"
+              aria-label="Minimizar asistente"
+            >
+              <i className="fa-solid fa-window-minimize"></i>
+            </button>
+            <button
+              type="button"
+              className="chatbot-action-btn"
+              onClick={() => {
+                setExpanded((e) => !e);
+                setWinPos(null);
+              }}
               title={expanded ? 'Tamaño normal' : 'Ampliar ventana'}
             >
               <i className={`fa-solid ${expanded ? 'fa-compress' : 'fa-expand'}`}></i>
@@ -600,7 +940,7 @@ export const ChatAssistantWidget: React.FC = () => {
           </form>
         </div>
       </div>
-    </div>
+    </>
   );
 };
 

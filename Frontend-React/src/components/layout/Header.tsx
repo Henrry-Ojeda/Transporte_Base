@@ -245,9 +245,15 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
             </span>
             <span className="tzl-header-brand-sub">
               <span className="tzl-header-brand-dot" aria-hidden="true" />
-              <span className="tzl-header-brand-name">TrazaLac</span>
-              <span className="tzl-header-brand-sep">·</span>
-              <span>Gestión Láctea</span>
+              {nombreEmpresaHeader ? (
+                <>
+                  <span className="tzl-header-brand-name">TrazaLac</span>
+                  <span className="tzl-header-brand-sep">·</span>
+                  <span>Gestión Láctea</span>
+                </>
+              ) : (
+                <span>Gestión y Trazabilidad Láctea</span>
+              )}
             </span>
           </div>
         </div>

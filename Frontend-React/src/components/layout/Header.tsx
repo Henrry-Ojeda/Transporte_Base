@@ -86,10 +86,16 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
   });
 
   useEffect(() => {
-    if (empresaConfig?.nombre || empresaConfig?.logoUrl) {
-      updateAppIcon(empresaConfig.logoUrl, empresaConfig.nombre || 'Sistema de Transporte');
+    const nomEmp = (empresaConfig?.nombre || empresaConfig?.nombreEmpresa || '').trim();
+    if (nomEmp || empresaConfig?.logoUrl) {
+      if (nomEmp) {
+        try {
+          localStorage.setItem('app_empresa_nombre', nomEmp);
+        } catch {}
+      }
+      updateAppIcon(empresaConfig?.logoUrl, nomEmp || 'TrazaLac');
     }
-  }, [empresaConfig?.logoUrl, empresaConfig?.nombre]);
+  }, [empresaConfig?.logoUrl, empresaConfig?.nombre, empresaConfig?.nombreEmpresa]);
 
   const handleSyncBcv = async () => {
     if (!puedeVerYGestionarBcv) return;

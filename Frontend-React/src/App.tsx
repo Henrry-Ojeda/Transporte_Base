@@ -191,8 +191,9 @@ const DynamicAppIconSync: React.FC = () => {
   React.useEffect(() => {
     try {
       const savedLogo = localStorage.getItem('app_empresa_logo') || localStorage.getItem('movil_tenant_logo');
-      if (savedLogo) {
-        updateAppIcon(savedLogo);
+      const savedNombre = localStorage.getItem('app_empresa_nombre') || localStorage.getItem('movil_tenant_nombre') || undefined;
+      if (savedLogo || savedNombre) {
+        updateAppIcon(savedLogo || undefined, savedNombre);
       }
 
       const hasToken = !!getAuthToken();
@@ -201,10 +202,16 @@ const DynamicAppIconSync: React.FC = () => {
       apiClient.get<any>('/catalogos/empresa')
         .then((res) => {
           const logo = res.data?.logoUrl || res.data?.LogoUrl;
+          const nombre = res.data?.nombre || res.data?.nombreEmpresa || res.data?.Nombre;
           if (logo) {
             localStorage.setItem('app_empresa_logo', logo);
             localStorage.setItem('movil_tenant_logo', logo);
-            updateAppIcon(logo);
+          }
+          if (nombre) {
+            localStorage.setItem('app_empresa_nombre', nombre);
+          }
+          if (logo || nombre) {
+            updateAppIcon(logo, nombre);
           }
         })
         .catch(() => {});

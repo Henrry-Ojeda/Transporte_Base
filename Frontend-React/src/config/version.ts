@@ -22,11 +22,11 @@ export interface VersionInfo {
 export const VERSION_DATA: VersionInfo = {
   major: 3,
   minor: 113,
-  patch: 13,
-  tag: 'v3.113.13',
+  patch: 14,
+  tag: 'v3.113.14',
   ultimaActualizacion: '2026-12-24',
-  tipoUltimoCambio: 'DISEÑO_LOGICA',
-  descripcion: 'v3.113.13: Layout autoflex fijo en escritorio/tablet (>=769px) sin doble scroll externo (Header y Sidebar fijos + scroll fino interno), Header responsivo en 2 filas limpias <=1120px sin solapar BCV/Semana, y Asistente Virtual IA 100% flotante arrastrable y minimizable a pestaña lateral derecha.',
+  tipoUltimoCambio: 'DISEÑO',
+  descripcion: 'v3.113.14: Formato estandarizado del título de pestaña del navegador como "TrazaLac - Nombre de la Empresa" con capitalización inteligente en español (Title Case para textos en mayúsculas, respetando nombres ya estilizados y siglas).',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

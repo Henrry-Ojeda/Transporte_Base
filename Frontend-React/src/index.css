@@ -156,7 +156,7 @@ table.dataTable tbody tr:hover td,
 
 /* SMARTPHONES Y MÓVILES (<= 768px) */
 @media screen and (max-width: 768px) {
-  /* BARRA SUPERIOR (HEADER / TOP-NAV) */
+  /* BARRA SUPERIOR (HEADER / TOP-NAV) — CARBONO FLEET PRO MÓVIL */
   .top-nav {
     padding: 8px 10px !important;
     display: flex !important;
@@ -164,9 +164,9 @@ table.dataTable tbody tr:hover td,
     justify-content: space-between !important;
     align-items: center !important;
     min-height: auto !important;
-    background: #ffffff !important;
-    border-bottom: 1px solid #e2e8f0 !important;
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.04) !important;
+    background: linear-gradient(90deg, #090d16 0%, #0f172a 55%, #0b1322 100%) !important;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.16) !important;
+    box-shadow: 0 4px 16px rgba(2, 6, 23, 0.32) !important;
   }
 
   .nav-left {
@@ -205,9 +205,9 @@ table.dataTable tbody tr:hover td,
 
   /* User Widget Compacto en Móvil */
   .header-user-widget {
-    padding: 3px 5px !important;
-    gap: 6px !important;
-    background: #f8fafc !important;
+    padding: 2px !important;
+    gap: 5px !important;
+    background: transparent !important;
   }
 
   .header-user-info,
@@ -703,14 +703,102 @@ body {
 
 .main-header,
 .top-nav {
-  background: var(--t-surface) !important;
-  backdrop-filter: blur(12px) !important;
-  -webkit-backdrop-filter: blur(12px) !important;
-  border-bottom: 1px solid var(--t-border) !important;
-  color: var(--t-text) !important;
+  position: relative;
+  background: linear-gradient(90deg, #090d16 0%, #0f172a 50%, #0b1322 100%) !important;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16) !important;
+  box-shadow: 0 4px 18px rgba(2, 6, 23, 0.22) !important;
+  color: #f8fafc !important;
   padding: 0 18px !important;
-  gap: 16px !important;
+  gap: 14px !important;
   justify-content: space-between !important;
+}
+
+[data-theme="dark"] .main-header,
+[data-theme="dark"] .top-nav {
+  background: linear-gradient(90deg, #06090f 0%, #0c1322 50%, #080d18 100%) !important;
+  border-bottom: 1px solid rgba(51, 65, 85, 0.55) !important;
+}
+
+.tzl-header-accent-line {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, #10b981 0%, #34d399 48%, #f59e0b 100%);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.tzl-header-company-logo-box {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: #ffffff;
+  padding: 3px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.22);
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.brand-logo:hover .tzl-header-company-logo-box {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 14px rgba(16, 185, 129, 0.28), 0 0 0 1px rgba(52, 211, 153, 0.55);
+}
+
+.tzl-header-trazalac-logo-box {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  flex-shrink: 0;
+  overflow: hidden;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(52, 211, 153, 0.35);
+}
+
+.tzl-header-company-title {
+  font-size: 13.5px !important;
+  font-weight: 800 !important;
+  color: #f8fafc !important;
+  letter-spacing: -0.15px;
+  line-height: 1.15;
+  text-transform: uppercase;
+  max-width: 240px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tzl-header-brand-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #94a3b8;
+  line-height: 1.1;
+  letter-spacing: 0.2px;
+}
+
+.tzl-header-brand-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #10b981;
+  box-shadow: 0 0 6px rgba(16, 185, 129, 0.75);
+  flex-shrink: 0;
+}
+
+.tzl-header-brand-name {
+  color: #34d399;
+  font-weight: 800;
+  letter-spacing: 0.25px;
+}
+
+.tzl-header-brand-sep {
+  color: #475569;
 }
 
 .top-nav .nav-center {
@@ -719,33 +807,292 @@ body {
   justify-content: center !important;
   gap: 10px !important;
   flex: 1 !important;
+  min-width: 0;
+}
+
+.tzl-header-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  max-width: 100%;
+}
+
+.tzl-header-status-segment {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease;
+  min-width: 0;
+}
+
+.tzl-header-status-segment:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.tzl-header-status-segment:not(.is-clickable):not(#bcvWidget) {
+  cursor: default;
+}
+
+.tzl-header-chip-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.tzl-header-chip-icon.is-gold {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fbbf24;
+  box-shadow: inset 0 0 0 1px rgba(251, 191, 36, 0.28);
+}
+
+.tzl-header-chip-icon.is-emerald {
+  background: rgba(16, 185, 129, 0.18);
+  color: #34d399;
+  box-shadow: inset 0 0 0 1px rgba(52, 211, 153, 0.28);
+}
+
+.tzl-header-status-lbl {
+  font-size: 11px;
+  font-weight: 700;
+  color: #94a3b8;
+  letter-spacing: 0.3px;
+}
+
+.tzl-header-bcv-val {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #fde68a;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.15px;
+}
+
+.tzl-header-sync-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  color: #34d399;
+  background: rgba(16, 185, 129, 0.12);
+  border: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  transition: background 0.15s ease, transform 0.2s ease;
+}
+
+.tzl-header-sync-btn:hover {
+  background: rgba(16, 185, 129, 0.26);
+  transform: rotate(30deg);
+}
+
+.tzl-header-pill-divider {
+  width: 1px;
+  height: 18px;
+  background: rgba(148, 163, 184, 0.22);
+  flex-shrink: 0;
+}
+
+.tzl-header-ciclo-wrap {
+  font-size: 12.5px;
+  color: #f8fafc;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tzl-header-semana-val {
+  font-weight: 800;
+  color: #f8fafc !important;
+}
+
+.tzl-header-semana-range {
+  color: #94a3b8;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.tzl-header-icon-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  color: #cbd5e1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  transition: all 0.16s ease;
+}
+
+.tzl-header-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(52, 211, 153, 0.42);
+  color: #f8fafc;
+  transform: translateY(-1px);
+}
+
+.tzl-header-icon-btn.is-emerald {
+  background: rgba(16, 185, 129, 0.13);
+  border-color: rgba(52, 211, 153, 0.28);
+  color: #34d399;
+}
+
+.tzl-header-icon-btn.is-emerald:hover {
+  background: rgba(16, 185, 129, 0.24);
+  border-color: rgba(52, 211, 153, 0.55);
+  color: #6ee7b7;
+}
+
+/* Adaptación de la campana de notificaciones dentro del Header Carbono Fleet Pro */
+.top-nav .tzl-notif-bell {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  color: #cbd5e1;
+  border-radius: 10px;
+}
+
+.top-nav .tzl-notif-bell:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(52, 211, 153, 0.45);
+  color: #f8fafc;
+}
+
+.top-nav .tzl-notif-bell.is-open,
+.top-nav .tzl-notif-bell.has-unread {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.5);
+  color: #34d399;
+}
+
+.tzl-header-vdivider {
+  width: 1px;
+  height: 22px;
+  background: rgba(148, 163, 184, 0.2);
+  margin: 0 2px;
+}
+
+.tzl-header-user-wrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.tzl-header-user-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  padding: 3px 11px 3px 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  user-select: none;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.tzl-header-user-pill:hover {
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(52, 211, 153, 0.4);
+}
+
+.tzl-header-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #10b981 0%, #0284c7 100%);
+  color: #ffffff;
+  font-weight: 800;
+  font-size: 11.5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+.tzl-header-avatar-status {
+  position: absolute;
+  bottom: -1px;
+  right: -1px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #10b981;
+  border: 2px solid #0f172a;
+}
+
+.tzl-header-user-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: #f8fafc !important;
+  max-width: 135px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.2;
+}
+
+.tzl-header-user-role {
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #34d399;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  line-height: 1.1;
+}
+
+.tzl-header-logout-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: rgba(239, 68, 68, 0.1);
+  color: #f87171;
+  border: 1px solid rgba(239, 68, 68, 0.25);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.16s ease;
+  font-size: 13px;
+}
+
+.tzl-header-logout-btn:hover {
+  background: #ef4444;
+  color: #ffffff;
+  border-color: #ef4444;
+  transform: translateY(-1px);
 }
 
 .top-nav .brand-title,
 .top-nav .ciclo-semana-title,
 .top-nav .ciclo-value {
-  color: var(--t-text) !important;
-}
-
-.top-nav .bcv-widget,
-.top-nav .ciclo-widget {
-  background: var(--t-surface-solid) !important;
-  border: 1px solid var(--t-border) !important;
-  color: var(--t-text) !important;
-  border-radius: 12px !important;
-  height: 40px !important;
-  padding: 0 12px !important;
-}
-
-.top-nav .bcv-label,
-.top-nav .ciclo-label {
-  color: var(--t-muted) !important;
+  color: #f8fafc !important;
 }
 
 .top-nav .mobile-menu-toggle {
-  color: var(--t-text) !important;
-  border-color: var(--t-border) !important;
-  background: var(--t-surface-solid) !important;
+  color: #f8fafc !important;
+  border-color: rgba(148, 163, 184, 0.22) !important;
+  background: rgba(255, 255, 255, 0.06) !important;
 }
 
 .view-header {
@@ -1776,6 +2123,61 @@ dialog.tzl-modal-dialog::backdrop {
 .tzl-notif-load-more:hover {
   text-decoration: underline;
 }
+
+/* ==========================================================================
+   MICRO-INTERACCIONES EJECUTIVAS (CROSSFADE + BLUR/FOCUS KPI)
+   Opt-in con prefers-reduced-motion: no-preference y compositor GPU puro.
+   ========================================================================== */
+@keyframes tzl-crossfade-in {
+  from {
+    opacity: 0;
+    translate: 0 4px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+.tzl-route-crossfade {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: tzl-crossfade-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
+.tzl-tab-crossfade {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: tzl-crossfade-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
+/* Blur / Focus sutil en tarjetas KPI ejecutivas (solo dispositivos con mouse real) */
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .kpi-grid > *,
+  .tzl-kpi-focus > * {
+    transition:
+      opacity 180ms ease,
+      filter 180ms ease,
+      scale 180ms cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 180ms ease,
+      box-shadow 180ms ease;
+  }
+
+  .kpi-grid:has(> :hover) > :not(:hover),
+  .tzl-kpi-focus:has(> :hover) > :not(:hover) {
+    filter: blur(1.4px);
+    opacity: 0.62;
+    scale: 0.992;
+  }
+
+  .kpi-grid > :hover,
+  .tzl-kpi-focus > :hover {
+    scale: 1.012;
+    position: relative;
+    z-index: 2;
+  }
+}
+
 
 
 

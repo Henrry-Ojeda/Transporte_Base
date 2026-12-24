@@ -22,11 +22,11 @@ export interface VersionInfo {
 export const VERSION_DATA: VersionInfo = {
   major: 3,
   minor: 113,
-  patch: 10,
-  tag: 'v3.113.10',
-  ultimaActualizacion: '2026-12-23',
-  tipoUltimoCambio: 'DISEÑO_LOGICA',
-  descripcion: 'v3.113.10: Menú Inicio de Vista Chofer limpio en PWA y Expo (v2.0.50) — solo muestra tickets estrictamente ABIERTOS en recolección; una vez enviados a Receptoría/Compañía desaparecen de Inicio y se consultan en la pestaña Receptoría.',
+  patch: 11,
+  tag: 'v3.113.11',
+  ultimaActualizacion: '2026-12-24',
+  tipoUltimoCambio: 'DISEÑO',
+  descripcion: 'v3.113.11: Favicon de pestaña fijado siempre al ícono oficial TrazaLac 3C (el logo de la empresa solo aparece en la interfaz), y rediseño Carbono Fleet Pro del Header Web con tarjeta blanca para el logo de empresa, nombre de empresa + subtítulo TrazaLac · Gestión Láctea, cápsula central translúcida BCV dorado + Semana esmeralda clicable y pill de perfil.',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

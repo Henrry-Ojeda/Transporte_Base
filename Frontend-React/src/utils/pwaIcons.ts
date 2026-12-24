@@ -1,15 +1,13 @@
 /**
- * Utilidad para sincronizar el logo de la empresa como icono de la aplicación (PWA, Favicon y Apple Touch Icon)
+ * Utilidad para sincronizar el título de la empresa y mantener siempre el ícono oficial TrazaLac 3C
+ * en la pestaña del navegador (Favicon), Apple Touch Icon y Manifest PWA.
+ * El logo personalizado de cada empresa se muestra exclusivamente dentro de la interfaz (Header, Login y Recibos).
  */
-export const updateAppIcon = (logoUrl?: string, appTitle: string = 'TrazaLac') => {
+export const updateAppIcon = (_logoUrl?: string, appTitle: string = 'TrazaLac') => {
   if (typeof document === 'undefined') return;
 
-  // Si la empresa no tiene logo propio en BD, forzamos /icon-192.png (TrazaLac 3C) con cache-buster por tenant
-  // para evitar que el navegador conserve el favicon cacheado de otro cliente en el mismo host (ej. localhost)
-  const cleanLogoUrl =
-    logoUrl && logoUrl.trim()
-      ? logoUrl.trim()
-      : `/icon-192.png?t=${encodeURIComponent(appTitle || 'default')}`;
+  // El favicon de la pestaña del navegador SIEMPRE conserva el ícono oficial TrazaLac 3C
+  const officialFaviconUrl = '/favicon.png';
 
   if (appTitle && appTitle.trim()) {
     const titleClean = appTitle.trim();
@@ -20,16 +18,17 @@ export const updateAppIcon = (logoUrl?: string, appTitle: string = 'TrazaLac') =
   }
 
   try {
-    // 1. Favicon en el navegador (Pestaña)
-    const existingFavicons = document.querySelectorAll<HTMLLinkElement>("link[rel*='icon']");
+    // 1. Favicon en el navegador (Pestaña) — siempre ícono oficial TrazaLac 3C
+    const existingFavicons = document.querySelectorAll<HTMLLinkElement>("link[rel*='icon']:not([rel='apple-touch-icon'])");
     if (existingFavicons.length > 0) {
       existingFavicons.forEach((el) => {
-        el.href = cleanLogoUrl;
+        el.href = officialFaviconUrl;
       });
     } else {
       const link = document.createElement('link');
       link.rel = 'icon';
-      link.href = cleanLogoUrl;
+      link.type = 'image/png';
+      link.href = officialFaviconUrl;
       document.head.appendChild(link);
     }
 

@@ -180,9 +180,15 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
     .join('')
     .toUpperCase();
 
+  const nombreEmpresaHeader = (empresaConfig?.nombre || empresaConfig?.nombreEmpresa || '').trim();
+  const puedeVerSemanas = isAdmin() || hasPermission('CICLOS_VER');
+
   return (
-    <header className="top-nav">
-      <div className="nav-left" style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+    <header className="top-nav tzl-header-carbono">
+      {/* Acento superior fino de marca TrazaLac 3C (Esmeralda -> Dorado) */}
+      <div className="tzl-header-accent-line" aria-hidden="true" />
+
+      <div className="nav-left" style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
         <button
           className="mobile-menu-toggle"
           id="btnToggleMobileSidebar"
@@ -193,94 +199,76 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
         >
           <i className="fa-solid fa-bars"></i>
         </button>
-        <div className="brand-logo" style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+
+        {/* Marca: Logo de la empresa en tarjeta blanca nítida + Nombre de la empresa arriba + TrazaLac debajo */}
+        <div
+          className="brand-logo"
+          onClick={() => navigate('/dashboard')}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') navigate('/dashboard');
+          }}
+          title={nombreEmpresaHeader ? `${nombreEmpresaHeader} — TrazaLac` : 'TrazaLac — Gestión Láctea'}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '10px',
+            minWidth: 0,
+            cursor: 'pointer',
+          }}
+        >
           {empresaConfig?.logoUrl ? (
-            <img
-              src={empresaConfig.logoUrl}
-              alt="Logo"
-              style={{ maxHeight: '26px', maxWidth: '36px', objectFit: 'contain', borderRadius: '4px', flexShrink: 0 }}
-            />
+            <div className="tzl-header-company-logo-box">
+              <img
+                src={empresaConfig.logoUrl}
+                alt={nombreEmpresaHeader || 'Logo Empresa'}
+                style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
+              />
+            </div>
           ) : (
-            <i className="fa-solid fa-cow brand-icon"></i>
+            <div className="tzl-header-trazalac-logo-box">
+              <img
+                src="/favicon.png"
+                alt="TrazaLac"
+                style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', borderRadius: '8px' }}
+              />
+            </div>
           )}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1px', minWidth: 0 }}>
-            <span className="brand-title" style={{ lineHeight: 1.05, fontSize: '14px', letterSpacing: '-0.2px' }}>
-              RUTAS DE LECHE
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
+            <span
+              className="brand-title tzl-header-company-title"
+              title={nombreEmpresaHeader || 'TrazaLac'}
+            >
+              {nombreEmpresaHeader || 'TrazaLac'}
             </span>
-            {(empresaConfig?.nombre || empresaConfig?.nombreEmpresa) && (
-              <span
-                style={{
-                  fontSize: '9.5px',
-                  fontWeight: 700,
-                  color: 'var(--t-muted)',
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.35px',
-                  lineHeight: 1.1,
-                  maxWidth: '185px',
-                  whiteSpace: 'nowrap',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                }}
-                title={empresaConfig?.nombre || empresaConfig?.nombreEmpresa}
-              >
-                {empresaConfig?.nombre || empresaConfig?.nombreEmpresa}
-              </span>
-            )}
+            <span className="tzl-header-brand-sub">
+              <span className="tzl-header-brand-dot" aria-hidden="true" />
+              <span className="tzl-header-brand-name">TrazaLac</span>
+              <span className="tzl-header-brand-sep">·</span>
+              <span>Gestión Láctea</span>
+            </span>
           </div>
         </div>
       </div>
 
       <div className="nav-center">
-        {/* BARRA UNIFICADA DE ESTADO: TASA BCV + SEMANA ACTIVA (LIMPIA Y COMPACTA) */}
-        <div
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '12px',
-            height: '36px',
-            padding: '0 12px',
-            borderRadius: '10px',
-            background: 'var(--t-surface-solid)',
-            border: '1px solid var(--t-border)',
-            boxShadow: '0 1px 4px rgba(15, 23, 42, 0.04)',
-            maxWidth: '100%',
-          }}
-        >
+        {/* CÁPSULA UNIFICADA DE ESTADO: TASA BCV (DORADO) + SEMANA ACTIVA (ESMERALDA) */}
+        <div className="tzl-header-status-pill">
           {puedeVerYGestionarBcv && (
             <>
               <div
                 id="bcvWidget"
+                className="tzl-header-status-segment"
                 title="Clic para consultar y sincronizar tasa oficial BCV en vivo"
                 onClick={handleSyncBcv}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  cursor: 'pointer',
-                  whiteSpace: 'nowrap',
-                }}
               >
-                <span
-                  style={{
-                    width: '20px',
-                    height: '20px',
-                    borderRadius: '6px',
-                    background: 'rgba(234, 88, 12, 0.1)',
-                    color: '#ea580c',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: '11px',
-                    fontWeight: 800,
-                  }}
-                >
+                <span className="tzl-header-chip-icon is-gold">
                   <i className={`fa-solid ${sincronizandoBcv ? 'fa-spinner fa-spin' : 'fa-dollar-sign'}`}></i>
                 </span>
-                <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--t-muted)' }}>BCV</span>
-                <span
-                  id="bcvHoyTexto"
-                  style={{ fontSize: '12.5px', fontWeight: 800, color: '#c2410c', letterSpacing: '-0.2px' }}
-                >
+                <span className="tzl-header-status-lbl">BCV</span>
+                <span id="bcvHoyTexto" className="tzl-header-bcv-val">
                   {loadingBcv || sincronizandoBcv
                     ? '...'
                     : tasa > 0
@@ -290,18 +278,9 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
                 <button
                   type="button"
                   id="btnSyncBcvApi"
+                  className="tzl-header-sync-btn"
                   title="Sincronizar tasa en vivo desde BCV"
                   disabled={sincronizandoBcv}
-                  style={{
-                    color: '#10b981',
-                    background: 'none',
-                    border: 'none',
-                    cursor: 'pointer',
-                    padding: '2px',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    fontSize: '12px',
-                  }}
                   onClick={(e) => {
                     e.stopPropagation();
                     handleSyncBcv();
@@ -311,30 +290,29 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
                 </button>
               </div>
 
-              <div style={{ width: '1px', height: '18px', background: 'var(--t-border)', flexShrink: 0 }} />
+              <div className="tzl-header-pill-divider" />
             </>
           )}
 
           <div
             id="cicloWidget"
-            title={textoCiclo}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              whiteSpace: 'nowrap',
-              minWidth: 0,
+            className={`tzl-header-status-segment ${puedeVerSemanas ? 'is-clickable' : ''}`}
+            title={puedeVerSemanas ? `${textoCiclo} — Clic para abrir Semanas Operativas` : textoCiclo}
+            onClick={() => {
+              if (puedeVerSemanas) navigate('/semanas');
             }}
           >
-            <i className="fa-regular fa-calendar-check" style={{ color: '#0284c7', fontSize: '13px' }}></i>
-            <span id="cicloActivoTexto" style={{ fontSize: '12.5px', color: 'var(--t-text)', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+            <span className="tzl-header-chip-icon is-emerald">
+              <i className="fa-regular fa-calendar-check"></i>
+            </span>
+            <span id="cicloActivoTexto" className="tzl-header-ciclo-wrap">
               {loadingCiclo ? (
                 'Cargando...'
               ) : (
                 <>
-                  <strong className="ciclo-semana-title" style={{ fontWeight: 800 }}>{nombreSemana}</strong>
+                  <strong className="ciclo-semana-title tzl-header-semana-val">{nombreSemana}</strong>
                   {fechaIniCorta && (
-                    <span className="ciclo-fechas-rango hidden lg:inline" style={{ color: 'var(--t-muted)', fontSize: '11.5px', fontWeight: 600 }}>
+                    <span className="ciclo-fechas-rango hidden lg:inline tzl-header-semana-range">
                       {fechaIniCorta} – {fechaFinCorta}
                     </span>
                   )}
@@ -345,29 +323,19 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
         </div>
       </div>
 
-      <div className="nav-right" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-        {/* ACCIONES COMPACTAS (ICONOS UNIFORMES 34x34) */}
+      <div className="nav-right" style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+        {/* ACCIONES UNIFORMES (34x34 CARBONO TRANSLÚCIDO) */}
         <button
           type="button"
           onClick={toggleTheme}
+          className="tzl-header-icon-btn"
           title={theme === 'light' ? 'Cambiar a Modo Oscuro' : 'Cambiar a Modo Claro'}
           aria-label={theme === 'light' ? 'Cambiar a Modo Oscuro' : 'Cambiar a Modo Claro'}
-          style={{
-            width: '34px',
-            height: '34px',
-            background: 'var(--t-surface-solid)',
-            border: '1px solid var(--t-border)',
-            color: 'var(--t-muted)',
-            borderRadius: '9px',
-            cursor: 'pointer',
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            fontSize: '14px',
-            transition: 'all 0.15s ease',
-          }}
         >
-          <i className={`fa-solid ${theme === 'light' ? 'fa-moon' : 'fa-sun'}`} style={{ color: 'var(--t-accent)' }}></i>
+          <i
+            className={`fa-solid ${theme === 'light' ? 'fa-moon' : 'fa-sun'}`}
+            style={{ color: theme === 'light' ? '#38bdf8' : '#fbbf24' }}
+          ></i>
         </button>
 
         {mostrarQrApp && (
@@ -375,22 +343,9 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
             <button
               type="button"
               onClick={() => setModalQrApp(true)}
+              className="tzl-header-icon-btn is-emerald"
               title="QR para descargar App Móvil"
               aria-label="QR para descargar App Móvil"
-              style={{
-                width: '34px',
-                height: '34px',
-                background: 'var(--t-accent-soft)',
-                border: '1px solid var(--t-border)',
-                color: 'var(--t-accent-text)',
-                borderRadius: '9px',
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontSize: '14px',
-                transition: 'all 0.15s ease',
-              }}
             >
               <i className="fa-solid fa-qrcode"></i>
             </button>
@@ -401,52 +356,17 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
         {/* CAMPANA DE NOTIFICACIONES MODERNA */}
         <NotificacionesPopover enabled={!!user} />
 
-        <div style={{ width: '1px', height: '22px', background: 'var(--t-border)', margin: '0 2px' }} />
+        <div className="tzl-header-vdivider" />
 
-        {/* PERFIL USUARIO COMPACTO Y LIMPIO */}
-        <div
-          id="userProfileWidget"
-          className="header-user-widget"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            padding: '2px 0',
-          }}
-        >
-          {/* Zona clickeable hacia Mi Cuenta */}
+        {/* PERFIL USUARIO EN PILL CARBONO + BOTÓN SALIR */}
+        <div id="userProfileWidget" className="header-user-widget tzl-header-user-wrap">
           <div
             onClick={() => navigate('/mi-cuenta')}
             title="Ir a Mi Cuenta (Perfil, Datos Bancarios y Sesión)"
-            className="header-user-trigger"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              cursor: 'pointer',
-              padding: '3px 6px',
-              borderRadius: '10px',
-              userSelect: 'none',
-            }}
+            className="header-user-trigger tzl-header-user-pill"
           >
-            {/* Avatar compacto */}
             <div className="header-user-avatar-wrap" style={{ position: 'relative' }}>
-              <div
-                id="userAvatar"
-                style={{
-                  width: '32px',
-                  height: '32px',
-                  borderRadius: '50%',
-                  background: 'linear-gradient(135deg, #0284c7 0%, #1d4ed8 100%)',
-                  color: '#ffffff',
-                  fontWeight: 800,
-                  fontSize: '12px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  overflow: 'hidden',
-                }}
-              >
+              <div id="userAvatar" className="tzl-header-avatar">
                 {user?.fotoUrl ? (
                   <img
                     src={user.fotoUrl}
@@ -457,89 +377,32 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
                   userInitials || 'AD'
                 )}
               </div>
-              <span
-                style={{
-                  position: 'absolute',
-                  bottom: '0px',
-                  right: '0px',
-                  width: '8px',
-                  height: '8px',
-                  borderRadius: '50%',
-                  background: '#10b981',
-                  border: '1.5px solid var(--t-surface-solid)',
-                }}
-                title="Sesión Activa"
-              />
+              <span className="tzl-header-avatar-status" title="Sesión Activa" />
             </div>
 
-            {/* Nombre + Rol minimalista */}
             <div className="header-user-info" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', minWidth: 0 }}>
               <span
                 id="userNameLabel"
-                className="header-user-name"
-                style={{
-                  fontSize: '12.5px',
-                  fontWeight: 700,
-                  color: 'var(--t-text)',
-                  maxWidth: '130px',
-                  whiteSpace: 'nowrap',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  lineHeight: 1.2,
-                }}
+                className="header-user-name tzl-header-user-name"
                 title={user?.nombreCompleto || user?.username || 'Usuario'}
               >
                 {user?.nombreCompleto || user?.username || 'Administrador'}
               </span>
-              <span
-                id="userRoleBadge"
-                style={{
-                  fontSize: '10px',
-                  fontWeight: 700,
-                  color: 'var(--t-accent)',
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.3px',
-                  lineHeight: 1.15,
-                }}
-              >
+              <span id="userRoleBadge" className="tzl-header-user-role">
                 {rolVisible}
               </span>
             </div>
           </div>
 
-          {/* Botón Salir / Logout */}
           <button
             type="button"
             id="btnLogout"
-            className="header-user-logout"
+            className="header-user-logout tzl-header-logout-btn"
             title="Cerrar Sesión"
+            aria-label="Cerrar Sesión"
             onClick={(e) => {
               e.stopPropagation();
               logout();
-            }}
-            style={{
-              width: '32px',
-              height: '32px',
-              borderRadius: '9px',
-              background: 'transparent',
-              color: '#ef4444',
-              border: '1px solid var(--t-border)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              cursor: 'pointer',
-              transition: 'all 0.15s ease',
-              fontSize: '13px',
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.background = '#ef4444';
-              e.currentTarget.style.color = '#ffffff';
-              e.currentTarget.style.borderColor = '#ef4444';
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.background = 'transparent';
-              e.currentTarget.style.color = '#ef4444';
-              e.currentTarget.style.borderColor = 'var(--t-border)';
             }}
           >
             <i className="fa-solid fa-arrow-right-from-bracket"></i>

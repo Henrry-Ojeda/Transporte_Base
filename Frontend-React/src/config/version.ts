@@ -22,11 +22,11 @@ export interface VersionInfo {
 export const VERSION_DATA: VersionInfo = {
   major: 3,
   minor: 113,
-  patch: 14,
-  tag: 'v3.113.14',
-  ultimaActualizacion: '2026-12-24',
-  tipoUltimoCambio: 'DISEÑO',
-  descripcion: 'v3.113.14: Formato estandarizado del título de pestaña del navegador como "TrazaLac - Nombre de la Empresa" con capitalización inteligente en español (Title Case para textos en mayúsculas, respetando nombres ya estilizados y siglas).',
+  patch: 15,
+  tag: 'v3.113.15',
+  ultimaActualizacion: '2026-12-28',
+  tipoUltimoCambio: 'DISEÑO_LOGICA',
+  descripcion: 'v3.113.15: Coordenadas de fincas persistidas en BD local (IndexedDB + SQLite), cero llamadas/mensajes GPS cuando la finca no posee coordenadas, y flujo optimizado Ruta Logística (guía parada a parada) / Ruta Libre (Google Maps opcional solo si tiene coordenadas) con paridad 1:1 PWA y Expo v2.0.52.',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { User, Lock, Eye, EyeOff, LogIn, AlertTriangle, Loader2, Hash, Smartphone, KeyRound, QrCode } from 'lucide-react';
 import { QrDescargaAppModal, tieneModuloAppMovil } from '@/components/common/QrDescargaAppModal';
 import { useAuthStore } from '@/stores/authStore';
@@ -883,10 +883,19 @@ export const LoginPage: React.FC = () => {
 
       <QrDescargaAppModal open={modalQrApp} onClose={() => setModalQrApp(false)} />
 
-      <div className="relative z-10 mt-6 text-center">
+      <div className="relative z-10 mt-6 text-center space-y-1.5">
         <p className="text-xs font-medium" style={{ color: '#64748b' }}>
           &copy; {new Date().getFullYear()} {tituloCompleto} &bull; TrazaLac
         </p>
+        <div className="flex items-center justify-center gap-3 text-[11px] font-semibold" style={{ color: '#64748b' }}>
+          <Link to="/privacidad" className="hover:underline" style={{ color: isDark ? '#94a3b8' : '#475569' }}>
+            Política de Privacidad
+          </Link>
+          <span>&bull;</span>
+          <Link to="/terminos" className="hover:underline" style={{ color: isDark ? '#94a3b8' : '#475569' }}>
+            Términos de Servicio
+          </Link>
+        </div>
       </div>
     </div>
   );

@@ -85,6 +85,13 @@ export const PrivacidadPage: React.FC = () => {
             Los datos pertenecen exclusivamente a la empresa contratante. Cualquier usuario o administrador puede solicitar la desactivación de su cuenta o la eliminación de sus datos personales a través del administrador de su empresa o escribiendo al soporte oficial de 2olutionov / TrazaLac.
           </p>
         </section>
+
+        <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
+          <span>© {new Date().getFullYear()} TrazaLac · 2olutionov</span>
+          <Link to="/terminos" className="text-emerald-700 font-semibold hover:underline">
+            Ver Términos de Servicio →
+          </Link>
+        </div>
       </div>
     </div>
   );

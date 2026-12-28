@@ -1,5 +1,5 @@
 {
-  "version": "2.0.51",
+  "version": "2.0.52",
   "apkUrl": "https://transporte-base.vercel.app/downloads/trazalac-app-movil.apk",
-  "notas": "v2.0.51: Corrección de lentitud y bloqueo del botón Agregar Fincas — timeout estricto de 2.5s en GPS sin congelar botones, apertura instantánea de Recolección en segundo plano, eliminación de removeClippedSubviews en Android, coalescing de lecturas SQLite y montaje condicional de modales."
+  "notas": "v2.0.52: Coordenadas de fincas en BD local (SQLite), cero llamadas ni mensajes GPS cuando una finca no tiene coordenadas, botón Fijar Coordenadas siempre disponible y nuevo flujo directo para Ruta Logística (guía parada a parada en Google Maps) y Ruta Libre (Maps opcional al seleccionar finca con coordenadas)."
 }

@@ -3219,9 +3219,124 @@ export const AppMovilPage: React.FC = () => {
       return {};
     }
   });
+  const tieneCoordsValidasPwa = (lat?: number | null, lng?: number | null): boolean => {
+    if (lat == null || lng == null) return false;
+    const nLat = Number(lat);
+    const nLng = Number(lng);
+    if (isNaN(nLat) || isNaN(nLng)) return false;
+    return (Math.abs(nLat) > 0.0001 || Math.abs(nLng) > 0.0001) && Math.abs(nLat) <= 90 && Math.abs(nLng) <= 180;
+  };
+
+  const abrirGoogleMapsFincaPwa = (lat: number, lng: number) => {
+    const url = `https://www.google.com/maps/dir/?api=1&destination=${Number(lat).toFixed(6)},${Number(lng).toFixed(6)}&travelmode=driving`;
+    window.open(url, '_blank', 'noopener,noreferrer');
+  };
+
+  const fincaTieneCoordenadasPwa = (fincaObjOrId: any): boolean => {
+    if (!fincaObjOrId) return false;
+    const fObj =
+      typeof fincaObjOrId === 'object'
+        ? fincaObjOrId
+        : fincas.find((x) => Number(x.id) === Number(fincaObjOrId));
+    if (!fObj) return false;
+    const fromState = fincas.find((x) => Number(x.id) === Number(fObj.id));
+    const lat = fObj.latitud ?? fromState?.latitud ?? null;
+    const lng = fObj.longitud ?? fromState?.longitud ?? null;
+    return tieneCoordsValidasPwa(lat, lng);
+  };
+
+  const rutaOFincasTienenCoordsPwa = (rutaIds: number[], fincasPlanIds: number[] = []): boolean => {
+    if (fincasPlanIds.length > 0) {
+      const setPlan = new Set(fincasPlanIds.map((x) => Number(x)).filter((x) => x > 0));
+      if (fincas.some((f) => setPlan.has(Number(f.id)) && tieneCoordsValidasPwa(f.latitud, f.longitud))) {
+        return true;
+      }
+    }
+    if (rutaIds.length > 0) {
+      const setRutas = new Set(rutaIds.map((x) => Number(x)).filter((x) => x > 0));
+      return fincas.some(
+        (f) => setRutas.has(Number(f.rutaId || (f as any).rutaLogisticaId || 0)) && tieneCoordsValidasPwa(f.latitud, f.longitud)
+      );
+    }
+    return false;
+  };
+
+  // Regla estricta GPS: si la finca seleccionada (o las fincas de la ruta activa) NO tienen coordenadas válidas en BD local,
+  // NO se invoca el GPS del teléfono ni se muestran mensajes/banners de GPS.
+  const ticketActualUsaGpsPwa = useMemo(() => {
+    if (modalRegistro) {
+      const fModal = fincaFijadaParaModal || fincas.find((x) => Number(x.id) === Number(formCarga.fincaId));
+      if (fModal) return fincaTieneCoordenadasPwa(fModal);
+    }
+    if (!viajeActivo) return false;
+    const rIds: number[] = [];
+    const rPrim = Number(viajeActivo.rutaLogisticaId || (viajeActivo as any).rutaId || 0);
+    if (rPrim > 0) rIds.push(rPrim);
+    if (Array.isArray((viajeActivo as any).rutasLogisticasIds)) {
+      (viajeActivo as any).rutasLogisticasIds.forEach((x: any) => {
+        const n = Number(x);
+        if (n > 0 && !rIds.includes(n)) rIds.push(n);
+      });
+    }
+    const planRaw = (viajeActivo as any).fincasPlanificadasIds || (viajeActivo as any).listaFincasIds;
+    const planIds: number[] = Array.isArray(planRaw)
+      ? planRaw.map(Number).filter((n: number) => n > 0)
+      : typeof planRaw === 'string' && planRaw.trim()
+        ? planRaw.split(',').map((s: string) => Number(s.trim())).filter((n: number) => n > 0)
+        : [];
+    if (rIds.length === 0 && planIds.length === 0) return false;
+    return rutaOFincasTienenCoordsPwa(rIds, planIds);
+  }, [modalRegistro, fincaFijadaParaModal, formCarga.fincaId, viajeActivo, fincas]);
+
+  const [fijandoCoordsPwa, setFijandoCoordsPwa] = useState(false);
+  const handleFijarCoordenadasFincaPwa = (fincaObj: any) => {
+    const fId = Number(fincaObj?.id || formCarga.fincaId || 0);
+    if (!fId || fId <= 0) {
+      toast.warning('Primero selecciona una finca para fijar sus coordenadas.');
+      return;
+    }
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      toast.error('Tu navegador no tiene disponible el servicio de ubicación.');
+      return;
+    }
+    setFijandoCoordsPwa(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        const codEmpresa = dispositivo?.empresaCodigo || 'EMP';
+        try {
+          setFincas((prev) => {
+            const next = prev.map((f) => (Number(f.id) === fId ? { ...f, latitud: lat, longitud: lng } : f));
+            try { localStorage.setItem('movil_fincas_cache', JSON.stringify(next)); } catch {}
+            return next;
+          });
+          if (fincaFijadaParaModal && Number(fincaFijadaParaModal.id) === fId) {
+            setFincaFijadaParaModal((prev: any) => (prev ? { ...prev, latitud: lat, longitud: lng } : prev));
+          }
+          await dbLocal.actualizarCoordenadasFincaCache(codEmpresa, fId, lat, lng).catch(() => {});
+          if (navigator.onLine) {
+            await mapaRutasApi.actualizarCoordenadasFinca(fId, { latitud: lat, longitud: lng }).catch(() => {});
+          }
+          toast.success(`✅ Coordenadas fijadas para ${fincaObj?.nombre || 'Finca'} (${lat.toFixed(5)}, ${lng.toFixed(5)})`);
+        } catch {
+          toast.error('No se pudieron guardar las coordenadas de la finca.');
+        } finally {
+          setFijandoCoordsPwa(false);
+        }
+      },
+      () => {
+        setFijandoCoordsPwa(false);
+        toast.error('No se pudo obtener la ubicación del teléfono. Verifica que el GPS esté encendido.');
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 15000 }
+    );
+  };
+
   const handleIniciarRutaAsignadaPwa = async () => {
     if (!viajeActivo || Number(viajeActivo.id) <= 0) return;
-    if (gpsObligatorioEmpresa) {
+    const usarGpsInicio = Boolean(gpsObligatorioEmpresa && ticketActualUsaGpsPwa);
+    if (usarGpsInicio) {
       const ok = await exigirGpsActivoChofer();
       if (!ok) return;
       const coords = await capturarGpsSilencioso(6000);
@@ -3245,16 +3360,17 @@ export const AppMovilPage: React.FC = () => {
       } catch {}
       return next;
     });
-    toast.success(gpsObligatorioEmpresa ? '🛰️ Ruta iniciada y GPS activado en vivo' : '▶️ Ruta iniciada');
+    toast.success(usarGpsInicio ? '🛰️ Ruta iniciada y GPS activado en vivo' : '▶️ Ruta iniciada');
   };
   const [mostrarMapaEnVivoAdmin, setMostrarMapaEnVivoAdmin] = useState(true);
   const ultimoEnvioGpsMsRef = useRef<number>(0);
 
-  // Seguimiento GPS al entrar a la app + continuo mientras el Chofer tenga un ticket abierto (solo si GPS obligatorio está activo)
+  // Seguimiento GPS al entrar a la app + continuo mientras el Chofer tenga un ticket abierto CON fincas que posean coordenadas
   useEffect(() => {
     const ticketId = viajeActivo?.id;
     if (
       !gpsObligatorioEmpresa ||
+      !ticketActualUsaGpsPwa ||
       !esChoferReal ||
       !tieneModuloMapaRutas ||
       !ticketId ||
@@ -3281,7 +3397,7 @@ export const AppMovilPage: React.FC = () => {
         })
         .catch(() => {});
     });
-  }, [gpsObligatorioEmpresa, esChoferReal, tieneModuloMapaRutas, viajeActivo?.id, viajeActivo?.procesoActualId]);
+  }, [gpsObligatorioEmpresa, ticketActualUsaGpsPwa, esChoferReal, tieneModuloMapaRutas, viajeActivo?.id, viajeActivo?.procesoActualId]);
 
   useEffect(() => {
     if (!dispositivo?.token) return;
@@ -3322,9 +3438,9 @@ export const AppMovilPage: React.FC = () => {
     };
   }, [dispositivo?.token]);
 
-  // Seguimiento GPS continuo mientras el Chofer tenga un ticket abierto (PWA)
+  // Seguimiento GPS continuo mientras el Chofer tenga un ticket abierto CON coordenadas (PWA)
   useEffect(() => {
-    if (!gpsObligatorioEmpresa || !esChoferReal || !viajeActivo || !esTicketAbiertoGps(viajeActivo) || Number(viajeActivo.id) <= 0) {
+    if (!gpsObligatorioEmpresa || !ticketActualUsaGpsPwa || !esChoferReal || !viajeActivo || !esTicketAbiertoGps(viajeActivo) || Number(viajeActivo.id) <= 0) {
       setGpsErrorBannerPwa(null);
       return;
     }
@@ -3364,7 +3480,7 @@ export const AppMovilPage: React.FC = () => {
         navigator.geolocation.clearWatch(watchId);
       } catch {}
     };
-  }, [gpsObligatorioEmpresa, esChoferReal, viajeActivo?.id, viajeActivo?.procesoActualId, viajeActivo?.estado]);
+  }, [gpsObligatorioEmpresa, ticketActualUsaGpsPwa, esChoferReal, viajeActivo?.id, viajeActivo?.procesoActualId, viajeActivo?.estado]);
 
   const exigirGpsActivoChofer = async (): Promise<boolean> => {
     if (!gpsObligatorioEmpresa || !esChoferReal) return true;
@@ -3404,7 +3520,7 @@ export const AppMovilPage: React.FC = () => {
   const [politicaGpsRequiereAceptacion, setPoliticaGpsRequiereAceptacion] = useState(false);
   const [politicaGpsAceptadaFecha, setPoliticaGpsAceptadaFecha] = useState<string | null>(null);
   const rolRequiereGpsPwa = Boolean(gpsObligatorioEmpresa && (esChoferReal || esAdminReal));
-  const gpsActivoEnRutaPwa = Boolean(gpsObligatorioEmpresa && esChoferReal && viajeActivo && esTicketAbiertoGps(viajeActivo));
+  const gpsActivoEnRutaPwa = Boolean(gpsObligatorioEmpresa && ticketActualUsaGpsPwa && esChoferReal && viajeActivo && esTicketAbiertoGps(viajeActivo));
   const prevGpsActivoPwaRef = useRef<boolean>(false);
 
   useEffect(() => {
@@ -3900,8 +4016,11 @@ export const AppMovilPage: React.FC = () => {
       setModalNuevoViajeChofer(false);
       return;
     }
-    const gpsOk = await exigirGpsActivoChofer();
-    if (!gpsOk) return;
+    const rutaCrearTieneCoords = Boolean(rutaNuevoViajeId && rutaOFincasTienenCoordsPwa([Number(rutaNuevoViajeId)]));
+    if (rutaCrearTieneCoords) {
+      const gpsOk = await exigirGpsActivoChofer();
+      if (!gpsOk) return;
+    }
     if (!choferEfectivoId) {
       toast.error('No se ha detectado el conductor asignado');
       return;
@@ -6778,11 +6897,15 @@ export const AppMovilPage: React.FC = () => {
   const handleGuardarCarga = async (e: React.FormEvent) => {
     e.preventDefault();
     if (guardandoCarga) return;
-    const gpsOk = await exigirGpsActivoChofer();
-    if (!gpsOk) return;
     if (!formCarga.fincaId) {
       toast.error('Selecciona una finca de la lista');
       return;
+    }
+    const fincaGuardarObj = fincas.find((f) => f.id === Number(formCarga.fincaId)) || fincaFijadaParaModal;
+    const fincaGuardarTieneCoords = fincaTieneCoordenadasPwa(fincaGuardarObj);
+    if (fincaGuardarTieneCoords) {
+      const gpsOk = await exigirGpsActivoChofer();
+      if (!gpsOk) return;
     }
     const litrosNum = Number(formCarga.litros);
     if (!litrosNum || litrosNum <= 0) {
@@ -6937,9 +7060,9 @@ export const AppMovilPage: React.FC = () => {
       const rawTicketId = viajeActivo?.id || viajeSeleccionadoId || (viajesChofer.length > 0 ? viajesChofer[0].id : 0);
       const ticketIdEfectivo = ticketsLocales.resolverId(rawTicketId) || rawTicketId;
 
-      // Privacidad GPS: solo capturar ubicación si GPS obligatorio está activo, módulo activo y ticket ABIERTO
+      // Privacidad GPS: solo capturar ubicación si la finca TIENE coordenadas válidas, GPS obligatorio está activo y ticket ABIERTO
       const gpsCaptura =
-        gpsObligatorioEmpresa && esChoferReal && tieneModuloMapaRutas && esTicketAbiertoGps(viajeActivo)
+        fincaTieneCoordenadasPwa(fincaSel) && gpsObligatorioEmpresa && esChoferReal && tieneModuloMapaRutas && esTicketAbiertoGps(viajeActivo)
           ? await capturarGpsSilencioso(2000)
           : null;
 
@@ -7552,8 +7675,10 @@ export const AppMovilPage: React.FC = () => {
   const handleSubmitEntregaDirecta = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!viajeActivo) return;
-    const gpsOk = await exigirGpsActivoChofer();
-    if (!gpsOk) return;
+    if (ticketActualUsaGpsPwa) {
+      const gpsOk = await exigirGpsActivoChofer();
+      if (!gpsOk) return;
+    }
 
     const totalLtsActual = totalLitrosCargados;
     const tieneFincasConLitros =
@@ -9069,8 +9194,8 @@ export const AppMovilPage: React.FC = () => {
 
       {/* CONTENIDO SEGÚN LA PESTAÑA ACTIVA */}
       <main style={{ padding: '16px', maxWidth: '600px', margin: '0 auto' }}>
-        {/* SEMÁFORO TRANSPARENTE DE PRIVACIDAD GPS (TELÉFONO PERSONAL) */}
-        {gpsObligatorioEmpresa && esChoferReal && !gpsErrorBannerPwa && (
+        {/* SEMÁFORO TRANSPARENTE DE PRIVACIDAD GPS: solo visible cuando el GPS está realmente activo en finca/ruta con coordenadas */}
+        {gpsObligatorioEmpresa && esChoferReal && !gpsErrorBannerPwa && gpsActivoEnRutaPwa && (
           <button
             type="button"
             onClick={() => setPoliticaGpsVisible(true)}
@@ -9100,8 +9225,8 @@ export const AppMovilPage: React.FC = () => {
           </button>
         )}
 
-        {/* BANNER ROJO BLOQUEANTE SI EL CHOFER APAGÓ EL GPS CON TICKET ABIERTO */}
-        {gpsObligatorioEmpresa && esChoferReal && gpsErrorBannerPwa && (
+        {/* BANNER ROJO BLOQUEANTE SI EL CHOFER APAGÓ EL GPS EN UNA FINCA/RUTA CON COORDENADAS */}
+        {gpsObligatorioEmpresa && esChoferReal && ticketActualUsaGpsPwa && gpsErrorBannerPwa && (
           <div
             style={{
               marginBottom: '12px',
@@ -10366,27 +10491,54 @@ export const AppMovilPage: React.FC = () => {
                                 Sin recolectar
                               </span>
                             ) : (
-                              <button
-                                type="button"
-                                onClick={() => abrirCargaParaFinca(f)}
-                                style={{
-                                  background: 'linear-gradient(135deg, #10b981, #059669)',
-                                  color: '#ffffff',
-                                  border: 'none',
-                                  borderRadius: '10px',
-                                  padding: '8px 14px',
-                                  fontSize: '12.5px',
-                                  fontWeight: 900,
-                                  cursor: 'pointer',
-                                  boxShadow: '0 3px 10px rgba(16, 185, 129, 0.35)',
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  gap: '6px',
-                                }}
-                              >
-                                <i className="fa-solid fa-faucet-drip text-[12px]"></i>
-                                <span>Cargar Leche</span>
-                              </button>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                {tieneCoordsValidasPwa(f.latitud, f.longitud) && (
+                                  <button
+                                    type="button"
+                                    onClick={(ev) => {
+                                      ev.stopPropagation();
+                                      abrirGoogleMapsFincaPwa(Number(f.latitud), Number(f.longitud));
+                                    }}
+                                    title={`Guiar con Google Maps hacia ${f.nombre}`}
+                                    style={{
+                                      background: '#0284c7',
+                                      color: '#ffffff',
+                                      border: 'none',
+                                      borderRadius: '10px',
+                                      padding: '8px 10px',
+                                      fontSize: '12px',
+                                      fontWeight: 900,
+                                      cursor: 'pointer',
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '4px',
+                                    }}
+                                  >
+                                    <span>🗺️ Maps</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => abrirCargaParaFinca(f)}
+                                  style={{
+                                    background: 'linear-gradient(135deg, #10b981, #059669)',
+                                    color: '#ffffff',
+                                    border: 'none',
+                                    borderRadius: '10px',
+                                    padding: '8px 14px',
+                                    fontSize: '12.5px',
+                                    fontWeight: 900,
+                                    cursor: 'pointer',
+                                    boxShadow: '0 3px 10px rgba(16, 185, 129, 0.35)',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: '6px',
+                                  }}
+                                >
+                                  <i className="fa-solid fa-faucet-drip text-[12px]"></i>
+                                  <span>Cargar Leche</span>
+                                </button>
+                              </div>
                             )}
                           </div>
                         </div>
@@ -11204,27 +11356,54 @@ export const AppMovilPage: React.FC = () => {
                                 Sin recolectar
                               </span>
                             ) : (
-                              <button
-                                type="button"
-                                onClick={() => abrirCargaParaFinca(f)}
-                                style={{
-                                  background: 'linear-gradient(135deg, #10b981, #059669)',
-                                  color: '#ffffff',
-                                  border: 'none',
-                                  borderRadius: '10px',
-                                  padding: '8px 14px',
-                                  fontSize: '12.5px',
-                                  fontWeight: 900,
-                                  cursor: 'pointer',
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: '6px',
-                                  boxShadow: '0 3px 10px rgba(16, 185, 129, 0.35)',
-                                }}
-                              >
-                                <i className="fa-solid fa-faucet-drip text-[12px]"></i>
-                                <span>Cargar Leche</span>
-                              </button>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                {tieneCoordsValidasPwa(f.latitud, f.longitud) && (
+                                  <button
+                                    type="button"
+                                    onClick={(ev) => {
+                                      ev.stopPropagation();
+                                      abrirGoogleMapsFincaPwa(Number(f.latitud), Number(f.longitud));
+                                    }}
+                                    title={`Guiar con Google Maps hacia ${f.nombre}`}
+                                    style={{
+                                      background: '#0284c7',
+                                      color: '#ffffff',
+                                      border: 'none',
+                                      borderRadius: '10px',
+                                      padding: '8px 10px',
+                                      fontSize: '12px',
+                                      fontWeight: 900,
+                                      cursor: 'pointer',
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '4px',
+                                    }}
+                                  >
+                                    <span>🗺️ Maps</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => abrirCargaParaFinca(f)}
+                                  style={{
+                                    background: 'linear-gradient(135deg, #10b981, #059669)',
+                                    color: '#ffffff',
+                                    border: 'none',
+                                    borderRadius: '10px',
+                                    padding: '8px 14px',
+                                    fontSize: '12.5px',
+                                    fontWeight: 900,
+                                    cursor: 'pointer',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '6px',
+                                    boxShadow: '0 3px 10px rgba(16, 185, 129, 0.35)',
+                                  }}
+                                >
+                                  <i className="fa-solid fa-faucet-drip text-[12px]"></i>
+                                  <span>Cargar Leche</span>
+                                </button>
+                              </div>
                             )}
                           </div>
                         </div>
@@ -18173,6 +18352,68 @@ export const AppMovilPage: React.FC = () => {
                   </select>
                 </div>
               )}
+
+              {/* Opciones de Maps y Fijar Coordenadas de la Finca (1:1 con App Expo) */}
+              {(() => {
+                const fincaModalActiva =
+                  fincaFijadaParaModal || fincas.find((x) => Number(x.id) === Number(formCarga.fincaId)) || null;
+                if (!fincaModalActiva) return null;
+                const fincaCatalogoMatch = fincas.find((x) => Number(x.id) === Number(fincaModalActiva.id));
+                const latM = fincaModalActiva.latitud ?? fincaCatalogoMatch?.latitud ?? null;
+                const lngM = fincaModalActiva.longitud ?? fincaCatalogoMatch?.longitud ?? null;
+                const tieneCoordsM = tieneCoordsValidasPwa(latM, lngM);
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '14px' }}>
+                    {tieneCoordsM && (
+                      <button
+                        type="button"
+                        onClick={() => abrirGoogleMapsFincaPwa(Number(latM), Number(lngM))}
+                        style={{
+                          width: '100%',
+                          padding: '10px 12px',
+                          borderRadius: '10px',
+                          border: 'none',
+                          background: '#0284c7',
+                          color: '#ffffff',
+                          fontSize: '12.5px',
+                          fontWeight: 900,
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: '6px',
+                        }}
+                      >
+                        <span>🗺️ Abrir en Google Maps ({fincaModalActiva.nombre})</span>
+                      </button>
+                    )}
+                    {!fincaFijadaParaModal?.soloLectura && (
+                      <button
+                        type="button"
+                        disabled={fijandoCoordsPwa}
+                        onClick={() => handleFijarCoordenadasFincaPwa(fincaModalActiva)}
+                        style={{
+                          width: '100%',
+                          padding: '9px 12px',
+                          borderRadius: '10px',
+                          border: tieneCoordsM ? '1.5px solid #86efac' : '1.5px solid #cbd5e1',
+                          background: tieneCoordsM ? '#ecfdf5' : '#f8fafc',
+                          color: tieneCoordsM ? '#065f46' : '#334155',
+                          fontSize: '12px',
+                          fontWeight: 800,
+                          cursor: fijandoCoordsPwa ? 'wait' : 'pointer',
+                        }}
+                      >
+                        {fijandoCoordsPwa
+                          ? '⏳ Obteniendo ubicación...'
+                          : tieneCoordsM
+                            ? `✅ Coordenadas de Finca (${Number(latM).toFixed(4)}, ${Number(lngM).toFixed(4)})`
+                            : '📍 Fijar Coordenadas de la Finca'}
+                      </button>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Fecha de Recolección: si hay un ticket activo asignado, se toma automáticamente su fecha y no se muestra el selector manual */}
               {viajeActivo ? (

@@ -1,5 +1,5 @@
 {
-  "version": "2.0.50",
+  "version": "2.0.51",
   "apkUrl": "https://transporte-base.vercel.app/downloads/trazalac-app-movil.apk",
-  "notas": "v2.0.50: Menú Inicio de Chofer más limpio — solo muestra tickets ABIERTOS en recolección; los tickets ya enviados a Receptoría o finalizados se consultan en la pestaña Receptoría."
+  "notas": "v2.0.51: Corrección de lentitud y bloqueo del botón Agregar Fincas — timeout estricto de 2.5s en GPS sin congelar botones, apertura instantánea de Recolección en segundo plano, eliminación de removeClippedSubviews en Android, coalescing de lecturas SQLite y montaje condicional de modales."
 }

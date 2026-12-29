@@ -11,6 +11,7 @@ import { AdminAdelantosMovilView } from './AdminAdelantosMovilView';
 import { AdminAbonosCompaniasMovilView } from './AdminAbonosCompaniasMovilView';
 import { AdminLiquidacionesMovilView } from './AdminLiquidacionesMovilView';
 import { AdminAccesosMovilView } from './AdminAccesosMovilView';
+import { NotificacionesConfigPanel } from '@/modules/sistema/NotificacionesConfigPanel';
 
 export type AdminGestionSeccion =
   | null
@@ -21,7 +22,8 @@ export type AdminGestionSeccion =
   | 'ADELANTOS'
   | 'ABONOS_COMPANIAS'
   | 'LIQUIDACIONES'
-  | 'ACCESOS';
+  | 'ACCESOS'
+  | 'NOTIFICACIONES';
 
 interface Props {
   seccionActiva: AdminGestionSeccion;
@@ -69,6 +71,7 @@ export const AdminGestionHub: React.FC<Props> = ({
   const verAbonos = tienePermiso('ABONOS_COMPANIAS_VER', 'COMPANIAS_VER', 'ADMINISTRACION_VER');
   const verLiquidaciones = tienePermiso('LIQUIDACIONES_VER', 'ADMINISTRACION_VER');
   const verAccesos = tienePermiso('USUARIOS_VER', 'ADMINISTRACION_VER');
+  const verNotificaciones = tienePermiso('CONFIGURACION_VER', 'ADMINISTRACION_VER');
 
   const cargarKpis = useCallback(async () => {
     setCargandoKpis(true);
@@ -237,6 +240,30 @@ export const AdminGestionHub: React.FC<Props> = ({
   }
   if (seccionActiva === 'ACCESOS' && verAccesos) {
     return <AdminAccesosMovilView onBack={() => onCambiarSeccion(null)} />;
+  }
+  if (seccionActiva === 'NOTIFICACIONES' && verNotificaciones) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+        <button
+          type="button"
+          onClick={() => onCambiarSeccion(null)}
+          style={{
+            alignSelf: 'flex-start',
+            background: '#0f172a',
+            color: '#f8fafc',
+            border: 'none',
+            borderRadius: '10px',
+            padding: '8px 14px',
+            fontSize: '12.5px',
+            fontWeight: 800,
+            cursor: 'pointer',
+          }}
+        >
+          ← Volver a Gestión
+        </button>
+        <NotificacionesConfigPanel compacto />
+      </div>
+    );
   }
 
   const rowCardStyle: React.CSSProperties = {
@@ -489,6 +516,24 @@ export const AdminGestionHub: React.FC<Props> = ({
               <div style={{ textAlign: 'right', flexShrink: 0 }}>
                 <div style={{ fontSize: '13.5px', fontWeight: 900, color: '#0284c7' }}>PIN 6D</div>
                 <div style={{ fontSize: '10px', fontWeight: 700, color: '#64748b' }}>Gestionar ›</div>
+              </div>
+            </button>
+          )}
+
+          {verNotificaciones && (
+            <button type="button" onClick={() => onCambiarSeccion('NOTIFICACIONES')} style={rowCardStyle}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: 1, minWidth: 0 }}>
+                <span style={{ width: '44px', height: '44px', borderRadius: '13px', background: '#fef3c7', color: '#b45309', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '20px', flexShrink: 0 }}>
+                  🔔
+                </span>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: '14.5px', fontWeight: 900, color: '#0f172a' }}>Notificaciones</div>
+                  <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>Personalizar Campana, Push y roles por evento</div>
+                </div>
+              </div>
+              <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                <div style={{ fontSize: '13px', fontWeight: 900, color: '#b45309' }}>Reglas</div>
+                <div style={{ fontSize: '10px', fontWeight: 700, color: '#64748b' }}>Configurar ›</div>
               </div>
             </button>
           )}

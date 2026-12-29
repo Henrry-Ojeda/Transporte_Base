@@ -246,7 +246,7 @@ namespace TrazaLac.API.Services
                 }
 
                 var tokensActivos = (await db.QueryAsync<PushTokenRow>(@"
-                    SELECT Token, AppVersion
+                    SELECT UsuarioId, Token, AppVersion
                     FROM TB_PUSH_TOKENS
                     WHERE Activo = 1
                       AND Token IS NOT NULL
@@ -268,13 +268,43 @@ namespace TrazaLac.API.Services
                     ["apkUrl"] = manifest.ApkUrl
                 };
 
+                // Respetar configuración personalizada de ACTUALIZACION_APP (Campana vs Push y Roles)
+                var cfgNotif = await TrazaLac.Infrastructure.Services.NotificacionesPoliticaHelper.ConstruirConfiguracionDesdeConexionAsync(db);
+                var reglaUpdate = cfgNotif.Eventos.FirstOrDefault(e =>
+                    string.Equals(e.Evento, TrazaLac.Infrastructure.Services.NotificacionesPoliticaHelper.EVT_ACTUALIZACION_APP, StringComparison.OrdinalIgnoreCase));
+                var permitirPushUpdate = reglaUpdate == null || (reglaUpdate.Habilitado && reglaUpdate.Push);
+                var permitirCampanaUpdate = reglaUpdate == null || (reglaUpdate.Habilitado && reglaUpdate.Campana);
+                HashSet<int>? usuariosPermitidosUpdate = null;
+                if (reglaUpdate != null && reglaUpdate.Habilitado && reglaUpdate.RolesIds.Count > 0)
+                {
+                    var rolesCodPermitidos = cfgNotif.Roles
+                        .Where(r => reglaUpdate.RolesIds.Contains(r.Id) && !string.IsNullOrWhiteSpace(r.Codigo))
+                        .Select(r => r.Codigo.ToUpperInvariant())
+                        .ToList();
+                    var idsPerm = await db.QueryAsync<int>(@"
+                        SELECT DISTINCT u.Id
+                        FROM TB_USUARIOS u
+                        LEFT JOIN TB_ROLES r ON (u.RolId = r.Id OR (u.RolId IS NULL AND UPPER(ISNULL(r.Codigo, '')) = UPPER(ISNULL(u.Rol, ''))))
+                        WHERE u.Activo = 1
+                          AND (r.Id IN @rIds OR UPPER(ISNULL(u.Rol, '')) IN @rCods)",
+                        new
+                        {
+                            rIds = reglaUpdate.RolesIds,
+                            rCods = rolesCodPermitidos.Count > 0 ? rolesCodPermitidos : new List<string> { "__NONE__" }
+                        });
+                    usuariosPermitidosUpdate = new HashSet<int>(idsPerm);
+                }
+
                 int enviados = 0;
                 int fallidos = 0;
                 int desactivados = 0;
 
+                if (permitirPushUpdate && (reglaUpdate == null || reglaUpdate.RolesIds.Count > 0))
+                {
                 foreach (var item in tokensElegibles)
                 {
                     if (ct.IsCancellationRequested) break;
+                    if (usuariosPermitidosUpdate != null && !usuariosPermitidosUpdate.Contains(item.UsuarioId)) continue;
 
                     var (ok, invalido, error) = await _fcmService.EnviarPushAsync(
                         item.Token,
@@ -303,29 +333,50 @@ namespace TrazaLac.API.Services
                         }
                     }
                 }
+                }
 
-                // Respaldo en la campana 🔔 (TB_NOTIFICACIONES_MOVIL) para todos los usuarios activos del tenant,
-                // así nadie pierde el aviso aunque Android duerma el push FCM o no tuviera señal en ese segundo.
+                // Respaldo en la campana 🔔 (TB_NOTIFICACIONES_MOVIL) solo si el canal Campana está habilitado para ACTUALIZACION_APP
                 int campanaInsertadas = 0;
                 try
                 {
-                    var tieneTablaNotif = await db.ExecuteScalarAsync<int?>(
-                        "SELECT CASE WHEN OBJECT_ID('TB_NOTIFICACIONES_MOVIL', 'U') IS NOT NULL THEN 1 ELSE 0 END") == 1;
+                    var tieneTablaNotif = permitirCampanaUpdate && (reglaUpdate == null || reglaUpdate.RolesIds.Count > 0) &&
+                        await db.ExecuteScalarAsync<int?>(
+                            "SELECT CASE WHEN OBJECT_ID('TB_NOTIFICACIONES_MOVIL', 'U') IS NOT NULL THEN 1 ELSE 0 END") == 1;
                     if (tieneTablaNotif)
                     {
-                        campanaInsertadas = await db.ExecuteAsync(@"
-                            INSERT INTO TB_NOTIFICACIONES_MOVIL (UsuarioId, Tipo, Titulo, Mensaje, FechaOperativa, ReferenciaId, Leido, CreatedAt)
-                            SELECT u.Id, 'ACTUALIZACION_APP', @Titulo, @Cuerpo, CAST(GETDATE() AS DATE), NULL, 0, GETDATE()
-                            FROM TB_USUARIOS u
-                            WHERE u.Activo = 1
-                              AND NOT EXISTS (
-                                  SELECT 1 FROM TB_NOTIFICACIONES_MOVIL n
-                                  WHERE n.UsuarioId = u.Id
-                                    AND n.Tipo = 'ACTUALIZACION_APP'
-                                    AND n.Titulo = @Titulo
-                                    AND n.CreatedAt >= DATEADD(hour, -24, GETDATE())
-                              );",
-                            new { Titulo = titulo, Cuerpo = cuerpo });
+                        if (usuariosPermitidosUpdate != null && usuariosPermitidosUpdate.Count > 0)
+                        {
+                            campanaInsertadas = await db.ExecuteAsync(@"
+                                INSERT INTO TB_NOTIFICACIONES_MOVIL (UsuarioId, Tipo, Titulo, Mensaje, FechaOperativa, ReferenciaId, Leido, CreatedAt)
+                                SELECT u.Id, 'ACTUALIZACION_APP', @Titulo, @Cuerpo, CAST(GETDATE() AS DATE), NULL, 0, GETDATE()
+                                FROM TB_USUARIOS u
+                                WHERE u.Activo = 1
+                                  AND u.Id IN @Ids
+                                  AND NOT EXISTS (
+                                      SELECT 1 FROM TB_NOTIFICACIONES_MOVIL n
+                                      WHERE n.UsuarioId = u.Id
+                                        AND n.Tipo = 'ACTUALIZACION_APP'
+                                        AND n.Titulo = @Titulo
+                                        AND n.CreatedAt >= DATEADD(hour, -24, GETDATE())
+                                  );",
+                                new { Titulo = titulo, Cuerpo = cuerpo, Ids = usuariosPermitidosUpdate.ToList() });
+                        }
+                        else if (usuariosPermitidosUpdate == null)
+                        {
+                            campanaInsertadas = await db.ExecuteAsync(@"
+                                INSERT INTO TB_NOTIFICACIONES_MOVIL (UsuarioId, Tipo, Titulo, Mensaje, FechaOperativa, ReferenciaId, Leido, CreatedAt)
+                                SELECT u.Id, 'ACTUALIZACION_APP', @Titulo, @Cuerpo, CAST(GETDATE() AS DATE), NULL, 0, GETDATE()
+                                FROM TB_USUARIOS u
+                                WHERE u.Activo = 1
+                                  AND NOT EXISTS (
+                                      SELECT 1 FROM TB_NOTIFICACIONES_MOVIL n
+                                      WHERE n.UsuarioId = u.Id
+                                        AND n.Tipo = 'ACTUALIZACION_APP'
+                                        AND n.Titulo = @Titulo
+                                        AND n.CreatedAt >= DATEADD(hour, -24, GETDATE())
+                                  );",
+                                new { Titulo = titulo, Cuerpo = cuerpo });
+                        }
                     }
                 }
                 catch (Exception exCamp)
@@ -395,6 +446,7 @@ namespace TrazaLac.API.Services
         private sealed record TenantTarget(string Codigo, string CadenaConexion);
         private sealed class PushTokenRow
         {
+            public int UsuarioId { get; set; }
             public string Token { get; set; } = string.Empty;
             public string? AppVersion { get; set; }
         }

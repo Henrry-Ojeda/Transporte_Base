@@ -226,6 +226,40 @@ namespace TrazaLac.Infrastructure.Repositories
                     controlRutaId
                 });
 
+            // Notificar según reglas de notificaciones configuradas para la empresa
+            try
+            {
+                int? chofId = viaje.UsuarioId != null ? Convert.ToInt32(viaje.UsuarioId) : (int?)null;
+                DateTime fechaV = viaje.Fecha != null ? (DateTime)viaje.Fecha : DateTime.Today;
+                var chofNom = chofId.HasValue
+                    ? (await connection.QueryFirstOrDefaultAsync<string>("SELECT ISNULL(NombreCompleto, Username) FROM TB_USUARIOS WHERE Id = @id", new { id = chofId.Value }) ?? "Chofer")
+                    : "Chofer";
+                var eventoNotif = tieneEntradaReceptoria
+                    ? TrazaLac.Infrastructure.Services.NotificacionesPoliticaHelper.EVT_ENVIADO_RECEPTORIA
+                    : TrazaLac.Infrastructure.Services.NotificacionesPoliticaHelper.EVT_TICKET_FINALIZADO;
+                var tipoDbNotif = tieneEntradaReceptoria ? "ENVIADO_RECEPTORIA" : "TICKET_FINALIZADO";
+                var tituloNotif = tieneEntradaReceptoria
+                    ? $"🏭 Ticket #{controlRutaId} enviado a Receptoría"
+                    : $"✅ Ticket #{controlRutaId} despachado a Compañía";
+                var msgNotif = tieneEntradaReceptoria
+                    ? $"{chofNom} envió el Ticket #{controlRutaId} ({totalDespachado:N0} L) hacia Receptoría."
+                    : $"{chofNom} completó entrega directa del Ticket #{controlRutaId} ({totalDespachado:N0} L) a Compañía.";
+
+                await TrazaLac.Infrastructure.Services.NotificacionesPoliticaHelper.DespacharEventoAsync(
+                    _connectionString,
+                    _fcmService,
+                    eventoNotif,
+                    tipoDbNotif,
+                    tituloNotif,
+                    msgNotif,
+                    fechaV,
+                    controlRutaId,
+                    actorUsuarioId: usuarioId,
+                    choferDuenoId: chofId,
+                    pushData: new Dictionary<string, string> { ["tipo"] = tipoDbNotif, ["ticketId"] = controlRutaId.ToString() });
+            }
+            catch { /* tolerante */ }
+
             // Los choferes ya no requieren permiso de "un solo uso" para crear tickets: no se revoca nada.
 
             return primerControlCompaniaId;

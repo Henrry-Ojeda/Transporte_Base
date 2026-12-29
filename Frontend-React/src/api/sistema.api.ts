@@ -535,4 +535,41 @@ export const sistemaApi = {
     const res = await apiClient.post('/configuracion/ocr-recibo-politica', { ocrReciboIaActivo });
     return res.data;
   },
+
+  getReglasNotificaciones: async (): Promise<{
+    roles: { id: number; codigo: string; nombre: string; esSoloPropios: boolean }[];
+    eventos: {
+      evento: string;
+      nombre: string;
+      descripcion: string;
+      categoria: string;
+      habilitado: boolean;
+      campana: boolean;
+      push: boolean;
+      rolesIds: number[];
+    }[];
+    esConfiguracionBase: boolean;
+    actualizadoPor?: string | null;
+    fechaActualizacion?: string | null;
+  }> => {
+    const res = await apiClient.get('/configuracion/notificaciones-reglas');
+    return res.data;
+  },
+
+  guardarReglasNotificaciones: async (
+    eventos: {
+      evento: string;
+      habilitado: boolean;
+      campana: boolean;
+      push: boolean;
+      rolesIds: number[];
+    }[]
+  ): Promise<{
+    success: boolean;
+    message?: string;
+    config?: any;
+  }> => {
+    const res = await apiClient.post('/configuracion/notificaciones-reglas', { eventos });
+    return res.data;
+  },
 };

@@ -7,6 +7,7 @@ import { finanzasApi } from '@/api/finanzas.api';
 import { useAuthStore } from '@/stores/authStore';
 import { SearchableSelect } from '@/components/common/SearchableSelect';
 import { DataTable, type ColumnDef } from '@/components/common/DataTable';
+import { NotificacionesConfigPanel } from './NotificacionesConfigPanel';
 import type { CicloSemanalDto, PreliquidacionFincaDto } from '@/types';
 
 export const ConfiguracionPage: React.FC = () => {
@@ -23,9 +24,9 @@ export const ConfiguracionPage: React.FC = () => {
   const [geminiApiKey, setGeminiApiKey] = useState<string>('');
   const [mostrarGeminiKey, setMostrarGeminiKey] = useState<boolean>(false);
   const [searchParams, setSearchParams] = useSearchParams();
-  const [subTab, setSubTab] = useState<'parametros' | 'gps' | 'tiposLeche' | 'navegacion' | 'licencia' | 'revertirPagos'>(() => {
+  const [subTab, setSubTab] = useState<'parametros' | 'gps' | 'notificaciones' | 'tiposLeche' | 'navegacion' | 'licencia' | 'revertirPagos'>(() => {
     const tabParam = searchParams.get('tab');
-    if (tabParam === 'gps' || tabParam === 'tiposLeche' || tabParam === 'navegacion' || tabParam === 'licencia' || tabParam === 'revertirPagos') {
+    if (tabParam === 'gps' || tabParam === 'notificaciones' || tabParam === 'tiposLeche' || tabParam === 'navegacion' || tabParam === 'licencia' || tabParam === 'revertirPagos') {
       return tabParam;
     }
     return 'parametros';
@@ -33,12 +34,12 @@ export const ConfiguracionPage: React.FC = () => {
 
   useEffect(() => {
     const tabParam = searchParams.get('tab');
-    if (tabParam === 'gps' || tabParam === 'tiposLeche' || tabParam === 'navegacion' || tabParam === 'licencia' || tabParam === 'revertirPagos' || tabParam === 'parametros') {
+    if (tabParam === 'gps' || tabParam === 'notificaciones' || tabParam === 'tiposLeche' || tabParam === 'navegacion' || tabParam === 'licencia' || tabParam === 'revertirPagos' || tabParam === 'parametros') {
       setSubTab(tabParam);
     }
   }, [searchParams]);
 
-  const cambiarSubTab = (next: 'parametros' | 'gps' | 'tiposLeche' | 'navegacion' | 'licencia' | 'revertirPagos') => {
+  const cambiarSubTab = (next: 'parametros' | 'gps' | 'notificaciones' | 'tiposLeche' | 'navegacion' | 'licencia' | 'revertirPagos') => {
     setSubTab(next);
     if (next === 'parametros') {
       setSearchParams({}, { replace: true });
@@ -632,6 +633,23 @@ export const ConfiguracionPage: React.FC = () => {
           }}
         >
           <i className="fa-solid fa-satellite-dish" style={{ marginRight: '6px' }}></i> Control GPS (Apps)
+        </button>
+        <button
+          type="button"
+          onClick={() => cambiarSubTab('notificaciones')}
+          className={`filter-pill ${subTab === 'notificaciones' ? 'active' : ''}`}
+          style={{
+            borderRadius: '8px',
+            fontWeight: 700,
+            padding: '8px 16px',
+            fontSize: '13px',
+            border: 'none',
+            background: subTab === 'notificaciones' ? '#d97706' : 'transparent',
+            color: subTab === 'notificaciones' ? '#ffffff' : '#b45309',
+            cursor: 'pointer',
+          }}
+        >
+          <i className="fa-solid fa-bell" style={{ marginRight: '6px' }}></i> Notificaciones
         </button>
         <button
           type="button"
@@ -1791,6 +1809,10 @@ export const ConfiguracionPage: React.FC = () => {
           </div>
         </div>
       )}
+      {/* =====================================================================
+          PESTAÑA: PERSONALIZACIÓN DE NOTIFICACIONES (WEB, PWA Y APP EXPO)
+          ===================================================================== */}
+      {subTab === 'notificaciones' && <NotificacionesConfigPanel />}
     </div>
   );
 };

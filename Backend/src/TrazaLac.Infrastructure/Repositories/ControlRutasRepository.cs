@@ -1012,6 +1012,55 @@ namespace TrazaLac.Infrastructure.Repositories
                 VALUES (@controlId, @procesoId, GETDATE(), @usuarioId, @observacion);",
                 new { controlId, procesoId, usuarioId, observacion });
 
+            if (rows > 0)
+            {
+                try
+                {
+                    int oldProc = Convert.ToInt32(control.ProcesoActualId ?? 1);
+                    var infoViaje = await connection.QueryFirstOrDefaultAsync<dynamic>(
+                        "SELECT UsuarioId, Fecha, TotalLitrosFinca FROM TB_CONTROL_RUTAS WHERE Id = @controlId",
+                        new { controlId });
+                    int? chofId = infoViaje?.UsuarioId != null ? Convert.ToInt32(infoViaje.UsuarioId) : (int?)null;
+                    DateTime fechaV = infoViaje?.Fecha != null ? (DateTime)infoViaje.Fecha : DateTime.Today;
+                    int totalLts = infoViaje?.TotalLitrosFinca != null ? Convert.ToInt32(infoViaje.TotalLitrosFinca) : 0;
+
+                    if (procesoId == 1 && oldProc > 1)
+                    {
+                        await TrazaLac.Infrastructure.Services.NotificacionesPoliticaHelper.DespacharEventoAsync(
+                            _connectionString, _fcmService,
+                            TrazaLac.Infrastructure.Services.NotificacionesPoliticaHelper.EVT_TICKET_DEVUELTO,
+                            "TICKET_DEVUELTO",
+                            $"↩️ Ticket #{controlId} devuelto a ruta",
+                            $"El Ticket #{controlId} fue devuelto a estado Abierto. {(string.IsNullOrWhiteSpace(observacion) ? "" : $"Motivo: {observacion}")}".Trim(),
+                            fechaV, controlId, usuarioId, chofId,
+                            new Dictionary<string, string> { ["tipo"] = "TICKET_DEVUELTO", ["ticketId"] = controlId.ToString() });
+                    }
+                    else if (procesoId == 2 && oldProc != 2)
+                    {
+                        await TrazaLac.Infrastructure.Services.NotificacionesPoliticaHelper.DespacharEventoAsync(
+                            _connectionString, _fcmService,
+                            TrazaLac.Infrastructure.Services.NotificacionesPoliticaHelper.EVT_ENVIADO_RECEPTORIA,
+                            "ENVIADO_RECEPTORIA",
+                            $"🏭 Ticket #{controlId} enviado a Receptoría",
+                            $"El Ticket #{controlId} ({totalLts:N0} L) pasó a Receptoría para verificación.",
+                            fechaV, controlId, usuarioId, chofId,
+                            new Dictionary<string, string> { ["tipo"] = "ENVIADO_RECEPTORIA", ["ticketId"] = controlId.ToString() });
+                    }
+                    else if (procesoId == 4 && oldProc != 4)
+                    {
+                        await TrazaLac.Infrastructure.Services.NotificacionesPoliticaHelper.DespacharEventoAsync(
+                            _connectionString, _fcmService,
+                            TrazaLac.Infrastructure.Services.NotificacionesPoliticaHelper.EVT_TICKET_FINALIZADO,
+                            "TICKET_FINALIZADO",
+                            $"✅ Ticket #{controlId} finalizado",
+                            $"El Ticket #{controlId} ({totalLts:N0} L) fue finalizado.",
+                            fechaV, controlId, usuarioId, chofId,
+                            new Dictionary<string, string> { ["tipo"] = "TICKET_FINALIZADO", ["ticketId"] = controlId.ToString() });
+                    }
+                }
+                catch { /* tolerante */ }
+            }
+
             return rows > 0;
         }
 
@@ -1582,82 +1631,32 @@ namespace TrazaLac.Infrastructure.Repositories
                         if (!string.IsNullOrWhiteSpace(rNom)) nombresRutas.Add(rNom);
                     }
 
-                    var rutasStr = nombresRutas.Any() ? string.Join(", ", nombresRutas) : "Ruta General";
+                    var rutasStr = nombresRutas.Any() ? string.Join(", ", nombresRutas) : "Ruta Libre";
+                    var choferNombre = await connection.QueryFirstOrDefaultAsync<string>(
+                        "SELECT ISNULL(NombreCompleto, Username) FROM TB_USUARIOS WHERE Id = @id",
+                        new { id = conductorEfectivo }) ?? "Chofer";
 
-                    var insertadasChofer = await connection.ExecuteAsync(@"
-                        IF NOT EXISTS (
-                            SELECT 1 FROM TB_NOTIFICACIONES_MOVIL WITH (UPDLOCK, HOLDLOCK)
-                            WHERE UsuarioId = @UsuarioId
-                              AND Tipo = 'RUTA_ASIGNADA'
-                              AND ReferenciaId = @ReferenciaId
-                              AND CreatedAt >= DATEADD(hour, -24, GETDATE())
-                        )
-                        INSERT INTO TB_NOTIFICACIONES_MOVIL (UsuarioId, Tipo, Titulo, Mensaje, FechaOperativa, ReferenciaId, Leido, CreatedAt)
-                        VALUES (@UsuarioId, 'RUTA_ASIGNADA', @Titulo, @Mensaje, @FechaOperativa, @ReferenciaId, 0, GETDATE())",
-                        new
-                        {
-                            UsuarioId = conductorEfectivo,
-                            Titulo = $"Nueva Ruta Asignada (Ticket #{nuevoId})",
-                            Mensaje = $"Se te asignó la recolección para el {fecha:dd/MM/yyyy}. Rutas: {rutasStr}. Ticket #{nuevoId}.",
-                            FechaOperativa = fecha,
-                            ReferenciaId = nuevoId
-                        });
+                    var esAsignacionParaOtro = conductorEfectivo != usuarioId;
+                    var tituloCrear = esAsignacionParaOtro
+                        ? $"🗺️ Nueva Ruta Asignada (Ticket #{nuevoId})"
+                        : $"🎫 Nuevo Ticket #{nuevoId}";
+                    var msgCrear = esAsignacionParaOtro
+                        ? $"Se asignó el Ticket #{nuevoId} ({rutasStr}) a {choferNombre} para el {fecha:dd/MM/yyyy}."
+                        : $"El chofer {choferNombre} creó el Ticket #{nuevoId} ({rutasStr}) para el {fecha:dd/MM/yyyy}.";
+                    var tipoDbCrear = esAsignacionParaOtro ? "RUTA_ASIGNADA" : "TICKET_CREADO";
 
-                    if (conductorEfectivo != usuarioId && insertadasChofer > 0)
-                    {
-                        DispararPushFcmBackground(
-                            new[] { conductorEfectivo },
-                            $"🗺️ Nueva Ruta Asignada (Ticket #{nuevoId})",
-                            $"Se te asignó la recolección para el {fecha:dd/MM/yyyy}. Rutas: {rutasStr}.",
-                            new Dictionary<string, string> { ["tipo"] = "RUTA_ASIGNADA", ["ticketId"] = nuevoId.ToString() });
-                    }
-
-                    // Notificar a Administradores SOLO cuando quien crea el ticket NO es un administrador (fue el chofer)
-                    var adminIds = (await connection.QueryAsync<int>(@"
-                        SELECT DISTINCT u.Id
-                        FROM TB_USUARIOS u
-                        LEFT JOIN TB_ROL_PERMISOS rp ON (u.RolId = rp.RolId OR (u.RolId IS NULL AND rp.RolId = (SELECT TOP 1 Id FROM TB_ROLES WHERE Codigo = u.Rol)))
-                        LEFT JOIN TB_PERMISOS p ON rp.PermisoId = p.Id
-                        WHERE u.Activo = 1
-                          AND (UPPER(ISNULL(u.Rol, '')) IN ('ADMIN', 'SUPERADMIN') OR (rp.Concedido = 1 AND p.Codigo = 'ADMINISTRACION_VER'))")).ToList();
-
-                    var actorEsAdmin = adminIds.Contains(usuarioId) ||
-                        string.Equals(rol, "ADMIN", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(rol, "SUPERADMIN", StringComparison.OrdinalIgnoreCase);
-
-                    if (!actorEsAdmin && adminIds.Any())
-                    {
-                        var choferNombre = await connection.QueryFirstOrDefaultAsync<string>(
-                            "SELECT ISNULL(NombreCompleto, Username) FROM TB_USUARIOS WHERE Id = @id",
-                            new { id = conductorEfectivo }) ?? "Chofer";
-
-                        var tituloAdmin = $"🎫 Nuevo Ticket #{nuevoId}";
-                        var msgAdmin = $"El chofer {choferNombre} creó el Ticket #{nuevoId} ({rutasStr}) para el {fecha:dd/MM/yyyy}.";
-                        var adminsInsertados = new List<int>();
-                        foreach (var aId in adminIds)
-                        {
-                            var ins = await connection.ExecuteAsync(@"
-                                IF NOT EXISTS (
-                                    SELECT 1 FROM TB_NOTIFICACIONES_MOVIL WITH (UPDLOCK, HOLDLOCK)
-                                    WHERE UsuarioId = @UsuarioId
-                                      AND Tipo = 'TICKET_CREADO'
-                                      AND ReferenciaId = @ReferenciaId
-                                      AND CreatedAt >= DATEADD(hour, -24, GETDATE())
-                                )
-                                INSERT INTO TB_NOTIFICACIONES_MOVIL (UsuarioId, Tipo, Titulo, Mensaje, FechaOperativa, ReferenciaId, Leido, CreatedAt)
-                                VALUES (@UsuarioId, 'TICKET_CREADO', @Titulo, @Mensaje, @FechaOperativa, @ReferenciaId, 0, GETDATE())",
-                                new { UsuarioId = aId, Titulo = tituloAdmin, Mensaje = msgAdmin, FechaOperativa = fecha, ReferenciaId = nuevoId });
-                            if (ins > 0) adminsInsertados.Add(aId);
-                        }
-                        if (adminsInsertados.Count > 0)
-                        {
-                            DispararPushFcmBackground(
-                                adminsInsertados,
-                                tituloAdmin,
-                                msgAdmin,
-                                new Dictionary<string, string> { ["tipo"] = "TICKET_CREADO", ["ticketId"] = nuevoId.ToString() });
-                        }
-                    }
+                    await TrazaLac.Infrastructure.Services.NotificacionesPoliticaHelper.DespacharEventoAsync(
+                        _connectionString,
+                        _fcmService,
+                        TrazaLac.Infrastructure.Services.NotificacionesPoliticaHelper.EVT_TICKET_CREADO,
+                        tipoDbCrear,
+                        tituloCrear,
+                        msgCrear,
+                        fecha,
+                        nuevoId,
+                        actorUsuarioId: usuarioId,
+                        choferDuenoId: conductorEfectivo,
+                        pushData: new Dictionary<string, string> { ["tipo"] = tipoDbCrear, ["ticketId"] = nuevoId.ToString() });
                 }
                 catch { /* Tolerante */ }
             }
@@ -1939,6 +1938,32 @@ namespace TrazaLac.Infrastructure.Repositories
                 VALUES (@controlRutaId, 2, DATEADD(hour, -4, GETUTCDATE()), @usuarioId, @obs);",
                 new { controlRutaId, usuarioId, obs = observacion ?? "Viaje despachado y enviado a ReceptorÃ­a" });
 
+            if (rows > 0)
+            {
+                try
+                {
+                    int? chofId = viaje.UsuarioId != null ? Convert.ToInt32(viaje.UsuarioId) : (int?)null;
+                    DateTime fechaV = viaje.Fecha != null ? (DateTime)viaje.Fecha : DateTime.Today;
+                    int totalLts = viaje.TotalLitrosFinca != null ? Convert.ToInt32(viaje.TotalLitrosFinca) : 0;
+                    var chofNom = chofId.HasValue
+                        ? (await connection.QueryFirstOrDefaultAsync<string>("SELECT ISNULL(NombreCompleto, Username) FROM TB_USUARIOS WHERE Id = @id", new { id = chofId.Value }) ?? "Chofer")
+                        : "Chofer";
+                    await TrazaLac.Infrastructure.Services.NotificacionesPoliticaHelper.DespacharEventoAsync(
+                        _connectionString,
+                        _fcmService,
+                        TrazaLac.Infrastructure.Services.NotificacionesPoliticaHelper.EVT_ENVIADO_RECEPTORIA,
+                        "ENVIADO_RECEPTORIA",
+                        $"🏭 Ticket #{controlRutaId} enviado a Receptoría",
+                        $"{chofNom} despachó el Ticket #{controlRutaId} con {totalLts:N0} L a Receptoría para verificación.",
+                        fechaV,
+                        controlRutaId,
+                        actorUsuarioId: usuarioId,
+                        choferDuenoId: chofId,
+                        pushData: new Dictionary<string, string> { ["tipo"] = "ENVIADO_RECEPTORIA", ["ticketId"] = controlRutaId.ToString() });
+                }
+                catch { /* tolerante */ }
+            }
+
             // Los choferes ya no requieren permiso para crear tickets: no se revoca nada al despachar.
 
             return rows > 0;
@@ -2142,6 +2167,28 @@ namespace TrazaLac.Infrastructure.Repositories
                         new { controlRutaId, valAntRec, valNueRec, motivo = string.IsNullOrWhiteSpace(dto.Observacion) ? "Recepción confirmada en silos de Receptoría" : dto.Observacion, usuarioId });
                 }
                 catch { }
+
+                if (rows > 0)
+                {
+                    try
+                    {
+                        int? chofId = viaje.UsuarioId != null ? Convert.ToInt32(viaje.UsuarioId) : (int?)null;
+                        DateTime fechaV = viaje.Fecha != null ? (DateTime)viaje.Fecha : DateTime.Today;
+                        await TrazaLac.Infrastructure.Services.NotificacionesPoliticaHelper.DespacharEventoAsync(
+                            _connectionString,
+                            _fcmService,
+                            TrazaLac.Infrastructure.Services.NotificacionesPoliticaHelper.EVT_TICKET_FINALIZADO,
+                            "TICKET_FINALIZADO",
+                            $"✅ Ticket #{controlRutaId} recibido y finalizado",
+                            $"Receptoría confirmó {dto.LitrosRecibidos:N0} L del Ticket #{controlRutaId} (Fincas: {totalFinca:N0} L).",
+                            fechaV,
+                            controlRutaId,
+                            actorUsuarioId: usuarioId,
+                            choferDuenoId: chofId,
+                            pushData: new Dictionary<string, string> { ["tipo"] = "TICKET_FINALIZADO", ["ticketId"] = controlRutaId.ToString() });
+                    }
+                    catch { /* tolerante */ }
+                }
 
                 return rows > 0;
             }
@@ -2541,6 +2588,27 @@ namespace TrazaLac.Infrastructure.Repositories
                 });
 
             // Los choferes ya no requieren permiso para crear tickets: no se revoca nada al finalizar.
+            if (rows > 0)
+            {
+                try
+                {
+                    int? chofId = viaje.UsuarioId != null ? Convert.ToInt32(viaje.UsuarioId) : (int?)null;
+                    DateTime fechaV = viaje.Fecha != null ? (DateTime)viaje.Fecha : DateTime.Today;
+                    await TrazaLac.Infrastructure.Services.NotificacionesPoliticaHelper.DespacharEventoAsync(
+                        _connectionString,
+                        _fcmService,
+                        TrazaLac.Infrastructure.Services.NotificacionesPoliticaHelper.EVT_TICKET_FINALIZADO,
+                        "TICKET_FINALIZADO",
+                        $"✅ Ticket #{controlRutaId} finalizado",
+                        $"El Ticket #{controlRutaId} fue auditado y finalizado ({estado}). Merma global: {merma:+0;-0;0} L.",
+                        fechaV,
+                        controlRutaId,
+                        actorUsuarioId: usuarioId,
+                        choferDuenoId: chofId,
+                        pushData: new Dictionary<string, string> { ["tipo"] = "TICKET_FINALIZADO", ["ticketId"] = controlRutaId.ToString() });
+                }
+                catch { /* tolerante */ }
+            }
 
             return rows > 0;
         }
@@ -2671,6 +2739,28 @@ namespace TrazaLac.Infrastructure.Repositories
                     valNue = $"Proceso {targetProcesoId} ({targetEstado})",
                     motivo = dto.Motivo.Trim()
                 });
+
+            if (rows > 0 && targetProcesoId == 1)
+            {
+                try
+                {
+                    int? chofId = viaje.UsuarioId != null ? Convert.ToInt32(viaje.UsuarioId) : (int?)null;
+                    DateTime fechaV = viaje.Fecha != null ? (DateTime)viaje.Fecha : DateTime.Today;
+                    await TrazaLac.Infrastructure.Services.NotificacionesPoliticaHelper.DespacharEventoAsync(
+                        _connectionString,
+                        _fcmService,
+                        TrazaLac.Infrastructure.Services.NotificacionesPoliticaHelper.EVT_TICKET_DEVUELTO,
+                        "TICKET_DEVUELTO",
+                        $"↩️ Ticket #{controlRutaId} devuelto al Chofer",
+                        $"El Ticket #{controlRutaId} fue devuelto a estado Abierto para corrección. Motivo: {dto.Motivo.Trim()}",
+                        fechaV,
+                        controlRutaId,
+                        actorUsuarioId: usuarioId,
+                        choferDuenoId: chofId,
+                        pushData: new Dictionary<string, string> { ["tipo"] = "TICKET_DEVUELTO", ["ticketId"] = controlRutaId.ToString() });
+                }
+                catch { /* tolerante */ }
+            }
 
             return rows > 0;
         }
@@ -3079,24 +3169,26 @@ namespace TrazaLac.Infrastructure.Repositories
             // Recalcular mÃ©tricas del ticket
             await _RecalcularMetricasTicketAsync(connection, controlRutaId, usuarioId);
 
-            // Notificar al conductor si aplica
-            if (viaje.UsuarioId != null)
+            // Notificar según reglas de notificaciones (evento RECOLECCION_RESETEADA)
+            try
             {
-                int chofId = (int)viaje.UsuarioId;
+                int? chofId = viaje.UsuarioId != null ? (int)viaje.UsuarioId : (int?)null;
                 string fNom = (string)rutaActual.FincaNombre;
-                try
-                {
-                    await connection.ExecuteAsync(@"
-                        INSERT INTO TB_NOTIFICACIONES_MOVIL (UsuarioId, Tipo, Titulo, Mensaje, FechaOperativa, ReferenciaId, Leido, CreatedAt)
-                        VALUES (@chofId, 'RECOLECCION_RESETEADA', 'ðŸ”„ Parada Marcada como Pendiente', @msg, GETDATE(), @controlRutaId, 0, GETDATE())",
-                        new { 
-                            chofId, 
-                            controlRutaId, 
-                            msg = $"La informaciÃ³n de \"{fNom}\" fue limpiada y colocada como NO RECOGIDA para tu recorrido en el Ticket #{controlRutaId}." 
-                        });
-                }
-                catch { /* Tolerante */ }
+                DateTime fechaV = viaje.Fecha != null ? (DateTime)viaje.Fecha : DateTime.Today;
+                await TrazaLac.Infrastructure.Services.NotificacionesPoliticaHelper.DespacharEventoAsync(
+                    _connectionString,
+                    _fcmService,
+                    TrazaLac.Infrastructure.Services.NotificacionesPoliticaHelper.EVT_RECOLECCION_RESETEADA,
+                    "RECOLECCION_RESETEADA",
+                    "🔄 Parada Marcada como Pendiente",
+                    $"La información de \"{fNom}\" fue limpiada y colocada como NO RECOGIDA en el Ticket #{controlRutaId}.",
+                    fechaV,
+                    controlRutaId,
+                    actorUsuarioId: usuarioId,
+                    choferDuenoId: chofId,
+                    pushData: new Dictionary<string, string> { ["tipo"] = "RECOLECCION_RESETEADA", ["ticketId"] = controlRutaId.ToString() });
             }
+            catch { /* Tolerante */ }
 
             return true;
         }

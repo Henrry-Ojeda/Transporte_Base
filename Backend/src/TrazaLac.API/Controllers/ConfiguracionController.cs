@@ -9,6 +9,7 @@ using TrazaLac.API.Security;
 using TrazaLac.Core.DTOs;
 using TrazaLac.Core.Interfaces;
 using TrazaLac.Infrastructure.Repositories;
+using TrazaLac.Infrastructure.Services;
 
 namespace TrazaLac.API.Controllers
 {
@@ -201,6 +202,49 @@ namespace TrazaLac.API.Controllers
                 message = req.OcrReciboIaActivo
                     ? "Verificación IA de recibos HABILITADA para esta empresa."
                     : "Verificación IA de recibos DESHABILITADA para esta empresa."
+            });
+        }
+
+        // ====================================================================
+        // REGLAS DE NOTIFICACIONES POR EVENTO, CANAL (CAMPANA / PUSH) Y ROL
+        // ====================================================================
+        [HttpGet("notificaciones-reglas")]
+        [RequirePermission("CONFIGURACION_VER", "ADMINISTRACION_VER")]
+        public async Task<IActionResult> ObtenerReglasNotificaciones()
+        {
+            var connStr = _tenantService.GetConnectionString();
+            var cfg = await NotificacionesPoliticaHelper.ObtenerConfiguracionAsync(connStr, ignorarCache: true);
+            return Ok(cfg);
+        }
+
+        [HttpPost("notificaciones-reglas")]
+        [RequirePermission("CONFIGURACION_VER", "USUARIOS_VER", "ADMINISTRACION_VER")]
+        public async Task<IActionResult> GuardarReglasNotificaciones([FromBody] GuardarReglasNotificacionesRequestDto req)
+        {
+            if (req?.Eventos == null || req.Eventos.Count == 0)
+                return BadRequest(new { message = "Debe enviar al menos una regla de notificación." });
+
+            var username = User.Identity?.Name ?? "SISTEMA";
+            var json = NotificacionesPoliticaHelper.SerializarReglas(req.Eventos);
+            var dto = new GuardarParametroDto
+            {
+                Clave = NotificacionesPoliticaHelper.CLAVE_PARAMETRO,
+                Valor = json,
+                Categoria = "NOTIFICACIONES",
+                Descripcion = "Reglas personalizadas de notificaciones por evento, canal (Campana Web/PWA/Expo vs Push móvil FCM) y roles de TB_ROLES."
+            };
+            var ok = await _configRepo.GuardarParametroAsync(dto, username);
+            if (!ok) return BadRequest(new { message = "No se pudo guardar la configuración de notificaciones." });
+
+            var connStr = _tenantService.GetConnectionString();
+            NotificacionesPoliticaHelper.InvalidarCache(connStr);
+            var updated = await NotificacionesPoliticaHelper.ObtenerConfiguracionAsync(connStr, ignorarCache: true);
+
+            return Ok(new
+            {
+                success = true,
+                message = "Configuración de notificaciones guardada. Aplica de inmediato en Web, PWA y App Expo.",
+                config = updated
             });
         }
 

@@ -127,71 +127,24 @@ namespace TrazaLac.Infrastructure.Repositories
                         var titulo = $"⚠️ Recibo de entrega no coincide — {compNom}";
                         var mensaje = $"Entrega #{controlCompaniaId} ({fechaOperativa:dd/MM/yyyy}): se registraron {litrosRegistrados:0.##} L, pero el recibo de {compNom} indica {ltsDetTxt}. Por favor validar en Receptoría.";
 
-                        // Notificar al chofer y a los usuarios con permiso de Receptoría/Admin
-                        var destinatarios = (await conn.QueryAsync<int>(@"
-                            SELECT DISTINCT u.Id
-                            FROM TB_USUARIOS u
-                            LEFT JOIN TB_ROLES r ON r.Nombre = u.Rol
-                            LEFT JOIN TB_ROL_PERMISOS rp ON rp.RolId = r.Id
-                            LEFT JOIN TB_PERMISOS p ON p.Id = rp.PermisoId
-                            WHERE u.Activo = 1
-                              AND (
-                                    u.Id = @choferId
-                                    OR UPPER(ISNULL(u.Rol, '')) IN ('ADMIN', 'SUPERADMIN', 'ADMINISTRADOR')
-                                    OR p.Codigo IN ('ENTREGAS_EDITAR', 'RECEPTORIA_VER')
-                              )",
-                            new { choferId })).Distinct().Where(x => x > 0).ToList();
-
-                        var usuariosNotificados = new List<int>();
-                        foreach (var uid in destinatarios)
-                        {
-                            var ins = await conn.ExecuteAsync(@"
-                                IF NOT EXISTS (
-                                    SELECT 1 FROM TB_NOTIFICACIONES_MOVIL WITH (UPDLOCK, HOLDLOCK)
-                                    WHERE UsuarioId = @UsuarioId
-                                      AND Tipo = 'OCR_RECIBO_COMPANIA_DISCREPANCIA'
-                                      AND ReferenciaId = @ReferenciaId
-                                      AND Mensaje = @Mensaje
-                                      AND CreatedAt >= DATEADD(hour, -24, GETDATE())
-                                )
-                                INSERT INTO TB_NOTIFICACIONES_MOVIL (UsuarioId, Tipo, Titulo, Mensaje, FechaOperativa, ReferenciaId, Leido, CreatedAt)
-                                VALUES (@UsuarioId, 'OCR_RECIBO_COMPANIA_DISCREPANCIA', @Titulo, @Mensaje, @FechaOperativa, @ReferenciaId, 0, GETDATE())",
-                                new
-                                {
-                                    UsuarioId = uid,
-                                    Titulo = titulo,
-                                    Mensaje = mensaje,
-                                    FechaOperativa = fechaOperativa,
-                                    ReferenciaId = controlCompaniaId
-                                });
-                            if (ins > 0) usuariosNotificados.Add(uid);
-                        }
-
-                        if (usuariosNotificados.Count > 0 && fcmSvc != null && fcmSvc.EstaConfigurado)
-                        {
-                            var tokens = (await conn.QueryAsync<string>(@"
-                                IF OBJECT_ID('TB_PUSH_TOKENS') IS NOT NULL
-                                    SELECT DISTINCT Token FROM TB_PUSH_TOKENS WHERE Activo = 1 AND UsuarioId IN @ids",
-                                new { ids = usuariosNotificados })).ToList();
-
-                            var payloadData = new Dictionary<string, string>
+                        await NotificacionesPoliticaHelper.DespacharEventoAsync(
+                            connStr,
+                            fcmSvc,
+                            NotificacionesPoliticaHelper.EVT_OCR_DISCREPANCIA,
+                            "OCR_RECIBO_COMPANIA_DISCREPANCIA",
+                            titulo,
+                            mensaje,
+                            fechaOperativa,
+                            controlCompaniaId,
+                            actorUsuarioId: null,
+                            choferDuenoId: choferId > 0 ? choferId : (int?)null,
+                            pushData: new Dictionary<string, string>
                             {
                                 ["tipo"] = "OCR_RECIBO_COMPANIA_DISCREPANCIA",
                                 ["controlCompaniaId"] = controlCompaniaId.ToString(),
                                 ["companiaId"] = companiaId.ToString()
-                            };
-
-                            foreach (var tk in tokens)
-                            {
-                                var (_, invalido, _) = await fcmSvc.EnviarPushAsync(tk, titulo, mensaje, payloadData);
-                                if (invalido)
-                                {
-                                    await conn.ExecuteAsync(
-                                        "UPDATE TB_PUSH_TOKENS SET Activo = 0, UpdatedAt = GETDATE() WHERE Token = @tk",
-                                        new { tk });
-                                }
-                            }
-                        }
+                            },
+                            permitirAutoNotificar: true);
                     }
                 }
                 catch { /* Nunca bloquear la confirmación de entrega */ }
@@ -536,8 +489,8 @@ namespace TrazaLac.Infrastructure.Repositories
                     connection);
             }
 
-            // NotificaciÃ³n automÃ¡tica al chofer de salida a compañía
-            if (id > 0 && dto.UsuarioId > 0)
+            // Notificación automática de salida a compañía según reglas configuradas
+            if (id > 0)
             {
                 try
                 {
@@ -545,17 +498,18 @@ namespace TrazaLac.Infrastructure.Repositories
                         "SELECT Nombre FROM TB_COMPANIAS WHERE Id = @companiaId",
                         new { companiaId = dto.CompaniaId }) ?? "compañía";
 
-                    await connection.ExecuteAsync(@"
-                        INSERT INTO TB_NOTIFICACIONES_MOVIL (UsuarioId, Tipo, Titulo, Mensaje, FechaOperativa, ReferenciaId, Leido, CreatedAt)
-                        VALUES (@UsuarioId, 'SALIDA_COMPANIA', @Titulo, @Mensaje, @FechaOperativa, @ReferenciaId, 0, GETDATE())",
-                        new
-                        {
-                            UsuarioId = dto.UsuarioId,
-                            Titulo = "Salida a Compañía Asignada",
-                            Mensaje = $"Tienes un traslado asignado a la compañía {compNombre} por {dto.LitrosDespachados:N0} Lts de leche {tipoLeche} para la fecha {fecha:dd/MM/yyyy}.",
-                            FechaOperativa = fecha,
-                            ReferenciaId = id
-                        });
+                    await NotificacionesPoliticaHelper.DespacharEventoAsync(
+                        _connectionString,
+                        _fcmService,
+                        NotificacionesPoliticaHelper.EVT_SALIDA_COMPANIA,
+                        "SALIDA_COMPANIA",
+                        "🚛 Salida a Compañía Asignada",
+                        $"Se emitió despacho a {compNombre} por {dto.LitrosDespachados:N0} Lts de leche {tipoLeche} ({fecha:dd/MM/yyyy}).",
+                        fecha,
+                        id,
+                        actorUsuarioId: creadoPor,
+                        choferDuenoId: dto.UsuarioId > 0 ? dto.UsuarioId : (int?)null,
+                        pushData: new Dictionary<string, string> { ["tipo"] = "SALIDA_COMPANIA", ["controlCompaniaId"] = id.ToString() });
                 }
                 catch { /* Tolerante */ }
             }
@@ -942,6 +896,34 @@ namespace TrazaLac.Infrastructure.Repositories
                 {
                     // Registro silencioso si falla actualizaciÃ³n secundaria
                 }
+            }
+
+            if (rows > 0)
+            {
+                try
+                {
+                    int? chofId = control.UsuarioId != null ? Convert.ToInt32(control.UsuarioId) : (int?)null;
+                    DateTime fechaV = control.Fecha != null ? (DateTime)control.Fecha : DateTime.Today;
+                    long refId = control.ControlRutaId != null ? Convert.ToInt64(control.ControlRutaId) : id;
+                    await NotificacionesPoliticaHelper.DespacharEventoAsync(
+                        _connectionString,
+                        _fcmService,
+                        NotificacionesPoliticaHelper.EVT_TICKET_FINALIZADO,
+                        "TICKET_FINALIZADO",
+                        $"✅ Entrega finalizada en {compDestino}",
+                        $"Se validó entrega en {compDestino} por {recibidos:N0} L (Dif: {diferencia:+0;-0;0} L).",
+                        fechaV,
+                        refId,
+                        actorUsuarioId: modificadoPor,
+                        choferDuenoId: chofId,
+                        pushData: new Dictionary<string, string>
+                        {
+                            ["tipo"] = "TICKET_FINALIZADO",
+                            ["ticketId"] = refId.ToString(),
+                            ["controlCompaniaId"] = id.ToString()
+                        });
+                }
+                catch { /* tolerante */ }
             }
 
             return rows > 0;

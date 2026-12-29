@@ -1,5 +1,6 @@
 import { formatFechaLocalYMD } from '@/utils/fechaLocal';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -6678,60 +6679,75 @@ export const RecoleccionRutasPage: React.FC = () => {
       )}
 
       {/* ========================================================================= */}
-      {/* MODAL 3: REGISTRAR PARADA EN FINCA (DENTRO DEL TICKET ABIERTO)            */}
+      {/* MODAL 3: REGISTRAR PARADA EN FINCA (PORTAL CENTRADO · CARBONO FLEET PRO)  */}
       {/* ========================================================================= */}
-      {modalRegistroFinca && viajeActivo && (
+      {modalRegistroFinca && viajeActivo && createPortal(
         <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 2000,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            background: 'rgba(15, 23, 42, 0.75)',
-            backdropFilter: 'blur(4px)',
-            padding: '24px 16px',
-            overflowY: 'auto',
+          className="tzl-af-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Agregar Finca al Ticket #${viajeActivo.codigoTicket || viajeActivo.id}`}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setModalRegistroFinca(false);
           }}
         >
-          <div
-            className="w-full max-w-xl bg-white rounded-2xl border border-slate-300 shadow-2xl overflow-hidden flex flex-col my-auto"
-            style={{ maxHeight: '92vh', position: 'relative' }}
-          >
-            {/* CABECERA CON GRADIENTE OSCURO PREMIUM */}
-            <div
-              className="p-5 flex items-center justify-between border-b border-white/10 shrink-0"
-              style={{ background: 'linear-gradient(135deg, #0f172a 0%, #1e293b 55%, #0369a1 100%)' }}
-            >
-              <div className="flex items-center gap-3.5">
-                <div
-                  className="w-11 h-11 rounded-xl flex items-center justify-center text-xl text-emerald-400 shrink-0 shadow-xs"
-                  style={{
-                    background: 'rgba(16, 185, 129, 0.18)',
-                    border: '1.5px solid rgba(52, 211, 153, 0.35)',
-                  }}
-                >
+          <div className="tzl-af-dialog">
+            {/* CABECERA EJECUTIVA CARBONO FLEET PRO */}
+            <div className="tzl-af-header">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
+                <div className="tzl-af-header-icon">
                   <i className="fa-solid fa-cow"></i>
                 </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h3 className="m-0 text-base font-extrabold text-white">
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#ffffff', letterSpacing: '-0.01em' }}>
                       Agregar Finca al Ticket #{viajeActivo.codigoTicket || viajeActivo.id}
                     </h3>
-                    <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 uppercase tracking-wider">
+                    <span
+                      style={{
+                        fontSize: '10px',
+                        fontWeight: 800,
+                        padding: '2px 8px',
+                        borderRadius: '999px',
+                        background: 'rgba(16, 185, 129, 0.2)',
+                        color: '#6ee7b7',
+                        border: '1px solid rgba(52, 211, 153, 0.35)',
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.05em',
+                      }}
+                    >
                       {viajeActivo.estado || 'ABIERTO'}
                     </span>
                   </div>
-                  <div className="flex items-center gap-2 mt-1 text-xs text-sky-200">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '4px', fontSize: '11.5px', color: '#cbd5e1', flexWrap: 'wrap' }}>
                     <span>
-                      <i className="fa-solid fa-user-tie text-sky-300 mr-1"></i>
-                      Chofer: <strong>{viajeActivo.choferNombre || viajeActivo.nombreConductor || 'Conductor'}</strong>
+                      <i className="fa-solid fa-user-tie" style={{ color: '#38bdf8', marginRight: '5px' }}></i>
+                      <strong style={{ color: '#f8fafc' }}>{viajeActivo.choferNombre || viajeActivo.nombreConductor || 'Conductor'}</strong>
                     </span>
-                    <span className="text-white/40">•</span>
+                    <span style={{ opacity: 0.4 }}>•</span>
                     <span>
-                      <i className="fa-solid fa-truck-moving text-sky-300 mr-1"></i>
+                      <i className="fa-solid fa-truck-moving" style={{ color: '#38bdf8', marginRight: '5px' }}></i>
                       {viajeActivo.camionPlaca || 'Cisterna'}
+                    </span>
+                    <span style={{ opacity: 0.4 }}>•</span>
+                    <span>
+                      <i className="fa-regular fa-calendar" style={{ color: '#34d399', marginRight: '5px' }}></i>
+                      {viajeActivo.fecha
+                        ? new Date(viajeActivo.fecha).toLocaleDateString('es-VE', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })
+                        : new Date().toLocaleDateString('es-VE')}
+                    </span>
+                    <span
+                      style={{
+                        fontSize: '10.5px',
+                        fontWeight: 700,
+                        padding: '1px 7px',
+                        borderRadius: '6px',
+                        background: 'rgba(56, 189, 248, 0.16)',
+                        color: '#bae6fd',
+                        border: '1px solid rgba(56, 189, 248, 0.25)',
+                      }}
+                    >
+                      Sem #{viajeActivo.cicloId || '-'}
                     </span>
                   </div>
                 </div>
@@ -6739,12 +6755,81 @@ export const RecoleccionRutasPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setModalRegistroFinca(false)}
-                className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/10 text-2xl transition-colors cursor-pointer"
                 title="Cerrar modal"
+                style={{
+                  width: '32px',
+                  height: '32px',
+                  borderRadius: '9px',
+                  border: '1px solid rgba(148, 163, 184, 0.22)',
+                  background: 'rgba(255, 255, 255, 0.06)',
+                  color: '#cbd5e1',
+                  fontSize: '18px',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
               >
                 &times;
               </button>
             </div>
+
+            {/* BARRA COMPACTA DE RUTA LOGÍSTICA */}
+            {(() => {
+              const parsedRutasActivas = (() => {
+                const obs = viajeActivo.observacion || '';
+                const match = obs.match(/\[RUTAS:([^\]]+)\]/);
+                if (match) {
+                  return match[1].split(',').map((id: string) => Number(id.trim())).filter((x: number) => x > 0);
+                }
+                return viajeActivo.rutaLogisticaId ? [Number(viajeActivo.rutaLogisticaId)] : [];
+              })();
+              const tieneRuta = parsedRutasActivas.length > 0;
+              const nombresRutas = parsedRutasActivas
+                .map((id: number) => rutasLogistica.find((r) => r.id === id)?.nombre || `Ruta #${id}`)
+                .join(', ');
+
+              return (
+                <div className="tzl-af-meta-bar">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                    <i
+                      className={`fa-solid ${tieneRuta ? 'fa-route' : 'fa-compass'}`}
+                      style={{ color: tieneRuta ? '#8b5cf6' : 'var(--af-muted)', fontSize: '13px' }}
+                    ></i>
+                    <span style={{ color: 'var(--af-text-sec)' }}>
+                      <strong style={{ color: 'var(--af-text)' }}>Ruta Logística:</strong>{' '}
+                      <span style={{ color: tieneRuta ? '#7c3aed' : 'var(--af-muted)', fontWeight: 700 }}>
+                        {tieneRuta ? nombresRutas : 'LIBRE (Sin ruta asignada)'}
+                      </span>
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModalRegistroFinca(false);
+                      abrirModalAsignarRutas(viajeActivo);
+                    }}
+                    style={{
+                      fontSize: '11.5px',
+                      fontWeight: 800,
+                      color: '#4f46e5',
+                      background: 'rgba(99, 102, 241, 0.12)',
+                      border: '1px solid rgba(99, 102, 241, 0.3)',
+                      padding: '4px 10px',
+                      borderRadius: '8px',
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                    }}
+                  >
+                    <i className="fa-solid fa-map-location-dot"></i>
+                    <span>{tieneRuta ? 'Cambiar Rutas' : '+ Asignar Rutas'}</span>
+                  </button>
+                </div>
+              );
+            })()}
 
             {/* FORMULARIO */}
             <form
@@ -6777,16 +6862,16 @@ export const RecoleccionRutasPage: React.FC = () => {
                   const nombreFinca = fincaObj?.nombre || fincaYaConfirmada.fincaNombre || `Finca #${formFinca.fincaId}`;
 
                   const result = await Swal.fire({
-                    title: '⚠️ Finca ya confirmada en otra ruta',
+                    title: 'Finca ya confirmada en otra ruta',
                     html: `
                       <div style="text-align: left; font-size: 13px; line-height: 1.6;">
                         <p>La finca <strong>${nombreFinca}</strong> ya tiene recolección confirmada hoy con otro camión / chofer:</p>
-                        <div style="background: #fef2f2; border: 1.5px solid #fecaca; border-radius: 8px; padding: 10px 14px; margin: 12px 0;">
-                          <div>👤 <strong>Chofer:</strong> ${nombreChoferOtro}</div>
-                          <div>🎫 <strong>Ticket:</strong> #${fincaYaConfirmada.controlRutaId}</div>
-                          <div>🥛 <strong>Litros Confirmados:</strong> ${litrosOtro.toLocaleString()} Lts</div>
+                        <div style="background: rgba(239,68,68,0.08); border: 1.5px solid rgba(239,68,68,0.3); border-radius: 10px; padding: 10px 14px; margin: 12px 0;">
+                          <div><strong>Chofer:</strong> ${nombreChoferOtro}</div>
+                          <div><strong>Ticket:</strong> #${fincaYaConfirmada.controlRutaId}</div>
+                          <div><strong>Litros Confirmados:</strong> ${litrosOtro.toLocaleString()} Lts</div>
                         </div>
-                        <p style="color: #b91c1c; font-weight: 700; margin-bottom: 0;">
+                        <p style="color: #dc2626; font-weight: 700; margin-bottom: 0;">
                           ¿Está seguro que desea confirmar y agregar litros a esta misma finca para este chofer?
                         </p>
                       </div>
@@ -6806,120 +6891,19 @@ export const RecoleccionRutasPage: React.FC = () => {
 
                 guardarRecoleccionModalMutation.mutate(formFinca);
               }}
-              className="flex flex-col flex-1 overflow-hidden"
+              style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' }}
             >
-              <div className="p-5 md:p-6 overflow-y-auto space-y-4 flex-1">
-                {/* 1. BANNER ELEGANTE DE FECHA OPERATIVA Y ASOCIACIÓN AL TICKET */}
-                <div className="bg-gradient-to-r from-sky-50 to-indigo-50 border-[1.5px] border-sky-200 rounded-xl p-3.5 flex items-center justify-between gap-3 shadow-2xs">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-sky-600 text-white flex items-center justify-center text-lg shadow-xs shrink-0">
-                      <i className="fa-regular fa-calendar-days"></i>
-                    </div>
-                    <div>
-                      <div className="text-[11px] font-black text-sky-800 uppercase tracking-wider flex items-center gap-1.5">
-                        <span>Fecha de Carga / Recolección</span>
-                        <span className="text-[10px] bg-sky-200/80 text-sky-900 px-1.5 py-0.2 rounded font-bold">Asociada al Ticket</span>
-                      </div>
-                      <div className="text-sm font-extrabold text-slate-900 mt-0.5 flex items-center gap-2">
-                        <span>
-                          {viajeActivo.fecha
-                            ? new Date(viajeActivo.fecha).toLocaleDateString('es-VE', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })
-                            : new Date().toLocaleDateString('es-VE')}
-                        </span>
-                        <span className="inline-block text-[11px] font-bold px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 border border-indigo-200">
-                          Semana #{viajeActivo.cicloId || '-'}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="hidden sm:block text-right">
-                    <span className="text-[10.5px] font-bold text-slate-500 block">Identificador</span>
-                    <span className="font-mono text-xs font-black text-sky-700 bg-white px-2 py-0.5 rounded border border-sky-200 shadow-2xs">
-                      TKT-#{viajeActivo.id}
+              <div className="tzl-af-body">
+                {/* FILA 1: FINCA GANADERA (ANCHO COMPLETO) */}
+                <div>
+                  <label className="tzl-af-label">
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                      <i className="fa-solid fa-location-dot" style={{ color: '#10b981' }}></i>
+                      <span>Finca Ganadera *</span>
                     </span>
-                  </div>
-                </div>
-
-                {/* 1.1 BANNER DE RUTA LOGÍSTICA CON BOTÓN DE ASIGNAR / CAMBIAR */}
-                {(() => {
-                  const parsedRutasActivas = (() => {
-                    const obs = viajeActivo.observacion || '';
-                    const match = obs.match(/\[RUTAS:([^\]]+)\]/);
-                    if (match) {
-                      return match[1].split(',').map((id: string) => Number(id.trim())).filter((x: number) => x > 0);
-                    }
-                    return viajeActivo.rutaLogisticaId ? [Number(viajeActivo.rutaLogisticaId)] : [];
-                  })();
-                  const tieneRuta = parsedRutasActivas.length > 0;
-                  const nombresRutas = parsedRutasActivas
-                    .map((id: number) => rutasLogistica.find((r) => r.id === id)?.nombre || `Ruta #${id}`)
-                    .join(', ');
-
-                  return (
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        padding: '10px 14px',
-                        background: tieneRuta ? '#faf5ff' : '#f8fafc',
-                        border: `1.5px solid ${tieneRuta ? '#d8b4fe' : '#e2e8f0'}`,
-                        borderRadius: '12px',
-                        flexWrap: 'wrap',
-                        gap: '8px',
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px' }}>
-                        <i
-                          className={`fa-solid ${tieneRuta ? 'fa-route' : 'fa-compass'}`}
-                          style={{ color: tieneRuta ? '#9333ea' : '#64748b', fontSize: '14px' }}
-                        ></i>
-                        <span>
-                          <strong style={{ color: '#1e293b' }}>Ruta Logística: </strong>
-                          <span style={{ color: tieneRuta ? '#7e22ce' : '#64748b', fontWeight: 700 }}>
-                            {tieneRuta ? nombresRutas : 'Modo Libre (Sin Ruta Asignada)'}
-                          </span>
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setModalRegistroFinca(false);
-                          abrirModalAsignarRutas(viajeActivo);
-                        }}
-                        style={{
-                          fontSize: '11.5px',
-                          fontWeight: 800,
-                          color: '#4f46e5',
-                          background: '#eef2ff',
-                          border: '1px solid #c7d2fe',
-                          padding: '4px 10px',
-                          borderRadius: '7px',
-                          cursor: 'pointer',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '5px',
-                        }}
-                      >
-                        <i className="fa-solid fa-map-location-dot"></i>
-                        {tieneRuta ? 'Cambiar / Agregar Rutas' : '+ Asignar Rutas al Ticket'}
-                      </button>
-                    </div>
-                  );
-                })()}
-
-                {/* 2. FINCA GANADERA */}
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-800 flex items-center justify-between">
-                    <span className="flex items-center gap-1.5">
-                      <i className="fa-solid fa-location-dot text-emerald-600"></i>
-                      Finca Ganadera *
-                    </span>
-                    {formFinca.fincaId > 0 && (
-                      <span className="text-[11px] text-slate-500 font-medium">
-                        {fincas.find((f) => f.id === formFinca.fincaId)?.propietario
-                          ? `Productor: ${fincas.find((f) => f.id === formFinca.fincaId)?.propietario}`
-                          : ''}
+                    {formFinca.fincaId > 0 && fincas.find((f) => f.id === formFinca.fincaId)?.propietario && (
+                      <span style={{ fontSize: '11px', color: 'var(--af-muted)', fontWeight: 600 }}>
+                        Productor: <strong style={{ color: 'var(--af-text-sec)' }}>{fincas.find((f) => f.id === formFinca.fincaId)?.propietario}</strong>
                       </span>
                     )}
                   </label>
@@ -6951,7 +6935,7 @@ export const RecoleccionRutasPage: React.FC = () => {
                   />
                 </div>
 
-                {/* 3. LITROS RECOLECTADOS & TIPO DE LECHE */}
+                {/* FILA 2: LITROS RECOLECTADOS + TIPO DE LECHE (2 COLUMNAS) */}
                 {(() => {
                   const fSel = fincas.find((f) => Number(f.id) === Number(formFinca.fincaId));
                   const paradasTicketAct = viajeActivo ? (fincasTicketsMap[viajeActivo.id] || []) : [];
@@ -6959,224 +6943,314 @@ export const RecoleccionRutasPage: React.FC = () => {
                     .filter((p: any) => Number(p.fincaId || p.FincaId) === Number(formFinca.fincaId) && Number(p.litros || p.Litros || 0) > 0)
                     .map((p: any) => String(p.tipoLeche || p.TipoLeche || 'VACA'));
                   const permisosTl = getEstadoTipoLecheEnTicket(fSel, tiposUsados, { tieneModuloBufala: hasBufala });
-                  return (
-                <div className={`grid ${hasBufala ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'} gap-3.5`}>
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5 min-h-[22px] whitespace-nowrap">
-                      <i className="fa-solid fa-faucet-drip text-blue-600"></i>
-                      Litros Recolectados *
-                    </label>
-                    <div className="relative">
-                      <input
-                        type="number"
-                        value={formFinca.litros}
-                        onChange={(e) => setFormFinca({ ...formFinca, litros: e.target.value })}
-                        className="w-full h-11 pl-3 pr-12 rounded-xl border-[1.5px] border-slate-300 focus:border-blue-600 focus:ring-2 focus:ring-blue-100 font-mono font-black text-lg text-slate-900 transition-all placeholder:text-slate-400 placeholder:font-normal"
-                        placeholder="Ej: 450"
-                        min="1"
-                        required
-                        autoFocus
-                      />
-                      <div className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-black text-slate-400 pointer-events-none">
-                        LTS
-                      </div>
-                    </div>
-                  </div>
 
-                  {hasBufala && (
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-bold text-slate-800 flex items-center justify-between gap-1.5 min-h-[22px]">
-                        <span className="flex items-center gap-1.5 whitespace-nowrap">
-                          <i className="fa-solid fa-cow text-sky-600"></i>
-                          Tipo de Leche *
-                        </span>
-                        {formFinca.fincaId > 0 && (
+                  return (
+                    <div className={hasBufala ? 'tzl-af-grid-2' : ''}>
+                      <div>
+                        <label className="tzl-af-label">
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                            <i className="fa-solid fa-droplet" style={{ color: '#0284c7' }}></i>
+                            <span>Litros Recolectados *</span>
+                          </span>
+                        </label>
+                        <div style={{ position: 'relative' }}>
+                          <input
+                            type="number"
+                            value={formFinca.litros}
+                            onChange={(e) => setFormFinca({ ...formFinca, litros: e.target.value })}
+                            className="tzl-af-input"
+                            style={{ paddingRight: '52px', fontSize: '18px', fontWeight: 900, fontVariantNumeric: 'tabular-nums' }}
+                            placeholder="Ej: 450"
+                            min="1"
+                            required
+                            autoFocus
+                          />
                           <span
-                            title={permisosTl.etiquetaEstado}
-                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap shrink-0 ${
-                              permisosTl.ambosRegistrados
-                                ? 'text-rose-700 bg-rose-50 border border-rose-200'
-                                : permisosTl.yaTieneVaca || permisosTl.yaTieneBufala
-                                  ? 'text-amber-800 bg-amber-50 border border-amber-200'
-                                  : 'text-slate-600 bg-slate-100'
-                            }`}
+                            style={{
+                              position: 'absolute',
+                              right: '14px',
+                              top: '50%',
+                              transform: 'translateY(-50%)',
+                              fontSize: '11px',
+                              fontWeight: 900,
+                              color: 'var(--af-muted)',
+                              pointerEvents: 'none',
+                            }}
                           >
-                            {permisosTl.etiquetaEstado}
+                            LTS
                           </span>
-                        )}
-                      </label>
-                      {permisosTl.esDual ? (
-                        <div className="grid grid-cols-2 gap-2 h-11">
-                          <button
-                            type="button"
-                            disabled={!permisosTl.permiteVaca}
-                            onClick={() => permisosTl.permiteVaca && setFormFinca({ ...formFinca, tipoLeche: 'VACA' })}
-                            title={permisosTl.motivoBloqueoVaca}
-                            className={`h-full rounded-xl border-[1.5px] font-bold text-xs flex items-center justify-center gap-1.5 transition-all ${
-                              !permisosTl.permiteVaca
-                                ? 'bg-slate-100 border-slate-200 text-slate-300 cursor-not-allowed opacity-50'
-                                : formFinca.tipoLeche === 'VACA'
-                                  ? 'bg-blue-50 border-blue-500 text-blue-800 shadow-2xs font-extrabold ring-1 ring-blue-500/20 cursor-pointer'
-                                  : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer'
-                            }`}
-                          >
-                            <span>🥛</span>
-                            <span>Vaca</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={!permisosTl.permiteBufala}
-                            onClick={() => permisosTl.permiteBufala && setFormFinca({ ...formFinca, tipoLeche: 'BUFALA' })}
-                            title={permisosTl.motivoBloqueoBufala}
-                            className={`h-full rounded-xl border-[1.5px] font-bold text-xs flex items-center justify-center gap-1.5 transition-all ${
-                              !permisosTl.permiteBufala
-                                ? 'bg-slate-100 border-slate-200 text-slate-300 cursor-not-allowed opacity-50'
-                                : formFinca.tipoLeche === 'BUFALA'
-                                  ? 'bg-purple-50 border-purple-500 text-purple-800 shadow-2xs font-extrabold ring-1 ring-purple-500/20 cursor-pointer'
-                                  : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer'
-                            }`}
-                          >
-                            <span>🐃</span>
-                            <span>Búfala</span>
-                          </button>
                         </div>
-                      ) : (
-                        <div
-                          className={`h-11 rounded-xl border-[1.5px] font-extrabold text-xs flex items-center justify-center gap-1.5 ${
-                            permisosTl.defaultTipo === 'BUFALA'
-                              ? 'bg-purple-50 border-purple-300 text-purple-800'
-                              : 'bg-blue-50 border-blue-300 text-blue-800'
-                          }`}
-                        >
-                          <span>{permisosTl.defaultTipo === 'BUFALA' ? '🐃' : '🥛'}</span>
-                          <span>
-                            {permisosTl.defaultTipo === 'BUFALA'
-                              ? 'Leche de Búfala (Fijo por finca)'
-                              : 'Leche de Vaca (Fijo por finca)'}
-                          </span>
+                      </div>
+
+                      {hasBufala && (
+                        <div>
+                          <label className="tzl-af-label">
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                              <i className="fa-solid fa-cow" style={{ color: '#0ea5e9' }}></i>
+                              <span>Tipo de Leche *</span>
+                            </span>
+                            {formFinca.fincaId > 0 && (
+                              <span
+                                title={permisosTl.etiquetaEstado}
+                                style={{
+                                  fontSize: '10px',
+                                  fontWeight: 800,
+                                  padding: '1px 7px',
+                                  borderRadius: '999px',
+                                  background: permisosTl.ambosRegistrados
+                                    ? 'rgba(239,68,68,0.14)'
+                                    : permisosTl.yaTieneVaca || permisosTl.yaTieneBufala
+                                      ? 'rgba(245,158,11,0.15)'
+                                      : 'rgba(148,163,184,0.16)',
+                                  color: permisosTl.ambosRegistrados
+                                    ? '#dc2626'
+                                    : permisosTl.yaTieneVaca || permisosTl.yaTieneBufala
+                                      ? '#b45309'
+                                      : 'var(--af-muted)',
+                                }}
+                              >
+                                {permisosTl.etiquetaEstado}
+                              </span>
+                            )}
+                          </label>
+                          {permisosTl.esDual ? (
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', height: '44px' }}>
+                              <button
+                                type="button"
+                                disabled={!permisosTl.permiteVaca}
+                                onClick={() => permisosTl.permiteVaca && setFormFinca({ ...formFinca, tipoLeche: 'VACA' })}
+                                title={permisosTl.motivoBloqueoVaca}
+                                style={{
+                                  height: '100%',
+                                  borderRadius: '11px',
+                                  border: formFinca.tipoLeche === 'VACA' && permisosTl.permiteVaca ? '1.5px solid #0284c7' : '1.5px solid var(--af-border-strong)',
+                                  background: formFinca.tipoLeche === 'VACA' && permisosTl.permiteVaca ? 'rgba(2, 132, 199, 0.12)' : 'var(--af-input-bg)',
+                                  color: formFinca.tipoLeche === 'VACA' && permisosTl.permiteVaca ? '#0284c7' : 'var(--af-text-sec)',
+                                  fontWeight: 800,
+                                  fontSize: '12.5px',
+                                  cursor: permisosTl.permiteVaca ? 'pointer' : 'not-allowed',
+                                  opacity: permisosTl.permiteVaca ? 1 : 0.45,
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  gap: '6px',
+                                }}
+                              >
+                                <span>🥛</span>
+                                <span>Vaca</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!permisosTl.permiteBufala}
+                                onClick={() => permisosTl.permiteBufala && setFormFinca({ ...formFinca, tipoLeche: 'BUFALA' })}
+                                title={permisosTl.motivoBloqueoBufala}
+                                style={{
+                                  height: '100%',
+                                  borderRadius: '11px',
+                                  border: formFinca.tipoLeche === 'BUFALA' && permisosTl.permiteBufala ? '1.5px solid #7c3aed' : '1.5px solid var(--af-border-strong)',
+                                  background: formFinca.tipoLeche === 'BUFALA' && permisosTl.permiteBufala ? 'rgba(124, 58, 237, 0.12)' : 'var(--af-input-bg)',
+                                  color: formFinca.tipoLeche === 'BUFALA' && permisosTl.permiteBufala ? '#7c3aed' : 'var(--af-text-sec)',
+                                  fontWeight: 800,
+                                  fontSize: '12.5px',
+                                  cursor: permisosTl.permiteBufala ? 'pointer' : 'not-allowed',
+                                  opacity: permisosTl.permiteBufala ? 1 : 0.45,
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  gap: '6px',
+                                }}
+                              >
+                                <span>🐃</span>
+                                <span>Búfala</span>
+                              </button>
+                            </div>
+                          ) : (
+                            <div
+                              style={{
+                                height: '44px',
+                                borderRadius: '11px',
+                                border: permisosTl.defaultTipo === 'BUFALA' ? '1.5px solid rgba(124, 58, 237, 0.45)' : '1.5px solid rgba(2, 132, 199, 0.4)',
+                                background: permisosTl.defaultTipo === 'BUFALA' ? 'rgba(124, 58, 237, 0.1)' : 'rgba(2, 132, 199, 0.09)',
+                                color: permisosTl.defaultTipo === 'BUFALA' ? '#7c3aed' : '#0284c7',
+                                fontWeight: 800,
+                                fontSize: '12.5px',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                gap: '7px',
+                              }}
+                            >
+                              <i className="fa-solid fa-lock" style={{ fontSize: '11px', opacity: 0.75 }}></i>
+                              <span>{permisosTl.defaultTipo === 'BUFALA' ? '🐃 Búfala (Fijo por finca)' : '🥛 Vaca (Fijo por finca)'}</span>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
-                  )}
-                </div>
                   );
                 })()}
 
-                {/* 4. OPCIONES OPERATIVAS: CALIDAD (Diferir Litros removido de captura en ruta) */}
-                <div className="space-y-2.5 pt-1">
-                  {/* OPCIÓN LECHE ÁCIDA */}
-                  <div
-                    onClick={() => setFormFinca({ ...formFinca, esAcida: !formFinca.esAcida })}
-                    className={`p-3.5 rounded-xl border-[1.5px] transition-all cursor-pointer select-none ${
-                      formFinca.esAcida
-                        ? 'bg-rose-50/90 border-rose-400 shadow-xs'
-                        : 'bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50/50'
-                    }`}
-                  >
-                    <div className="flex items-start gap-3">
-                      <input
-                        type="checkbox"
-                        checked={formFinca.esAcida}
-                        onChange={(e) => setFormFinca({ ...formFinca, esAcida: e.target.checked })}
-                        onClick={(e) => e.stopPropagation()}
-                        className="w-5 h-5 rounded border-slate-300 text-rose-600 focus:ring-rose-500 mt-0.5 cursor-pointer"
-                      />
-                      <div className="flex-1">
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-black text-rose-950 flex items-center gap-1.5">
-                            <i className="fa-solid fa-triangle-exclamation text-rose-600"></i>
-                            ¿Es Leche Ácida / Deteriorada?
-                          </span>
-                          <span
-                            className={`text-[10px] font-extrabold px-2 py-0.5 rounded-md uppercase tracking-wider ${
-                              formFinca.esAcida ? 'bg-rose-200 text-rose-900' : 'bg-slate-100 text-slate-500'
-                            }`}
-                          >
-                            {formFinca.esAcida ? 'Leche Ácida' : 'Leche Dulce'}
+                {/* FILA 3: CALIDAD (LECHE ÁCIDA) + FOTO DEL RECIBO (2 COLUMNAS BALANCEADAS) */}
+                <div className="tzl-af-grid-2">
+                  {/* LECHE ÁCIDA */}
+                  <div>
+                    <span className="tzl-af-label">
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                        <i className="fa-solid fa-flask" style={{ color: formFinca.esAcida ? '#ef4444' : '#64748b' }}></i>
+                        <span>Calidad de la Leche</span>
+                      </span>
+                      <span
+                        style={{
+                          fontSize: '10px',
+                          fontWeight: 800,
+                          padding: '1px 7px',
+                          borderRadius: '999px',
+                          background: formFinca.esAcida ? 'rgba(239,68,68,0.16)' : 'rgba(16,185,129,0.14)',
+                          color: formFinca.esAcida ? '#dc2626' : '#059669',
+                        }}
+                      >
+                        {formFinca.esAcida ? 'ÁCIDA' : 'DULCE'}
+                      </span>
+                    </span>
+                    <div
+                      onClick={() => setFormFinca({ ...formFinca, esAcida: !formFinca.esAcida })}
+                      className={`tzl-af-card-toggle ${formFinca.esAcida ? 'is-danger' : ''}`}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: '12.5px', fontWeight: 800, color: formFinca.esAcida ? '#dc2626' : 'var(--af-text)' }}>
+                          ¿Es Leche Ácida?
+                        </div>
+                        <div style={{ fontSize: '11px', color: 'var(--af-muted)', marginTop: '1px' }}>
+                          Tarifa especial y recepción segregada
+                        </div>
+                      </div>
+                      <label className="tzl-switch-label" onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          role="switch"
+                          aria-label="Marcar como leche ácida"
+                          checked={formFinca.esAcida}
+                          onChange={(e) => setFormFinca({ ...formFinca, esAcida: e.target.checked })}
+                          className="tzl-switch-input tone-master"
+                          style={formFinca.esAcida ? { background: '#ef4444' } : undefined}
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* FOTO DEL RECIBO */}
+                  <div>
+                    <span className="tzl-af-label">
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                        <i className="fa-solid fa-receipt" style={{ color: '#0284c7' }}></i>
+                        <span>Foto del Recibo (Opcional)</span>
+                      </span>
+                      {formFinca.fotoComprobante && (
+                        <span style={{ fontSize: '10px', fontWeight: 800, color: '#059669' }}>
+                          <i className="fa-solid fa-check"></i> Adjunta
+                        </span>
+                      )}
+                    </span>
+
+                    <input
+                      ref={fileInputComprobanteRef}
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      style={{ display: 'none' }}
+                      onChange={handleFotoComprobanteChange}
+                    />
+
+                    {formFinca.fotoComprobante ? (
+                      <div
+                        style={{
+                          height: '54px',
+                          borderRadius: '12px',
+                          border: '1.5px solid rgba(14, 165, 233, 0.5)',
+                          background: 'var(--af-surface-alt)',
+                          padding: '6px 10px',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '10px',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                          <img
+                            src={formFinca.fotoComprobante}
+                            alt="Recibo"
+                            style={{ width: '40px', height: '40px', borderRadius: '8px', objectFit: 'cover', flexShrink: 0 }}
+                          />
+                          <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--af-text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            Recibo cargado
                           </span>
                         </div>
-                        <p className="text-[11.5px] text-slate-600 m-0 mt-1 leading-snug">
-                          Aplica tarifa especial de leche ácida y marca la parada para recepción segregada en silo o receptoría.
-                        </p>
+                        <div style={{ display: 'flex', gap: '6px', flexShrink: 0 }}>
+                          <button
+                            type="button"
+                            onClick={() => setFotoReciboModal(formFinca.fotoComprobante)}
+                            style={{
+                              padding: '5px 9px',
+                              borderRadius: '8px',
+                              border: '1px solid var(--af-border-strong)',
+                              background: 'var(--af-surface)',
+                              color: 'var(--af-text)',
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <i className="fa-solid fa-eye"></i>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setFormFinca((prev) => ({ ...prev, fotoComprobante: '' }))}
+                            style={{
+                              padding: '5px 9px',
+                              borderRadius: '8px',
+                              border: '1px solid rgba(239,68,68,0.4)',
+                              background: 'rgba(239,68,68,0.1)',
+                              color: '#dc2626',
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <i className="fa-solid fa-trash-can"></i>
+                          </button>
+                        </div>
                       </div>
-                    </div>
+                    ) : (
+                      <div
+                        onClick={() => fileInputComprobanteRef.current?.click()}
+                        className="tzl-af-dropzone"
+                      >
+                        <i className="fa-solid fa-camera"></i>
+                        <span>Adjuntar / Tomar Foto</span>
+                      </div>
+                    )}
                   </div>
                 </div>
 
-                {/* 4.1 FOTO COMPROBANTE / RECIBO EN FINCA */}
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-800 flex items-center justify-between">
-                    <span className="flex items-center gap-1.5">
-                      <i className="fa-solid fa-camera text-sky-600"></i>
-                      Foto del Recibo / Comprobante en Finca (Opcional)
+                {/* FILA 4: OBSERVACIÓN OPERATIVA */}
+                <div>
+                  <label className="tzl-af-label">
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                      <i className="fa-regular fa-comment-dots" style={{ color: 'var(--af-muted)' }}></i>
+                      <span>Observación Operativa (Opcional)</span>
                     </span>
-                    {formFinca.fotoComprobante && (
-                      <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200">
-                        <i className="fa-solid fa-check"></i> Foto Adjunta
-                      </span>
-                    )}
-                  </label>
-
-                  <input
-                    ref={fileInputComprobanteRef}
-                    type="file"
-                    accept="image/*"
-                    capture="environment"
-                    style={{ display: 'none' }}
-                    onChange={handleFotoComprobanteChange}
-                  />
-
-                  {formFinca.fotoComprobante ? (
-                    <div className="relative rounded-xl overflow-hidden border-[1.5px] border-sky-300 bg-slate-900 group">
-                      <img
-                        src={formFinca.fotoComprobante}
-                        alt="Recibo en finca"
-                        className="w-full h-36 object-contain block"
-                      />
-                      <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-3">
-                        <button
-                          type="button"
-                          onClick={() => setFotoReciboModal(formFinca.fotoComprobante)}
-                          className="px-3 py-1.5 rounded-lg bg-white/90 text-slate-800 text-xs font-bold hover:bg-white flex items-center gap-1.5 cursor-pointer shadow-md"
-                        >
-                          <i className="fa-solid fa-eye"></i> Ver Grande
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setFormFinca((prev) => ({ ...prev, fotoComprobante: '' }))}
-                          className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold hover:bg-rose-700 flex items-center gap-1.5 cursor-pointer shadow-md"
-                        >
-                          <i className="fa-solid fa-trash-can"></i> Quitar Foto
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div
-                      onClick={() => fileInputComprobanteRef.current?.click()}
-                      className="border-[1.5px] border-dashed border-sky-300 bg-sky-50/60 hover:bg-sky-50 hover:border-sky-400 rounded-xl p-3.5 flex items-center justify-center gap-2.5 cursor-pointer transition-colors text-sky-800"
-                    >
-                      <i className="fa-solid fa-camera text-base text-sky-600"></i>
-                      <span className="text-xs font-bold">Tomar Foto o Adjuntar Recibo / Nota de Entrega</span>
-                    </div>
-                  )}
-                </div>
-
-                {/* 5. OBSERVACIONES */}
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                    <i className="fa-regular fa-comment-dots text-slate-500"></i>
-                    Observación Operativa (Opcional)
                   </label>
                   <input
                     type="text"
                     value={formFinca.observacion}
                     onChange={(e) => setFormFinca({ ...formFinca, observacion: e.target.value })}
-                    className="w-full h-10 px-3 rounded-xl border-[1.5px] border-slate-300 focus:border-sky-600 focus:ring-2 focus:ring-sky-100 text-xs text-slate-800 transition-all placeholder:text-slate-400"
+                    className="tzl-af-input"
+                    style={{ height: '40px', fontSize: '12.5px' }}
                     placeholder="Ej: Muestra tomada en caneca, recolección con retraso..."
                   />
                 </div>
 
-                {/* 5.1 EVIDENCIAS / NOVEDADES EN FINCA (VARIAS FOTOS) */}
+                {/* FILA 5: EVIDENCIAS Y ETIQUETAS RÁPIDAS */}
                 <EvidenciasFincaSection
                   fotos={formFinca.fotosEvidencia}
                   onChange={(next) => setFormFinca((prev) => ({ ...prev, fotosEvidencia: next }))}
@@ -7191,37 +7265,66 @@ export const RecoleccionRutasPage: React.FC = () => {
                 />
               </div>
 
-              {/* PIE DE ACCIONES */}
-              <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex justify-end items-center gap-2.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setModalRegistroFinca(false)}
-                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 transition-all cursor-pointer shadow-2xs"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={guardarRecoleccionModalMutation.isPending}
-                  className="px-5 py-2 rounded-xl text-xs font-extrabold text-white transition-all flex items-center gap-2 shadow-xs cursor-pointer disabled:opacity-50"
-                  style={{ background: 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)' }}
-                >
-                  {guardarRecoleccionModalMutation.isPending ? (
-                    <>
-                      <i className="fa-solid fa-circle-notch fa-spin text-xs"></i>
-                      Guardando...
-                    </>
+              {/* PIE FIJO SIEMPRE VISIBLE */}
+              <div className="tzl-af-footer">
+                <div style={{ fontSize: '12px', color: 'var(--af-muted)', fontWeight: 700 }}>
+                  {Number(formFinca.litros || 0) > 0 ? (
+                    <span style={{ color: '#059669', fontWeight: 800 }}>
+                      <i className="fa-solid fa-circle-check" style={{ marginRight: '5px' }}></i>
+                      +{Number(formFinca.litros).toLocaleString('es-VE')} L · {formFinca.tipoLeche === 'BUFALA' ? 'Búfala' : 'Vaca'}
+                      {formFinca.esAcida ? ' · Ácida' : ''}
+                    </span>
                   ) : (
-                    <>
-                      <i className="fa-solid fa-check"></i>
-                      Guardar Parada
-                    </>
+                    <span>Completa Finca y Litros para guardar</span>
                   )}
-                </button>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <button
+                    type="button"
+                    onClick={() => setModalRegistroFinca(false)}
+                    style={{
+                      height: '38px',
+                      padding: '0 16px',
+                      borderRadius: '10px',
+                      border: '1px solid var(--af-border-strong)',
+                      background: 'var(--af-surface)',
+                      color: 'var(--af-text-sec)',
+                      fontSize: '12.5px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={guardarRecoleccionModalMutation.isPending}
+                    style={{
+                      height: '38px',
+                      padding: '0 20px',
+                      borderRadius: '10px',
+                      border: 'none',
+                      background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+                      color: '#ffffff',
+                      fontSize: '12.5px',
+                      fontWeight: 800,
+                      cursor: guardarRecoleccionModalMutation.isPending ? 'wait' : 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '7px',
+                      boxShadow: '0 4px 14px rgba(16, 185, 129, 0.32)',
+                      opacity: guardarRecoleccionModalMutation.isPending ? 0.65 : 1,
+                    }}
+                  >
+                    <i className={`fa-solid ${guardarRecoleccionModalMutation.isPending ? 'fa-circle-notch fa-spin' : 'fa-check'}`}></i>
+                    <span>{guardarRecoleccionModalMutation.isPending ? 'Guardando...' : 'Guardar Parada'}</span>
+                  </button>
+                </div>
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ========================================================================= */}

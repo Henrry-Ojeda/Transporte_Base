@@ -2393,19 +2393,19 @@ dialog.tzl-modal-dialog::backdrop {
   }
   to {
     opacity: 1;
-    translate: 0 0;
+    translate: none;
   }
 }
 
 .tzl-route-crossfade {
   @media (prefers-reduced-motion: no-preference) {
-    animation: tzl-crossfade-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: tzl-crossfade-in 200ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 }
 
 .tzl-tab-crossfade {
   @media (prefers-reduced-motion: no-preference) {
-    animation: tzl-crossfade-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: tzl-crossfade-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 }
 
@@ -3423,6 +3423,228 @@ div.swal2-popup.swal2-toast .swal2-html-container {
   background: rgba(148, 163, 184, 0.18) !important;
   color: #f8fafc !important;
 }
+
+/* ==========================================================================
+   MODAL EJECUTIVO: AGREGAR FINCA AL TICKET (WEB · CARBONO FLEET PRO)
+   ========================================================================== */
+.tzl-af-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(11, 18, 32, 0.62);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.tzl-af-dialog {
+  --af-surface: #ffffff;
+  --af-surface-alt: #f8fafc;
+  --af-border: #e2e8f0;
+  --af-border-strong: #cbd5e1;
+  --af-text: #0f172a;
+  --af-text-sec: #475569;
+  --af-muted: #64748b;
+  --af-input-bg: #ffffff;
+  width: 100%;
+  max-width: 700px;
+  max-height: min(92dvh, 760px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 18px;
+  overflow: hidden;
+  background: var(--af-surface);
+  color: var(--af-text);
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  box-shadow:
+    0 28px 64px -14px rgba(15, 23, 42, 0.38),
+    0 8px 24px -8px rgba(15, 23, 42, 0.16);
+}
+
+.dark .tzl-af-dialog,
+[data-theme="dark"] .tzl-af-dialog {
+  --af-surface: #0f172a;
+  --af-surface-alt: #131d33;
+  --af-border: rgba(148, 163, 184, 0.18);
+  --af-border-strong: rgba(148, 163, 184, 0.3);
+  --af-text: #f8fafc;
+  --af-text-sec: #cbd5e1;
+  --af-muted: #94a3b8;
+  --af-input-bg: #111c33;
+  border-color: rgba(148, 163, 184, 0.24);
+  box-shadow: 0 28px 64px -12px rgba(0, 0, 0, 0.7);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tzl-af-dialog {
+    animation: tzl-swal-enter 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
+.tzl-af-header {
+  position: relative;
+  padding: 16px 22px;
+  background: linear-gradient(135deg, #0b1220 0%, #111c33 58%, #0f2924 100%);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-shrink: 0;
+}
+
+.tzl-af-header::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: linear-gradient(90deg, #10b981 0%, #38bdf8 55%, #f59e0b 100%);
+}
+
+.tzl-af-header-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(52, 211, 153, 0.36);
+  color: #34d399;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  flex-shrink: 0;
+}
+
+.tzl-af-meta-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 22px;
+  background: var(--af-surface-alt);
+  border-bottom: 1px solid var(--af-border);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.tzl-af-body {
+  padding: 18px 22px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  flex: 1;
+}
+
+.tzl-af-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+@media screen and (max-width: 640px) {
+  .tzl-af-grid-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
+.tzl-af-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--af-text);
+  margin-bottom: 6px;
+}
+
+.tzl-af-input {
+  width: 100%;
+  height: 44px;
+  border-radius: 11px;
+  border: 1.5px solid var(--af-border-strong);
+  background: var(--af-input-bg);
+  color: var(--af-text);
+  padding: 0 14px;
+  font-size: 13.5px;
+  outline: none;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.tzl-af-input:focus {
+  border-color: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.16);
+}
+
+.tzl-af-card-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 54px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1.5px solid var(--af-border);
+  background: var(--af-surface-alt);
+  cursor: pointer;
+  transition: border-color 150ms ease, background 150ms ease;
+}
+
+.tzl-af-card-toggle:hover {
+  border-color: var(--af-border-strong);
+}
+
+.tzl-af-card-toggle.is-danger {
+  border-color: rgba(239, 68, 68, 0.55);
+  background: rgba(239, 68, 68, 0.08);
+}
+
+.tzl-af-dropzone {
+  min-height: 54px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1.5px dashed rgba(14, 165, 233, 0.5);
+  background: rgba(14, 165, 233, 0.07);
+  color: #0284c7;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 800;
+  transition: border-color 150ms ease, background 150ms ease;
+}
+
+.tzl-af-dropzone:hover {
+  border-color: #0284c7;
+  background: rgba(14, 165, 233, 0.13);
+}
+
+.dark .tzl-af-dropzone,
+[data-theme="dark"] .tzl-af-dropzone {
+  color: #38bdf8;
+  background: rgba(56, 189, 248, 0.1);
+}
+
+.tzl-af-footer {
+  padding: 13px 22px;
+  background: var(--af-surface-alt);
+  border-top: 1px solid var(--af-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
 
 
 

@@ -22,11 +22,11 @@ export interface VersionInfo {
 export const VERSION_DATA: VersionInfo = {
   major: 3,
   minor: 114,
-  patch: 2,
-  tag: 'v3.114.2',
+  patch: 3,
+  tag: 'v3.114.3',
   ultimaActualizacion: '2026-12-29',
   tipoUltimoCambio: 'DISEÑO',
-  descripcion: 'v3.114.2: Rediseño global Carbono Fleet Pro para todos los diálogos y alertas SweetAlert2 (banda semántica superior, íconos compactos con halo translúcido, fondo desenfocado, barra de progreso animada, botones refinados y soporte nativo Modo Claro y Oscuro).',
+  descripcion: 'v3.114.3: Fix global de posicionamiento de modales fixed (eliminado containing block en tzl-route-crossfade) + rediseño ejecutivo Carbono Fleet Pro en 2 columnas con createPortal para el modal Agregar Finca al Ticket en Web (centrado, sin recortes y con soporte Modo Claro/Oscuro).',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

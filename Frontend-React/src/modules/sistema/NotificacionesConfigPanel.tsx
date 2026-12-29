@@ -86,9 +86,10 @@ export const NotificacionesConfigPanel: React.FC<Props> = ({ compacto = false })
         icon: 'success',
         title: 'Reglas Guardadas',
         text: resp?.message || 'Aplicadas de inmediato en Web, PWA y App Expo.',
-        confirmButtonColor: '#059669',
-        timer: 2400,
         showConfirmButton: false,
+        showCloseButton: true,
+        timer: 2600,
+        timerProgressBar: true,
       });
     },
     onError: (err: any) => {

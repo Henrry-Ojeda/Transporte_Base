@@ -22,11 +22,11 @@ export interface VersionInfo {
 export const VERSION_DATA: VersionInfo = {
   major: 3,
   minor: 114,
-  patch: 1,
-  tag: 'v3.114.1',
+  patch: 2,
+  tag: 'v3.114.2',
   ultimaActualizacion: '2026-12-29',
   tipoUltimoCambio: 'DISEÑO',
-  descripcion: 'v3.114.1: Rediseño ejecutivo Carbono Fleet Pro para SISTEMA > Notificaciones (hero con KPIs, filtros por categoría, matriz estructurada con switches accesibles Campana/Push/Estado, barra flotante de guardado y soporte nativo Modo Claro/Oscuro).',
+  descripcion: 'v3.114.2: Rediseño global Carbono Fleet Pro para todos los diálogos y alertas SweetAlert2 (banda semántica superior, íconos compactos con halo translúcido, fondo desenfocado, barra de progreso animada, botones refinados y soporte nativo Modo Claro y Oscuro).',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

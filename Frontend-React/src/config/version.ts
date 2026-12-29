@@ -22,11 +22,11 @@ export interface VersionInfo {
 export const VERSION_DATA: VersionInfo = {
   major: 3,
   minor: 114,
-  patch: 0,
-  tag: 'v3.114.0',
+  patch: 1,
+  tag: 'v3.114.1',
   ultimaActualizacion: '2026-12-29',
-  tipoUltimoCambio: 'DISEÑO_LOGICA',
-  descripcion: 'v3.114.0: Nueva sección SISTEMA > Notificaciones (Web, PWA y App Expo v2.0.53) con matriz 100% dinámica por Evento, Canales separados (Campana vs Push móvil FCM) y Roles de BD, con Modo Base activo solo para Crear Ticket, Enviar a Receptoría y Finalizar Ticket.',
+  tipoUltimoCambio: 'DISEÑO',
+  descripcion: 'v3.114.1: Rediseño ejecutivo Carbono Fleet Pro para SISTEMA > Notificaciones (hero con KPIs, filtros por categoría, matriz estructurada con switches accesibles Campana/Push/Estado, barra flotante de guardado y soporte nativo Modo Claro/Oscuro).',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

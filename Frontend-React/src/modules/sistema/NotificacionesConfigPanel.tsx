@@ -22,18 +22,20 @@ export interface ReglaEventoNotifItem {
 }
 
 const EVENTO_VISUAL: Record<string, { icon: string; color: string; bg: string }> = {
-  TICKET_CREADO: { icon: 'fa-solid fa-ticket', color: '#0284c7', bg: 'rgba(14, 165, 233, 0.14)' },
-  FINCA_AGREGADA: { icon: 'fa-solid fa-droplet', color: '#059669', bg: 'rgba(16, 185, 129, 0.14)' },
-  ENVIADO_RECEPTORIA: { icon: 'fa-solid fa-industry', color: '#d97706', bg: 'rgba(245, 158, 11, 0.15)' },
-  TICKET_DEVUELTO: { icon: 'fa-solid fa-rotate-left', color: '#ea580c', bg: 'rgba(234, 88, 12, 0.14)' },
-  SALIDA_COMPANIA: { icon: 'fa-solid fa-truck-fast', color: '#7c3aed', bg: 'rgba(124, 58, 237, 0.14)' },
+  TICKET_CREADO: { icon: 'fa-solid fa-ticket', color: '#0ea5e9', bg: 'rgba(14, 165, 233, 0.14)' },
+  FINCA_AGREGADA: { icon: 'fa-solid fa-droplet', color: '#10b981', bg: 'rgba(16, 185, 129, 0.14)' },
+  ENVIADO_RECEPTORIA: { icon: 'fa-solid fa-industry', color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.15)' },
+  TICKET_DEVUELTO: { icon: 'fa-solid fa-rotate-left', color: '#f97316', bg: 'rgba(249, 115, 22, 0.14)' },
+  SALIDA_COMPANIA: { icon: 'fa-solid fa-truck-fast', color: '#8b5cf6', bg: 'rgba(139, 92, 246, 0.15)' },
   TICKET_FINALIZADO: { icon: 'fa-solid fa-circle-check', color: '#10b981', bg: 'rgba(16, 185, 129, 0.16)' },
-  OCR_DISCREPANCIA: { icon: 'fa-solid fa-wand-magic-sparkles', color: '#dc2626', bg: 'rgba(239, 68, 68, 0.14)' },
-  RECOLECCION_RESETEADA: { icon: 'fa-solid fa-arrows-rotate', color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.14)' },
-  ACTUALIZACION_APP: { icon: 'fa-solid fa-mobile-screen-button', color: '#2563eb', bg: 'rgba(37, 99, 235, 0.14)' },
+  OCR_DISCREPANCIA: { icon: 'fa-solid fa-wand-magic-sparkles', color: '#ef4444', bg: 'rgba(239, 68, 68, 0.14)' },
+  RECOLECCION_RESETEADA: { icon: 'fa-solid fa-arrows-rotate', color: '#eab308', bg: 'rgba(234, 179, 8, 0.15)' },
+  ACTUALIZACION_APP: { icon: 'fa-solid fa-mobile-screen-button', color: '#3b82f6', bg: 'rgba(59, 130, 246, 0.15)' },
 };
 
 const EVENTOS_MODO_BASE = new Set(['TICKET_CREADO', 'ENVIADO_RECEPTORIA', 'TICKET_FINALIZADO', 'ACTUALIZACION_APP']);
+
+type FiltroCategoria = 'TODOS' | 'TICKETS' | 'OPERACION' | 'OTROS';
 
 interface Props {
   compacto?: boolean;
@@ -43,6 +45,7 @@ export const NotificacionesConfigPanel: React.FC<Props> = ({ compacto = false })
   const queryClient = useQueryClient();
   const [eventosEdit, setEventosEdit] = useState<ReglaEventoNotifItem[]>([]);
   const [hayCambios, setHayCambios] = useState(false);
+  const [filtroCat, setFiltroCat] = useState<FiltroCategoria>('TODOS');
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['configuracion-notificaciones-reglas'],
@@ -57,6 +60,13 @@ export const NotificacionesConfigPanel: React.FC<Props> = ({ compacto = false })
       setHayCambios(false);
     }
   }, [data]);
+
+  const descartarCambios = () => {
+    if (data?.eventos) {
+      setEventosEdit(data.eventos.map((e) => ({ ...e, rolesIds: [...(e.rolesIds || [])] })));
+      setHayCambios(false);
+    }
+  };
 
   const guardarMutation = useMutation({
     mutationFn: () =>
@@ -74,10 +84,10 @@ export const NotificacionesConfigPanel: React.FC<Props> = ({ compacto = false })
       setHayCambios(false);
       Swal.fire({
         icon: 'success',
-        title: 'Notificaciones Actualizadas',
-        text: resp?.message || 'Reglas guardadas. Aplican de inmediato en Web, PWA y App Expo.',
+        title: 'Reglas Guardadas',
+        text: resp?.message || 'Aplicadas de inmediato en Web, PWA y App Expo.',
         confirmButtonColor: '#059669',
-        timer: 2500,
+        timer: 2400,
         showConfirmButton: false,
       });
     },
@@ -162,486 +172,374 @@ export const NotificacionesConfigPanel: React.FC<Props> = ({ compacto = false })
     const activos = eventosEdit.filter((e) => e.habilitado && (e.campana || e.push)).length;
     const conCampana = eventosEdit.filter((e) => e.habilitado && e.campana).length;
     const conPush = eventosEdit.filter((e) => e.habilitado && e.push).length;
-    return { activos, conCampana, conPush, total: eventosEdit.length };
+    const tickets = eventosEdit.filter((e) => e.categoria === 'TICKETS').length;
+    const operacion = eventosEdit.filter((e) => e.categoria === 'OPERACION').length;
+    const otros = eventosEdit.filter((e) => e.categoria !== 'TICKETS' && e.categoria !== 'OPERACION').length;
+    return { activos, conCampana, conPush, total: eventosEdit.length, tickets, operacion, otros };
   }, [eventosEdit]);
+
+  const eventosVisibles = useMemo(() => {
+    if (filtroCat === 'TODOS') return eventosEdit;
+    if (filtroCat === 'TICKETS') return eventosEdit.filter((e) => e.categoria === 'TICKETS');
+    if (filtroCat === 'OPERACION') return eventosEdit.filter((e) => e.categoria === 'OPERACION');
+    return eventosEdit.filter((e) => e.categoria !== 'TICKETS' && e.categoria !== 'OPERACION');
+  }, [eventosEdit, filtroCat]);
 
   if (isLoading) {
     return (
-      <div className="content-card" style={{ padding: '32px', textAlign: 'center', color: '#64748b' }}>
-        <i className="fa-solid fa-spinner fa-spin" style={{ fontSize: '22px', marginBottom: '8px' }}></i>
-        <div style={{ fontSize: '13.5px', fontWeight: 700 }}>Cargando configuración de notificaciones...</div>
+      <div className={`tzl-nc-wrap ${compacto ? 'is-compact' : ''}`}>
+        <div className="tzl-nc-matrix" style={{ padding: '40px 24px', textAlign: 'center', color: 'var(--nc-muted)' }}>
+          <i className="fa-solid fa-spinner fa-spin" style={{ fontSize: '22px', marginBottom: '10px', color: '#10b981' }}></i>
+          <div style={{ fontSize: '13.5px', fontWeight: 700 }}>Cargando centro de notificaciones...</div>
+        </div>
       </div>
     );
   }
 
   if (isError) {
     return (
-      <div className="content-card" style={{ padding: '24px', textAlign: 'center', color: '#dc2626' }}>
-        <div style={{ fontWeight: 800, marginBottom: '8px' }}>No se pudo cargar la configuración de notificaciones</div>
-        <button
-          type="button"
-          onClick={() => refetch()}
-          style={{
-            padding: '8px 16px',
-            borderRadius: '10px',
-            border: '1px solid #cbd5e1',
-            background: '#ffffff',
-            color: '#0f172a',
-            fontWeight: 700,
-            cursor: 'pointer',
-          }}
-        >
-          Reintentar
-        </button>
+      <div className={`tzl-nc-wrap ${compacto ? 'is-compact' : ''}`}>
+        <div className="tzl-nc-matrix" style={{ padding: '28px 24px', textAlign: 'center' }}>
+          <div style={{ fontWeight: 800, color: '#ef4444', marginBottom: '10px' }}>
+            No se pudo cargar la configuración de notificaciones
+          </div>
+          <button type="button" onClick={() => refetch()} className="tzl-nc-preset-btn">
+            <i className="fa-solid fa-rotate-right"></i> Reintentar
+          </button>
+        </div>
       </div>
     );
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-      {/* ENCABEZADO Y RESUMEN */}
-      <div
-        className="content-card"
-        style={{
-          padding: compacto ? '16px' : '22px 24px',
-          borderRadius: '16px',
-          border: '1.5px solid rgba(245, 158, 11, 0.35)',
-          background: 'linear-gradient(135deg, rgba(245,158,11,0.08) 0%, rgba(255,255,255,0.96) 100%)',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '14px' }}>
+    <div className={`tzl-nc-wrap ${compacto ? 'is-compact' : ''}`}>
+      {/* HERO EJECUTIVO CARBONO FLEET PRO */}
+      <section className="tzl-nc-hero">
+        <div className="tzl-nc-hero-top">
           <div style={{ flex: '1 1 320px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  padding: '4px 10px',
-                  borderRadius: '999px',
-                  fontSize: '11px',
-                  fontWeight: 900,
-                  background: '#f59e0b',
-                  color: '#ffffff',
-                }}
-              >
-                <i className="fa-solid fa-bell"></i> CONTROL GLOBAL · WEB, PWA Y EXPO
+              <span className="tzl-nc-kicker">
+                <i className="fa-solid fa-bell"></i> Control Omnicanal · Web, PWA &amp; Expo
               </span>
-              {data?.esConfiguracionBase && (
-                <span
-                  style={{
-                    padding: '4px 10px',
-                    borderRadius: '999px',
-                    fontSize: '11px',
-                    fontWeight: 800,
-                    background: '#e0f2fe',
-                    color: '#0369a1',
-                  }}
-                >
-                  Modo Base Activo
+              <span className="tzl-nc-badge-mode">
+                <i className="fa-solid fa-sliders"></i>
+                {data?.esConfiguracionBase ? 'Modo Base' : 'Personalizado'}
+              </span>
+              {data?.actualizadoPor && (
+                <span style={{ fontSize: '11px', color: '#94a3b8' }}>
+                  Último cambio por <strong style={{ color: '#e2e8f0' }}>{data.actualizadoPor}</strong>
                 </span>
               )}
             </div>
-            <h2 style={{ margin: '8px 0 4px 0', fontSize: compacto ? '16px' : '19px', fontWeight: 900, color: '#0f172a' }}>
-              Personalización de Notificaciones por Evento, Canal y Rol
-            </h2>
-            <p style={{ margin: 0, fontSize: '12.5px', color: '#475569', lineHeight: 1.5 }}>
-              Elige exactamente qué eventos notifican, si llegan a la <strong>Campana 🔔</strong> (Web/PWA/Expo), como{' '}
-              <strong>Push móvil 📲</strong> (celular) o ambos, y a qué <strong>roles</strong> de tu empresa se envían.
+            <h2 className="tzl-nc-title">Centro de Reglas de Notificaciones</h2>
+            <p className="tzl-nc-sub">
+              Define con precisión qué eventos se registran en la <strong style={{ color: '#e2e8f0' }}>Campana</strong>, cuáles
+              envían alerta <strong style={{ color: '#e2e8f0' }}>Push al celular</strong> y exactamente a qué{' '}
+              <strong style={{ color: '#e2e8f0' }}>roles</strong> notificar.
             </p>
-            <div style={{ display: 'flex', gap: '14px', marginTop: '10px', flexWrap: 'wrap', fontSize: '12px', fontWeight: 800 }}>
-              <span style={{ color: '#059669' }}>
-                <i className="fa-solid fa-check-circle" style={{ marginRight: '5px' }}></i>
-                {resumen.activos}/{resumen.total} eventos activos
-              </span>
-              <span style={{ color: '#0284c7' }}>
-                <i className="fa-solid fa-bell" style={{ marginRight: '5px' }}></i>
-                {resumen.conCampana} en Campana
-              </span>
-              <span style={{ color: '#7c3aed' }}>
-                <i className="fa-solid fa-mobile-screen-button" style={{ marginRight: '5px' }}></i>
-                {resumen.conPush} con Push móvil
-              </span>
-            </div>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '6px' }}>
+          <div className="tzl-nc-hero-right">
+            <div className="tzl-nc-stat-group">
+              <div className="tzl-nc-stat">
+                <div className="tzl-nc-stat-val" style={{ color: '#34d399' }}>
+                  {resumen.activos}/{resumen.total}
+                </div>
+                <div className="tzl-nc-stat-lbl">Activos</div>
+              </div>
+              <div className="tzl-nc-stat">
+                <div className="tzl-nc-stat-val" style={{ color: '#38bdf8' }}>
+                  {resumen.conCampana}
+                </div>
+                <div className="tzl-nc-stat-lbl">Campana</div>
+              </div>
+              <div className="tzl-nc-stat">
+                <div className="tzl-nc-stat-val" style={{ color: '#c4b5fd' }}>
+                  {resumen.conPush}
+                </div>
+                <div className="tzl-nc-stat-lbl">Push</div>
+              </div>
+            </div>
+
             <button
               type="button"
               disabled={guardarMutation.isPending}
               onClick={() => guardarMutation.mutate()}
-              style={{
-                padding: '11px 20px',
-                borderRadius: '12px',
-                border: 'none',
-                background: hayCambios
-                  ? 'linear-gradient(135deg, #10b981, #059669)'
-                  : 'linear-gradient(135deg, #334155, #1e293b)',
-                color: '#ffffff',
-                fontWeight: 900,
-                fontSize: '13px',
-                cursor: guardarMutation.isPending ? 'wait' : 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '8px',
-                boxShadow: hayCambios ? '0 4px 14px rgba(16,185,129,0.35)' : 'none',
-              }}
+              className={`tzl-nc-btn-save ${hayCambios ? 'is-dirty' : ''}`}
             >
               <i className={`fa-solid ${guardarMutation.isPending ? 'fa-spinner fa-spin' : 'fa-floppy-disk'}`}></i>
-              {guardarMutation.isPending
-                ? 'Guardando...'
-                : hayCambios
-                  ? 'Guardar Cambios'
-                  : 'Guardar Configuración'}
-            </button>
-            {hayCambios && (
-              <span style={{ fontSize: '11px', fontWeight: 800, color: '#d97706' }}>
-                ● Tienes cambios sin guardar
+              <span>
+                {guardarMutation.isPending ? 'Guardando...' : hayCambios ? 'Guardar Cambios' : 'Guardar'}
               </span>
-            )}
+            </button>
           </div>
         </div>
+      </section>
 
-        {/* BARRA DE PRESETS RÁPIDOS */}
-        <div
-          style={{
-            marginTop: '14px',
-            paddingTop: '12px',
-            borderTop: '1px solid rgba(148, 163, 184, 0.25)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            flexWrap: 'wrap',
-          }}
-        >
-          <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#64748b', marginRight: '4px' }}>
-            Atajos rápidos:
-          </span>
+      {/* BARRA DE CATEGORÍAS Y ATAJOS RÁPIDOS */}
+      <div className="tzl-nc-toolbar">
+        <div className="tzl-nc-tabs" role="tablist" aria-label="Filtrar eventos por categoría">
           <button
             type="button"
-            onClick={() => aplicarPreset('BASE')}
-            style={{
-              padding: '6px 11px',
-              borderRadius: '8px',
-              border: '1px solid #86efac',
-              background: '#ecfdf5',
-              color: '#065f46',
-              fontSize: '11.5px',
-              fontWeight: 800,
-              cursor: 'pointer',
-            }}
+            role="tab"
+            aria-selected={filtroCat === 'TODOS'}
+            onClick={() => setFiltroCat('TODOS')}
+            className={`tzl-nc-tab ${filtroCat === 'TODOS' ? 'is-active' : ''}`}
           >
-            ⚡ Modo Base (Crear, Receptoría y Finalizar)
+            <span>Todos</span>
+            <span className="tzl-nc-tab-count">{resumen.total}</span>
           </button>
           <button
             type="button"
-            onClick={() => aplicarPreset('SOLO_CAMPANA')}
-            style={{
-              padding: '6px 11px',
-              borderRadius: '8px',
-              border: '1px solid #bae6fd',
-              background: '#f0f9ff',
-              color: '#0369a1',
-              fontSize: '11.5px',
-              fontWeight: 800,
-              cursor: 'pointer',
-            }}
+            role="tab"
+            aria-selected={filtroCat === 'TICKETS'}
+            onClick={() => setFiltroCat('TICKETS')}
+            className={`tzl-nc-tab ${filtroCat === 'TICKETS' ? 'is-active' : ''}`}
           >
-            🔕 Solo Campana (Sin Push)
+            <span>Ruta &amp; Tickets</span>
+            <span className="tzl-nc-tab-count">{resumen.tickets}</span>
           </button>
           <button
             type="button"
-            onClick={() => aplicarPreset('TODO')}
-            style={{
-              padding: '6px 11px',
-              borderRadius: '8px',
-              border: '1px solid #cbd5e1',
-              background: '#f8fafc',
-              color: '#334155',
-              fontSize: '11.5px',
-              fontWeight: 800,
-              cursor: 'pointer',
-            }}
+            role="tab"
+            aria-selected={filtroCat === 'OPERACION'}
+            onClick={() => setFiltroCat('OPERACION')}
+            className={`tzl-nc-tab ${filtroCat === 'OPERACION' ? 'is-active' : ''}`}
           >
-            📢 Activar Todo
+            <span>Receptoría &amp; Cierre</span>
+            <span className="tzl-nc-tab-count">{resumen.operacion}</span>
           </button>
           <button
             type="button"
-            onClick={() => aplicarPreset('SILENCIAR')}
-            style={{
-              padding: '6px 11px',
-              borderRadius: '8px',
-              border: '1px solid #fecaca',
-              background: '#fef2f2',
-              color: '#b91c1c',
-              fontSize: '11.5px',
-              fontWeight: 800,
-              cursor: 'pointer',
-            }}
+            role="tab"
+            aria-selected={filtroCat === 'OTROS'}
+            onClick={() => setFiltroCat('OTROS')}
+            className={`tzl-nc-tab ${filtroCat === 'OTROS' ? 'is-active' : ''}`}
           >
-            🔇 Silenciar Todo
+            <span>IA &amp; Sistema</span>
+            <span className="tzl-nc-tab-count">{resumen.otros}</span>
+          </button>
+        </div>
+
+        <div className="tzl-nc-presets">
+          <span className="tzl-nc-presets-lbl">Perfiles:</span>
+          <button type="button" onClick={() => aplicarPreset('BASE')} className="tzl-nc-preset-btn is-primary">
+            <i className="fa-solid fa-bolt"></i>
+            <span>Modo Base</span>
+          </button>
+          <button type="button" onClick={() => aplicarPreset('SOLO_CAMPANA')} className="tzl-nc-preset-btn">
+            <i className="fa-solid fa-bell-slash"></i>
+            <span>Sin Push</span>
+          </button>
+          <button type="button" onClick={() => aplicarPreset('TODO')} className="tzl-nc-preset-btn">
+            <i className="fa-solid fa-check-double"></i>
+            <span>Activar Todo</span>
+          </button>
+          <button type="button" onClick={() => aplicarPreset('SILENCIAR')} className="tzl-nc-preset-btn is-danger">
+            <i className="fa-solid fa-volume-xmark"></i>
+            <span>Silenciar</span>
           </button>
         </div>
       </div>
 
-      {/* LISTA DE EVENTOS CON CANALES SEPARADOS Y ROLES DINÁMICOS */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-        {eventosEdit.map((ev) => {
+      {/* MATRIZ EJECUTIVA DE EVENTOS × CANALES × ROLES */}
+      <div className="tzl-nc-matrix">
+        <div className="tzl-nc-matrix-head">
+          <div>Evento Operativo</div>
+          <div className="is-center">
+            <i className="fa-solid fa-bell" style={{ marginRight: '5px', color: '#0284c7' }}></i>Campana
+          </div>
+          <div className="is-center">
+            <i className="fa-solid fa-mobile-screen-button" style={{ marginRight: '5px', color: '#7c3aed' }}></i>Push
+          </div>
+          <div>Roles Destinatarios (TB_ROLES)</div>
+          <div className="is-center">Estado</div>
+        </div>
+
+        {eventosVisibles.map((ev) => {
           const vis = EVENTO_VISUAL[ev.evento] || {
             icon: 'fa-solid fa-bell',
             color: '#2563eb',
             bg: 'rgba(37, 99, 235, 0.14)',
           };
           const activo = ev.habilitado && (ev.campana || ev.push);
+          const campanaOn = ev.habilitado && ev.campana;
+          const pushOn = ev.habilitado && ev.push;
 
           return (
-            <div
-              key={ev.evento}
-              className="content-card"
-              style={{
-                padding: compacto ? '14px' : '16px 20px',
-                borderRadius: '14px',
-                border: activo ? `1.5px solid ${vis.color}55` : '1px solid #e2e8f0',
-                opacity: activo ? 1 : 0.78,
-                transition: 'all 0.2s ease',
-              }}
-            >
-              {/* Fila superior: Info del evento + Controles de canal */}
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '14px',
-                  flexWrap: 'wrap',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: '1 1 280px' }}>
-                  <div
-                    style={{
-                      width: '40px',
-                      height: '40px',
-                      borderRadius: '11px',
-                      background: vis.bg,
-                      color: vis.color,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      fontSize: '16px',
-                      flexShrink: 0,
-                    }}
-                  >
-                    <i className={vis.icon}></i>
-                  </div>
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                      <strong style={{ fontSize: '14.5px', color: '#0f172a' }}>{ev.nombre}</strong>
-                      <span
-                        style={{
-                          fontSize: '10px',
-                          fontWeight: 900,
-                          padding: '2px 7px',
-                          borderRadius: '999px',
-                          background: activo ? '#dcfce7' : '#f1f5f9',
-                          color: activo ? '#166534' : '#64748b',
-                        }}
-                      >
-                        {activo ? 'ACTIVO' : 'APAGADO'}
-                      </span>
-                    </div>
-                    <p style={{ margin: '2px 0 0 0', fontSize: '12px', color: '#64748b', lineHeight: 1.4 }}>
-                      {ev.descripcion}
-                    </p>
-                  </div>
+            <div key={ev.evento} className={`tzl-nc-row ${activo ? '' : 'is-muted'}`}>
+              {/* 1. Evento */}
+              <div className="tzl-nc-event-cell">
+                <div className="tzl-nc-event-icon" style={{ background: vis.bg, color: vis.color }}>
+                  <i className={vis.icon}></i>
                 </div>
-
-                {/* Controles separados: Maestro | Campana 🔔 | Push Móvil 📲 */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    onClick={() => toggleCanal(ev.evento, 'campana')}
-                    title="Mostrar en la Campana de notificaciones (Web, PWA y App Expo)"
-                    style={{
-                      padding: '7px 12px',
-                      borderRadius: '10px',
-                      border: ev.habilitado && ev.campana ? '1.5px solid #0284c7' : '1px solid #cbd5e1',
-                      background: ev.habilitado && ev.campana ? '#e0f2fe' : '#f8fafc',
-                      color: ev.habilitado && ev.campana ? '#0369a1' : '#64748b',
-                      fontSize: '12px',
-                      fontWeight: 800,
-                      cursor: 'pointer',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '6px',
-                    }}
-                  >
-                    <i className="fa-solid fa-bell"></i>
-                    <span>Campana: {ev.habilitado && ev.campana ? 'SÍ' : 'NO'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => toggleCanal(ev.evento, 'push')}
-                    title="Enviar alerta Push al teléfono (Firebase FCM en App Expo)"
-                    style={{
-                      padding: '7px 12px',
-                      borderRadius: '10px',
-                      border: ev.habilitado && ev.push ? '1.5px solid #7c3aed' : '1px solid #cbd5e1',
-                      background: ev.habilitado && ev.push ? '#f3e8ff' : '#f8fafc',
-                      color: ev.habilitado && ev.push ? '#6d28d9' : '#64748b',
-                      fontSize: '12px',
-                      fontWeight: 800,
-                      cursor: 'pointer',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '6px',
-                    }}
-                  >
-                    <i className="fa-solid fa-mobile-screen-button"></i>
-                    <span>Push Móvil: {ev.habilitado && ev.push ? 'SÍ' : 'NO'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => toggleMaestro(ev.evento)}
-                    style={{
-                      padding: '7px 12px',
-                      borderRadius: '10px',
-                      border: 'none',
-                      background: activo ? '#059669' : '#94a3b8',
-                      color: '#ffffff',
-                      fontSize: '12px',
-                      fontWeight: 900,
-                      cursor: 'pointer',
-                      minWidth: '82px',
-                    }}
-                  >
-                    {activo ? 'ON' : 'OFF'}
-                  </button>
+                <div style={{ minWidth: 0 }}>
+                  <div className="tzl-nc-event-title">
+                    <span className={`tzl-nc-status-dot ${activo ? 'is-on' : ''}`}></span>
+                    <span>{ev.nombre}</span>
+                  </div>
+                  <p className="tzl-nc-event-desc">{ev.descripcion}</p>
                 </div>
               </div>
 
-              {/* Fila inferior: Roles destinatarios dinámicos desde TB_ROLES */}
-              <div
-                style={{
-                  marginTop: '12px',
-                  paddingTop: '10px',
-                  borderTop: '1px dashed rgba(148, 163, 184, 0.35)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '10px',
-                  flexWrap: 'wrap',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', flex: 1 }}>
-                  <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#64748b', marginRight: '4px' }}>
-                    Enviar a roles:
-                  </span>
+              {/* 2. Canal Campana */}
+              <div className="tzl-nc-channel-cell">
+                <span className="tzl-nc-channel-mobile-lbl">Campana</span>
+                <label className="tzl-switch-label" title="Mostrar en Campana (Web, PWA y Expo)">
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    aria-label={`Campana para ${ev.nombre}`}
+                    checked={campanaOn}
+                    onChange={() => toggleCanal(ev.evento, 'campana')}
+                    className="tzl-switch-input tone-bell"
+                  />
+                </label>
+              </div>
+
+              {/* 3. Canal Push Móvil */}
+              <div className="tzl-nc-channel-cell">
+                <span className="tzl-nc-channel-mobile-lbl">Push Móvil</span>
+                <label className="tzl-switch-label" title="Enviar alerta Push al celular (FCM)">
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    aria-label={`Push móvil para ${ev.nombre}`}
+                    checked={pushOn}
+                    onChange={() => toggleCanal(ev.evento, 'push')}
+                    className="tzl-switch-input tone-push"
+                  />
+                </label>
+              </div>
+
+              {/* 4. Roles Dinámicos */}
+              <div className="tzl-nc-roles-cell">
+                <div className="tzl-nc-roles-list">
                   {roles.map((r) => {
                     const checked = ev.rolesIds.includes(r.id);
                     return (
                       <button
                         key={r.id}
                         type="button"
+                        aria-pressed={checked}
                         onClick={() => toggleRol(ev.evento, r.id)}
                         title={
                           r.esSoloPropios
-                            ? `${r.nombre}: solo se notifica al usuario dueño del ticket`
-                            : `${r.nombre}: se notifica a todos los usuarios activos con este rol`
+                            ? `${r.nombre}: solo notifica al dueño del ticket`
+                            : `${r.nombre}: notifica a todos los usuarios activos con este rol`
                         }
-                        style={{
-                          padding: '5px 10px',
-                          borderRadius: '999px',
-                          border: checked ? '1.5px solid #059669' : '1px solid #cbd5e1',
-                          background: checked ? '#dcfce7' : '#f8fafc',
-                          color: checked ? '#065f46' : '#64748b',
-                          fontSize: '11.5px',
-                          fontWeight: 800,
-                          cursor: 'pointer',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '5px',
-                        }}
+                        className={`tzl-nc-role-chip ${checked ? 'is-checked' : ''}`}
                       >
-                        <i className={`fa-solid ${checked ? 'fa-square-check' : 'fa-regular fa-square'}`}></i>
+                        <span className="tzl-nc-role-dot"></span>
                         <span>{r.nombre}</span>
-                        {r.esSoloPropios && (
-                          <span style={{ fontSize: '9.5px', opacity: 0.8 }}>(Dueño)</span>
-                        )}
+                        {r.esSoloPropios && <span className="tzl-nc-role-tag">(Dueño)</span>}
                       </button>
                     );
                   })}
                   {ev.rolesIds.length === 0 && activo && (
-                    <span style={{ fontSize: '11px', fontWeight: 800, color: '#dc2626' }}>
-                      ⚠️ Sin roles marcados (no se enviará a nadie)
+                    <span className="tzl-nc-warn-roles">
+                      <i className="fa-solid fa-triangle-exclamation"></i> Sin destinatarios
                     </span>
                   )}
                 </div>
 
-                <div style={{ display: 'flex', gap: '6px' }}>
+                <div className="tzl-nc-role-actions">
                   <button
                     type="button"
+                    title="Seleccionar todos los roles"
                     onClick={() =>
                       actualizarEvento(ev.evento, (x) => ({ ...x, rolesIds: roles.map((r) => r.id) }))
                     }
-                    style={{
-                      padding: '4px 8px',
-                      borderRadius: '6px',
-                      border: '1px solid #cbd5e1',
-                      background: 'transparent',
-                      color: '#475569',
-                      fontSize: '10.5px',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                    }}
+                    className="tzl-nc-icon-mini"
                   >
-                    Todos
+                    <i className="fa-solid fa-check-double"></i>
                   </button>
                   <button
                     type="button"
+                    title="Quitar todos los roles"
                     onClick={() => actualizarEvento(ev.evento, (x) => ({ ...x, rolesIds: [] }))}
-                    style={{
-                      padding: '4px 8px',
-                      borderRadius: '6px',
-                      border: '1px solid #cbd5e1',
-                      background: 'transparent',
-                      color: '#475569',
-                      fontSize: '10.5px',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                    }}
+                    className="tzl-nc-icon-mini"
                   >
-                    Ninguno
+                    <i className="fa-solid fa-xmark"></i>
                   </button>
                 </div>
+              </div>
+
+              {/* 5. Switch Maestro */}
+              <div className="tzl-nc-channel-cell">
+                <span className="tzl-nc-channel-mobile-lbl">Activo</span>
+                <label className="tzl-switch-label" title={activo ? 'Desactivar evento' : 'Activar evento'}>
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    aria-label={`Activar ${ev.nombre}`}
+                    checked={activo}
+                    onChange={() => toggleMaestro(ev.evento)}
+                    className="tzl-switch-input tone-master"
+                  />
+                </label>
               </div>
             </div>
           );
         })}
       </div>
 
-      {/* Nota informativa de alcance inteligente */}
-      <div
-        style={{
-          padding: '13px 16px',
-          borderRadius: '12px',
-          background: '#eff6ff',
-          border: '1px solid #bfdbfe',
-          color: '#1e3a8a',
-          fontSize: '12px',
-          lineHeight: 1.5,
-          display: 'flex',
-          alignItems: 'flex-start',
-          gap: '10px',
-        }}
-      >
-        <i className="fa-solid fa-circle-info" style={{ fontSize: '16px', marginTop: '2px', color: '#2563eb' }}></i>
+      {/* BARRA FLOTANTE CUANDO HAY CAMBIOS SIN GUARDAR */}
+      {hayCambios && (
+        <div className="tzl-nc-sticky-bar">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '13px', fontWeight: 700 }}>
+            <span
+              style={{
+                width: '9px',
+                height: '9px',
+                borderRadius: '50%',
+                background: '#34d399',
+                boxShadow: '0 0 0 4px rgba(52, 211, 153, 0.22)',
+              }}
+            ></span>
+            <span>Tienes cambios pendientes por aplicar en Web, PWA y App Expo</span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <button
+              type="button"
+              onClick={descartarCambios}
+              disabled={guardarMutation.isPending}
+              style={{
+                height: '36px',
+                padding: '0 14px',
+                borderRadius: '9px',
+                border: '1px solid rgba(148, 163, 184, 0.35)',
+                background: 'transparent',
+                color: '#cbd5e1',
+                fontSize: '12px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              Descartar
+            </button>
+            <button
+              type="button"
+              disabled={guardarMutation.isPending}
+              onClick={() => guardarMutation.mutate()}
+              className="tzl-nc-btn-save is-dirty"
+              style={{ height: '36px', fontSize: '12.5px', padding: '0 16px' }}
+            >
+              <i className={`fa-solid ${guardarMutation.isPending ? 'fa-spinner fa-spin' : 'fa-floppy-disk'}`}></i>
+              <span>{guardarMutation.isPending ? 'Guardando...' : 'Guardar Cambios'}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* NOTA INFORMATIVA */}
+      <div className="tzl-nc-footer-note">
+        <i className="fa-solid fa-shield-halved" style={{ color: '#10b981', fontSize: '15px', marginTop: '2px' }}></i>
         <div>
-          <strong>Regla inteligente de entrega:</strong> Si marcas un rol operativo propio (como <strong>Chofer</strong>), la
-          notificación solo le llegará al chofer dueño de ese ticket, nunca a los demás choferes. Además, quien ejecuta la
-          acción no se auto-notifica para evitar ruido innecesario. Cualquier rol nuevo que crees en{' '}
-          <strong>Usuarios &amp; Roles</strong> aparecerá automáticamente aquí.
+          <strong>Entrega inteligente por rol:</strong> Al activar un rol propio (como <strong>Chofer</strong>), la alerta se
+          envía exclusivamente al chofer asignado a ese ticket y nunca al resto de la flota. Quien ejecuta la acción no recibe
+          auto-notificaciones. Todo nuevo rol creado en <strong>Usuarios &amp; Roles</strong> aparece automáticamente en esta
+          matriz.
         </div>
       </div>
     </div>

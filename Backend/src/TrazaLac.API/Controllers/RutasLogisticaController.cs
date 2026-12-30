@@ -2,6 +2,7 @@ using System.Threading.Tasks;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging;
 using TrazaLac.Core.DTOs;
 using TrazaLac.Infrastructure.Repositories;
 using TrazaLac.API.Multitenancy;
@@ -17,10 +18,14 @@ namespace TrazaLac.API.Controllers
     public class RutasLogisticaController : ControllerBase
     {
         private readonly IRutasLogisticaRepository _rutasLogisticaRepository;
+        private readonly ILogger<RutasLogisticaController>? _logger;
 
-        public RutasLogisticaController(IRutasLogisticaRepository rutasLogisticaRepository)
+        public RutasLogisticaController(
+            IRutasLogisticaRepository rutasLogisticaRepository,
+            ILogger<RutasLogisticaController>? logger = null)
         {
             _rutasLogisticaRepository = rutasLogisticaRepository;
+            _logger = logger;
         }
 
         [HttpGet]
@@ -138,7 +143,8 @@ namespace TrazaLac.API.Controllers
             }
             catch (System.Exception ex)
             {
-                return StatusCode(500, new { message = ex.Message, stack = ex.StackTrace });
+                _logger?.LogError(ex, "Error al consultar la planificación de choferes.");
+                return StatusCode(500, new { message = "Ocurrió un error al consultar la planificación de choferes." });
             }
         }
 

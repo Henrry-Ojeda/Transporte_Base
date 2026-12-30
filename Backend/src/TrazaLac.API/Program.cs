@@ -121,8 +121,11 @@ builder.Services.AddScoped<IAdministracionRepository, AdministracionRepository>(
 builder.Services.AddScoped<IGastosOperativosRepository, GastosOperativosRepository>();
 builder.Services.AddScoped<TrazaLac.Core.Interfaces.ISeguimientoFincasRepository, SeguimientoFincasRepository>();
 
-// 2. Controladores
-builder.Services.AddControllers();
+// 2. Controladores + Filtro global anti-fuga de excepciones internas en HTTP 5xx
+builder.Services.AddControllers(options =>
+{
+    options.Filters.Add<TrazaLac.API.Security.SanitizeServerErrorResultFilter>();
+});
 
 // 3. CORS Configurable (sin AllowAll abierto en Producción)
 var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? Array.Empty<string>();

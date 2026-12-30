@@ -16,13 +16,16 @@ namespace TrazaLac.API.Controllers
     {
         private readonly IChatRepository _chatRepository;
         private readonly IAutorizacionPermisosService _authPermisos;
+        private readonly Microsoft.Extensions.Logging.ILogger<ChatController>? _logger;
 
         public ChatController(
             IChatRepository chatRepository,
-            IAutorizacionPermisosService authPermisos)
+            IAutorizacionPermisosService authPermisos,
+            Microsoft.Extensions.Logging.ILogger<ChatController>? logger = null)
         {
             _chatRepository = chatRepository;
             _authPermisos = authPermisos;
+            _logger = logger;
         }
 
         private async Task<ChatUserContextDto> ConstruirContextoUsuarioAsync()
@@ -112,7 +115,8 @@ namespace TrazaLac.API.Controllers
             }
             catch (Exception ex)
             {
-                return StatusCode(500, new { error = "Error procesando el análisis de datos", details = ex.Message });
+                _logger?.LogError(ex, "Error procesando el análisis de datos del asistente virtual.");
+                return StatusCode(500, new { error = "Error procesando el análisis de datos. Intenta nuevamente.", message = "Error procesando el análisis de datos. Intenta nuevamente." });
             }
         }
 
@@ -127,7 +131,8 @@ namespace TrazaLac.API.Controllers
             }
             catch (Exception ex)
             {
-                return StatusCode(500, new { error = "Error al obtener sugerencias del chat", details = ex.Message });
+                _logger?.LogError(ex, "Error al obtener sugerencias del asistente virtual.");
+                return StatusCode(500, new { error = "Error al obtener sugerencias del chat. Intenta nuevamente.", message = "Error al obtener sugerencias del chat. Intenta nuevamente." });
             }
         }
     }

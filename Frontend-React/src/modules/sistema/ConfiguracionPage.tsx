@@ -36,6 +36,8 @@ export const ConfiguracionPage: React.FC = () => {
     const tabParam = searchParams.get('tab');
     if (tabParam === 'gps' || tabParam === 'notificaciones' || tabParam === 'tiposLeche' || tabParam === 'navegacion' || tabParam === 'licencia' || tabParam === 'revertirPagos' || tabParam === 'parametros') {
       setSubTab(tabParam);
+    } else if (!tabParam) {
+      setSubTab('parametros');
     }
   }, [searchParams]);
 

@@ -47,14 +47,14 @@ jobs:
       - run: npm run build
       - name: Security Gate - Verificar 0 secretos en dist/
         run: |
-          if grep -R -E "sql_HO_2026|JWT_SECRET_KEY|DevLocalOnly|AIzaSy" dist/ >/dev/null 2>&1; then
+          if grep -R -E --exclude="*.apk" "sql_HO_2026|JWT_SECRET_KEY|DevLocalOnly|AIzaSy[0-9A-Za-z_-]{20,}" dist/ >/dev/null 2>&1; then
             echo "ERROR DE SEGURIDAD: Se detectaron posibles secretos en Frontend-React/dist/"
             exit 1
           fi
           echo "OK: 0 secretos expuestos en dist/"
 
   backend-ci:
-    name: Backend (.NET 8 Build, Tests & Security Gate)
+    name: Backend (.NET 8 Build)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

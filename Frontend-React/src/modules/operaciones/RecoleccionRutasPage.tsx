@@ -279,6 +279,7 @@ export const RecoleccionRutasPage: React.FC = () => {
   // Fincas seleccionadas específicamente para el viaje a iniciar (permite modificar la logística antes de arrancar)
   const [fincasSeleccionadasIniciar, setFincasSeleccionadasIniciar] = useState<number[]>([]);
   const [busquedaFincaIniciar, setBusquedaFincaIniciar] = useState('');
+  const [busquedaRutaIniciar, setBusquedaRutaIniciar] = useState('');
   const [mostrarTodasLasFincasIniciar, setMostrarTodasLasFincasIniciar] = useState(false);
 
   const abrirModalIniciarViaje = () => {
@@ -289,6 +290,7 @@ export const RecoleccionRutasPage: React.FC = () => {
     }));
     setFincasSeleccionadasIniciar([]);
     setBusquedaFincaIniciar('');
+    setBusquedaRutaIniciar('');
     setMostrarTodasLasFincasIniciar(false);
     setModalIniciarViaje(true);
   };
@@ -6110,75 +6112,31 @@ export const RecoleccionRutasPage: React.FC = () => {
       )}
 
       {/* ========================================================================= */}
-      {/* MODAL 2: INICIAR NUEVO VIAJE — DISEÑO LIMPIO EN 2 COLUMNAS CON HEADER/FOOTER FIJOS */}
+      {/* MODAL 2: INICIAR NUEVO VIAJE — DATOS ARRIBA + RUTAS Y FINCAS GEMELOS (PORTAL) */}
       {/* ========================================================================= */}
-      {modalIniciarViaje && (
+      {modalIniciarViaje && createPortal(
         <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 1200,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            background: 'rgba(15, 23, 42, 0.72)',
-            backdropFilter: 'blur(5px)',
-            padding: '14px',
+          className="tzl-iv-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Iniciar Nuevo Viaje de Recolección"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setModalIniciarViaje(false);
           }}
         >
-          <div
-            className="content-card"
-            style={{
-              width: '100%',
-              maxWidth: '1080px',
-              height: '90vh',
-              maxHeight: '780px',
-              display: 'flex',
-              flexDirection: 'column',
-              overflow: 'hidden',
-              padding: 0,
-              borderRadius: '20px',
-              border: '1px solid #e2e8f0',
-              boxShadow: '0 25px 60px rgba(15, 23, 42, 0.45)',
-              background: '#ffffff',
-            }}
-          >
-            {/* ENCABEZADO FIJO */}
-            <div
-              style={{
-                flexShrink: 0,
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                padding: '15px 22px',
-                background: 'linear-gradient(135deg, #0f172a 0%, #1e293b 100%)',
-                borderBottom: '1px solid #334155',
-              }}
-            >
+          <div className="tzl-iv-dialog">
+            {/* ENCABEZADO EJECUTIVO CARBONO FLEET PRO */}
+            <div className="tzl-af-header">
               <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                <div
-                  style={{
-                    width: '40px',
-                    height: '40px',
-                    borderRadius: '11px',
-                    background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    color: '#ffffff',
-                    fontSize: '18px',
-                    flexShrink: 0,
-                    boxShadow: '0 4px 12px rgba(16, 185, 129, 0.35)',
-                  }}
-                >
+                <div className="tzl-af-header-icon">
                   <i className="fa-solid fa-truck-droplet"></i>
                 </div>
                 <div>
-                  <h3 style={{ fontSize: '17px', fontWeight: 900, margin: 0, color: '#ffffff', letterSpacing: '-0.01em' }}>
+                  <h3 style={{ fontSize: '16.5px', fontWeight: 800, margin: 0, color: '#ffffff', letterSpacing: '-0.01em' }}>
                     Iniciar Nuevo Viaje de Recolección
                   </h3>
-                  <span style={{ fontSize: '12px', color: '#cbd5e1', display: 'block', marginTop: '2px' }}>
-                    Asigna fecha, chofer, cisterna y selecciona las fincas del recorrido
+                  <span style={{ fontSize: '12px', color: '#94a3b8', display: 'block', marginTop: '2px' }}>
+                    1. Asigna los datos del viaje · 2. Selecciona ruta(s) logística(s) · 3. Confirma las fincas del recorrido
                   </span>
                 </div>
               </div>
@@ -6187,8 +6145,8 @@ export const RecoleccionRutasPage: React.FC = () => {
                 onClick={() => setModalIniciarViaje(false)}
                 title="Cerrar"
                 style={{
-                  background: 'rgba(255, 255, 255, 0.16)',
-                  border: '1px solid rgba(255, 255, 255, 0.25)',
+                  background: 'rgba(255, 255, 255, 0.08)',
+                  border: '1px solid rgba(148, 163, 184, 0.24)',
                   width: '34px',
                   height: '34px',
                   borderRadius: '10px',
@@ -6196,7 +6154,7 @@ export const RecoleccionRutasPage: React.FC = () => {
                   alignItems: 'center',
                   justifyContent: 'center',
                   fontSize: '16px',
-                  color: '#ffffff',
+                  color: '#e2e8f0',
                   cursor: 'pointer',
                   flexShrink: 0,
                 }}
@@ -6205,7 +6163,7 @@ export const RecoleccionRutasPage: React.FC = () => {
               </button>
             </div>
 
-            {/* BODY EN 2 COLUMNAS */}
+            {/* CUERPO REORDENADO: 1) DATOS DEL VIAJE ARRIBA + 2) RUTAS Y 3) FINCAS EN 2 COLUMNAS GEMELAS */}
             <form
               id="form-iniciar-viaje-v2"
               onSubmit={(e) => {
@@ -6220,52 +6178,64 @@ export const RecoleccionRutasPage: React.FC = () => {
                 }
                 iniciarMutation.mutate(formIniciar);
               }}
-              className="flex-1 min-h-0 overflow-y-auto lg:overflow-hidden p-4 sm:p-5 bg-slate-50/70"
+              className="tzl-iv-body"
             >
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:h-full">
-                {/* COLUMNA IZQUIERDA (5 cols): DATOS + RUTAS + CAPACIDAD */}
-                <div className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-4 flex flex-col gap-3.5 lg:overflow-y-auto shadow-2xs">
-                  {/* Bloque 1: Datos principales */}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', paddingBottom: '8px', borderBottom: '1px solid #f1f5f9' }}>
-                    <span style={{ width: '22px', height: '22px', borderRadius: '6px', background: '#eff6ff', color: '#2563eb', fontSize: '11px', fontWeight: 900, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+              {/* BLOQUE 1: DATOS DEL VIAJE (BARRA HORIZONTAL COMPACTA ARRIBA) */}
+              <div className="tzl-iv-top-card">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <span style={{ width: '22px', height: '22px', borderRadius: '6px', background: 'rgba(37, 99, 235, 0.14)', color: '#2563eb', fontSize: '11px', fontWeight: 900, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
                       1
                     </span>
-                    <strong style={{ fontSize: '12px', color: '#0f172a', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                    <strong style={{ fontSize: '12px', color: 'var(--iv-text)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                       Datos del Viaje
                     </strong>
                   </div>
 
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-                    <div>
-                      <label style={{ display: 'block', fontWeight: 700, fontSize: '11.5px', color: '#334155', marginBottom: '4px' }}>
-                        Fecha Operativa *
-                      </label>
-                      <input
-                        type="date"
-                        value={formIniciar.fecha}
-                        onChange={(e) => setFormIniciar({ ...formIniciar, fecha: e.target.value })}
-                        className="form-input w-full"
-                        required
-                        style={{ height: '38px', borderRadius: '8px', fontSize: '13px' }}
-                      />
+                  {calculoCapacidadModal.capacidad > 0 && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                      <span
+                        style={{
+                          fontSize: '11px',
+                          fontWeight: 800,
+                          color: calculoCapacidadModal.estado === 'EXCESO' ? '#d97706' : '#0284c7',
+                        }}
+                      >
+                        {calculoCapacidadModal.estado === 'EXCESO' ? '⚠️ Sobrecarga:' : '🚛 Ocupación:'}{' '}
+                        ~{calculoCapacidadModal.litrosEstimados.toLocaleString()} / {calculoCapacidadModal.capacidad.toLocaleString()} L ({calculoCapacidadModal.porcentajeLlenado}%)
+                      </span>
+                      <div style={{ width: '110px', height: '6px', background: 'var(--iv-border)', borderRadius: '999px', overflow: 'hidden' }}>
+                        <div
+                          style={{
+                            height: '100%',
+                            width: `${Math.min(calculoCapacidadModal.porcentajeLlenado, 100)}%`,
+                            background: calculoCapacidadModal.estado === 'EXCESO' ? '#f59e0b' : calculoCapacidadModal.estado === 'BAJO' ? '#3b82f6' : '#10b981',
+                            borderRadius: '999px',
+                            transition: 'width 0.25s ease',
+                          }}
+                        />
+                      </div>
                     </div>
-                    <div>
-                      <label style={{ display: 'block', fontWeight: 700, fontSize: '11.5px', color: '#334155', marginBottom: '4px' }}>
-                        Odómetro Inicial (Km)
-                      </label>
-                      <input
-                        type="number"
-                        value={formIniciar.odometroInicialKm}
-                        onChange={(e) => setFormIniciar({ ...formIniciar, odometroInicialKm: e.target.value })}
-                        className="form-input w-full"
-                        placeholder="Opcional"
-                        style={{ height: '38px', borderRadius: '8px', fontSize: '13px' }}
-                      />
-                    </div>
+                  )}
+                </div>
+
+                <div className="tzl-iv-top-grid">
+                  <div>
+                    <label style={{ display: 'block', fontWeight: 700, fontSize: '11.5px', color: 'var(--iv-text-sec)', marginBottom: '4px' }}>
+                      Fecha Operativa *
+                    </label>
+                    <input
+                      type="date"
+                      value={formIniciar.fecha}
+                      onChange={(e) => setFormIniciar({ ...formIniciar, fecha: e.target.value })}
+                      className="form-input w-full"
+                      required
+                      style={{ height: '38px', borderRadius: '9px', fontSize: '12.5px' }}
+                    />
                   </div>
 
                   <div>
-                    <label style={{ display: 'block', fontWeight: 700, fontSize: '11.5px', color: '#334155', marginBottom: '4px' }}>
+                    <label style={{ display: 'block', fontWeight: 700, fontSize: '11.5px', color: 'var(--iv-text-sec)', marginBottom: '4px' }}>
                       Chofer Responsable *
                     </label>
                     <ChoferSelect
@@ -6276,16 +6246,9 @@ export const RecoleccionRutasPage: React.FC = () => {
                   </div>
 
                   <div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                      <label style={{ fontWeight: 700, fontSize: '11.5px', color: '#334155', margin: 0 }}>
-                        Camión / Cisterna *
-                      </label>
-                      {calculoCapacidadModal.capacidad > 0 && (
-                        <span style={{ fontSize: '10.5px', fontWeight: 800, color: '#0369a1', background: '#e0f2fe', padding: '1px 7px', borderRadius: '999px' }}>
-                          Cap: {calculoCapacidadModal.capacidad.toLocaleString()} L
-                        </span>
-                      )}
-                    </div>
+                    <label style={{ display: 'block', fontWeight: 700, fontSize: '11.5px', color: 'var(--iv-text-sec)', marginBottom: '4px' }}>
+                      Camión / Cisterna *
+                    </label>
                     <CamionSelect
                       value={formIniciar.camionId}
                       onChange={(id) => setFormIniciar({ ...formIniciar, camionId: id })}
@@ -6293,21 +6256,102 @@ export const RecoleccionRutasPage: React.FC = () => {
                     />
                   </div>
 
-                  {/* Bloque 2: Rutas Logísticas */}
-                  <div style={{ paddingTop: '8px', borderTop: '1px solid #f1f5f9' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <span style={{ width: '22px', height: '22px', borderRadius: '6px', background: '#e0f2fe', color: '#0284c7', fontSize: '11px', fontWeight: 900, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
-                          2
+                  <div>
+                    <label style={{ display: 'block', fontWeight: 700, fontSize: '11.5px', color: 'var(--iv-text-sec)', marginBottom: '4px' }}>
+                      Odómetro (Km)
+                    </label>
+                    <input
+                      type="number"
+                      value={formIniciar.odometroInicialKm}
+                      onChange={(e) => setFormIniciar({ ...formIniciar, odometroInicialKm: e.target.value })}
+                      className="form-input w-full"
+                      placeholder="Opcional"
+                      style={{ height: '38px', borderRadius: '9px', fontSize: '12.5px' }}
+                    />
+                  </div>
+                </div>
+
+                {/* Observaciones en una línea compacta */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <span style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--iv-muted)', whiteSpace: 'nowrap' }}>
+                    <i className="fa-regular fa-comment-dots" style={{ marginRight: '5px' }}></i>Observación:
+                  </span>
+                  <input
+                    type="text"
+                    value={formIniciar.observaciones}
+                    onChange={(e) => setFormIniciar({ ...formIniciar, observaciones: e.target.value })}
+                    className="form-input w-full"
+                    placeholder="Instrucciones o nota opcional para el chofer..."
+                    style={{ height: '34px', borderRadius: '8px', fontSize: '12px' }}
+                  />
+                </div>
+              </div>
+
+              {/* BLOQUES 2 Y 3: DOS PANELES GEMELOS (RUTAS LOGÍSTICAS + FINCAS DEL VIAJE) */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 flex-1 min-h-0">
+                {/* PANEL 2 (5 cols): RUTA(S) LOGÍSTICA(S) — MISMO FORMATO LIMPIO QUE FINCAS DEL VIAJE */}
+                {(() => {
+                  const qRuta = busquedaRutaIniciar.toLowerCase().trim();
+                  const rutasFiltradasModal = qRuta
+                    ? rutasLogistica.filter((r: any) => String(r.nombre || '').toLowerCase().includes(qRuta))
+                    : rutasLogistica;
+
+                  return (
+                    <div className="lg:col-span-5 tzl-iv-panel">
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', paddingBottom: '9px', marginBottom: '9px', borderBottom: '1px solid var(--iv-border)', flexShrink: 0 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <span style={{ width: '22px', height: '22px', borderRadius: '6px', background: 'rgba(2, 132, 199, 0.14)', color: '#0284c7', fontSize: '11px', fontWeight: 900, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                            2
+                          </span>
+                          <div>
+                            <strong style={{ fontSize: '12px', color: 'var(--iv-text)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                              Ruta(s) Logística(s)
+                            </strong>
+                            <span style={{ fontSize: '11px', color: 'var(--iv-muted)', display: 'block' }}>
+                              Marca rutas o deja vacío para Modo Libre
+                            </span>
+                          </div>
+                        </div>
+                        <span
+                          style={{
+                            fontSize: '11px',
+                            fontWeight: 800,
+                            color: formIniciar.rutasLogisticasIds.length > 0 ? '#1d4ed8' : 'var(--iv-muted)',
+                            background: formIniciar.rutasLogisticasIds.length > 0 ? 'rgba(37, 99, 235, 0.12)' : 'var(--iv-surface-alt)',
+                            padding: '4px 10px',
+                            borderRadius: '999px',
+                            border: formIniciar.rutasLogisticasIds.length > 0 ? '1px solid rgba(37, 99, 235, 0.35)' : '1px solid var(--iv-border)',
+                            flexShrink: 0,
+                          }}
+                        >
+                          {formIniciar.rutasLogisticasIds.length === 0
+                            ? 'Modo Libre'
+                            : `${formIniciar.rutasLogisticasIds.length} activa(s)`}
                         </span>
-                        <strong style={{ fontSize: '12px', color: '#0f172a', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                          Ruta(s) Logística(s)
-                        </strong>
                       </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <span style={{ fontSize: '11px', fontWeight: 700, color: formIniciar.rutasLogisticasIds.length > 0 ? '#1d4ed8' : '#64748b', background: formIniciar.rutasLogisticasIds.length > 0 ? '#dbeafe' : '#f1f5f9', padding: '2px 8px', borderRadius: '999px' }}>
-                          {formIniciar.rutasLogisticasIds.length === 0 ? 'Modo Libre' : `${formIniciar.rutasLogisticasIds.length} activa(s)`}
-                        </span>
+
+                      {/* Buscador + Limpiar (igual que Fincas) */}
+                      <div style={{ display: 'flex', gap: '6px', alignItems: 'center', marginBottom: '9px', flexShrink: 0 }}>
+                        <div style={{ position: 'relative', flex: 1 }}>
+                          <i className="fa-solid fa-magnifying-glass" style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8', fontSize: '12px' }}></i>
+                          <input
+                            type="text"
+                            placeholder="Buscar ruta logística..."
+                            value={busquedaRutaIniciar}
+                            onChange={(e) => setBusquedaRutaIniciar(e.target.value)}
+                            className="form-input w-full"
+                            style={{ paddingLeft: '30px', height: '34px', fontSize: '12px', borderRadius: '8px' }}
+                          />
+                          {busquedaRutaIniciar && (
+                            <button
+                              type="button"
+                              onClick={() => setBusquedaRutaIniciar('')}
+                              style={{ position: 'absolute', right: '8px', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: '12px' }}
+                            >
+                              <i className="fa-solid fa-xmark"></i>
+                            </button>
+                          )}
+                        </div>
                         {formIniciar.rutasLogisticasIds.length > 0 && (
                           <button
                             type="button"
@@ -6315,160 +6359,127 @@ export const RecoleccionRutasPage: React.FC = () => {
                               setFormIniciar((prev) => ({ ...prev, rutasLogisticasIds: [], rutaLogisticaId: 0 }));
                               setFincasSeleccionadasIniciar([]);
                             }}
-                            style={{ background: 'none', border: 'none', fontSize: '11px', color: '#dc2626', fontWeight: 700, cursor: 'pointer', padding: '2px 4px' }}
+                            className="btn btn-outline"
+                            style={{ fontSize: '11px', fontWeight: 700, padding: '0 9px', height: '34px', borderRadius: '8px', color: '#dc2626', borderColor: '#fecaca', flexShrink: 0 }}
                           >
-                            Limpiar
+                            <i className="fa-solid fa-trash-can mr-1"></i> Limpiar
                           </button>
                         )}
                       </div>
-                    </div>
 
-                    <div
-                      style={{
-                        display: 'flex',
-                        flexWrap: 'wrap',
-                        gap: '6px',
-                        padding: '8px',
-                        background: '#f8fafc',
-                        border: '1px solid #e2e8f0',
-                        borderRadius: '10px',
-                        maxHeight: '132px',
-                        overflowY: 'auto',
-                      }}
-                    >
-                      {rutasLogistica.length === 0 ? (
-                        <span style={{ fontSize: '12px', color: '#94a3b8', padding: '4px' }}>No hay rutas registradas.</span>
-                      ) : (
-                        rutasLogistica.map((r: any) => {
-                          const isChecked = formIniciar.rutasLogisticasIds.includes(r.id);
-                          const fincasDeEsta = fincas.filter((f) => f.rutaId === r.id);
-                          const ltsEstimadosEsta = fincasDeEsta.reduce((acc, f) => acc + getPromedioFinca(f.id, f), 0);
+                      {/* Tarjetas de Rutas con Checkbox (idéntico a Fincas del Viaje) */}
+                      <div className="tzl-iv-list-box" style={{ gridTemplateColumns: '1fr' }}>
+                        {rutasFiltradasModal.length === 0 ? (
+                          <div style={{ textAlign: 'center', padding: '28px 14px', color: 'var(--iv-muted)' }}>
+                            <i className="fa-solid fa-route" style={{ fontSize: '22px', opacity: 0.4, marginBottom: '6px', display: 'block' }}></i>
+                            <span style={{ fontSize: '12px', fontWeight: 600 }}>
+                              {rutasLogistica.length === 0 ? 'No hay rutas registradas.' : 'Sin coincidencias para tu búsqueda.'}
+                            </span>
+                          </div>
+                        ) : (
+                          rutasFiltradasModal.map((r: any) => {
+                            const isChecked = formIniciar.rutasLogisticasIds.includes(r.id);
+                            const fincasDeEsta = fincas.filter((f) => f.rutaId === r.id);
+                            const ltsEstimadosEsta = fincasDeEsta.reduce((acc, f) => acc + getPromedioFinca(f.id, f), 0);
 
-                          return (
-                            <button
-                              key={r.id}
-                              type="button"
-                              onClick={() => {
-                                const fincasDeEstaRuta = fincas.filter((f) => f.rutaId === r.id).map((f) => f.id);
-                                setFormIniciar((prev) => {
-                                  const exists = prev.rutasLogisticasIds.includes(r.id);
-                                  const newIds = exists
-                                    ? prev.rutasLogisticasIds.filter((id) => id !== r.id)
-                                    : [...prev.rutasLogisticasIds, r.id];
+                            return (
+                              <div
+                                key={r.id}
+                                onClick={() => {
+                                  const fincasDeEstaRuta = fincasDeEsta.map((f) => f.id);
+                                  setFormIniciar((prev) => {
+                                    const exists = prev.rutasLogisticasIds.includes(r.id);
+                                    const newIds = exists
+                                      ? prev.rutasLogisticasIds.filter((id) => id !== r.id)
+                                      : [...prev.rutasLogisticasIds, r.id];
 
-                                  setFincasSeleccionadasIniciar((fPrev) =>
-                                    exists
-                                      ? fPrev.filter((fid) => !fincasDeEstaRuta.includes(fid))
-                                      : Array.from(new Set([...fPrev, ...fincasDeEstaRuta]))
-                                  );
+                                    setFincasSeleccionadasIniciar((fPrev) =>
+                                      exists
+                                        ? fPrev.filter((fid) => !fincasDeEstaRuta.includes(fid))
+                                        : Array.from(new Set([...fPrev, ...fincasDeEstaRuta]))
+                                    );
 
-                                  return {
-                                    ...prev,
-                                    rutasLogisticasIds: newIds,
-                                    rutaLogisticaId: newIds.length > 0 ? newIds[0] : 0,
-                                  };
-                                });
-                              }}
-                              style={{
-                                border: isChecked ? '1.5px solid #2563eb' : '1px solid #e2e8f0',
-                                background: isChecked ? '#eff6ff' : '#ffffff',
-                                color: isChecked ? '#1d4ed8' : '#334155',
-                                fontWeight: isChecked ? 800 : 600,
-                                padding: '5px 9px',
-                                borderRadius: '8px',
-                                fontSize: '11.5px',
-                                cursor: 'pointer',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '5px',
-                              }}
-                            >
-                              <i className={`fa-${isChecked ? 'solid fa-circle-check' : 'regular fa-circle'}`} style={{ color: isChecked ? '#2563eb' : '#94a3b8', fontSize: '11px' }}></i>
-                              <span>{r.nombre}</span>
-                              <span style={{ fontSize: '10px', color: isChecked ? '#1e40af' : '#64748b', background: isChecked ? '#dbeafe' : '#f1f5f9', padding: '1px 4px', borderRadius: '4px' }}>
-                                ~{ltsEstimadosEsta.toLocaleString()} L
-                              </span>
-                            </button>
-                          );
-                        })
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Observaciones */}
-                  <div>
-                    <label style={{ display: 'block', fontWeight: 700, fontSize: '11.5px', color: '#334155', marginBottom: '4px' }}>
-                      Observaciones (Opcional)
-                    </label>
-                    <input
-                      type="text"
-                      value={formIniciar.observaciones}
-                      onChange={(e) => setFormIniciar({ ...formIniciar, observaciones: e.target.value })}
-                      className="form-input w-full"
-                      placeholder="Instrucciones o nota para el chofer..."
-                      style={{ height: '36px', borderRadius: '8px', fontSize: '12.5px' }}
-                    />
-                  </div>
-
-                  {/* Capacidad Compacta */}
-                  {calculoCapacidadModal.capacidad > 0 && (
-                    <div
-                      style={{
-                        marginTop: 'auto',
-                        padding: '10px 12px',
-                        borderRadius: '11px',
-                        border: calculoCapacidadModal.estado === 'EXCESO' ? '1px solid #fcd34d' : '1px solid #bfdbfe',
-                        background: calculoCapacidadModal.estado === 'EXCESO' ? '#fffbeb' : '#f8fafc',
-                      }}
-                    >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11.5px', marginBottom: '6px' }}>
-                        <strong style={{ color: calculoCapacidadModal.estado === 'EXCESO' ? '#b45309' : '#1e3a8a' }}>
-                          {calculoCapacidadModal.estado === 'EXCESO' ? '⚠️ Sobrecarga estimada' : '🚛 Carga estimada'}
-                        </strong>
-                        <span style={{ fontWeight: 800, color: '#0f172a' }}>
-                          ~{calculoCapacidadModal.litrosEstimados.toLocaleString()} / {calculoCapacidadModal.capacidad.toLocaleString()} L ({calculoCapacidadModal.porcentajeLlenado}%)
-                        </span>
-                      </div>
-                      <div style={{ width: '100%', height: '6px', background: '#e2e8f0', borderRadius: '999px', overflow: 'hidden' }}>
-                        <div
-                          style={{
-                            height: '100%',
-                            width: `${Math.min(calculoCapacidadModal.porcentajeLlenado, 100)}%`,
-                            background: calculoCapacidadModal.estado === 'EXCESO' ? '#f59e0b' : calculoCapacidadModal.estado === 'BAJO' ? '#3b82f6' : '#10b981',
-                            borderRadius: '999px',
-                            transition: 'width 0.3s ease',
-                          }}
-                        />
+                                    return {
+                                      ...prev,
+                                      rutasLogisticasIds: newIds,
+                                      rutaLogisticaId: newIds.length > 0 ? newIds[0] : 0,
+                                    };
+                                  });
+                                }}
+                                className={`tzl-iv-item-card ${isChecked ? 'is-route-active' : ''}`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={isChecked}
+                                  onChange={() => {}}
+                                  style={{ width: '16px', height: '16px', accentColor: '#2563eb', cursor: 'pointer', flexShrink: 0 }}
+                                />
+                                <div style={{ flex: 1, minWidth: 0 }}>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                                    <span style={{ fontSize: '12.5px', fontWeight: isChecked ? 800 : 700, color: isChecked ? '#1d4ed8' : 'var(--iv-text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                      {r.nombre}
+                                    </span>
+                                    <span
+                                      style={{
+                                        fontSize: '10.5px',
+                                        fontWeight: 800,
+                                        color: isChecked ? '#1d4ed8' : '#0284c7',
+                                        background: isChecked ? 'rgba(37, 99, 235, 0.14)' : 'rgba(2, 132, 199, 0.12)',
+                                        padding: '1px 6px',
+                                        borderRadius: '5px',
+                                        whiteSpace: 'nowrap',
+                                        flexShrink: 0,
+                                      }}
+                                    >
+                                      ~{ltsEstimadosEsta.toLocaleString()} L
+                                    </span>
+                                  </div>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '2px', fontSize: '10.5px', color: 'var(--iv-muted)' }}>
+                                    <span>
+                                      <i className="fa-solid fa-seedling" style={{ marginRight: '4px', fontSize: '9.5px' }}></i>
+                                      {fincasDeEsta.length} finca{fincasDeEsta.length === 1 ? '' : 's'} asociada{fincasDeEsta.length === 1 ? '' : 's'}
+                                    </span>
+                                    {isChecked && (
+                                      <span style={{ fontSize: '9.5px', fontWeight: 800, color: '#2563eb' }}>
+                                        Seleccionada
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })
+                        )}
                       </div>
                     </div>
-                  )}
-                </div>
+                  );
+                })()}
 
-                {/* COLUMNA DERECHA (7 cols): FINCAS DEL VIAJE A ALTURA COMPLETA */}
-                <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-4 flex flex-col min-h-[320px] lg:min-h-0 shadow-2xs">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', paddingBottom: '10px', marginBottom: '10px', borderBottom: '1px solid #f1f5f9', flexShrink: 0 }}>
+                {/* PANEL 3 (7 cols): FINCAS DEL VIAJE */}
+                <div className="lg:col-span-7 tzl-iv-panel">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', paddingBottom: '9px', marginBottom: '9px', borderBottom: '1px solid var(--iv-border)', flexShrink: 0 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <span style={{ width: '22px', height: '22px', borderRadius: '6px', background: '#ecfdf5', color: '#059669', fontSize: '11px', fontWeight: 900, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                      <span style={{ width: '22px', height: '22px', borderRadius: '6px', background: 'rgba(16, 185, 129, 0.15)', color: '#059669', fontSize: '11px', fontWeight: 900, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
                         3
                       </span>
                       <div>
-                        <strong style={{ fontSize: '12.5px', color: '#0f172a', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                        <strong style={{ fontSize: '12px', color: 'var(--iv-text)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
                           Fincas del Viaje
                         </strong>
-                        <span style={{ fontSize: '11px', color: '#64748b', display: 'block' }}>
+                        <span style={{ fontSize: '11px', color: 'var(--iv-muted)', display: 'block' }}>
                           Marca o desmarca paradas para este recorrido
                         </span>
                       </div>
                     </div>
-                    <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#059669', background: '#ecfdf5', padding: '4px 10px', borderRadius: '999px', border: '1px solid #a7f3d0', flexShrink: 0 }}>
+                    <span style={{ fontSize: '11px', fontWeight: 800, color: '#059669', background: 'rgba(16, 185, 129, 0.14)', padding: '4px 10px', borderRadius: '999px', border: '1px solid rgba(16, 185, 129, 0.35)', flexShrink: 0 }}>
                       <i className="fa-solid fa-check mr-1"></i>
                       {fincasSeleccionadasIniciar.length} seleccionadas
                     </span>
                   </div>
 
                   {/* Buscador + Botones rápidos compactos */}
-                  <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap', marginBottom: '10px', flexShrink: 0 }}>
-                    <div style={{ position: 'relative', flex: 1, minWidth: '170px' }}>
+                  <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap', marginBottom: '9px', flexShrink: 0 }}>
+                    <div style={{ position: 'relative', flex: 1, minWidth: '160px' }}>
                       <i className="fa-solid fa-magnifying-glass" style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8', fontSize: '12px' }}></i>
                       <input
                         type="text"
@@ -6517,9 +6528,9 @@ export const RecoleccionRutasPage: React.FC = () => {
                         padding: '0 9px',
                         height: '34px',
                         borderRadius: '8px',
-                        background: mostrarTodasLasFincasIniciar ? '#eff6ff' : '#ffffff',
-                        color: mostrarTodasLasFincasIniciar ? '#1d4ed8' : '#475569',
-                        borderColor: mostrarTodasLasFincasIniciar ? '#93c5fd' : '#cbd5e1',
+                        background: mostrarTodasLasFincasIniciar ? 'rgba(37, 99, 235, 0.12)' : 'transparent',
+                        color: mostrarTodasLasFincasIniciar ? '#2563eb' : 'var(--iv-text-sec)',
+                        borderColor: mostrarTodasLasFincasIniciar ? 'rgba(37, 99, 235, 0.45)' : 'var(--iv-border-strong)',
                       }}
                     >
                       <i className={`fa-solid ${mostrarTodasLasFincasIniciar ? 'fa-filter-circle-xmark' : 'fa-list-check'} mr-1`}></i>
@@ -6528,24 +6539,10 @@ export const RecoleccionRutasPage: React.FC = () => {
                   </div>
 
                   {/* Grid de Fincas con scroll propio */}
-                  <div
-                    style={{
-                      flex: 1,
-                      minHeight: 0,
-                      overflowY: 'auto',
-                      border: '1px solid #e2e8f0',
-                      borderRadius: '12px',
-                      padding: '8px',
-                      background: '#f8fafc',
-                      display: 'grid',
-                      gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
-                      alignContent: 'start',
-                      gap: '8px',
-                    }}
-                  >
+                  <div className="tzl-iv-list-box" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(215px, 1fr))' }}>
                     {fincasModalIniciarDisponibles.length === 0 ? (
-                      <div style={{ gridColumn: '1 / -1', textAlign: 'center', padding: '36px 16px', color: '#64748b' }}>
-                        <i className="fa-solid fa-wheat-awn" style={{ fontSize: '26px', color: '#cbd5e1', marginBottom: '8px', display: 'block' }}></i>
+                      <div style={{ gridColumn: '1 / -1', textAlign: 'center', padding: '32px 16px', color: 'var(--iv-muted)' }}>
+                        <i className="fa-solid fa-wheat-awn" style={{ fontSize: '24px', opacity: 0.4, marginBottom: '8px', display: 'block' }}></i>
                         <p style={{ margin: 0, fontSize: '12.5px', fontWeight: 600 }}>
                           {formIniciar.rutasLogisticasIds.length === 0 && !mostrarTodasLasFincasIniciar
                             ? 'Selecciona una ruta a la izquierda o presiona "Catálogo" para elegir fincas.'
@@ -6566,18 +6563,7 @@ export const RecoleccionRutasPage: React.FC = () => {
                                 isSelected ? prev.filter((id) => id !== f.id) : [...prev, f.id]
                               );
                             }}
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: '9px',
-                              padding: '8px 10px',
-                              borderRadius: '10px',
-                              border: isSelected ? '1.5px solid #10b981' : '1px solid #e2e8f0',
-                              background: isSelected ? '#f0fdf4' : '#ffffff',
-                              cursor: 'pointer',
-                              transition: 'all 0.12s ease',
-                              userSelect: 'none',
-                            }}
+                            className={`tzl-iv-item-card ${isSelected ? 'is-finca-active' : ''}`}
                           >
                             <input
                               type="checkbox"
@@ -6587,19 +6573,19 @@ export const RecoleccionRutasPage: React.FC = () => {
                             />
                             <div style={{ flex: 1, minWidth: 0 }}>
                               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '4px' }}>
-                                <span style={{ fontSize: '12.5px', fontWeight: isSelected ? 800 : 700, color: isSelected ? '#065f46' : '#0f172a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                <span style={{ fontSize: '12.5px', fontWeight: isSelected ? 800 : 700, color: isSelected ? '#059669' : 'var(--iv-text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                                   {f.nombre}
                                 </span>
-                                <span style={{ fontSize: '10.5px', fontWeight: 800, color: isSelected ? '#059669' : '#0284c7', background: isSelected ? '#d1fae5' : '#e0f2fe', padding: '1px 5px', borderRadius: '5px', whiteSpace: 'nowrap', flexShrink: 0 }}>
+                                <span style={{ fontSize: '10.5px', fontWeight: 800, color: isSelected ? '#059669' : '#0284c7', background: isSelected ? 'rgba(16, 185, 129, 0.16)' : 'rgba(2, 132, 199, 0.12)', padding: '1px 5px', borderRadius: '5px', whiteSpace: 'nowrap', flexShrink: 0 }}>
                                   ~{promLts.toLocaleString()} L
                                 </span>
                               </div>
-                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '2px', fontSize: '10.5px', color: '#64748b', gap: '4px' }}>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '2px', fontSize: '10.5px', color: 'var(--iv-muted)', gap: '4px' }}>
                                 <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                                   {f.productorNombre || f.propietarioNombre || 'Productor'}
                                 </span>
                                 {rutaAsociada && (
-                                  <span style={{ fontSize: '9.5px', color: '#475569', background: '#f1f5f9', padding: '1px 4px', borderRadius: '3px', flexShrink: 0 }}>
+                                  <span style={{ fontSize: '9.5px', color: 'var(--iv-text-sec)', background: 'var(--iv-surface-alt)', border: '1px solid var(--iv-border)', padding: '0 4px', borderRadius: '4px', flexShrink: 0 }}>
                                     {rutaAsociada.nombre}
                                   </span>
                                 )}
@@ -6615,30 +6601,35 @@ export const RecoleccionRutasPage: React.FC = () => {
             </form>
 
             {/* FOOTER FIJO SIEMPRE VISIBLE */}
-            <div
-              style={{
-                flexShrink: 0,
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                gap: '12px',
-                padding: '14px 22px',
-                background: '#ffffff',
-                borderTop: '1px solid #e2e8f0',
-              }}
-            >
-              <div style={{ fontSize: '12px', color: '#475569', fontWeight: 600 }}>
+            <div className="tzl-iv-footer">
+              <div style={{ fontSize: '12px', color: 'var(--iv-text-sec)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <span style={{ color: '#2563eb', fontWeight: 800 }}>
+                  {formIniciar.rutasLogisticasIds.length === 0 ? 'Modo Libre' : `${formIniciar.rutasLogisticasIds.length} ruta(s)`}
+                </span>
+                <span style={{ opacity: 0.4 }}>•</span>
                 <strong style={{ color: '#059669' }}>{fincasSeleccionadasIniciar.length} finca(s)</strong>
                 {calculoCapacidadModal.litrosEstimados > 0 && (
-                  <span> • ~{calculoCapacidadModal.litrosEstimados.toLocaleString()} L estimados</span>
+                  <>
+                    <span style={{ opacity: 0.4 }}>•</span>
+                    <span>~{calculoCapacidadModal.litrosEstimados.toLocaleString()} L estimados</span>
+                  </>
                 )}
               </div>
               <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
                 <button
                   type="button"
                   onClick={() => setModalIniciarViaje(false)}
-                  className="btn btn-outline"
-                  style={{ fontWeight: 700, padding: '9px 18px', borderRadius: '10px', fontSize: '13px' }}
+                  style={{
+                    height: '38px',
+                    padding: '0 16px',
+                    borderRadius: '10px',
+                    border: '1px solid var(--iv-border-strong)',
+                    background: 'var(--iv-card-bg)',
+                    color: 'var(--iv-text-sec)',
+                    fontSize: '12.5px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
                 >
                   Cancelar
                 </button>
@@ -6646,20 +6637,21 @@ export const RecoleccionRutasPage: React.FC = () => {
                   type="submit"
                   form="form-iniciar-viaje-v2"
                   disabled={iniciarMutation.isPending}
-                  className="btn btn-primary"
                   style={{
-                    fontWeight: 800,
-                    fontSize: '13px',
-                    padding: '9px 22px',
+                    height: '38px',
+                    padding: '0 20px',
                     borderRadius: '10px',
                     background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
                     border: 'none',
                     color: '#ffffff',
+                    fontWeight: 800,
+                    fontSize: '12.5px',
                     boxShadow: '0 4px 14px rgba(16, 185, 129, 0.32)',
                     display: 'inline-flex',
                     alignItems: 'center',
                     gap: '7px',
                     cursor: iniciarMutation.isPending ? 'not-allowed' : 'pointer',
+                    opacity: iniciarMutation.isPending ? 0.65 : 1,
                   }}
                 >
                   {iniciarMutation.isPending ? (
@@ -6675,7 +6667,8 @@ export const RecoleccionRutasPage: React.FC = () => {
               </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ========================================================================= */}

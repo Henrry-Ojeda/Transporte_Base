@@ -22,11 +22,11 @@ export interface VersionInfo {
 export const VERSION_DATA: VersionInfo = {
   major: 3,
   minor: 114,
-  patch: 3,
-  tag: 'v3.114.3',
-  ultimaActualizacion: '2026-12-29',
+  patch: 4,
+  tag: 'v3.114.4',
+  ultimaActualizacion: '2026-12-30',
   tipoUltimoCambio: 'DISEÑO',
-  descripcion: 'v3.114.3: Fix global de posicionamiento de modales fixed (eliminado containing block en tzl-route-crossfade) + rediseño ejecutivo Carbono Fleet Pro en 2 columnas con createPortal para el modal Agregar Finca al Ticket en Web (centrado, sin recortes y con soporte Modo Claro/Oscuro).',
+  descripcion: 'v3.114.4: Reordenamiento ejecutivo del modal Iniciar Nuevo Viaje de Recolección — Datos del Viaje en barra horizontal superior, y dos paneles gemelos abajo (Ruta(s) Logística(s) con buscador y tarjetas con checkbox igual que Fincas del Viaje), montado en Portal con soporte nativo Modo Claro/Oscuro.',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

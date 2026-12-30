@@ -41,18 +41,27 @@ namespace TrazaLac.Infrastructure.Repositories
         public async Task<bool> RegistrarPuntoGpsAsync(int usuarioId, RegistrarPuntoGpsDto dto)
         {
             if (dto.ControlRutaId <= 0) return false;
+            if (Math.Abs((double)dto.Latitud) < 0.0001 && Math.Abs((double)dto.Longitud) < 0.0001) return false;
             using var connection = CreateConnection();
 
-            // PRIVACIDAD ESTRICTA: Solo capturar ubicación si el ticket existe y está ABIERTO (ProcesoActualId = 1)
+            // PRIVACIDAD ESTRICTA (BYOD / Teléfono Personal):
+            // Solo se registran coordenadas mientras el ticket existe y está estrictamente ABIERTO (ProcesoActualId = 1).
+            // Al enviarse a Receptoría/Compañía, cerrarse o eliminarse, el servidor descarta cualquier punto nuevo.
             var ticket = await connection.QueryFirstOrDefaultAsync<dynamic>(@"
                 SELECT cr.Id, cr.UsuarioId,
                        (SELECT TOP 1 c.Id FROM TB_CAMIONES c WHERE c.UsuarioId = cr.UsuarioId AND c.IsDeleted = 0 ORDER BY c.Id DESC) AS CamionId,
-                       cr.ProcesoActualId
+                       cr.ProcesoActualId,
+                       UPPER(ISNULL(cr.Estado, 'ABIERTO')) AS Estado
                 FROM TB_CONTROL_RUTAS cr
                 WHERE cr.Id = @ControlRutaId",
                 new { dto.ControlRutaId });
 
             if (ticket == null || (int)ticket.ProcesoActualId != 1)
+            {
+                return false;
+            }
+            string estadoTicket = Convert.ToString(ticket.Estado) ?? "ABIERTO";
+            if (estadoTicket == "FINALIZADO" || estadoTicket == "CERRADO" || estadoTicket == "ANULADO" || estadoTicket == "ELIMINADO")
             {
                 return false;
             }

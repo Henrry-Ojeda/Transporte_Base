@@ -313,6 +313,9 @@ export interface RecoleccionFincaResumenDto {
   esAcida: boolean;
   tipoLeche?: string;
   createdAt: string;
+  procesoTicketId?: number;
+  estadoTicket?: string;
+  ticketAbierto?: boolean;
 }
 
 export interface SolicitudRecoleccionExtraordinariaDto {

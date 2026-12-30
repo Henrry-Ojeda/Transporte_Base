@@ -158,11 +158,15 @@ namespace TrazaLac.Infrastructure.Repositories
             }
 
             var fincaInfo = await connection.QueryFirstOrDefaultAsync<dynamic>(
-                "SELECT ISNULL(PrecioLitroUSD, 0) AS PrecioLitroUSD, ISNULL(PrecioLitroAcidaUSD, 0) AS PrecioLitroAcidaUSD, ISNULL(TieneDosTiposLeche, 0) AS TieneDosTiposLeche, ISNULL(PrecioBufalaLitroUSD, 0) AS PrecioBufalaLitroUSD FROM TB_FINCAS WHERE Id = @fincaId", new { fincaId = dto.FincaId });
+                "SELECT ISNULL(PrecioLitroUSD, 0) AS PrecioLitroUSD, ISNULL(PrecioLitroAcidaUSD, 0) AS PrecioLitroAcidaUSD, ISNULL(TieneDosTiposLeche, 0) AS TieneDosTiposLeche, ISNULL(PrecioBufalaLitroUSD, 0) AS PrecioBufalaLitroUSD, UPPER(ISNULL(NULLIF(LTRIM(RTRIM(TipoLeche)), ''), 'VACA')) AS TipoLecheFinca FROM TB_FINCAS WHERE Id = @fincaId", new { fincaId = dto.FincaId });
 
-            string tipoLecheEfectivo = !string.IsNullOrWhiteSpace(dto.TipoLeche) ? dto.TipoLeche.Trim().ToUpper() : "VACA";
-            decimal precioBase = (tipoLecheEfectivo == "BUFALA" && (bool)(fincaInfo?.TieneDosTiposLeche ?? false))
-                ? (decimal)(fincaInfo?.PrecioBufalaLitroUSD ?? 0.0m)
+            string tipoLecheFinca = Convert.ToString(fincaInfo?.TipoLecheFinca ?? "VACA").Trim().ToUpperInvariant();
+            bool fincaEsDual = fincaInfo?.TieneDosTiposLeche != null && Convert.ToBoolean(fincaInfo.TieneDosTiposLeche);
+            string tipoLecheEfectivo = ValidacionRecoleccionHelper.ResolverTipoLecheSegunFinca(
+                tipoLecheFinca, fincaEsDual, dto.TipoLeche);
+            decimal precioBufalaFinca = (decimal)(fincaInfo?.PrecioBufalaLitroUSD ?? 0.0m);
+            decimal precioBase = (tipoLecheEfectivo == "BUFALA" && precioBufalaFinca > 0m)
+                ? precioBufalaFinca
                 : (decimal)(fincaInfo?.PrecioLitroUSD ?? 0.0m);
 
             decimal precioAplicado = dto.PrecioLitroUSDAplicado ?? (dto.EsAcida ? (decimal)(fincaInfo?.PrecioLitroAcidaUSD ?? 0.0m) : precioBase);
@@ -192,44 +196,25 @@ namespace TrazaLac.Infrastructure.Repositories
                 }
             }
 
-            // Validar si la finca ya fue recogida hoy por OTRO chofer/ticket (sin solicitud extraordinaria aprobada)
-            var yaRecogidaOtro = await connection.QueryFirstOrDefaultAsync<dynamic>(@"
-                SELECT TOP 1 f.Nombre AS FincaNombre, ISNULL(u.NombreCompleto, u.Username) AS ChoferNombre
-                FROM TB_RUTAS_RECOLECCION r
-                INNER JOIN TB_FINCAS f ON r.FincaId = f.Id
-                LEFT JOIN TB_USUARIOS u ON r.UsuarioId = u.Id
-                WHERE r.FincaId = @fincaId
-                  AND CAST(r.Fecha AS DATE) = @fechaRuta
-                  AND ISNULL(r.Litros, 0) > 0
-                  AND (r.ControlRutaId IS NULL OR r.ControlRutaId <> @ticketId)
-                  AND r.UsuarioId <> @choferEfectivo",
-                new { fincaId = dto.FincaId, fechaRuta, ticketId = ticketId ?? 0, choferEfectivo });
+            bool esAdminOSuperRuta = rol.Contains("ADMIN", StringComparison.OrdinalIgnoreCase)
+                || rol.Equals("SUPERVISOR", StringComparison.OrdinalIgnoreCase)
+                || rol.Equals("GERENTE", StringComparison.OrdinalIgnoreCase);
 
-            if (yaRecogidaOtro != null)
-            {
-                var tieneExtraAprobada = await connection.ExecuteScalarAsync<int>(@"
-                    SELECT COUNT(1)
-                    FROM TB_SOLICITUDES_RECOLECCION_EXTRAORDINARIA
-                    WHERE FincaId = @fincaId
-                      AND CAST(Fecha AS DATE) = @fechaRuta
-                      AND ChoferSolicitanteId = @choferEfectivo
-                      AND UPPER(Estado) = 'APROBADA'",
-                    new { fincaId = dto.FincaId, fechaRuta, choferEfectivo });
-
-                if (tieneExtraAprobada == 0)
-                {
-                    string fNom = (string)(yaRecogidaOtro.FincaNombre ?? $"Finca #{dto.FincaId}");
-                    string cNom = (string)(yaRecogidaOtro.ChoferNombre ?? "otro chofer");
-                    throw new InvalidOperationException($"LA FINCA {fNom} YA FUE RECOGIDA POR EL CHOFER {cNom}.");
-                }
-            }
+            // REGLA 3: Validar si la finca ya fue recogida hoy por OTRO chofer cuyo ticket aún sigue ABIERTO
+            await ValidacionRecoleccionHelper.ValidarFincaBloqueadaPorOtroChoferAbiertoAsync(
+                connection, null, dto.FincaId, fechaRuta, choferEfectivo, ticketId, esAdminOSuperRuta);
 
             int nuevaRutaId;
             var paradaExistenteId = await connection.ExecuteScalarAsync<int?>(@"
                 SELECT TOP 1 Id FROM TB_RUTAS_RECOLECCION 
-                WHERE ControlRutaId = @ticketId AND FincaId = @fincaId 
+                WHERE ControlRutaId = @ticketId AND FincaId = @fincaId
+                  AND (Litros = 0 OR Litros IS NULL OR (UPPER(ISNULL(TipoLeche, 'VACA')) = @tipoLeche AND ISNULL(EsAcida, 0) = @esAcida))
                 ORDER BY CASE WHEN Litros = 0 OR Litros IS NULL THEN 0 ELSE 1 END ASC, Id DESC", 
-                new { ticketId, fincaId = dto.FincaId });
+                new { ticketId, fincaId = dto.FincaId, tipoLeche = tipoLecheEfectivo, esAcida = dto.EsAcida });
+
+            // REGLA 2: Nunca permitir mismos litros + tipo de leche + acidez para la misma finca el mismo día
+            await ValidacionRecoleccionHelper.ValidarDuplicadoDiarioFincaLitrosAsync(
+                connection, null, dto.FincaId, fechaRuta, dto.Litros, tipoLecheEfectivo, dto.EsAcida, excluirRutaId: paradaExistenteId);
 
             if (paradaExistenteId.HasValue)
             {
@@ -247,10 +232,12 @@ namespace TrazaLac.Infrastructure.Repositories
                         ModifiedBy = @conductorId
                     WHERE Id = @paradaExistenteId;
 
-                    -- Limpieza preventiva de duplicados accidentales de la misma finca en el ticket
+                    -- Limpieza preventiva de duplicados accidentales de la misma finca, tipo y acidez en el ticket
                     DELETE FROM TB_RUTAS_RECOLECCION 
                     WHERE ControlRutaId = @ticketId 
-                      AND FincaId = @fincaId 
+                      AND FincaId = @fincaId
+                      AND UPPER(ISNULL(TipoLeche, 'VACA')) = @tipoLeche
+                      AND ISNULL(EsAcida, 0) = @esAcida
                       AND Id != @paradaExistenteId;";
 
                 await connection.ExecuteAsync(sqlUpdate, new
@@ -354,20 +341,9 @@ namespace TrazaLac.Infrastructure.Repositories
                         throw new Exception("No existe una semana operativa activa en el sistema.");
                 }
 
-                if (rol == "CHOFER")
-                {
-                    var ticketExistente = await connection.QueryFirstOrDefaultAsync<dynamic>(
-                        @"SELECT ProcesoActualId, Estado 
-                          FROM TB_CONTROL_RUTAS 
-                          WHERE UsuarioId = @choferEfectivo AND CAST(Fecha AS DATE) = @fechaRuta 
-                          ORDER BY Id DESC",
-                        new { choferEfectivo, fechaRuta }, transaction);
-
-                    if (ticketExistente != null && (ticketExistente.ProcesoActualId > 1 || ticketExistente.Estado == "RECIBIDO" || ticketExistente.Estado == "ENTREGADO" || ticketExistente.Estado == "FINALIZADO" || ticketExistente.Estado == "CERRADO"))
-                    {
-                        throw new InvalidOperationException("El ticket del dÃ­a ya fue recibido o finalizado. El chofer no puede registrar mÃ¡s recolecciones.");
-                    }
-                }
+                bool esAdminOSuperMasivo = rol.Contains("ADMIN", StringComparison.OrdinalIgnoreCase)
+                    || rol.Equals("SUPERVISOR", StringComparison.OrdinalIgnoreCase)
+                    || rol.Equals("GERENTE", StringComparison.OrdinalIgnoreCase);
 
                 long? ticketId = dto.ControlRutaId;
                 if (ticketId.HasValue)
@@ -446,11 +422,22 @@ namespace TrazaLac.Infrastructure.Repositories
                     if (actualFincaId <= 0 || item.Litros == 0) continue;
 
                     var fincaInfo = await connection.QueryFirstOrDefaultAsync<dynamic>(
-                        "SELECT ISNULL(PrecioLitroUSD, 0) AS PrecioLitroUSD, ISNULL(PrecioLitroAcidaUSD, 0) AS PrecioLitroAcidaUSD, ISNULL(TieneDosTiposLeche, 0) AS TieneDosTiposLeche, ISNULL(PrecioBufalaLitroUSD, 0) AS PrecioBufalaLitroUSD FROM TB_FINCAS WHERE Id = @actualFincaId", new { actualFincaId }, transaction);
+                        "SELECT ISNULL(PrecioLitroUSD, 0) AS PrecioLitroUSD, ISNULL(PrecioLitroAcidaUSD, 0) AS PrecioLitroAcidaUSD, ISNULL(TieneDosTiposLeche, 0) AS TieneDosTiposLeche, ISNULL(PrecioBufalaLitroUSD, 0) AS PrecioBufalaLitroUSD, UPPER(ISNULL(NULLIF(LTRIM(RTRIM(TipoLeche)), ''), 'VACA')) AS TipoLecheFinca FROM TB_FINCAS WHERE Id = @actualFincaId", new { actualFincaId }, transaction);
 
-                    string tipoLecheEfectivo = !string.IsNullOrWhiteSpace(item.TipoLeche) ? item.TipoLeche.Trim().ToUpper() : "VACA";
-                    decimal precioBase = (tipoLecheEfectivo == "BUFALA" && (bool)(fincaInfo?.TieneDosTiposLeche ?? false))
-                        ? (decimal)(fincaInfo?.PrecioBufalaLitroUSD ?? 0.0m)
+                    string tipoLecheFinca = Convert.ToString(fincaInfo?.TipoLecheFinca ?? "VACA").Trim().ToUpperInvariant();
+                    bool fincaEsDualMasivo = fincaInfo?.TieneDosTiposLeche != null && Convert.ToBoolean(fincaInfo.TieneDosTiposLeche);
+                    string tipoLecheEfectivo = ValidacionRecoleccionHelper.ResolverTipoLecheSegunFinca(
+                        tipoLecheFinca, fincaEsDualMasivo, item.TipoLeche);
+
+                    // REGLA 3 + REGLA 2 dentro del lote masivo
+                    await ValidacionRecoleccionHelper.ValidarFincaBloqueadaPorOtroChoferAbiertoAsync(
+                        connection, transaction, actualFincaId, fechaRuta, choferEfectivo, ticketId, esAdminOSuperMasivo);
+                    await ValidacionRecoleccionHelper.ValidarDuplicadoDiarioFincaLitrosAsync(
+                        connection, transaction, actualFincaId, fechaRuta, item.Litros, tipoLecheEfectivo, item.EsAcida);
+
+                    decimal precioBufalaFinca = (decimal)(fincaInfo?.PrecioBufalaLitroUSD ?? 0.0m);
+                    decimal precioBase = (tipoLecheEfectivo == "BUFALA" && precioBufalaFinca > 0m)
+                        ? precioBufalaFinca
                         : (decimal)(fincaInfo?.PrecioLitroUSD ?? 0.0m);
 
                     decimal precioAplicado = item.PrecioLitroUSDAplicado ?? (item.EsAcida ? (decimal)(fincaInfo?.PrecioLitroAcidaUSD ?? 0.0m) : precioBase);
@@ -541,9 +528,9 @@ namespace TrazaLac.Infrastructure.Repositories
                         {
                             await connection.ExecuteAsync(@"
                                 INSERT INTO TB_CONTROL_COMPANIAS 
-                                (Fecha, UsuarioId, CompaniaId, CicloId, LitrosDespachados, LitrosRecibidosCompania, DiferenciaLitros, PorcentajeMerma, Estado, TipoLeche, Observacion, ControlRutaId, FechaSalida, FechaLlegada, CreatedAt, CreatedBy)
+                                (Fecha, UsuarioId, CompaniaId, CicloId, LitrosDespachados, LitrosRecibidosCompania, DiferenciaLitros, PorcentajeMerma, Estado, TipoLeche, Observacion, ControlRutaId, TipoMovimiento, TipoServicioId, LitrosCampoAsignados, FechaSalida, FechaLlegada, CreatedAt, CreatedBy)
                                 VALUES 
-                                (@fechaRuta, @choferEfectivo, @targetCompaniaId, @cicloId, @litrosDespacho, @litrosRecibidos, @dif, @merma, @estadoDespacho, 'VACA', @obsDespacho, @ticketId, GETDATE(), CASE WHEN @estadoDespacho = 'FINALIZADO' THEN GETDATE() ELSE NULL END, GETDATE(), @choferEfectivo)",
+                                (@fechaRuta, @choferEfectivo, @targetCompaniaId, @cicloId, @litrosDespacho, @litrosRecibidos, @dif, @merma, @estadoDespacho, 'VACA', @obsDespacho, @ticketId, 'ENTREGA_DIRECTA', ISNULL((SELECT TOP 1 TipoServicioId FROM TB_COMPANIAS WHERE Id = @targetCompaniaId), 1), @litrosDespacho, GETDATE(), CASE WHEN @estadoDespacho = 'FINALIZADO' THEN GETDATE() ELSE NULL END, GETDATE(), @choferEfectivo)",
                                 new { fechaRuta, choferEfectivo, targetCompaniaId, cicloId, litrosDespacho, litrosRecibidos, dif, merma, estadoDespacho, obsDespacho, ticketId }, transaction);
                         }
 
@@ -641,15 +628,19 @@ namespace TrazaLac.Infrastructure.Repositories
 
             bool esAcidaFinal = dto.EsAcida ?? (bool)ruta.EsAcida;
             bool esDiferidoFinal = dto.EsDiferido ?? (bool)(ruta.EsDiferido ?? false);
-            string tipoLecheFinal = !string.IsNullOrWhiteSpace(dto.TipoLeche)
+            var fincaInfo = await connection.QueryFirstOrDefaultAsync<dynamic>(
+                "SELECT ISNULL(PrecioLitroUSD, 0) AS PrecioLitroUSD, ISNULL(PrecioLitroAcidaUSD, 0) AS PrecioLitroAcidaUSD, ISNULL(TieneDosTiposLeche, 0) AS TieneDosTiposLeche, ISNULL(PrecioBufalaLitroUSD, 0) AS PrecioBufalaLitroUSD, UPPER(ISNULL(NULLIF(LTRIM(RTRIM(TipoLeche)), ''), 'VACA')) AS TipoLecheFinca FROM TB_FINCAS WHERE Id = @fincaFinal", new { fincaFinal });
+
+            string tipoSolicitadoEdit = !string.IsNullOrWhiteSpace(dto.TipoLeche)
                 ? dto.TipoLeche.Trim().ToUpper()
                 : ((string?)ruta.TipoLeche ?? "VACA");
+            bool fincaEditDual = fincaInfo?.TieneDosTiposLeche != null && Convert.ToBoolean(fincaInfo.TieneDosTiposLeche);
+            string tipoLecheFinal = ValidacionRecoleccionHelper.ResolverTipoLecheSegunFinca(
+                Convert.ToString(fincaInfo?.TipoLecheFinca ?? "VACA"), fincaEditDual, tipoSolicitadoEdit);
 
-            var fincaInfo = await connection.QueryFirstOrDefaultAsync<dynamic>(
-                "SELECT ISNULL(PrecioLitroUSD, 0) AS PrecioLitroUSD, ISNULL(PrecioLitroAcidaUSD, 0) AS PrecioLitroAcidaUSD, ISNULL(TieneDosTiposLeche, 0) AS TieneDosTiposLeche, ISNULL(PrecioBufalaLitroUSD, 0) AS PrecioBufalaLitroUSD FROM TB_FINCAS WHERE Id = @fincaFinal", new { fincaFinal });
-
-            decimal precioBase = (tipoLecheFinal == "BUFALA" && (bool)(fincaInfo?.TieneDosTiposLeche ?? false))
-                ? (decimal)(fincaInfo?.PrecioBufalaLitroUSD ?? 0m)
+            decimal precioBufalaFinal = (decimal)(fincaInfo?.PrecioBufalaLitroUSD ?? 0m);
+            decimal precioBase = (tipoLecheFinal == "BUFALA" && precioBufalaFinal > 0m)
+                ? precioBufalaFinal
                 : (decimal)(fincaInfo?.PrecioLitroUSD ?? 0m);
 
             decimal precioAplicado = dto.PrecioLitroUSDAplicado ?? (esAcidaFinal 
@@ -672,6 +663,10 @@ namespace TrazaLac.Infrastructure.Repositories
                     cicloLiquidacionFinal = null;
                 }
             }
+
+            // REGLA 2: Validar que la edición no choque con otra recolección de la misma finca, fecha, litros, tipo y acidez
+            await ValidacionRecoleccionHelper.ValidarDuplicadoDiarioFincaLitrosAsync(
+                connection, null, fincaFinal, fechaFinal, litrosFinal, tipoLecheFinal, esAcidaFinal, excluirRutaId: rutaId);
 
             var sql = @"
                 UPDATE TB_RUTAS_RECOLECCION 

@@ -92,6 +92,7 @@ namespace TrazaLac.Infrastructure.Repositories
         public async Task<IEnumerable<FincaDto>> ObtenerFincasAsync(bool soloActivos = false)
         {
             using var connection = new SqlConnection(_connectionString);
+            await EnsureTipoLecheFincaColumnAsync(connection);
             var sqlFincas = @"
                 SELECT 
                     f.Id, f.Codigo, f.Nombre, f.PropietarioId, 
@@ -106,6 +107,7 @@ namespace TrazaLac.Infrastructure.Repositories
                     COALESCE(f.RutaId, (SELECT TOP 1 rlf.RutaLogisticaId FROM TB_RUTAS_LOGISTICA_FINCAS rlf WHERE rlf.FincaId = f.Id ORDER BY rlf.EsPrincipal DESC, rlf.RutaLogisticaId DESC)) AS RutaId,
                     COALESCE(rl.Nombre, (SELECT TOP 1 rl2.Nombre FROM TB_RUTAS_LOGISTICA_FINCAS rlf2 INNER JOIN TB_RUTAS_LOGISTICA rl2 ON rlf2.RutaLogisticaId = rl2.Id WHERE rlf2.FincaId = f.Id ORDER BY rlf2.EsPrincipal DESC, rlf2.RutaLogisticaId DESC)) AS RutaNombre,
                     f.PrecioLitroUSD, f.PrecioLitroAcidaUSD, 
+                    CASE WHEN ISNULL(f.TieneDosTiposLeche, 0) = 1 THEN 'AMBOS' ELSE UPPER(ISNULL(NULLIF(LTRIM(RTRIM(f.TipoLeche)), ''), 'VACA')) END AS TipoLeche,
                     ISNULL(f.TieneDosTiposLeche, 0) AS TieneDosTiposLeche,
                     ISNULL(f.PrecioBufalaLitroUSD, 0) AS PrecioBufalaLitroUSD,
                     ISNULL(f.TrabajaAmbosServicios, 0) AS TrabajaAmbosServicios,
@@ -152,6 +154,7 @@ namespace TrazaLac.Infrastructure.Repositories
         public async Task<FincaDto?> ObtenerFincaPorIdAsync(int id)
         {
             using var connection = new SqlConnection(_connectionString);
+            await EnsureTipoLecheFincaColumnAsync(connection);
             var sql = @"
                 SELECT 
                     f.Id, f.Codigo, f.Nombre, f.PropietarioId, f.Propietario, f.CedulaRIF, f.Telefono, 
@@ -160,6 +163,7 @@ namespace TrazaLac.Infrastructure.Repositories
                     f.CompaniaId, comp.Nombre AS CompaniaNombre,
                     f.RutaId, rl.Nombre AS RutaNombre,
                     f.PrecioLitroUSD, f.PrecioLitroAcidaUSD, 
+                    CASE WHEN ISNULL(f.TieneDosTiposLeche, 0) = 1 THEN 'AMBOS' ELSE UPPER(ISNULL(NULLIF(LTRIM(RTRIM(f.TipoLeche)), ''), 'VACA')) END AS TipoLeche,
                     ISNULL(f.TieneDosTiposLeche, 0) AS TieneDosTiposLeche,
                     ISNULL(f.PrecioBufalaLitroUSD, 0) AS PrecioBufalaLitroUSD,
                     ISNULL(f.TrabajaAmbosServicios, 0) AS TrabajaAmbosServicios,
@@ -191,6 +195,11 @@ namespace TrazaLac.Infrastructure.Repositories
         public async Task<int> CrearFincaAsync(CrearFincaDto dto)
         {
             using var connection = new SqlConnection(_connectionString);
+            await EnsureTipoLecheFincaColumnAsync(connection);
+
+            var tipoNorm = NormalizarTipoLecheFinca(dto.TipoLeche, dto.TieneDosTiposLeche);
+            dto.TipoLeche = tipoNorm;
+            dto.TieneDosTiposLeche = tipoNorm == "AMBOS";
 
             if (dto.PropietarioId.HasValue && dto.PropietarioId.Value > 0)
             {
@@ -210,9 +219,9 @@ namespace TrazaLac.Infrastructure.Repositories
             var sql = @"
                 DECLARE @InsertedId INT;
                 INSERT INTO TB_FINCAS 
-                (Codigo, Nombre, PropietarioId, Propietario, CedulaRIF, Telefono, BancoId, NumeroCuenta, TipoServicioId, CompaniaId, RutaId, PrecioLitroUSD, PrecioLitroAcidaUSD, TieneDosTiposLeche, PrecioBufalaLitroUSD, TrabajaAmbosServicios, PrecioTransporteLitroUSD, Latitud, Longitud, Activo, IsDeleted, CreatedAt)
+                (Codigo, Nombre, PropietarioId, Propietario, CedulaRIF, Telefono, BancoId, NumeroCuenta, TipoServicioId, CompaniaId, RutaId, PrecioLitroUSD, PrecioLitroAcidaUSD, TipoLeche, TieneDosTiposLeche, PrecioBufalaLitroUSD, TrabajaAmbosServicios, PrecioTransporteLitroUSD, Latitud, Longitud, Activo, IsDeleted, CreatedAt)
                 VALUES 
-                ('', @Nombre, @PropietarioId, @Propietario, @CedulaRIF, @Telefono, @BancoId, @NumeroCuenta, @TipoServicioId, @CompaniaId, @RutaId, @PrecioLitroUSD, @PrecioLitroAcidaUSD, @TieneDosTiposLeche, @PrecioBufalaLitroUSD, @TrabajaAmbosServicios, @PrecioTransporteLitroUSD, @Latitud, @Longitud, @Activo, 0, GETDATE());
+                ('', @Nombre, @PropietarioId, @Propietario, @CedulaRIF, @Telefono, @BancoId, @NumeroCuenta, @TipoServicioId, @CompaniaId, @RutaId, @PrecioLitroUSD, @PrecioLitroAcidaUSD, @TipoLeche, @TieneDosTiposLeche, @PrecioBufalaLitroUSD, @TrabajaAmbosServicios, @PrecioTransporteLitroUSD, @Latitud, @Longitud, @Activo, 0, GETDATE());
                 SET @InsertedId = SCOPE_IDENTITY();
                 
                 UPDATE TB_FINCAS 
@@ -249,6 +258,35 @@ namespace TrazaLac.Infrastructure.Repositories
         }
 
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _ensuredHistorialPrecios = new();
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _ensuredTipoLecheFinca = new();
+
+        private static string NormalizarTipoLecheFinca(string? tipoLeche, bool? tieneDosTipos)
+        {
+            var raw = (tipoLeche ?? string.Empty).Trim().ToUpperInvariant();
+            if (tieneDosTipos == true || raw == "AMBOS" || raw == "AMBAS" || raw == "DUAL")
+                return "AMBOS";
+            if (raw.Contains("BUFAL"))
+                return "BUFALA";
+            return "VACA";
+        }
+
+        private async Task EnsureTipoLecheFincaColumnAsync(IDbConnection connection)
+        {
+            var dbKey = connection.Database ?? "default";
+            if (_ensuredTipoLecheFinca.ContainsKey(dbKey)) return;
+            const string ddl = @"
+                IF COL_LENGTH('dbo.TB_FINCAS', 'TipoLeche') IS NULL
+                BEGIN
+                    ALTER TABLE dbo.TB_FINCAS
+                    ADD TipoLeche NVARCHAR(20) NOT NULL
+                        CONSTRAINT DF_TB_FINCAS_TipoLeche DEFAULT 'VACA';
+                    UPDATE dbo.TB_FINCAS
+                    SET TipoLeche = 'AMBOS'
+                    WHERE ISNULL(TieneDosTiposLeche, 0) = 1;
+                END";
+            await connection.ExecuteAsync(ddl);
+            _ensuredTipoLecheFinca[dbKey] = true;
+        }
 
         private async Task EnsureTableHistorialPreciosExistsAsync(IDbConnection connection)
         {
@@ -279,6 +317,14 @@ namespace TrazaLac.Infrastructure.Repositories
         {
             using var connection = new SqlConnection(_connectionString);
             await EnsureTableHistorialPreciosExistsAsync(connection);
+            await EnsureTipoLecheFincaColumnAsync(connection);
+
+            if (!string.IsNullOrWhiteSpace(dto.TipoLeche) || dto.TieneDosTiposLeche.HasValue)
+            {
+                var tipoNorm = NormalizarTipoLecheFinca(dto.TipoLeche, dto.TieneDosTiposLeche);
+                dto.TipoLeche = tipoNorm;
+                dto.TieneDosTiposLeche = tipoNorm == "AMBOS";
+            }
 
             if (dto.PropietarioId.HasValue && dto.PropietarioId.Value > 0)
             {
@@ -315,6 +361,7 @@ namespace TrazaLac.Infrastructure.Repositories
                     CompaniaId = @CompaniaId,
                     PrecioLitroUSD = COALESCE(@PrecioLitroUSD, PrecioLitroUSD),
                     PrecioLitroAcidaUSD = COALESCE(@PrecioLitroAcidaUSD, PrecioLitroAcidaUSD),
+                    TipoLeche = COALESCE(@TipoLeche, TipoLeche),
                     TieneDosTiposLeche = COALESCE(@TieneDosTiposLeche, TieneDosTiposLeche),
                     PrecioBufalaLitroUSD = COALESCE(@PrecioBufalaLitroUSD, PrecioBufalaLitroUSD),
                     TrabajaAmbosServicios = COALESCE(@TrabajaAmbosServicios, TrabajaAmbosServicios),
@@ -337,6 +384,7 @@ namespace TrazaLac.Infrastructure.Repositories
                 dto.CompaniaId,
                 dto.PrecioLitroUSD,
                 dto.PrecioLitroAcidaUSD,
+                dto.TipoLeche,
                 dto.TieneDosTiposLeche,
                 dto.PrecioBufalaLitroUSD,
                 dto.TrabajaAmbosServicios,
@@ -1785,7 +1833,7 @@ namespace TrazaLac.Infrastructure.Repositories
                     ISNULL(f.PrecioLitroUSD, 0) AS PrecioLitroUSD,
                     ISNULL(f.TrabajaAmbosServicios, 0) AS TrabajaAmbosServicios,
                     ISNULL(f.PrecioTransporteLitroUSD, 0) AS PrecioTransporteLitroUSD,
-                    ISNULL(f.PrecioBufalaLitroUSD, CASE WHEN f.Nombre LIKE '%TARITA%' THEN 1.02 ELSE 0 END) AS PrecioBufalaLitroUSD,
+                    ISNULL(f.PrecioBufalaLitroUSD, 0) AS PrecioBufalaLitroUSD,
                     ISNULL(f.TieneDosTiposLeche, 0) AS TieneDosTiposLeche,
                     ISNULL(f.PrecioLitroAcidaUSD, 0) AS PrecioLitroAcidaUSD,
                     ISNULL(ded.OtrasDeduccionesBs, 0) AS OtrasDeduccionesBs,
@@ -1806,16 +1854,16 @@ namespace TrazaLac.Infrastructure.Repositories
                         ELSE ISNULL(SUM(CASE WHEN r.EsAcida = 0 THEN r.Litros ELSE 0 END), 0)
                     END AS TotalLitrosBuenos,
 
-                    ISNULL(SUM(CASE WHEN (r.TipoLeche = 'VACA' OR (r.TipoLeche IS NULL AND f.Nombre NOT LIKE '%TARITA%')) AND r.EsAcida = 0 AND f.Nombre NOT LIKE '%TARITA%' THEN r.Litros ELSE 0 END), 0) AS TotalLitrosVaca,
-                    ISNULL(SUM(CASE WHEN (r.TipoLeche = 'BUFALA' OR f.Nombre LIKE '%TARITA%') AND r.EsAcida = 0 THEN r.Litros ELSE 0 END), 0) AS TotalLitrosBufala,
+                    ISNULL(SUM(CASE WHEN (UPPER(ISNULL(r.TipoLeche, CASE WHEN UPPER(ISNULL(f.TipoLeche, 'VACA')) = 'BUFALA' AND ISNULL(f.TieneDosTiposLeche, 0) = 0 THEN 'BUFALA' ELSE 'VACA' END)) <> 'BUFALA') AND r.EsAcida = 0 THEN r.Litros ELSE 0 END), 0) AS TotalLitrosVaca,
+                    ISNULL(SUM(CASE WHEN (UPPER(ISNULL(r.TipoLeche, CASE WHEN UPPER(ISNULL(f.TipoLeche, 'VACA')) = 'BUFALA' AND ISNULL(f.TieneDosTiposLeche, 0) = 0 THEN 'BUFALA' ELSE 'VACA' END)) = 'BUFALA') AND r.EsAcida = 0 THEN r.Litros ELSE 0 END), 0) AS TotalLitrosBufala,
 
-                    ISNULL(SUM(CASE WHEN NOT ((r.TipoLeche = 'BUFALA' OR f.Nombre LIKE '%TARITA%') AND r.EsAcida = 0) THEN r.Litros * CASE 
+                    ISNULL(SUM(CASE WHEN NOT (UPPER(ISNULL(r.TipoLeche, CASE WHEN UPPER(ISNULL(f.TipoLeche, 'VACA')) = 'BUFALA' AND ISNULL(f.TieneDosTiposLeche, 0) = 0 THEN 'BUFALA' ELSE 'VACA' END)) = 'BUFALA' AND r.EsAcida = 0) THEN r.Litros * CASE 
                         WHEN r.EsAcida = 1 THEN CASE WHEN ISNULL(f.PrecioLitroAcidaUSD, 0) > 0 THEN f.PrecioLitroAcidaUSD WHEN ISNULL(r.PrecioLitroUSDAplicado, 0) > 0 THEN r.PrecioLitroUSDAplicado ELSE 0.42 END
                         ELSE CASE WHEN ISNULL(f.PrecioLitroUSD, 0) > 0 THEN f.PrecioLitroUSD WHEN ISNULL(r.PrecioLitroUSDAplicado, 0) > 0 THEN r.PrecioLitroUSDAplicado ELSE 0.84 END
                     END ELSE 0 END), 0) AS TotalVacaUSD,
 
-                    ISNULL(SUM(CASE WHEN (r.TipoLeche = 'BUFALA' OR f.Nombre LIKE '%TARITA%') AND r.EsAcida = 0 THEN r.Litros * CASE 
-                        WHEN ISNULL(r.PrecioLitroUSDAplicado, 0) > 0 THEN r.PrecioLitroUSDAplicado WHEN ISNULL(f.PrecioBufalaLitroUSD, 0) > 0 THEN f.PrecioBufalaLitroUSD ELSE 1.02 END
+                    ISNULL(SUM(CASE WHEN UPPER(ISNULL(r.TipoLeche, CASE WHEN UPPER(ISNULL(f.TipoLeche, 'VACA')) = 'BUFALA' AND ISNULL(f.TieneDosTiposLeche, 0) = 0 THEN 'BUFALA' ELSE 'VACA' END)) = 'BUFALA' AND r.EsAcida = 0 THEN r.Litros * CASE 
+                        WHEN ISNULL(f.PrecioBufalaLitroUSD, 0) > 0 THEN f.PrecioBufalaLitroUSD WHEN ISNULL(r.PrecioLitroUSDAplicado, 0) > 0 THEN r.PrecioLitroUSDAplicado ELSE 0 END
                     ELSE 0 END), 0) AS TotalBufalaUSD,
 
                     CASE 
@@ -1823,13 +1871,13 @@ namespace TrazaLac.Infrastructure.Repositories
                         ELSE ISNULL(SUM(CASE WHEN r.EsAcida = 1 THEN r.Litros ELSE 0 END), 0)
                     END AS TotalLitrosAcidos,
 
-                    ISNULL(MAX(CASE WHEN (r.TipoLeche = 'BUFALA' OR f.Nombre LIKE '%TARITA%') AND r.PrecioLitroUSDAplicado > 0 THEN r.PrecioLitroUSDAplicado WHEN ISNULL(f.PrecioBufalaLitroUSD, 0) > 0 THEN f.PrecioBufalaLitroUSD ELSE 1.02 END), 1.02) AS PrecioLitroBufalaUSD,
+                    ISNULL(MAX(CASE WHEN ISNULL(f.PrecioBufalaLitroUSD, 0) > 0 THEN f.PrecioBufalaLitroUSD WHEN UPPER(ISNULL(r.TipoLeche, 'VACA')) = 'BUFALA' AND ISNULL(r.PrecioLitroUSDAplicado, 0) > 0 THEN r.PrecioLitroUSDAplicado ELSE 0 END), 0) AS PrecioLitroBufalaUSD,
 
                     CASE 
                         WHEN pag.FincaId IS NOT NULL THEN ISNULL(pag.PaidTotalUSD, 0)
                         ELSE ISNULL(SUM(r.Litros * CASE 
                             WHEN r.EsAcida = 1 THEN CASE WHEN ISNULL(f.PrecioLitroAcidaUSD, 0) > 0 THEN f.PrecioLitroAcidaUSD WHEN ISNULL(r.PrecioLitroUSDAplicado, 0) > 0 THEN r.PrecioLitroUSDAplicado ELSE 0.42 END
-                            WHEN r.TipoLeche = 'BUFALA' OR f.Nombre LIKE '%TARITA%' THEN CASE WHEN ISNULL(r.PrecioLitroUSDAplicado, 0) > 0 THEN r.PrecioLitroUSDAplicado WHEN ISNULL(f.PrecioBufalaLitroUSD, 0) > 0 THEN f.PrecioBufalaLitroUSD ELSE 1.02 END
+                            WHEN UPPER(ISNULL(r.TipoLeche, CASE WHEN UPPER(ISNULL(f.TipoLeche, 'VACA')) = 'BUFALA' AND ISNULL(f.TieneDosTiposLeche, 0) = 0 THEN 'BUFALA' ELSE 'VACA' END)) = 'BUFALA' THEN CASE WHEN ISNULL(f.PrecioBufalaLitroUSD, 0) > 0 THEN f.PrecioBufalaLitroUSD WHEN ISNULL(r.PrecioLitroUSDAplicado, 0) > 0 THEN r.PrecioLitroUSDAplicado ELSE 0 END
                             ELSE CASE WHEN ISNULL(f.PrecioLitroUSD, 0) > 0 THEN f.PrecioLitroUSD WHEN ISNULL(r.PrecioLitroUSDAplicado, 0) > 0 THEN r.PrecioLitroUSDAplicado ELSE 0.84 END
                         END), 0)
                     END AS TotalUSD,
@@ -1874,7 +1922,7 @@ namespace TrazaLac.Infrastructure.Repositories
                   AND UPPER(ISNULL(f.Propietario, '')) NOT LIKE '%CHOFER%'
                   AND f.Id <> 68
                   AND ISNULL(f.TipoServicioId, 1) = 1
-                GROUP BY f.Id, f.Nombre, f.Propietario, p.Nombre, f.PropietarioId, f.CedulaRIF, p.CedulaRIF, f.BancoId, p.BancoId, b.Nombre, bp.Nombre, f.NumeroCuenta, p.NumeroCuenta, f.PrecioLitroUSD, f.TrabajaAmbosServicios, f.PrecioTransporteLitroUSD, f.PrecioBufalaLitroUSD, f.TieneDosTiposLeche, f.PrecioLitroAcidaUSD, ded.OtrasDeduccionesBs, ded.ConceptoDeducciones, ad.TotalAdelantosBs, ad.TotalAdelantosUSD, ad.CuotasDetalle, pag.FincaId, pag.PagoId, pag.FechaPago, pag.PaidTasaBcv, pag.PaidTotalBrutoBs, pag.PaidTotalAdelantosBs, pag.PaidOtrasDeduccionesBs, pag.PaidTotalNetoBs, pag.PaidTotalLitros, pag.PaidTotalLitrosBuenos, pag.PaidTotalLitrosAcidos, pag.PaidTotalUSD, pt.PaidVaca, pt.PaidBufala, pt.FechaPagoVaca, pt.FechaPagoBufala, sp.SemanasPendientes, sp.CantidadSemanasPendientes, spg.SemanasPagadas, spg.CantidadSemanasPagadas
+                GROUP BY f.Id, f.Nombre, f.Propietario, p.Nombre, f.PropietarioId, f.CedulaRIF, p.CedulaRIF, f.BancoId, p.BancoId, b.Nombre, bp.Nombre, f.NumeroCuenta, p.NumeroCuenta, f.PrecioLitroUSD, f.TrabajaAmbosServicios, f.PrecioTransporteLitroUSD, f.PrecioBufalaLitroUSD, f.TieneDosTiposLeche, f.TipoLeche, f.PrecioLitroAcidaUSD, ded.OtrasDeduccionesBs, ded.ConceptoDeducciones, ad.TotalAdelantosBs, ad.TotalAdelantosUSD, ad.CuotasDetalle, pag.FincaId, pag.PagoId, pag.FechaPago, pag.PaidTasaBcv, pag.PaidTotalBrutoBs, pag.PaidTotalAdelantosBs, pag.PaidOtrasDeduccionesBs, pag.PaidTotalNetoBs, pag.PaidTotalLitros, pag.PaidTotalLitrosBuenos, pag.PaidTotalLitrosAcidos, pag.PaidTotalUSD, pt.PaidVaca, pt.PaidBufala, pt.FechaPagoVaca, pt.FechaPagoBufala, sp.SemanasPendientes, sp.CantidadSemanasPendientes, spg.SemanasPagadas, spg.CantidadSemanasPagadas
                 ORDER BY f.Nombre";
 
             int minCicloId = listaCiclos.Any() ? listaCiclos.Min() : 0;

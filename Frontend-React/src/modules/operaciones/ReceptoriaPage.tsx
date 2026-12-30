@@ -1,6 +1,6 @@
 import { getHoyLocalYMD } from '@/utils/fechaLocal';
 import React, { useState, useMemo, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { operacionesApi } from '@/api/operaciones.api';
@@ -56,9 +56,21 @@ export const ReceptoriaPage: React.FC = () => {
   const [fotoExamenTicket, setFotoExamenTicket] = useState<string>('');
   const [fotoReciboTicket, setFotoReciboTicket] = useState<string>('');
 
-  // Filtros globales de la vista
-  const [filtroFecha, setFiltroFecha] = useState<string>(hoyStr);
+  // Filtros globales de la vista (soporta ?fecha=YYYY-MM-DD al navegar desde Rutas)
+  const [searchParams] = useSearchParams();
+  const [filtroFecha, setFiltroFecha] = useState<string>(() => {
+    const qFecha = new URLSearchParams(window.location.search).get('fecha');
+    return qFecha && /^\d{4}-\d{2}-\d{2}$/.test(qFecha) ? qFecha : hoyStr;
+  });
   const navigate = useNavigate();
+
+  useEffect(() => {
+    const pFecha = searchParams.get('fecha');
+    if (pFecha && /^\d{4}-\d{2}-\d{2}$/.test(pFecha)) {
+      setFiltroFecha(pFecha);
+      setSegmentoActivo('ENTRADAS');
+    }
+  }, [searchParams]);
   const [filtroEstado, setFiltroEstado] = useState<string>('TODOS');
   const [busquedaBandeja, setBusquedaBandeja] = useState<string>('');
   const [segmentoActivo, setSegmentoActivo] = useState<'ENTRADAS' | 'SALIDAS' | 'HISTORIAL'>('ENTRADAS');
@@ -85,6 +97,12 @@ export const ReceptoriaPage: React.FC = () => {
   const [litrosConfirmadosInput, setLitrosConfirmadosInput] = useState<number>(0);
   const [obsConfirmacionInput, setObsConfirmacionInput] = useState<string>('');
   const [fotoReciboConfirmar, setFotoReciboConfirmar] = useState<string>('');
+  const [analizandoReciboCompania, setAnalizandoReciboCompania] = useState<boolean>(false);
+  const [ocrReciboCompania, setOcrReciboCompania] = useState<{
+    estado?: 'COINCIDE' | 'DISCREPANCIA' | 'ILEGIBLE' | null;
+    litrosDetectados?: number | null;
+    mensaje?: string | null;
+  } | null>(null);
 
   // Formulario rápido de entrega directa
   const [formEntrega, setFormEntrega] = useState({
@@ -588,13 +606,32 @@ export const ReceptoriaPage: React.FC = () => {
   });
 
   const validarMutation = useMutation({
-    mutationFn: ({ id, litros, obs, fotoReciboUrl }: { id: number; litros: number; obs: string; fotoReciboUrl?: string }) =>
+    mutationFn: ({
+      id,
+      litros,
+      obs,
+      fotoReciboUrl,
+      ocrReciboEstado,
+      ocrReciboLitrosDetectados,
+      ocrReciboMensaje,
+    }: {
+      id: number;
+      litros: number;
+      obs: string;
+      fotoReciboUrl?: string;
+      ocrReciboEstado?: string | null;
+      ocrReciboLitrosDetectados?: number | null;
+      ocrReciboMensaje?: string | null;
+    }) =>
       operacionesApi.validarEntregaCompania(id, {
         litrosConfirmados: litros,
         litrosRecibidosCompania: litros,
         observaciones: obs,
         observacion: obs,
         fotoReciboUrl: fotoReciboUrl || undefined,
+        ocrReciboEstado: ocrReciboEstado || undefined,
+        ocrReciboLitrosDetectados: ocrReciboLitrosDetectados ?? undefined,
+        ocrReciboMensaje: ocrReciboMensaje || undefined,
       }),
     onSuccess: (data) => {
       toast.success(data.message || 'Entrega validada y conciliada');
@@ -607,6 +644,7 @@ export const ReceptoriaPage: React.FC = () => {
       queryClient.invalidateQueries({ queryKey: ['controles-rutas-hoy'] });
       queryClient.invalidateQueries({ queryKey: ['receptoria-balance'] });
       setFotoReciboConfirmar('');
+      setOcrReciboCompania(null);
       setModalConfirmar(false);
     },
     onError: (err: any) => {
@@ -2061,10 +2099,10 @@ export const ReceptoriaPage: React.FC = () => {
                   const capacidad = Number(c.capacidadCamionLitros || camionObj?.capacidadLitros || 5500);
                   const pctCapacidad = capacidad > 0 ? Math.min(100, Math.round((litrosRecogidos / capacidad) * 100)) : 0;
 
-                  // 4. Ruta Logística (o Finca si es Entrada por Tercero)
+                  // 4. Ruta Logística (sin sustituir nunca por nombre de finca; si no seleccionó ruta, mostrar LIBRE)
                   const esEntradaTercero = String(c.observacion || '').includes('[ENTRADA TERCERO]');
                   const fincaTerceroNom = esEntradaTercero && c._fincas?.length > 0 ? (c._fincas[0].fincaNombre || c._fincas[0].nombre) : '';
-                  const rutaNombre = c.rutaLogisticaNombre || fincaTerceroNom || c.rutasLogisticasNombres || c.rutaNombre || 'TODOS';
+                  const rutaNombre = c.rutasLogisticasNombres || c.rutaLogisticaNombre || c.rutaNombre || 'LIBRE';
 
                   // 5. Fechas y Horas
                   const fechaFmt = c.fecha ? new Date(c.fecha).toLocaleDateString('es-VE') : '';
@@ -2168,8 +2206,10 @@ export const ReceptoriaPage: React.FC = () => {
                           </div>
                           <div style={{ fontSize: '12px', color: '#475569', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '4px' }}>
                             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
-                              <i className="fa-solid fa-route" style={{ color: '#64748b' }}></i>
-                              <strong style={{ color: '#334155' }}>Ruta: {rutaNombre}</strong>
+                              <i className={`fa-solid ${esEntradaTercero && fincaTerceroNom ? 'fa-tractor' : 'fa-route'}`} style={{ color: '#64748b' }}></i>
+                              <strong style={{ color: '#334155' }}>
+                                {esEntradaTercero && fincaTerceroNom ? `Tercero (Finca): ${fincaTerceroNom}` : `Ruta: ${rutaNombre}`}
+                              </strong>
                             </span>
                             {totalParadas > 0 && (
                               <span style={{ fontSize: '11px', background: '#e0f2fe', color: '#0369a1', padding: '1px 6px', borderRadius: '4px', fontWeight: 700, border: '1px solid #bae6fd' }}>
@@ -3672,6 +3712,36 @@ export const ReceptoriaPage: React.FC = () => {
                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '2px' }}>
                           <small style={{ color: '#475569', fontWeight: 600 }}>{e.encargado || meta.subLabel}</small>
                         </div>
+                        {(() => {
+                          const despMatch: any = despachosCompanias.find(
+                            (d: any) =>
+                              (meta.ctrlCompId && Number(d.id) === Number(meta.ctrlCompId)) ||
+                              (meta.ticketId && Number(d.controlRutaId) === Number(meta.ticketId) && Number(d.companiaId) === Number(e.companiaId))
+                          );
+                          const ocrEst = String(despMatch?.ocrReciboEstado || '').toUpperCase();
+                          if (ocrEst !== 'DISCREPANCIA' && ocrEst !== 'ILEGIBLE') return null;
+                          const ltsDet = despMatch?.ocrReciboLitrosDetectados;
+                          return (
+                            <div
+                              style={{
+                                marginTop: '5px',
+                                background: ocrEst === 'DISCREPANCIA' ? '#fef2f2' : '#fffbeb',
+                                border: `1px solid ${ocrEst === 'DISCREPANCIA' ? '#fca5a5' : '#fcd34d'}`,
+                                color: ocrEst === 'DISCREPANCIA' ? '#b91c1c' : '#92400e',
+                                borderRadius: '6px',
+                                padding: '3px 7px',
+                                fontSize: '10.5px',
+                                fontWeight: 800,
+                                display: 'inline-block',
+                              }}
+                              title={despMatch?.ocrReciboMensaje || 'Validar litros contra foto del recibo'}
+                            >
+                              {ocrEst === 'DISCREPANCIA'
+                                ? `⚠️ LITROS Y RECIBO NO COINCIDEN${ltsDet ? ` (Recibo IA: ${Number(ltsDet).toLocaleString('es-VE')} L)` : ''} — VALIDAR`
+                                : '⚠️ RECIBO POCO LEGIBLE — POR FAVOR VALIDAR'}
+                            </div>
+                          );
+                        })()}
                       </td>
 
                       {/* 3. CONDUCTOR */}
@@ -3938,10 +4008,21 @@ export const ReceptoriaPage: React.FC = () => {
                   toast.error('Debe seleccionar el camión cisterna asignado');
                   return;
                 }
-                const invalidDestino = destinosSalida.some((d) => d.companiaId === 0 || d.litrosDespachados <= 0);
-                if (invalidDestino) {
-                  toast.error('Todos los destinos deben tener planta seleccionada y litros mayores a 0');
+                if (destinosSalida.length === 0) {
+                  toast.error('Debe agregar al menos un destino con compañía y litros válidos');
                   return;
+                }
+                for (let i = 0; i < destinosSalida.length; i++) {
+                  const d = destinosSalida[i];
+                  const compMatch = companias.find((c) => Number(c.id) === Number(d.companiaId) && Boolean(String(c.nombre || '').trim()));
+                  if (!d.companiaId || Number(d.companiaId) <= 0 || (companias.length > 0 && !compMatch)) {
+                    toast.error(`Destino #${i + 1}: no se puede agregar una salida sin seleccionar el nombre de la compañía.`);
+                    return;
+                  }
+                  if (!d.litrosDespachados || Number(d.litrosDespachados) <= 0) {
+                    toast.error(`Destino #${i + 1} (${compMatch?.nombre || 'Compañía'}): los litros deben ser mayores a 0.`);
+                    return;
+                  }
                 }
                 crearDespachosMultiMutation.mutate({
                   fecha: fechaDespacho,
@@ -4040,6 +4121,14 @@ export const ReceptoriaPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => {
+                        const idxSinComp = destinosSalida.findIndex((d) => {
+                          const match = companias.find((c) => Number(c.id) === Number(d.companiaId) && Boolean(String(c.nombre || '').trim()));
+                          return !d.companiaId || Number(d.companiaId) <= 0 || (companias.length > 0 && !match);
+                        });
+                        if (idxSinComp !== -1) {
+                          toast.warning(`Primero selecciona el nombre de la compañía en el Destino #${idxSinComp + 1} antes de añadir otro destino.`);
+                          return;
+                        }
                         setDestinosSalida([
                           ...destinosSalida,
                           {
@@ -4083,10 +4172,12 @@ export const ReceptoriaPage: React.FC = () => {
                   </div>
 
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                    {destinosSalida.map((dest, idx) => (
+                    {destinosSalida.map((dest, idx) => {
+                      const compValida = Number(dest.companiaId) > 0 && (companias.length === 0 || companias.some((c) => Number(c.id) === Number(dest.companiaId) && Boolean(String(c.nombre || '').trim())));
+                      return (
                       <div
                         key={dest.id}
-                        className="rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2.5 transition-colors hover:border-purple-300 hover:bg-white"
+                        className={`rounded-xl border px-3 py-2.5 transition-colors ${!compValida ? 'border-amber-300 bg-amber-50/40' : 'border-slate-200 bg-slate-50/80 hover:border-purple-300 hover:bg-white'}`}
                       >
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[32px_minmax(210px,1.75fr)_110px_148px_minmax(145px,1.05fr)_minmax(175px,1.2fr)_34px] items-center gap-2.5">
                           {/* Número de destino */}
@@ -4111,6 +4202,7 @@ export const ReceptoriaPage: React.FC = () => {
                             <label className="mb-0.5 block text-[10.5px] font-bold text-slate-500 lg:hidden">Planta Destino *</label>
                             <CompaniaSelect
                               value={dest.companiaId || undefined}
+                              required
                               onChange={(val) => {
                                 const updated = destinosSalida.map((d) =>
                                   d.id === dest.id ? { ...d, companiaId: val || 0 } : d
@@ -4119,6 +4211,11 @@ export const ReceptoriaPage: React.FC = () => {
                               }}
                               placeholder="-- Seleccionar Planta --"
                             />
+                            {!compValida && (
+                              <span style={{ display: 'block', marginTop: '3px', fontSize: '10.5px', fontWeight: 700, color: '#b45309' }}>
+                                <i className="fa-solid fa-triangle-exclamation mr-1"></i>Selecciona una compañía de la lista
+                              </span>
+                            )}
                           </div>
 
                           {/* Litros */}
@@ -4230,7 +4327,8 @@ export const ReceptoriaPage: React.FC = () => {
                           </div>
                         ) : null}
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               </div>
@@ -4296,7 +4394,21 @@ export const ReceptoriaPage: React.FC = () => {
                   );
                 })()}
 
+                {(() => {
+                  const destinosSinComp = destinosSalida.filter((d) => {
+                    const match = companias.find((c) => Number(c.id) === Number(d.companiaId) && Boolean(String(c.nombre || '').trim()));
+                    return !d.companiaId || Number(d.companiaId) <= 0 || (companias.length > 0 && !match);
+                  }).length;
+                  const destinosSinLitros = destinosSalida.filter((d) => !d.litrosDespachados || Number(d.litrosDespachados) <= 0).length;
+                  const bloqueoEmitir = crearDespachosMultiMutation.isPending || despachoCamionId === 0 || destinosSalida.length === 0 || destinosSinComp > 0 || destinosSinLitros > 0;
+                  return (
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+                  {destinosSinComp > 0 && (
+                    <span style={{ fontSize: '11.5px', color: '#dc2626', fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                      <i className="fa-solid fa-circle-exclamation"></i>
+                      {destinosSinComp === 1 ? 'Falta seleccionar 1 compañía' : `Faltan seleccionar ${destinosSinComp} compañías`}
+                    </span>
+                  )}
                   <button
                     type="button"
                     className="btn btn-outline"
@@ -4307,22 +4419,23 @@ export const ReceptoriaPage: React.FC = () => {
                   </button>
                   <button
                     type="submit"
-                    disabled={crearDespachosMultiMutation.isPending}
+                    disabled={bloqueoEmitir}
+                    title={destinosSinComp > 0 ? 'Debes seleccionar el nombre de la compañía en todos los destinos' : undefined}
                     style={{
                       height: '38px',
                       padding: '0 22px',
                       fontWeight: 800,
                       fontSize: '13px',
                       color: '#ffffff',
-                      background: 'linear-gradient(135deg, #9333ea, #7e22ce)',
+                      background: bloqueoEmitir ? '#94a3b8' : 'linear-gradient(135deg, #9333ea, #7e22ce)',
                       border: 'none',
                       borderRadius: '9px',
-                      boxShadow: '0 4px 12px rgba(147, 51, 234, 0.32)',
+                      boxShadow: bloqueoEmitir ? 'none' : '0 4px 12px rgba(147, 51, 234, 0.32)',
                       display: 'inline-flex',
                       alignItems: 'center',
                       gap: '7px',
-                      cursor: crearDespachosMultiMutation.isPending ? 'not-allowed' : 'pointer',
-                      opacity: crearDespachosMultiMutation.isPending ? 0.7 : 1,
+                      cursor: bloqueoEmitir ? 'not-allowed' : 'pointer',
+                      opacity: bloqueoEmitir ? 0.7 : 1,
                     }}
                   >
                     <i className="fa-solid fa-paper-plane"></i>
@@ -4331,6 +4444,8 @@ export const ReceptoriaPage: React.FC = () => {
                       : `Emitir ${destinosSalida.length > 1 ? `${destinosSalida.length} Tickets de Salida` : 'Ticket de Salida'}`}
                   </button>
                 </div>
+                  );
+                })()}
               </div>
             </form>
           </div>
@@ -4398,17 +4513,111 @@ export const ReceptoriaPage: React.FC = () => {
               </div>
 
               <form
-                onSubmit={(e) => {
+                onSubmit={async (e) => {
                   e.preventDefault();
-                  const ltsAConfirmar = Number(litrosConfirmadosInput) > 0
+                  let ltsAConfirmar = Number(litrosConfirmadosInput) > 0
                     ? Number(litrosConfirmadosInput)
                     : Number(despachoSeleccionado.litrosDespachados || (despachoSeleccionado as any).LitrosDespachados || 0);
+
+                  let estadoOcrFinal: string | null = ocrReciboCompania?.estado || null;
+                  let litrosOcrFinal: number | null = ocrReciboCompania?.litrosDetectados ?? null;
+                  let msgOcrFinal: string | null = ocrReciboCompania?.mensaje || null;
+
+                  // Verificación Gemini IA antes de confirmar si hay foto del recibo de compañía
+                  if (fotoReciboConfirmar && navigator.onLine) {
+                    let resOcr = ocrReciboCompania;
+                    if (!resOcr) {
+                      setAnalizandoReciboCompania(true);
+                      try {
+                        const r = await operacionesApi.ocrReciboCompania({
+                          imagenBase64: fotoReciboConfirmar,
+                          companiaId: despachoSeleccionado.companiaId,
+                          litrosIngresados: ltsAConfirmar,
+                          litrosDespachados: despachados,
+                          companiaNombre: despachoSeleccionado.nombreCompania || '',
+                        });
+                        if (r?.activo) {
+                          resOcr = {
+                            estado: r.estado ?? null,
+                            litrosDetectados: r.litrosDetectados ?? null,
+                            mensaje: r.mensaje ?? null,
+                          };
+                          setOcrReciboCompania(resOcr);
+                        }
+                      } catch {
+                        // Continuar sin bloquear si falla red
+                      } finally {
+                        setAnalizandoReciboCompania(false);
+                      }
+                    }
+
+                    if (resOcr?.litrosDetectados && resOcr.litrosDetectados > 0) {
+                      const diffIa = Math.abs(resOcr.litrosDetectados - ltsAConfirmar);
+                      if (diffIa > 0.5) {
+                        const ltsRecibo = Math.round(resOcr.litrosDetectados);
+                        const difMerma = ltsRecibo - ltsAConfirmar;
+                        const compNom = despachoSeleccionado.nombreCompania || 'la compañía';
+                        const sw = await Swal.fire({
+                          icon: 'warning',
+                          title: '⚠️ Recibo de Compañía No Coincide',
+                          html: `<div style="text-align:left;font-size:13.5px;line-height:1.5">
+                            <p style="margin:0 0 8px">Gemini IA leyó el recibo de <strong>${compNom}</strong>:</p>
+                            <div style="background:#fef2f2;border:1.5px solid #fca5a5;border-radius:10px;padding:10px 12px;margin-bottom:8px">
+                              <div>📄 <strong>Recibo indica:</strong> <span style="color:#059669;font-weight:900;font-size:15px">${ltsRecibo.toLocaleString('es-VE')} L</span></div>
+                              <div>⌨️ <strong>Ingresaste:</strong> <span style="color:#dc2626;font-weight:900">${ltsAConfirmar.toLocaleString('es-VE')} L</span></div>
+                              <div>📉 <strong>Diferencia:</strong> <strong>${difMerma > 0 ? `+${difMerma}` : difMerma} L</strong></div>
+                            </div>
+                            <p style="margin:0;color:#475569;font-size:12.5px">¿Deseas corregir automáticamente a los <strong>${ltsRecibo.toLocaleString('es-VE')} L</strong> del recibo?</p>
+                          </div>`,
+                          showDenyButton: true,
+                          showCancelButton: true,
+                          confirmButtonText: `✅ Usar ${ltsRecibo.toLocaleString('es-VE')} L del recibo`,
+                          denyButtonText: `Mantener ${ltsAConfirmar.toLocaleString('es-VE')} L`,
+                          cancelButtonText: 'Cancelar',
+                          confirmButtonColor: '#059669',
+                          denyButtonColor: '#d97706',
+                        });
+                        if (sw.isDismissed) return;
+                        if (sw.isConfirmed) {
+                          ltsAConfirmar = ltsRecibo;
+                          setLitrosConfirmadosInput(ltsRecibo);
+                          estadoOcrFinal = 'COINCIDE';
+                          litrosOcrFinal = ltsRecibo;
+                          msgOcrFinal = `Litros ajustados automáticamente según recibo IA (${ltsRecibo} L).`;
+                        } else if (sw.isDenied) {
+                          estadoOcrFinal = 'DISCREPANCIA';
+                          litrosOcrFinal = resOcr.litrosDetectados;
+                          msgOcrFinal = `Litros registrados (${ltsAConfirmar} L) y recibo (${ltsRecibo} L) no coinciden.`;
+                        }
+                      } else {
+                        estadoOcrFinal = 'COINCIDE';
+                        litrosOcrFinal = resOcr.litrosDetectados;
+                        msgOcrFinal = resOcr.mensaje || `Recibo verificado con IA (${resOcr.litrosDetectados} L).`;
+                      }
+                    } else if (resOcr?.estado === 'ILEGIBLE') {
+                      const swIleg = await Swal.fire({
+                        icon: 'question',
+                        title: '🔎 Confirmar Litros del Recibo',
+                        text: `${resOcr.mensaje || 'No se pudo leer con claridad el recibo.'}\n\n¿Confirmas que la compañía recibió exactamente ${ltsAConfirmar.toLocaleString('es-VE')} L?`,
+                        showCancelButton: true,
+                        confirmButtonText: `Sí, confirmar ${ltsAConfirmar.toLocaleString('es-VE')} L`,
+                        cancelButtonText: 'Revisar',
+                        confirmButtonColor: '#2563eb',
+                      });
+                      if (!swIleg.isConfirmed) return;
+                      estadoOcrFinal = 'ILEGIBLE';
+                      msgOcrFinal = resOcr.mensaje || 'Recibo poco legible; confirmado manualmente.';
+                    }
+                  }
 
                   validarMutation.mutate({
                     id: despachoSeleccionado.id,
                     litros: ltsAConfirmar,
                     obs: obsConfirmacionInput,
                     fotoReciboUrl: fotoReciboConfirmar || undefined,
+                    ocrReciboEstado: estadoOcrFinal,
+                    ocrReciboLitrosDetectados: litrosOcrFinal,
+                    ocrReciboMensaje: msgOcrFinal,
                   });
                 }}
                 style={{ padding: '20px', maxHeight: '85vh', overflowY: 'auto' }}
@@ -4530,8 +4739,33 @@ export const ReceptoriaPage: React.FC = () => {
                       const file = e.target.files?.[0];
                       if (!file) return;
                       try {
-                        setFotoReciboConfirmar(await comprimirImagenArchivo(file));
+                        const base64 = await comprimirImagenArchivo(file);
+                        setFotoReciboConfirmar(base64);
+                        setOcrReciboCompania(null);
                         toast.success('Imagen adjuntada correctamente');
+                        if (navigator.onLine && despachoSeleccionado) {
+                          setAnalizandoReciboCompania(true);
+                          const ltsAct = Number(litrosConfirmadosInput || despachoSeleccionado.litrosDespachados || 0);
+                          operacionesApi
+                            .ocrReciboCompania({
+                              imagenBase64: base64,
+                              companiaId: despachoSeleccionado.companiaId,
+                              litrosIngresados: ltsAct > 0 ? ltsAct : undefined,
+                              litrosDespachados: despachados,
+                              companiaNombre: despachoSeleccionado.nombreCompania || '',
+                            })
+                            .then((res) => {
+                              if (res?.activo) {
+                                setOcrReciboCompania({
+                                  estado: res.estado ?? null,
+                                  litrosDetectados: res.litrosDetectados ?? null,
+                                  mensaje: res.mensaje ?? null,
+                                });
+                              }
+                            })
+                            .catch(() => {})
+                            .finally(() => setAnalizandoReciboCompania(false));
+                        }
                       } catch {
                         toast.error('No se pudo procesar la imagen');
                       }
@@ -4539,15 +4773,75 @@ export const ReceptoriaPage: React.FC = () => {
                     style={{ fontSize: '12px', width: '100%' }}
                   />
                   {fotoReciboConfirmar && (
-                    <div style={{ marginTop: '8px', display: 'flex', alignItems: 'center', gap: '10px' }}>
-                      <img src={fotoReciboConfirmar} alt="Recibo de salida" style={{ height: '56px', borderRadius: '6px', border: '1px solid #cbd5e1' }} />
-                      <button
-                        type="button"
-                        onClick={() => setFotoReciboConfirmar('')}
-                        style={{ fontSize: '11.5px', color: '#e11d48', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 700 }}
-                      >
-                        Quitar imagen
-                      </button>
+                    <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                        <img src={fotoReciboConfirmar} alt="Recibo de salida" style={{ height: '56px', borderRadius: '6px', border: '1px solid #cbd5e1' }} />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFotoReciboConfirmar('');
+                            setOcrReciboCompania(null);
+                          }}
+                          style={{ fontSize: '11.5px', color: '#e11d48', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 700 }}
+                        >
+                          Quitar imagen
+                        </button>
+                      </div>
+                      {analizandoReciboCompania && (
+                        <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#1d4ed8', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '8px', padding: '7px 10px' }}>
+                          <i className="fa-solid fa-spinner fa-spin mr-1.5"></i> Gemini IA leyendo litros del recibo de compañía...
+                        </div>
+                      )}
+                      {!analizandoReciboCompania && ocrReciboCompania && (() => {
+                        const det = ocrReciboCompania.litrosDetectados;
+                        const ltsAct = Number(litrosConfirmadosInput || 0);
+                        const difIa = det && det > 0 ? Math.abs(det - ltsAct) : null;
+                        const coincideVivo = difIa !== null ? difIa <= 0.5 : ocrReciboCompania.estado === 'COINCIDE';
+                        const esDisc = difIa !== null ? difIa > 0.5 : ocrReciboCompania.estado === 'DISCREPANCIA';
+                        return (
+                          <div
+                            style={{
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              borderRadius: '10px',
+                              padding: '8px 10px',
+                              background: coincideVivo ? '#f0fdf4' : esDisc ? '#fef2f2' : '#fffbeb',
+                              border: `1.5px solid ${coincideVivo ? '#86efac' : esDisc ? '#fca5a5' : '#fcd34d'}`,
+                              color: coincideVivo ? '#166534' : esDisc ? '#b91c1c' : '#92400e',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: '6px',
+                            }}
+                          >
+                            <div>
+                              {coincideVivo
+                                ? `✅ Recibo verificado con IA: coincide con ${det ? Number(det).toLocaleString('es-VE') : ltsAct.toLocaleString('es-VE')} L.`
+                                : esDisc && det
+                                  ? `⚠️ El recibo indica ${Math.round(det).toLocaleString('es-VE')} L, pero tienes escrito ${ltsAct.toLocaleString('es-VE')} L (diferencia: ${(Math.round(det) - ltsAct) > 0 ? '+' : ''}${Math.round(det) - ltsAct} L).`
+                                  : `🔎 ${ocrReciboCompania.mensaje || 'No se pudo leer con claridad el recibo. Confirma los litros.'}`}
+                            </div>
+                            {esDisc && det && det > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setLitrosConfirmadosInput(Math.round(det))}
+                                style={{
+                                  alignSelf: 'flex-start',
+                                  background: '#059669',
+                                  color: '#ffffff',
+                                  border: 'none',
+                                  borderRadius: '8px',
+                                  padding: '5px 12px',
+                                  fontSize: '11.5px',
+                                  fontWeight: 800,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                ✅ Usar {Math.round(det).toLocaleString('es-VE')} L del recibo
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                   )}
                 </div>
@@ -5076,6 +5370,35 @@ export const ReceptoriaPage: React.FC = () => {
                 </div>
               </div>
 
+              {/* Alerta global IA si alguna finca tiene discrepancia entre litros registrados y foto del recibo */}
+              {(() => {
+                const fincasConDiscrepancia = fincasViajeVerificar.filter(
+                  (f: any) => String(f.ocrReciboEstado || f.OcrReciboEstado || '').toUpperCase() === 'DISCREPANCIA'
+                );
+                if (fincasConDiscrepancia.length === 0) return null;
+                return (
+                  <div
+                    style={{
+                      background: '#fef2f2',
+                      border: '2px solid #ef4444',
+                      borderRadius: '10px',
+                      padding: '10px 14px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '10px',
+                      color: '#991b1b',
+                      fontSize: '12.5px',
+                      fontWeight: 800,
+                    }}
+                  >
+                    <i className="fa-solid fa-triangle-exclamation" style={{ fontSize: '18px', color: '#dc2626' }}></i>
+                    <div>
+                      ATENCIÓN: {fincasConDiscrepancia.length} {fincasConDiscrepancia.length === 1 ? 'finca presenta' : 'fincas presentan'} diferencia entre los litros registrados y la foto del recibo. Por favor validar las filas marcadas en rojo.
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* Tabla de Fincas */}
               {cargandoFincasViaje ? (
                 <div style={{ padding: '30px', textAlign: 'center', color: '#64748b', fontSize: '13px' }}>
@@ -5220,6 +5543,10 @@ export const ReceptoriaPage: React.FC = () => {
                                   const prop = f.propietarioNombre || f.propietario || '';
                                   const catF = (fincasCatalogo || []).find((fc: any) => Number(fc.id) === Number(f.fincaId || f.FincaId || f.id));
                                   const esTransp = Number(f.tipoServicioId || catF?.tipoServicioId || 1) === 2;
+                                  const ocrEstado = String(f.ocrReciboEstado || f.OcrReciboEstado || '').toUpperCase();
+                                  const ocrLitros = f.ocrReciboLitrosDetectados ?? f.OcrReciboLitrosDetectados;
+                                  const esDiscrepanciaOcr = ocrEstado === 'DISCREPANCIA';
+                                  const esOcrOk = ocrEstado === 'COINCIDE';
 
                           return (
                             <tr
@@ -5234,8 +5561,15 @@ export const ReceptoriaPage: React.FC = () => {
                                 });
                               }}
                               style={{
-                                borderBottom: '1px solid #f1f5f9',
-                                background: verificado ? '#f0fdf4' : idx % 2 === 0 ? '#ffffff' : '#fafafa',
+                                borderBottom: esDiscrepanciaOcr ? '1.5px solid #fca5a5' : '1px solid #f1f5f9',
+                                borderLeft: esDiscrepanciaOcr ? '4px solid #dc2626' : undefined,
+                                background: esDiscrepanciaOcr
+                                  ? '#fef2f2'
+                                  : verificado
+                                    ? '#f0fdf4'
+                                    : idx % 2 === 0
+                                      ? '#ffffff'
+                                      : '#fafafa',
                                 cursor: isTicketAuditReadOnly ? 'default' : 'pointer',
                                 transition: 'background-color 0.15s',
                               }}
@@ -5275,6 +5609,44 @@ export const ReceptoriaPage: React.FC = () => {
                                   </span>
                                 </div>
                                 {prop && <div style={{ fontSize: '11px', color: '#64748b' }}>{prop}</div>}
+                                {esDiscrepanciaOcr && (
+                                  <div
+                                    style={{
+                                      marginTop: '5px',
+                                      padding: '4px 8px',
+                                      borderRadius: '6px',
+                                      background: '#fee2e2',
+                                      border: '1px solid #f87171',
+                                      color: '#b91c1c',
+                                      fontSize: '10.5px',
+                                      fontWeight: 900,
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '5px',
+                                    }}
+                                  >
+                                    <i className="fa-solid fa-triangle-exclamation"></i>
+                                    <span>
+                                      LITROS Y RECIBO NO COINCIDEN — POR FAVOR VALIDAR
+                                      {ocrLitros != null ? ` (Recibo IA: ${Number(ocrLitros).toLocaleString()} L)` : ''}
+                                    </span>
+                                  </div>
+                                )}
+                                {esOcrOk && (
+                                  <div
+                                    style={{
+                                      marginTop: '3px',
+                                      fontSize: '10px',
+                                      fontWeight: 800,
+                                      color: '#15803d',
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '4px',
+                                    }}
+                                  >
+                                    <i className="fa-solid fa-circle-check"></i> Recibo IA verificado
+                                  </div>
+                                )}
                               </td>
                               <td style={{ padding: '10px', textAlign: 'right', fontWeight: 900, color: '#0284c7', fontSize: '13px' }}>
                                 {lts.toLocaleString()} Lts

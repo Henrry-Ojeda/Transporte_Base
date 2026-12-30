@@ -46,7 +46,7 @@ export const GuiaRapidaChoferPwaModal: React.FC<Props> = ({
         'Para abrir un viaje nuevo por tu cuenta, toca "➕ Iniciar Nuevo Viaje". Funciona incluso sin internet y sincroniza al volver la señal.',
         '🗑️ Eliminar Ticket: solo puedes eliminar tickets en estado ABIERTO que hayas creado tú mismo. Los tickets asignados por Administración, en Receptoría o Finalizados NO se pueden eliminar.',
       ],
-      tip: 'Solo puedes tener 1 ticket normal abierto por día (salvo que Receptoría te devuelva uno con "↩️ DEVUELTO POR RECEPTORÍA" para corregir).',
+      tip: 'Puedes tener hasta 2 tickets normales abiertos el mismo día (ej. mañana y tarde). Si Receptoría te devuelve uno con "↩️ DEVUELTO POR RECEPTORÍA", ese no cuenta en el límite y podrás tener hasta 3 abiertos.',
     },
     {
       id: 2,
@@ -60,7 +60,7 @@ export const GuiaRapidaChoferPwaModal: React.FC<Props> = ({
         '🆓 Ruta Libre: escoge cualquier finca del catálogo en el orden que prefieras, sin circuito fijo.',
         '📍 GPS en ruta: tu ubicación se mantiene activa mientras el ticket esté ABIERTO (se apaga sola al despachar). La Guía "Ver GPS / Ir con GPS" solo aparece si la finca tiene coordenadas guardadas.',
       ],
-      tip: 'Cada finca ya recolectada desaparece del selector de ese ticket para evitar duplicados (en otros tickets sí aparece).',
+      tip: 'Puedes recolectar la misma finca en varios tickets el mismo día (ej. mañana y tarde), pero NUNCA con los mismos litros exactos del mismo tipo de leche el mismo día. Si otro chofer la tiene en un ticket aún abierto, espera a que cierre su ticket.',
     },
     {
       id: 3,

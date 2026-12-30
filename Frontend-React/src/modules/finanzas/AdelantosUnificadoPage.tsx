@@ -75,10 +75,12 @@ export const AdelantosUnificadoPage: React.FC = () => {
         })}
       </div>
 
-      {activeTab === 'fincas' && <AdelantosFincasPage />}
-      {activeTab === 'personal' && <AdelantosPersonalPage />}
-      {activeTab === 'amortizaciones' && <AbonosAmortizacionesPage />}
-      {activeTab === 'historial' && <HistorialAdelantosPage />}
+      <div key={activeTab} className="tzl-tab-crossfade">
+        {activeTab === 'fincas' && <AdelantosFincasPage />}
+        {activeTab === 'personal' && <AdelantosPersonalPage />}
+        {activeTab === 'amortizaciones' && <AbonosAmortizacionesPage />}
+        {activeTab === 'historial' && <HistorialAdelantosPage />}
+      </div>
     </div>
   );
 };

@@ -6,6 +6,8 @@ namespace TrazaLac.Core.DTOs
     public class AdministracionRadiografiaDto
     {
         public int? CicloId { get; set; }
+        public List<int> CicloIds { get; set; } = new();
+        public int CantidadSemanas { get; set; } = 1;
         public string CodigoCiclo { get; set; } = string.Empty;
         public DateTime FechaInicio { get; set; }
         public DateTime FechaFin { get; set; }
@@ -164,6 +166,7 @@ namespace TrazaLac.Core.DTOs
     {
         public decimal PrecioLitroUSD { get; set; }
         public bool AplicarATodosEnCiclo { get; set; }
+        public List<int>? CicloIds { get; set; }
     }
 
     public class EntradaSalidaDiariaAdminDto

@@ -82,9 +82,13 @@ namespace TrazaLac.Infrastructure.Repositories
 
             var insertSql = @"
                 INSERT INTO TB_CONTROL_COMPANIAS 
-                (Fecha, UsuarioId, CompaniaId, CicloId, LitrosDespachados, LitrosRecibidosCompania, DiferenciaLitros, PorcentajeMerma, Estado, TipoLeche, Observacion, ControlRutaId, FechaSalida, CreatedAt, CreatedBy)
+                (Fecha, UsuarioId, CompaniaId, CicloId, LitrosDespachados, LitrosRecibidosCompania, DiferenciaLitros, PorcentajeMerma, Estado, TipoLeche, Observacion, ControlRutaId, TipoMovimiento, TipoServicioId, LitrosCampoAsignados, FechaSalida, CreatedAt, CreatedBy)
                 VALUES 
-                (@fecha, @choferDespacho, @companiaId, @cicloId, @litrosDespacho, NULL, 0, 0.00, 'EN VIA', @tipoLeche, @obs, @controlRutaId, GETDATE(), GETDATE(), @usuarioId);
+                (@fecha, @choferDespacho, @companiaId, @cicloId, @litrosDespacho, NULL, 0, 0.00, 'EN VIA', @tipoLeche, @obs, @controlRutaId,
+                 CASE WHEN EXISTS (SELECT 1 FROM TB_COMPANIAS c WHERE c.Id = @companiaId AND (ISNULL(c.EsPrincipal, 0) = 1 OR UPPER(ISNULL(c.Nombre, '')) LIKE '%RECEPTOR%' OR UPPER(ISNULL(c.Nombre, '')) LIKE '%PLANTA PRINCIPAL%')) THEN 'ENTRADA_SILO' ELSE 'ENTREGA_DIRECTA' END,
+                 ISNULL((SELECT TOP 1 TipoServicioId FROM TB_COMPANIAS WHERE Id = @companiaId), 1),
+                 @litrosDespacho,
+                 GETDATE(), GETDATE(), @usuarioId);
                 SELECT CAST(SCOPE_IDENTITY() AS BIGINT);";
 
             long primerControlCompaniaId = 0;
@@ -221,6 +225,40 @@ namespace TrazaLac.Infrastructure.Repositories
                     usuarioId,
                     controlRutaId
                 });
+
+            // Notificar según reglas de notificaciones configuradas para la empresa
+            try
+            {
+                int? chofId = viaje.UsuarioId != null ? Convert.ToInt32(viaje.UsuarioId) : (int?)null;
+                DateTime fechaV = viaje.Fecha != null ? (DateTime)viaje.Fecha : DateTime.Today;
+                var chofNom = chofId.HasValue
+                    ? (await connection.QueryFirstOrDefaultAsync<string>("SELECT ISNULL(NombreCompleto, Username) FROM TB_USUARIOS WHERE Id = @id", new { id = chofId.Value }) ?? "Chofer")
+                    : "Chofer";
+                var eventoNotif = tieneEntradaReceptoria
+                    ? TrazaLac.Infrastructure.Services.NotificacionesPoliticaHelper.EVT_ENVIADO_RECEPTORIA
+                    : TrazaLac.Infrastructure.Services.NotificacionesPoliticaHelper.EVT_TICKET_FINALIZADO;
+                var tipoDbNotif = tieneEntradaReceptoria ? "ENVIADO_RECEPTORIA" : "TICKET_FINALIZADO";
+                var tituloNotif = tieneEntradaReceptoria
+                    ? $"🏭 Ticket #{controlRutaId} enviado a Receptoría"
+                    : $"✅ Ticket #{controlRutaId} despachado a Compañía";
+                var msgNotif = tieneEntradaReceptoria
+                    ? $"{chofNom} envió el Ticket #{controlRutaId} ({totalDespachado:N0} L) hacia Receptoría."
+                    : $"{chofNom} completó entrega directa del Ticket #{controlRutaId} ({totalDespachado:N0} L) a Compañía.";
+
+                await TrazaLac.Infrastructure.Services.NotificacionesPoliticaHelper.DespacharEventoAsync(
+                    _connectionString,
+                    _fcmService,
+                    eventoNotif,
+                    tipoDbNotif,
+                    tituloNotif,
+                    msgNotif,
+                    fechaV,
+                    controlRutaId,
+                    actorUsuarioId: usuarioId,
+                    choferDuenoId: chofId,
+                    pushData: new Dictionary<string, string> { ["tipo"] = tipoDbNotif, ["ticketId"] = controlRutaId.ToString() });
+            }
+            catch { /* tolerante */ }
 
             // Los choferes ya no requieren permiso de "un solo uso" para crear tickets: no se revoca nada.
 

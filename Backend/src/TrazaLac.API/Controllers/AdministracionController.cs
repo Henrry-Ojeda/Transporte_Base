@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Security.Claims;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
@@ -25,6 +27,7 @@ namespace TrazaLac.API.Controllers
         [HttpGet("radiografia")]
         public async Task<IActionResult> ObtenerRadiografia(
             [FromQuery] int? cicloId = null,
+            [FromQuery] string? cicloIds = null,
             [FromQuery] DateTime? fechaInicio = null,
             [FromQuery] DateTime? fechaFin = null,
             [FromQuery] int tipoServicio = 0,
@@ -32,13 +35,25 @@ namespace TrazaLac.API.Controllers
         {
             try
             {
+                List<int>? parsedCicloIds = null;
+                if (!string.IsNullOrWhiteSpace(cicloIds))
+                {
+                    parsedCicloIds = cicloIds
+                        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                        .Select(s => int.TryParse(s, out var id) ? id : 0)
+                        .Where(id => id > 0)
+                        .Distinct()
+                        .ToList();
+                    if (parsedCicloIds.Count == 0) parsedCicloIds = null;
+                }
+
                 var data = await _repo.ObtenerRadiografiaAsync(
-                    cicloId, fechaInicio, fechaFin, tipoServicio, precioTransporteOverride);
+                    cicloId, fechaInicio, fechaFin, tipoServicio, precioTransporteOverride, parsedCicloIds);
                 return Ok(data);
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine($"[AdministracionController.ObtenerRadiografia] cicloId={cicloId} tipoServicio={tipoServicio} ERROR: {ex}");
+                Console.Error.WriteLine($"[AdministracionController.ObtenerRadiografia] cicloId={cicloId} cicloIds={cicloIds} tipoServicio={tipoServicio} ERROR: {ex}");
                 return StatusCode(500, new { message = "Error al generar la radiografía administrativa: " + ex.Message });
             }
         }
@@ -55,7 +70,7 @@ namespace TrazaLac.API.Controllers
             {
                 int? usuarioId = int.TryParse(User?.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var uid) ? uid : null;
                 var afectados = await _repo.ActualizarPrecioDespachoAsync(
-                    id, dto.PrecioLitroUSD, dto.AplicarATodosEnCiclo, usuarioId);
+                    id, dto.PrecioLitroUSD, dto.AplicarATodosEnCiclo, usuarioId, dto.CicloIds);
                 if (afectados == 0)
                     return NotFound(new { message = "Despacho no encontrado." });
 

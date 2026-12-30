@@ -77,30 +77,11 @@ namespace TrazaLac.Infrastructure.Repositories
                     }
                 }
 
-                // 2.2 Regla de 1 ticket normal ABIERTO por día para Chofer (mismo día, excluyendo devueltos por Receptoría):
-                // Si el chofer ya tiene un ticket normal ABIERTO hoy (ProcesoActualId = 1, DevueltoReceptoria = 0),
-                // reutilizar ese ticket en lugar de duplicar un 2do ticket abierto el mismo día.
-                // Si el ticket anterior ya fue enviado a Receptoría (ProcesoActualId >= 2), esta consulta devuelve NULL y se crea el nuevo ticket independiente.
-                if (ticketId <= 0 && !esAdminOSuper)
-                {
-                    var abiertoNormalHoy = await connection.ExecuteScalarAsync<long?>(@"
-                        SELECT TOP 1 cr.Id
-                        FROM TB_CONTROL_RUTAS cr
-                        WHERE cr.UsuarioId = @choferEfectivo
-                          AND CAST(cr.Fecha AS DATE) = @fechaPaquete
-                          AND ISNULL(cr.ProcesoActualId, 1) = 1
-                          AND UPPER(ISNULL(cr.Estado, '')) NOT IN ('EN_RECEPTORIA', 'RECEPCIONADO', 'FINALIZADO', 'CERRADO')
-                          AND ISNULL(cr.DevueltoReceptoria, 0) = 0
-                        ORDER BY cr.Id DESC",
-                        new { choferEfectivo, fechaPaquete });
+                // 2.2 Cada ticket offline trae su propio LocalUuid (idempotencia en 2.1).
+                // Un chofer puede tener hasta 2 tickets normales ABIERTOS el mismo día (ej. mañana y tarde, o 2 rutas)
+                // sin fusionarlos entre sí; el límite de máximo 2 normales abiertos lo valida CrearNuevoViajeAsync.
 
-                    if (abiertoNormalHoy.HasValue && abiertoNormalHoy.Value > 0)
-                    {
-                        ticketId = abiertoNormalHoy.Value;
-                    }
-                }
-
-                // 2.3 Si no existía, crear el ticket completo ahora
+                // 2.3 Si no existía por LocalUuid, crear el ticket completo ahora
                 if (ticketId <= 0)
                 {
                     var obsMarca = !string.IsNullOrWhiteSpace(dto.LocalUuid)
@@ -185,7 +166,7 @@ namespace TrazaLac.Infrastructure.Repositories
                     SELECT
                         Id,
                         ROW_NUMBER() OVER (
-                            PARTITION BY FincaId, UPPER(ISNULL(TipoLeche, 'VACA')), Litros
+                            PARTITION BY FincaId, UPPER(ISNULL(TipoLeche, 'VACA')), ISNULL(EsAcida, 0), Litros
                             ORDER BY
                                 CASE WHEN LEN(ISNULL(FotoComprobante, '')) > 0 THEN 0 ELSE 1 END ASC,
                                 CASE WHEN LEN(ISNULL(FotosEvidenciaJson, '')) > 2 THEN 0 ELSE 1 END ASC,
@@ -238,17 +219,33 @@ namespace TrazaLac.Infrastructure.Repositories
             if ((int)viaje.ProcesoActualId != 1)
                 throw new InvalidOperationException("El viaje no estÃ¡ en estado ABIERTO. No se pueden agregar mÃ¡s fincas.");
 
-            // Obtener datos de la finca
+            // Obtener datos de la finca (incluyendo TipoLeche, TieneDosTiposLeche y PrecioBufalaLitroUSD para regla autoritativa)
             var finca = await connection.QueryFirstOrDefaultAsync<dynamic>(
-                "SELECT PrecioLitroUSD, PrecioLitroAcidaUSD, PropietarioId, TipoServicioId FROM TB_FINCAS WHERE Id = @FincaId",
+                @"SELECT PrecioLitroUSD,
+                         PrecioLitroAcidaUSD,
+                         ISNULL(PrecioBufalaLitroUSD, 0) AS PrecioBufalaLitroUSD,
+                         ISNULL(TieneDosTiposLeche, 0) AS TieneDosTiposLeche,
+                         UPPER(ISNULL(NULLIF(LTRIM(RTRIM(TipoLeche)), ''), 'VACA')) AS TipoLecheFinca,
+                         PropietarioId,
+                         TipoServicioId
+                  FROM TB_FINCAS WHERE Id = @FincaId",
                 new { dto.FincaId });
             if (finca == null) throw new InvalidOperationException("La finca seleccionada no existe.");
 
-            var tasaActual = await connection.ExecuteScalarAsync<decimal?>("SELECT TOP 1 TasaDolarBs FROM TB_HISTORIAL_BCV ORDER BY Fecha DESC") ?? 1.0m;
-            decimal precioAplicado = dto.EsAcida ? (decimal)(finca.PrecioLitroAcidaUSD ?? finca.PrecioLitroUSD ?? 0.0m) : (decimal)(finca.PrecioLitroUSD ?? 0.0m);
-
             DateTime fechaEfectiva = dto.Fecha ?? (DateTime)viaje.Fecha;
-            string tipoLecheEfectivo = string.IsNullOrWhiteSpace(dto.TipoLeche) ? "VACA" : dto.TipoLeche.ToUpper();
+            bool fincaEsDual = finca.TieneDosTiposLeche != null && Convert.ToBoolean(finca.TieneDosTiposLeche);
+            string tipoLecheFinca = Convert.ToString(finca.TipoLecheFinca ?? "VACA");
+            string tipoLecheEfectivo = ValidacionRecoleccionHelper.ResolverTipoLecheSegunFinca(
+                tipoLecheFinca, fincaEsDual, dto.TipoLeche);
+
+            var tasaActual = await connection.ExecuteScalarAsync<decimal?>("SELECT TOP 1 TasaDolarBs FROM TB_HISTORIAL_BCV ORDER BY Fecha DESC") ?? 1.0m;
+            decimal precioBufalaFinca = (decimal)(finca.PrecioBufalaLitroUSD ?? 0.0m);
+            decimal precioBase = (tipoLecheEfectivo == "BUFALA" && precioBufalaFinca > 0m)
+                ? precioBufalaFinca
+                : (decimal)(finca.PrecioLitroUSD ?? 0.0m);
+            decimal precioAplicado = dto.EsAcida
+                ? (decimal)(finca.PrecioLitroAcidaUSD ?? precioBase)
+                : precioBase;
             bool esDiferidoEfectivo = dto.EsDiferido;
 
             // Resolver CicloId y ChoferId efectivos para cumplir restricciones de NOT NULL en TB_RUTAS_RECOLECCION
@@ -289,30 +286,43 @@ namespace TrazaLac.Infrastructure.Repositories
                 if (sigCiclo > 0) cicloLiquidacionEfectivo = sigCiclo;
             }
 
-            // Bloqueo transaccional por (Ticket + Finca + TipoLeche) para impedir duplicados por race condition
+            // Bloqueo transaccional por (Finca + Fecha) para serializar escrituras concurrentes y garantizar
+            // las reglas anti-duplicado diario y bloqueo temporal por otro chofer con ticket abierto.
             long nuevaRutaId;
             bool yaExistiaConLitros = false;
             using (var tx = connection.BeginTransaction())
             {
-                var lockResource = $"TICKET_FINCA_{dto.ControlRutaId}_{dto.FincaId}_{tipoLecheEfectivo}";
+                var lockResource = $"FINCA_DIA_{dto.FincaId}_{fechaEfectiva:yyyyMMdd}";
                 await connection.ExecuteAsync(
                     "EXEC sp_getapplock @Resource = @lockResource, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 10000;",
                     new { lockResource },
                     transaction: tx);
 
-                // Unificación Anti-Duplicados por (Ticket + Finca + TipoLeche):
-                // Si la parada está en 0 litros (planificada) o ya existe con el MISMO TipoLeche (VACA/BUFALA), se actualiza;
-                // si es de distinto TipoLeche (ej. ya tiene BUFALA y se agrega VACA), se inserta un registro separado en el mismo ticket.
+                // Unificación dentro del MISMO ticket por (Ticket + Finca + TipoLeche + EsAcida):
+                // Si la parada está en 0 litros (planificada) o ya existe con el MISMO TipoLeche y EsAcida, se actualiza;
+                // si es distinto TipoLeche (VACA vs BUFALA) o distinta acidez, se inserta un registro separado en el mismo ticket.
                 var paradaExistente = await connection.QueryFirstOrDefaultAsync<(long Id, decimal Litros)?>(@"
                     SELECT TOP 1 Id, ISNULL(Litros, 0) AS Litros FROM TB_RUTAS_RECOLECCION WITH (UPDLOCK, HOLDLOCK)
                     WHERE ControlRutaId = @controlRutaId AND FincaId = @fincaId
-                      AND (Litros = 0 OR Litros IS NULL OR UPPER(ISNULL(TipoLeche, 'VACA')) = @tipoLeche)
+                      AND (
+                            Litros = 0 OR Litros IS NULL
+                            OR (UPPER(ISNULL(TipoLeche, 'VACA')) = @tipoLeche AND ISNULL(EsAcida, 0) = @esAcida)
+                      )
                     ORDER BY CASE WHEN Litros = 0 OR Litros IS NULL THEN 0 ELSE 1 END ASC, Id DESC",
-                    new { controlRutaId = dto.ControlRutaId, fincaId = dto.FincaId, tipoLeche = tipoLecheEfectivo },
+                    new { controlRutaId = dto.ControlRutaId, fincaId = dto.FincaId, tipoLeche = tipoLecheEfectivo, esAcida = dto.EsAcida },
                     transaction: tx);
 
                 long? paradaExistenteId = paradaExistente?.Id;
                 yaExistiaConLitros = paradaExistente.HasValue && paradaExistente.Value.Litros > 0;
+
+                // REGLA 3: Si otro chofer ya recolectó esta finca hoy y su ticket sigue ABIERTO, bloquear hasta que lo cierre/envíe.
+                await ValidacionRecoleccionHelper.ValidarFincaBloqueadaPorOtroChoferAbiertoAsync(
+                    connection, tx, dto.FincaId, fechaEfectiva, efectivoChoferId, dto.ControlRutaId, esAdminOSuper);
+
+                // REGLA 2: Misma finca puede recolectarse varias veces al día (mañana/tarde), pero NUNCA con los mismos litros exactos
+                // (+ mismo tipo de leche y acidez) el mismo día en ningún otro ticket/registro.
+                await ValidacionRecoleccionHelper.ValidarDuplicadoDiarioFincaLitrosAsync(
+                    connection, tx, dto.FincaId, fechaEfectiva, dto.Litros, tipoLecheEfectivo, dto.EsAcida, excluirRutaId: paradaExistenteId);
 
                 if (paradaExistenteId.HasValue)
                 {
@@ -334,11 +344,12 @@ namespace TrazaLac.Infrastructure.Repositories
                             ModifiedBy = @usuarioId
                         WHERE Id = @paradaExistenteId;
 
-                        -- Limpieza preventiva de duplicados accidentales de la misma finca y MISMO tipo de leche en el ticket
+                        -- Limpieza preventiva de duplicados accidentales de la misma finca, MISMO tipo de leche y MISMA acidez en el ticket
                         DELETE FROM TB_RUTAS_RECOLECCION 
                         WHERE ControlRutaId = @controlRutaId 
                           AND FincaId = @fincaId 
                           AND UPPER(ISNULL(TipoLeche, 'VACA')) = @tipoLeche
+                          AND ISNULL(EsAcida, 0) = @esAcida
                           AND Id != @paradaExistenteId;";
 
                     await connection.ExecuteAsync(sqlUpdateRuta, new
@@ -459,91 +470,167 @@ namespace TrazaLac.Infrastructure.Repositories
                     string.Equals(rol, "ADMIN", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(rol, "SUPERADMIN", StringComparison.OrdinalIgnoreCase);
 
-                // Si la acción fue ejecutada por un Administrador (o alguien distinto al chofer), NOTIFICAR AL CHOFER
-                if (viaje.UsuarioId != null && (int)viaje.UsuarioId != usuarioId)
-                {
-                    var insertadasChofer = await connection.ExecuteAsync(@"
-                        IF NOT EXISTS (
-                            SELECT 1 FROM TB_NOTIFICACIONES_MOVIL WITH (UPDLOCK, HOLDLOCK)
-                            WHERE UsuarioId = @UsuarioId
-                              AND Tipo = 'FINCA_AGREGADA'
-                              AND ReferenciaId = @ReferenciaId
-                              AND Titulo = @Titulo
-                              AND Mensaje = @Mensaje
-                              AND CreatedAt >= DATEADD(hour, -24, GETDATE())
-                        )
-                        INSERT INTO TB_NOTIFICACIONES_MOVIL (UsuarioId, Tipo, Titulo, Mensaje, FechaOperativa, ReferenciaId, Leido, CreatedAt)
-                        VALUES (@UsuarioId, 'FINCA_AGREGADA', @Titulo, @Mensaje, @FechaOperativa, @ReferenciaId, 0, GETDATE())",
-                        new
-                        {
-                            UsuarioId = (int)viaje.UsuarioId,
-                            Titulo = $"➕ Finca Agregada a tu Recorrido",
-                            Mensaje = $"Se ha incorporado la finca {nombreFinca} a tu recorrido en el Ticket #{ticketCodigo}.",
-                            FechaOperativa = fechaEfectiva,
-                            ReferenciaId = dto.ControlRutaId
-                        });
+                var totalTicketLts = await connection.ExecuteScalarAsync<decimal>(
+                    "SELECT ISNULL(TotalLitrosFinca, 0) FROM TB_CONTROL_RUTAS WHERE Id = @id",
+                    new { id = dto.ControlRutaId });
+                int? chofDueno = viaje.UsuarioId != null ? Convert.ToInt32(viaje.UsuarioId) : (int?)null;
+                var esOtroActor = chofDueno.HasValue && chofDueno.Value != usuarioId;
+                var tituloFinca = esOtroActor
+                    ? $"➕ Finca Agregada (Ticket #{ticketCodigo})"
+                    : $"🥛 Finca en Ticket #{ticketCodigo}";
+                var msgFinca = esOtroActor
+                    ? $"Se incorporó la finca {nombreFinca} ({dto.Litros:N0} L) en el Ticket #{ticketCodigo}."
+                    : $"{choferNombre} añadió {nombreFinca} con {dto.Litros:N0} L (Total ticket: {totalTicketLts:N0} L).";
 
-                    if (insertadasChofer > 0)
+                await TrazaLac.Infrastructure.Services.NotificacionesPoliticaHelper.DespacharEventoAsync(
+                    _connectionString,
+                    _fcmService,
+                    TrazaLac.Infrastructure.Services.NotificacionesPoliticaHelper.EVT_FINCA_AGREGADA,
+                    "FINCA_AGREGADA",
+                    tituloFinca,
+                    msgFinca,
+                    fechaEfectiva,
+                    dto.ControlRutaId,
+                    actorUsuarioId: usuarioId,
+                    choferDuenoId: chofDueno,
+                    pushData: new Dictionary<string, string>
                     {
-                        DispararPushFcmBackground(
-                            new[] { (int)viaje.UsuarioId },
-                            $"➕ Finca Agregada a tu Recorrido",
-                            $"Se incorporó la finca {nombreFinca} en el Ticket #{ticketCodigo}.",
-                            new Dictionary<string, string> { ["tipo"] = "FINCA_AGREGADA", ["ticketId"] = dto.ControlRutaId.ToString(), ["fincaId"] = dto.FincaId.ToString() });
-                    }
-                }
-
-                // Notificar a Administradores SOLO cuando quien agrega la finca NO es un administrador (fue el chofer)
-                if (!actorEsAdmin && usuariosNotif.Any())
-                {
-                    var totalTicketLts = await connection.ExecuteScalarAsync<decimal>(
-                        "SELECT ISNULL(TotalLitrosFinca, 0) FROM TB_CONTROL_RUTAS WHERE Id = @id",
-                        new { id = dto.ControlRutaId });
-                    var tituloFincaAdmin = $"🥛 Finca en Ticket #{ticketCodigo}";
-                    var msgFincaAdmin = $"{choferNombre} añadió {nombreFinca} con {dto.Litros:N0} L (Total ticket: {totalTicketLts:N0} L).";
-
-                    var usuariosInsertados = new List<int>();
-                    foreach (var destUserId in usuariosNotif)
-                    {
-                        var insertadas = await connection.ExecuteAsync(@"
-                            IF NOT EXISTS (
-                                SELECT 1 FROM TB_NOTIFICACIONES_MOVIL WITH (UPDLOCK, HOLDLOCK)
-                                WHERE UsuarioId = @UsuarioId
-                                  AND Tipo = 'FINCA_AGREGADA'
-                                  AND ReferenciaId = @ReferenciaId
-                                  AND Titulo = @Titulo
-                                  AND Mensaje = @Mensaje
-                                  AND CreatedAt >= DATEADD(hour, -24, GETDATE())
-                            )
-                            INSERT INTO TB_NOTIFICACIONES_MOVIL (UsuarioId, Tipo, Titulo, Mensaje, FechaOperativa, ReferenciaId, Leido, CreatedAt)
-                            VALUES (@UsuarioId, 'FINCA_AGREGADA', @Titulo, @Mensaje, @FechaOperativa, @ReferenciaId, 0, GETDATE())",
-                            new
-                            {
-                                UsuarioId = destUserId,
-                                Titulo = tituloFincaAdmin,
-                                Mensaje = msgFincaAdmin,
-                                FechaOperativa = fechaEfectiva,
-                                ReferenciaId = dto.ControlRutaId
-                            });
-                        if (insertadas > 0)
-                        {
-                            usuariosInsertados.Add(destUserId);
-                        }
-                    }
-
-                    if (usuariosInsertados.Count > 0)
-                    {
-                        DispararPushFcmBackground(
-                            usuariosInsertados,
-                            tituloFincaAdmin,
-                            msgFincaAdmin,
-                            new Dictionary<string, string> { ["tipo"] = "FINCA_AGREGADA", ["ticketId"] = dto.ControlRutaId.ToString(), ["fincaId"] = dto.FincaId.ToString() });
-                    }
-                }
+                        ["tipo"] = "FINCA_AGREGADA",
+                        ["ticketId"] = dto.ControlRutaId.ToString(),
+                        ["fincaId"] = dto.FincaId.ToString()
+                    });
             }
             catch { /* Tolerante */ }
 
+            // Guardar resultado OCR si vino ya verificado online desde App Móvil, o disparar verificación IA en segundo plano si vino de sync offline
+            if (!string.IsNullOrWhiteSpace(dto.OcrReciboEstado))
+            {
+                try
+                {
+                    await connection.ExecuteAsync(@"
+                        UPDATE TB_RUTAS_RECOLECCION
+                        SET OcrReciboEstado = @ocrEstado,
+                            OcrReciboLitrosDetectados = @ocrLitros,
+                            OcrReciboMensaje = @ocrMensaje,
+                            OcrReciboVerificadoAt = DATEADD(hour, -4, GETUTCDATE())
+                        WHERE Id = @nuevaRutaId",
+                        new
+                        {
+                            ocrEstado = dto.OcrReciboEstado.Trim().ToUpperInvariant(),
+                            ocrLitros = dto.OcrReciboLitrosDetectados,
+                            ocrMensaje = string.IsNullOrWhiteSpace(dto.OcrReciboMensaje) ? null : (dto.OcrReciboMensaje.Length > 300 ? dto.OcrReciboMensaje.Substring(0, 300) : dto.OcrReciboMensaje),
+                            nuevaRutaId
+                        });
+                }
+                catch { /* Tolerante */ }
+            }
+            else if (!string.IsNullOrWhiteSpace(dto.FotoComprobante) && dto.Litros > 0)
+            {
+                try
+                {
+                    var nombreFincaOcr = await connection.ExecuteScalarAsync<string>(
+                        "SELECT Nombre FROM TB_FINCAS WHERE Id = @fincaId", new { fincaId = dto.FincaId }) ?? $"Finca #{dto.FincaId}";
+                    var ticketCodOcr = viaje.CodigoTicket != null ? viaje.CodigoTicket.ToString() : viaje.Id.ToString();
+                    DispararVerificacionOcrReciboBackground(
+                        dto.ControlRutaId,
+                        nuevaRutaId,
+                        dto.FincaId,
+                        dto.Litros,
+                        dto.FotoComprobante,
+                        viaje.UsuarioId != null ? (int)viaje.UsuarioId : usuarioId,
+                        nombreFincaOcr,
+                        ticketCodOcr,
+                        fechaEfectiva);
+                }
+                catch { /* Tolerante */ }
+            }
+
             return nuevaRutaId;
+        }
+
+        private void DispararVerificacionOcrReciboBackground(
+            long controlRutaId,
+            long rutaId,
+            int fincaId,
+            decimal litrosRegistrados,
+            string fotoComprobante,
+            int choferId,
+            string? fincaNombre,
+            string? ticketCodigo,
+            DateTime fechaOperativa)
+        {
+            if (_geminiOcrService == null || string.IsNullOrWhiteSpace(fotoComprobante) || litrosRegistrados <= 0) return;
+            var connStr = _connectionString;
+            var ocrSvc = _geminiOcrService;
+            var fcmSvc = _fcmService;
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var res = await ocrSvc.LeerLitrosReciboFincaAsync(
+                        fotoComprobante,
+                        fincaId,
+                        litrosRegistrados,
+                        fincaNombre,
+                        connStr);
+
+                    if (!res.Activo || string.IsNullOrWhiteSpace(res.Estado)) return;
+
+                    using var conn = new SqlConnection(connStr);
+                    await EnsureTableNotificacionesExistsAsync(conn);
+
+                    var msgRecortado = string.IsNullOrWhiteSpace(res.Mensaje)
+                        ? null
+                        : (res.Mensaje.Length > 300 ? res.Mensaje.Substring(0, 300) : res.Mensaje);
+
+                    await conn.ExecuteAsync(@"
+                        UPDATE TB_RUTAS_RECOLECCION
+                        SET OcrReciboEstado = @estado,
+                            OcrReciboLitrosDetectados = @litrosDet,
+                            OcrReciboMensaje = @msg,
+                            OcrReciboVerificadoAt = DATEADD(hour, -4, GETUTCDATE())
+                        WHERE Id = @rutaId",
+                        new
+                        {
+                            estado = res.Estado,
+                            litrosDet = res.LitrosDetectados,
+                            msg = msgRecortado,
+                            rutaId
+                        });
+
+                    // Si los litros y el recibo NO coinciden, despachar según reglas de notificaciones (evento OCR_DISCREPANCIA)
+                    if (string.Equals(res.Estado, "DISCREPANCIA", StringComparison.OrdinalIgnoreCase) && choferId > 0)
+                    {
+                        var fNom = string.IsNullOrWhiteSpace(fincaNombre) ? $"Finca #{fincaId}" : fincaNombre;
+                        var tCod = string.IsNullOrWhiteSpace(ticketCodigo) ? controlRutaId.ToString() : ticketCodigo;
+                        var ltsDetTxt = res.LitrosDetectados.HasValue ? $"{res.LitrosDetectados.Value:0.##} L" : "otro valor";
+                        var titulo = $"⚠️ Recibo no coincide — {fNom}";
+                        var mensaje = $"Ticket #{tCod}: registraste {litrosRegistrados:0.##} L pero el recibo indica {ltsDetTxt}. Por favor verifica y corrige antes de enviar a Receptoría.";
+
+                        await TrazaLac.Infrastructure.Services.NotificacionesPoliticaHelper.DespacharEventoAsync(
+                            connStr,
+                            fcmSvc,
+                            TrazaLac.Infrastructure.Services.NotificacionesPoliticaHelper.EVT_OCR_DISCREPANCIA,
+                            "OCR_RECIBO_DISCREPANCIA",
+                            titulo,
+                            mensaje,
+                            fechaOperativa,
+                            controlRutaId,
+                            actorUsuarioId: null,
+                            choferDuenoId: choferId,
+                            pushData: new Dictionary<string, string>
+                            {
+                                ["tipo"] = "OCR_RECIBO_DISCREPANCIA",
+                                ["ticketId"] = controlRutaId.ToString(),
+                                ["rutaId"] = rutaId.ToString(),
+                                ["fincaId"] = fincaId.ToString()
+                            },
+                            permitirAutoNotificar: true);
+                    }
+                }
+                catch { /* Nunca bloquear ni romper sincronización offline */ }
+            });
         }
 
         private void DispararPushFcmBackground(

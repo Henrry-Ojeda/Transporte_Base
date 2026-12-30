@@ -131,8 +131,7 @@ namespace TrazaLac.Infrastructure.Repositories
                 SET Codigo = @codigo, 
                     FechaInicio = @fechaInicio, 
                     FechaFin = @fechaFin, 
-                    Observaciones = @observaciones,
-                    UpdatedAt = GETDATE()
+                    Observaciones = @observaciones
                 WHERE Id = @id";
 
             var rows = await connection.ExecuteAsync(sql, new

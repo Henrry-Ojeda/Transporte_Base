@@ -64,6 +64,62 @@ const obtenerEstiloTipo = (n: NotificacionMovil): EstiloTipoNotif => {
     };
   }
 
+  if (tipo === 'ENVIADO_RECEPTORIA' || texto.includes('ENVIADO A RECEPTOR')) {
+    return {
+      icon: 'fa-solid fa-industry',
+      bgLight: 'rgba(217, 119, 6, 0.15)',
+      colorLight: '#b45309',
+      bgDark: 'rgba(251, 191, 36, 0.18)',
+      colorDark: '#fbbf24',
+      categoria: 'OPERACION',
+      etiqueta: 'Receptoría',
+      rutaBase: '/receptoria',
+      accionTexto: 'Ir a Receptoría',
+    };
+  }
+
+  if (tipo === 'TICKET_FINALIZADO' || texto.includes('FINALIZADO') || texto.includes('ENTREGA FINALIZADA')) {
+    return {
+      icon: 'fa-solid fa-circle-check',
+      bgLight: 'rgba(16, 185, 129, 0.15)',
+      colorLight: '#047857',
+      bgDark: 'rgba(52, 211, 153, 0.18)',
+      colorDark: '#34d399',
+      categoria: 'OPERACION',
+      etiqueta: 'Finalizado',
+      rutaBase: '/receptoria',
+      accionTexto: 'Ver cierre',
+    };
+  }
+
+  if (tipo === 'TICKET_DEVUELTO') {
+    return {
+      icon: 'fa-solid fa-rotate-left',
+      bgLight: 'rgba(234, 88, 12, 0.15)',
+      colorLight: '#c2410c',
+      bgDark: 'rgba(251, 146, 60, 0.18)',
+      colorDark: '#fb923c',
+      categoria: 'TICKETS',
+      etiqueta: 'Devuelto',
+      rutaBase: '/rutas',
+      accionTexto: 'Revisar ticket',
+    };
+  }
+
+  if (tipo.includes('OCR_RECIBO')) {
+    return {
+      icon: 'fa-solid fa-wand-magic-sparkles',
+      bgLight: 'rgba(220, 38, 38, 0.14)',
+      colorLight: '#dc2626',
+      bgDark: 'rgba(248, 113, 113, 0.18)',
+      colorDark: '#fca5a5',
+      categoria: 'OPERACION',
+      etiqueta: 'Alerta IA',
+      rutaBase: tipo.includes('COMPANIA') ? '/receptoria' : '/rutas',
+      accionTexto: 'Validar recibo',
+    };
+  }
+
   if (tipo === 'SALIDA_COMPANIA' || texto.includes('COMPAÑ') || texto.includes('DESPACHO')) {
     return {
       icon: 'fa-solid fa-truck-fast',

@@ -328,10 +328,11 @@ export const sistemaApi = {
         );
         const totalAdelantosBs = totalAdelantosUSD * tasaBcv;
 
-        if (tieneDosTipos) {
-          const detVaca = detalle.filter((d) => d.tipoLeche !== 'BUFALA');
-          const detBufala = detalle.filter((d) => d.tipoLeche === 'BUFALA');
+        const detVaca = detalle.filter((d) => d.tipoLeche !== 'BUFALA');
+        const detBufala = detalle.filter((d) => d.tipoLeche === 'BUFALA');
+        const tipoLecheFinca = String(fincaInfo.tipoLeche || '').toUpperCase();
 
+        if (tieneDosTipos || (detVaca.length > 0 && detBufala.length > 0)) {
           if (detVaca.length > 0 || detBufala.length === 0) {
             const totalLitros = detVaca.reduce((acc, d) => acc + d.litros, 0);
             const totalUSD = detVaca.reduce((acc, d) => acc + d.litros * d.precioLitroUSDAplicado, 0);
@@ -343,7 +344,12 @@ export const sistemaApi = {
               tipoServicioId: fincaInfo.tipoServicioId || 1,
               tipoServicioNombre: fincaInfo.tipoServicioNombre || 'RUTA',
               precioLitroUSD,
+              precioBufalaLitroUSD,
               precioLitroAcidaUSD,
+              tieneVaca: true,
+              tieneBufala: false,
+              totalLitrosVaca: totalLitros,
+              totalLitrosBufala: 0,
               tasaBcv,
               detalle: detVaca,
               totalLitros,
@@ -357,7 +363,8 @@ export const sistemaApi = {
 
           if (detBufala.length > 0) {
             const totalLitros = detBufala.reduce((acc, d) => acc + d.litros, 0);
-            const totalUSD = detBufala.reduce((acc, d) => acc + d.litros * d.precioLitroUSDAplicado, 0);
+            const pBuf = precioBufalaLitroUSD > 0 ? precioBufalaLitroUSD : precioLitroUSD;
+            const totalUSD = detBufala.reduce((acc, d) => acc + d.litros * (d.esAcida ? d.precioLitroUSDAplicado : pBuf), 0);
             resultado.push({
               id: fId,
               nombre: `${nombre} (Búfala)`,
@@ -365,8 +372,13 @@ export const sistemaApi = {
               cedulaRIF,
               tipoServicioId: fincaInfo.tipoServicioId || 1,
               tipoServicioNombre: fincaInfo.tipoServicioNombre || 'RUTA',
-              precioLitroUSD: precioBufalaLitroUSD > 0 ? precioBufalaLitroUSD : precioLitroUSD,
+              precioLitroUSD: pBuf,
+              precioBufalaLitroUSD: pBuf,
               precioLitroAcidaUSD,
+              tieneVaca: false,
+              tieneBufala: true,
+              totalLitrosVaca: 0,
+              totalLitrosBufala: totalLitros,
               tasaBcv,
               detalle: detBufala,
               totalLitros,
@@ -378,17 +390,24 @@ export const sistemaApi = {
             });
           }
         } else {
+          const esSoloBufala = (detBufala.length > 0 && detVaca.length === 0) || (tipoLecheFinca === 'BUFALA' && detVaca.length === 0);
+          const precioCard = esSoloBufala && precioBufalaLitroUSD > 0 ? precioBufalaLitroUSD : precioLitroUSD;
           const totalLitros = detalle.reduce((acc, d) => acc + d.litros, 0);
-          const totalUSD = detalle.reduce((acc, d) => acc + d.litros * d.precioLitroUSDAplicado, 0);
+          const totalUSD = detalle.reduce((acc, d) => acc + d.litros * (d.esAcida ? d.precioLitroUSDAplicado : precioCard), 0);
           resultado.push({
             id: fId,
-            nombre,
+            nombre: esSoloBufala ? `${nombre} (Búfala)` : nombre,
             propietario,
             cedulaRIF,
             tipoServicioId: fincaInfo.tipoServicioId || 1,
             tipoServicioNombre: fincaInfo.tipoServicioNombre || 'RUTA',
-            precioLitroUSD,
+            precioLitroUSD: precioCard,
+            precioBufalaLitroUSD,
             precioLitroAcidaUSD,
+            tieneVaca: !esSoloBufala,
+            tieneBufala: esSoloBufala,
+            totalLitrosVaca: esSoloBufala ? 0 : totalLitros,
+            totalLitrosBufala: esSoloBufala ? totalLitros : 0,
             tasaBcv,
             detalle,
             totalLitros,
@@ -475,6 +494,82 @@ export const sistemaApi = {
     diasRestantes?: number;
   }> => {
     const res = await apiClient.get('/configuracion/plan-consumo');
+    return res.data;
+  },
+
+  getPoliticaGpsApps: async (): Promise<{
+    gpsObligatorioApps: boolean;
+    rolesAplicables?: string[];
+    actualizadoPor?: string | null;
+    fechaActualizacion?: string | null;
+  }> => {
+    const res = await apiClient.get('/configuracion/gps-politica');
+    return res.data;
+  },
+
+  guardarPoliticaGpsApps: async (gpsObligatorioApps: boolean): Promise<{
+    gpsObligatorioApps: boolean;
+    actualizadoPor?: string | null;
+    fechaActualizacion?: string | null;
+    message?: string;
+  }> => {
+    const res = await apiClient.post('/configuracion/gps-politica', { gpsObligatorioApps });
+    return res.data;
+  },
+
+  getPoliticaOcrRecibo: async (): Promise<{
+    ocrReciboIaActivo: boolean;
+    actualizadoPor?: string | null;
+    fechaActualizacion?: string | null;
+  }> => {
+    const res = await apiClient.get('/configuracion/ocr-recibo-politica');
+    return res.data;
+  },
+
+  guardarPoliticaOcrRecibo: async (ocrReciboIaActivo: boolean): Promise<{
+    ocrReciboIaActivo: boolean;
+    actualizadoPor?: string | null;
+    fechaActualizacion?: string | null;
+    message?: string;
+  }> => {
+    const res = await apiClient.post('/configuracion/ocr-recibo-politica', { ocrReciboIaActivo });
+    return res.data;
+  },
+
+  getReglasNotificaciones: async (): Promise<{
+    roles: { id: number; codigo: string; nombre: string; esSoloPropios: boolean }[];
+    eventos: {
+      evento: string;
+      nombre: string;
+      descripcion: string;
+      categoria: string;
+      habilitado: boolean;
+      campana: boolean;
+      push: boolean;
+      rolesIds: number[];
+    }[];
+    esConfiguracionBase: boolean;
+    actualizadoPor?: string | null;
+    fechaActualizacion?: string | null;
+  }> => {
+    const res = await apiClient.get('/configuracion/notificaciones-reglas');
+    return res.data;
+  },
+
+  guardarReglasNotificaciones: async (
+    eventos: {
+      evento: string;
+      habilitado: boolean;
+      campana: boolean;
+      push: boolean;
+      rolesIds: number[];
+    }[]
+  ): Promise<{
+    success: boolean;
+    message?: string;
+    config?: any;
+  }> => {
+    const res = await apiClient.post('/configuracion/notificaciones-reglas', { eventos });
     return res.data;
   },
 };

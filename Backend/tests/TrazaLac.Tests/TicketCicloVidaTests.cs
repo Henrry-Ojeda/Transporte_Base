@@ -46,5 +46,60 @@ namespace TrazaLac.Tests
             Assert.Contains(109L, duplicados);
             Assert.DoesNotContain(101L, duplicados);
         }
+
+        [Fact]
+        public void PuedeChoferCrearTicketNormal_PermiteHastaDosAbiertosSimultaneos()
+        {
+            Assert.Equal(2, TicketCicloVidaPolicy.MaxTicketsNormalesAbiertosPorChoferPorDia);
+            Assert.True(TicketCicloVidaPolicy.PuedeChoferCrearTicketNormal(0));
+            Assert.True(TicketCicloVidaPolicy.PuedeChoferCrearTicketNormal(1));
+            Assert.False(TicketCicloVidaPolicy.PuedeChoferCrearTicketNormal(2));
+            Assert.False(TicketCicloVidaPolicy.PuedeChoferCrearTicketNormal(3));
+        }
+
+        [Fact]
+        public void EsTicketAbiertoEnRuta_DistingueAbiertoVsEnviadoOCerrado()
+        {
+            Assert.True(TicketCicloVidaPolicy.EsTicketAbiertoEnRuta(1, "ABIERTO"));
+            Assert.True(TicketCicloVidaPolicy.EsTicketAbiertoEnRuta(1, "EN RUTA"));
+            Assert.True(TicketCicloVidaPolicy.EsTicketAbiertoEnRuta(1, "PENDIENTE"));
+            Assert.False(TicketCicloVidaPolicy.EsTicketAbiertoEnRuta(2, "EN_RECEPTORIA"));
+            Assert.False(TicketCicloVidaPolicy.EsTicketAbiertoEnRuta(1, "EN_RECEPTORIA"));
+            Assert.False(TicketCicloVidaPolicy.EsTicketAbiertoEnRuta(1, "POR VERIFICACIÓN"));
+            Assert.False(TicketCicloVidaPolicy.EsTicketAbiertoEnRuta(3, "CAMINO A COMPAÑIA"));
+            Assert.False(TicketCicloVidaPolicy.EsTicketAbiertoEnRuta(4, "FINALIZADO"));
+            Assert.False(TicketCicloVidaPolicy.EsTicketAbiertoEnRuta(1, "CERRADO"));
+            Assert.False(TicketCicloVidaPolicy.EsTicketAbiertoEnRuta(1, "ANULADO"));
+        }
+
+        [Fact]
+        public void ExisteDuplicadoDiarioFincaLitros_PermiteMismaFincaDistintosLitrosYBloqueaMismosLitrosMismoDia()
+        {
+            var hoy = new System.DateTime(2026, 12, 18);
+            var ayer = hoy.AddDays(-1);
+            var existentes = new List<(long Id, int FincaId, System.DateTime Fecha, decimal Litros, string? TipoLeche, bool EsAcida, string? EstadoTicket)>
+            {
+                (1001, 10, hoy, 350m, "VACA", false, "EN_RECEPTORIA"),
+                (1002, 10, ayer, 280m, "VACA", false, "FINALIZADO"),
+                (1003, 10, hoy, 400m, "VACA", false, "ANULADO")
+            };
+
+            // Mañana 350 L -> Tarde 280 L misma finca mismo día: PERMITIDO
+            Assert.False(TicketCicloVidaPolicy.ExisteDuplicadoDiarioFincaLitros(existentes, 10, hoy, 280m, "VACA", false));
+
+            // Mañana 350 L -> Tarde 350 L misma finca, mismo tipo y misma acidez el mismo día: BLOQUEADO
+            Assert.True(TicketCicloVidaPolicy.ExisteDuplicadoDiarioFincaLitros(existentes, 10, hoy, 350m, "VACA", false));
+            Assert.True(TicketCicloVidaPolicy.ExisteDuplicadoDiarioFincaLitros(existentes, 10, hoy, 350m, "vaca", false));
+
+            // Mismos litros pero distinto tipo de leche (Búfala) o distinta acidez (Ácida): PERMITIDO
+            Assert.False(TicketCicloVidaPolicy.ExisteDuplicadoDiarioFincaLitros(existentes, 10, hoy, 350m, "BUFALA", false));
+            Assert.False(TicketCicloVidaPolicy.ExisteDuplicadoDiarioFincaLitros(existentes, 10, hoy, 350m, "VACA", true));
+
+            // Ticket ANULADO no bloquea
+            Assert.False(TicketCicloVidaPolicy.ExisteDuplicadoDiarioFincaLitros(existentes, 10, hoy, 400m, "VACA", false));
+
+            // Editar el mismo registro (excluirRutaId = 1001) no choca consigo mismo
+            Assert.False(TicketCicloVidaPolicy.ExisteDuplicadoDiarioFincaLitros(existentes, 10, hoy, 350m, "VACA", false, excluirRutaId: 1001));
+        }
     }
 }

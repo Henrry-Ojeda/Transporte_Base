@@ -34,8 +34,43 @@ namespace TrazaLac.Core.DTOs
         public ResumenProcesoDto Proceso3_FincaCompania { get; set; } = new();
         public ResumenProcesoDto Proceso4_ReceptoriaCompania { get; set; } = new();
 
+        // Resumen unificado por servicio (Fuente única del servidor basada en TipoMovimiento / TipoServicioId / LitrosCampoAsignados)
+        public ResumenOperativoServiciosDto? ResumenServicios { get; set; }
+
         // Lista cronológica detallada de todos los movimientos (entradas, salidas, entregas)
         public List<MovimientoLecheDto> Movimientos { get; set; } = new();
+    }
+
+    public class ResumenOperativoServiciosDto
+    {
+        public ResumenServicioMetricasDto ServicioPropio { get; set; } = new();
+        public ResumenServicioMetricasDto TransporteTerceros { get; set; } = new();
+        public decimal TotalDespachadoPlantas { get; set; }
+        public decimal TotalRecibidoPlantas { get; set; }
+        public decimal SalidasSilosDespachado { get; set; }
+        public decimal SalidasSilosRecibido { get; set; }
+        public decimal VariacionPlantas { get; set; }
+        public int DespachosConfirmadosCount { get; set; }
+        public int DespachosEnViaCount { get; set; }
+        public decimal DespachosEnViaLitros { get; set; }
+    }
+
+    public class ResumenServicioMetricasDto
+    {
+        public int TipoServicioId { get; set; }
+        public decimal LitrosFincas { get; set; }
+        public decimal LitrosConfirmados { get; set; }
+        public decimal LitrosPendientes { get; set; }
+        public int FincasCount { get; set; }
+        public decimal EntradasSilos { get; set; }
+        public int DescargasSilosCount { get; set; }
+        public decimal EntregasDirectas { get; set; }
+        public int PlantasDirectasCount { get; set; }
+        public decimal DespachadoRecibidoTotal { get; set; }
+        public int DespachosCount { get; set; }
+        public int QueserasCount { get; set; }
+        public decimal DiferenciaLitros { get; set; }
+        public decimal MermaPct { get; set; }
     }
 
     public class ResumenProcesoDto
@@ -69,5 +104,7 @@ namespace TrazaLac.Core.DTOs
         public string? InfoVerificacion { get; set; }
         public string Estado { get; set; } = string.Empty;
         public string? Observacion { get; set; }
+        public string? TipoMovimiento { get; set; }
+        public int TipoServicioId { get; set; } = 1;
     }
 }

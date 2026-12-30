@@ -13,6 +13,7 @@ import {
   Lock,
 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
+import { touchSessionActivity } from '@/components/common/SessionMonitor';
 
 export const TiempoSesionPage: React.FC = () => {
   const { user, isAdmin } = useAuth();
@@ -44,7 +45,7 @@ export const TiempoSesionPage: React.FC = () => {
     localStorage.setItem('app_session_timeout', String(minutosValidos));
     localStorage.setItem('inactivity_warning_enabled', String(avisoPrevio));
     localStorage.setItem('app_session_warning', String(avisoPrevio));
-    localStorage.setItem('transporte_last_activity', String(Date.now()));
+    touchSessionActivity();
 
     Swal.fire({
       title: '¡Configuración Guardada!',

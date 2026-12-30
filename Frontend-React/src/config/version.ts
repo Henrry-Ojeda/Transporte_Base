@@ -21,12 +21,12 @@ export interface VersionInfo {
 
 export const VERSION_DATA: VersionInfo = {
   major: 3,
-  minor: 102,
-  patch: 0,
-  tag: 'v3.102.0',
-  ultimaActualizacion: '2026-12-16',
-  tipoUltimoCambio: 'DISEÑO_LOGICA',
-  descripcion: 'v3.102.0: Rediseño completo del panel de Notificaciones Web (NotificacionesPopover.tsx) con soporte Modo Claro/Oscuro, filtros por estado/categoría, agrupación Hoy/Ayer/Anteriores, filas compactas clicables, íconos semánticos y scrollbar moderno.',
+  minor: 114,
+  patch: 3,
+  tag: 'v3.114.3',
+  ultimaActualizacion: '2026-12-29',
+  tipoUltimoCambio: 'DISEÑO',
+  descripcion: 'v3.114.3: Fix global de posicionamiento de modales fixed (eliminado containing block en tzl-route-crossfade) + rediseño ejecutivo Carbono Fleet Pro en 2 columnas con createPortal para el modal Agregar Finca al Ticket en Web (centrado, sin recortes y con soporte Modo Claro/Oscuro).',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

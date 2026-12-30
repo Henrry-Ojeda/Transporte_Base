@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { User, Lock, Eye, EyeOff, LogIn, AlertTriangle, Loader2, Hash, Smartphone, KeyRound, QrCode } from 'lucide-react';
 import { QrDescargaAppModal, tieneModuloAppMovil } from '@/components/common/QrDescargaAppModal';
 import { useAuthStore } from '@/stores/authStore';
 import { useThemeStore } from '@/stores/themeStore';
 import { authApi } from '@/api/auth.api';
 import { isTokenExpired, AUTH_TOKEN_KEY } from '@/api/client';
+import { getAuthToken, isMobileDevice } from '@/utils/webSessionGuard';
 import { updateAppIcon } from '@/utils/pwaIcons';
 
 function getTituloEmpresaLogin(nombreRaw?: string | null): {
@@ -61,6 +62,8 @@ export const LoginPage: React.FC = () => {
   const [modoAcceso, setModoAcceso] = useState<'credenciales' | 'codigo'>('credenciales');
   const [codigoInput, setCodigoInput] = useState('');
   const [vinculando, setVinculando] = useState(false);
+  const [requiere2FA, setRequiere2FA] = useState(false);
+  const [totpCode, setTotpCode] = useState('');
   const isDark = theme === 'dark';
 
   // Resolución 100% dinámica de la empresa desde SaaS Master (cero datos duros)
@@ -100,9 +103,7 @@ export const LoginPage: React.FC = () => {
 
   // Si ya está autenticado con credencial válida, redirigir al inicio; de lo contrario, limpiar estado
   useEffect(() => {
-    const activeToken = typeof window !== 'undefined'
-      ? (localStorage.getItem(AUTH_TOKEN_KEY) || localStorage.getItem('token'))
-      : null;
+    const activeToken = getAuthToken();
 
     if (isAuthenticated && activeToken && !isTokenExpired(activeToken)) {
       navigate('/', { replace: true });
@@ -119,6 +120,11 @@ export const LoginPage: React.FC = () => {
       return;
     }
 
+    if (requiere2FA && totpCode.trim().length !== 6) {
+      setError('Ingresa el código de 6 dígitos de Google Authenticator.');
+      return;
+    }
+
     setLoading(true);
     setError(null);
     clearExpiredMessage();
@@ -127,7 +133,18 @@ export const LoginPage: React.FC = () => {
       const response = await authApi.login({
         username: username.trim(),
         password: password.trim(),
+        ...(requiere2FA ? { totpCode: totpCode.trim() } : {}),
       });
+
+      if (response.requires2FA) {
+        setRequiere2FA(true);
+        setTotpCode('');
+        setLoading(false);
+        return;
+      }
+
+      setRequiere2FA(false);
+      setTotpCode('');
 
       login(response.token, {
         id: response.id,
@@ -141,14 +158,15 @@ export const LoginPage: React.FC = () => {
         empresaNombre: response.empresaNombre,
       });
 
-      // Si el usuario tiene camión asignado o acceso móvil, sincronizar movil_device_info
-      // para evitar que /movil vuelva a pedir credenciales al redirigir desde /login
+      // Solo persistir movil_device_info en localStorage en dispositivos móviles (teléfono/tablet).
+      // En PC/laptop de escritorio JAMÁS guardamos tokens en localStorage para que la sesión muera al reiniciar.
       const permisosArr = Array.isArray(response.permisos) ? response.permisos : [];
       const esPerfilMovil =
-        Number((response as any).camionId || 0) > 0 ||
-        permisosArr.some((p: string) => String(p).toUpperCase().includes('MOVIL')) ||
-        (response.rol || '').toUpperCase().includes('CHOFER') ||
-        (response.rol || '').toUpperCase().includes('CONDUCTOR');
+        isMobileDevice() &&
+        (Number((response as any).camionId || 0) > 0 ||
+          permisosArr.some((p: string) => String(p).toUpperCase().includes('MOVIL')) ||
+          (response.rol || '').toUpperCase().includes('CHOFER') ||
+          (response.rol || '').toUpperCase().includes('CONDUCTOR'));
       if (esPerfilMovil) {
         const dispData = {
           token: response.token,
@@ -745,6 +763,50 @@ export const LoginPage: React.FC = () => {
                 </div>
               </div>
 
+              {requiere2FA && (
+                <div style={{ padding: '0.85rem', borderRadius: '0.75rem', border: '1px solid #10b981', backgroundColor: isDark ? 'rgba(16,185,129,0.10)' : '#ecfdf5' }}>
+                  <label
+                    htmlFor="trazalac-totp-code"
+                    style={{ display: 'block', fontSize: '0.75rem', fontWeight: 800, color: isDark ? '#34d399' : '#047857', marginBottom: '0.4rem' }}
+                  >
+                    Código Google Authenticator (6 dígitos)
+                  </label>
+                  <input
+                    id="trazalac-totp-code"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    value={totpCode}
+                    onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, ''))}
+                    placeholder="000000"
+                    autoFocus
+                    disabled={loading}
+                    required
+                    style={{
+                      width: '100%',
+                      height: '46px',
+                      borderRadius: '0.6rem',
+                      border: '1.5px solid #10b981',
+                      backgroundColor: isDark ? '#0b0f14' : '#ffffff',
+                      fontSize: '1.35rem',
+                      fontWeight: 900,
+                      letterSpacing: '6px',
+                      textAlign: 'center',
+                      color: isDark ? '#34d399' : '#047857',
+                      outline: 'none',
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => { setRequiere2FA(false); setTotpCode(''); setError(null); }}
+                    style={{ marginTop: '0.4rem', background: 'none', border: 'none', color: isDark ? '#94a3b8' : '#475569', fontSize: '11.5px', cursor: 'pointer', textDecoration: 'underline', padding: 0 }}
+                  >
+                    Cambiar de usuario
+                  </button>
+                </div>
+              )}
+
               {/* Botón de Acceso (Esmeralda Corporativo) */}
               <button
                 type="submit"
@@ -821,10 +883,19 @@ export const LoginPage: React.FC = () => {
 
       <QrDescargaAppModal open={modalQrApp} onClose={() => setModalQrApp(false)} />
 
-      <div className="relative z-10 mt-6 text-center">
+      <div className="relative z-10 mt-6 text-center space-y-1.5">
         <p className="text-xs font-medium" style={{ color: '#64748b' }}>
           &copy; {new Date().getFullYear()} {tituloCompleto} &bull; TrazaLac
         </p>
+        <div className="flex items-center justify-center gap-3 text-[11px] font-semibold" style={{ color: '#64748b' }}>
+          <Link to="/privacidad" className="hover:underline" style={{ color: isDark ? '#94a3b8' : '#475569' }}>
+            Política de Privacidad
+          </Link>
+          <span>&bull;</span>
+          <Link to="/terminos" className="hover:underline" style={{ color: isDark ? '#94a3b8' : '#475569' }}>
+            Términos de Servicio
+          </Link>
+        </div>
       </div>
     </div>
   );

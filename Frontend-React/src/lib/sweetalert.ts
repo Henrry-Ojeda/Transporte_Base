@@ -27,8 +27,6 @@ export async function confirmDialog(options: {
     cancelButtonColor: options.cancelButtonColor || '#64748b',
     reverseButtons: true,
     focusCancel: true,
-    background: '#ffffff',
-    color: '#0f172a',
   });
 
   return result.isConfirmed;
@@ -61,9 +59,8 @@ export async function alertSuccess(title: string, text?: string): Promise<void> 
     title,
     text,
     confirmButtonText: 'Entendido',
-    confirmButtonColor: '#10b981',
-    background: '#ffffff',
-    color: '#0f172a',
+    confirmButtonColor: '#059669',
+    timerProgressBar: true,
   });
 }
 
@@ -76,9 +73,7 @@ export async function alertError(title: string, text?: string): Promise<void> {
     title,
     text,
     confirmButtonText: 'Cerrar',
-    confirmButtonColor: '#ef4444',
-    background: '#ffffff',
-    color: '#0f172a',
+    confirmButtonColor: '#dc2626',
   });
 }
 

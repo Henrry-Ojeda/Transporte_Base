@@ -9,6 +9,18 @@ namespace TrazaLac.Core.DTOs
         public string Username { get; set; } = string.Empty;
         public string Password { get; set; } = string.Empty;
         public bool EsMovil { get; set; } = false;
+        public string? TotpCode { get; set; }
+    }
+
+    public class TwoFactorVerifyDto
+    {
+        public string Code { get; set; } = string.Empty;
+    }
+
+    public class TwoFactorDisableDto
+    {
+        public string PasswordActual { get; set; } = string.Empty;
+        public string Code { get; set; } = string.Empty;
     }
 
     public class LoginResponseDto
@@ -182,6 +194,9 @@ namespace TrazaLac.Core.DTOs
         public int? LitrosOriginales { get; set; }
         public string? FotoComprobante { get; set; }
         public string? FotosEvidenciaJson { get; set; }
+        public string? OcrReciboEstado { get; set; }
+        public decimal? OcrReciboLitrosDetectados { get; set; }
+        public string? OcrReciboMensaje { get; set; }
         public DateTime? CreatedAt { get; set; }
         public DateTime? ModifiedAt { get; set; }
     }
@@ -782,6 +797,7 @@ namespace TrazaLac.Core.DTOs
         public string? RutaNombre { get; set; }
         public decimal PrecioLitroUSD { get; set; }
         public decimal PrecioLitroAcidaUSD { get; set; }
+        public string TipoLeche { get; set; } = "VACA";
         public bool TieneDosTiposLeche { get; set; } = false;
         public decimal? PrecioBufalaLitroUSD { get; set; } = 0.0000m;
         public bool TrabajaAmbosServicios { get; set; } = false;
@@ -811,6 +827,7 @@ namespace TrazaLac.Core.DTOs
         public int? RutaId { get; set; }
         public decimal PrecioLitroUSD { get; set; }
         public decimal PrecioLitroAcidaUSD { get; set; }
+        public string TipoLeche { get; set; } = "VACA";
         public bool TieneDosTiposLeche { get; set; } = false;
         public decimal? PrecioBufalaLitroUSD { get; set; } = 0.0000m;
         public bool TrabajaAmbosServicios { get; set; } = false;
@@ -836,6 +853,7 @@ namespace TrazaLac.Core.DTOs
         public int? RutaId { get; set; }
         public decimal? PrecioLitroUSD { get; set; }
         public decimal? PrecioLitroAcidaUSD { get; set; }
+        public string? TipoLeche { get; set; }
         public bool? TieneDosTiposLeche { get; set; }
         public decimal? PrecioBufalaLitroUSD { get; set; }
         public bool? TrabajaAmbosServicios { get; set; }

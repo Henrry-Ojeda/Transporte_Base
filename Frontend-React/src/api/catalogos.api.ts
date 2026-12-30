@@ -60,10 +60,16 @@ export const catalogosApi = {
             : (ov.rutaId ? Number(ov.rutaId) : undefined))
         : undefined;
 
+      const tipoLecheDb = Boolean(f.tieneDosTiposLeche || f.TieneDosTiposLeche)
+        ? 'AMBOS'
+        : String(f.tipoLeche || f.TipoLeche || 'VACA').toUpperCase().trim() || 'VACA';
+
       return {
         ...f,
         ...ov,
         activo: Boolean(rawActivo),
+        tipoLeche: tipoLecheDb,
+        tieneDosTiposLeche: Boolean(f.tieneDosTiposLeche || f.TieneDosTiposLeche || tipoLecheDb === 'AMBOS'),
         propietario: propNombre,
         propietarioNombre: propNombre,
         rutaId: rutaIdEfectiva,
@@ -583,6 +589,7 @@ export const catalogosApi = {
     tasaBcv?: number;
     referenciaBancaria?: string;
     bancoId?: number;
+    controlCompaniaId?: number;
     observaciones?: string;
     tipoPago?: string;
     distribucionSemanas?: Array<{ cicloId: number; montoUSD: number }>;

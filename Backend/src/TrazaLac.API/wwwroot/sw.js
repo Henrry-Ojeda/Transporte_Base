@@ -1,5 +1,5 @@
 // Service Worker para Rutas Móvil (Offline-First / PWA Ultra-Resiliente)
-const CACHE_NAME = 'trazalac-movil-v3.102.0-mxqrvg7q';
+const CACHE_NAME = 'trazalac-movil-v3.114.3-mya3sma9';
 const STATIC_ASSETS = [
   "/",
   "/app",
@@ -10,31 +10,32 @@ const STATIC_ASSETS = [
   "/favicon.png",
   "/icon-192.png",
   "/apple-touch-icon.png",
-  "/assets/index-DNgq4hcV.js",
-  "/assets/index-DQW_43Pt.css",
+  "/assets/index-B4dXL2rB.js",
+  "/assets/index-BR5X8cLD.css",
   "/assets/rolldown-runtime-XKyaHtl9.js",
-  "/assets/vendor-react-DWQRmKvt.js",
-  "/assets/vendor-query-CaLwJ_AT.js",
-  "/assets/vendor-ui-BxxhxyuP.js",
-  "/assets/AppMovilPage-D28w8VkP.js",
+  "/assets/vendor-react-VQaEu1Ho.js",
+  "/assets/vendor-query-CunzpC8_.js",
+  "/assets/client-JBht-7rY.js",
+  "/assets/vendor-ui-CIKq8D-v.js",
+  "/assets/AppMovilPage-Cs6F9Vwy.js",
   "/assets/html2canvas-DtUBZbwz.js",
-  "/assets/catalogos.api-BeF_xTag.js",
-  "/assets/operaciones.api-Ca9a3r0H.js",
-  "/assets/sistema.api-BE8CvCIi.js",
-  "/assets/mantenimiento.api-BEHfa01q.js",
-  "/assets/combustible.api-Ck6wWibT.js",
-  "/assets/FlotaEnVivoMapPanel-fnWtSTox.js",
+  "/assets/catalogos.api-bta8L5Wv.js",
+  "/assets/operaciones.api-D4B3UaNp.js",
+  "/assets/sistema.api-MVAnThOS.js",
+  "/assets/mantenimiento.api-BgrcQFel.js",
+  "/assets/combustible.api-DHsY9yEo.js",
+  "/assets/FlotaEnVivoMapPanel-DtnBSR46.js",
   "/assets/leaflet-BtxHvoB-.js",
   "/assets/leaflet-vh-t_kPv.css",
-  "/assets/finanzas.api-BIKFD_7c.js",
-  "/assets/procesoViaje-BXHymK1A.js",
-  "/assets/SearchableSelect-BqOqO5hm.js",
-  "/assets/SemaforoToleranciaBadge-BkdiI5u9.js",
-  "/assets/ExpedienteCamionModal-C45Oxk-A.js",
-  "/assets/ImagenLightboxModal-MZcay9tE.js",
-  "/assets/timelapseUtils-svw5Hio3.js",
-  "/assets/seguimientoFincas.api-TDJZTqj5.js",
-  "/assets/CompaniaSelect-CKYbURPP.js",
+  "/assets/finanzas.api-BS8ERgrm.js",
+  "/assets/procesoViaje-BRKicL_e.js",
+  "/assets/timelapseUtils-CS0YeIcc.js",
+  "/assets/seguimientoFincas.api-g3WIcnkg.js",
+  "/assets/SearchableSelect-Bsd0kyc6.js",
+  "/assets/SemaforoToleranciaBadge-BYNTp237.js",
+  "/assets/ExpedienteCamionModal-D7B3crmz.js",
+  "/assets/ImagenLightboxModal-hX9L65fj.js",
+  "/assets/CompaniaSelect-CKYi967i.js",
   "https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css"
 ];
 
@@ -42,13 +43,17 @@ self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
     caches.open(CACHE_NAME).then(async (cache) => {
-      // Pre-cachear las rutas principales y activos estáticos
-      for (const asset of STATIC_ASSETS) {
-        try {
-          await cache.add(asset);
-        } catch (err) {
-          console.warn('[SW] Pre-cache omitido para:', asset, err);
-        }
+      // Pre-cachear en lotes paralelos de 6 (evita 35 round-trips secuenciales lentos en cada actualización)
+      const BATCH_SIZE = 6;
+      for (let i = 0; i < STATIC_ASSETS.length; i += BATCH_SIZE) {
+        const lote = STATIC_ASSETS.slice(i, i + BATCH_SIZE);
+        await Promise.allSettled(
+          lote.map((asset) =>
+            cache.add(asset).catch((err) => {
+              console.warn('[SW] Pre-cache omitido para:', asset, err);
+            })
+          )
+        );
       }
     })
   );

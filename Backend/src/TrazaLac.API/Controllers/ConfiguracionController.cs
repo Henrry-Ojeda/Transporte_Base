@@ -9,6 +9,7 @@ using TrazaLac.API.Security;
 using TrazaLac.Core.DTOs;
 using TrazaLac.Core.Interfaces;
 using TrazaLac.Infrastructure.Repositories;
+using TrazaLac.Infrastructure.Services;
 
 namespace TrazaLac.API.Controllers
 {
@@ -91,6 +92,160 @@ namespace TrazaLac.API.Controllers
             var ok = await _configRepo.EliminarParametroAsync(clave);
             if (!ok) return NotFound(new { message = $"Parámetro '{clave}' no encontrado o no pudo ser eliminado." });
             return Ok(new { message = $"Parámetro '{clave}' eliminado exitosamente." });
+        }
+
+        // ====================================================================
+        // POLÍTICA DE GPS OBLIGATORIO EN APPS MÓVILES (PWA & EXPO)
+        // ====================================================================
+        private const string CLAVE_GPS_OBLIGATORIO_APPS = "GPS_OBLIGATORIO_APPS";
+
+        [HttpGet("gps-politica")]
+        public async Task<IActionResult> ObtenerPoliticaGpsApps()
+        {
+            var param = await _configRepo.ObtenerParametroPorClaveAsync(CLAVE_GPS_OBLIGATORIO_APPS);
+            bool obligatorio = true; // Por defecto activo (solo para Chofer y Admin)
+            if (param != null && !string.IsNullOrWhiteSpace(param.Valor))
+            {
+                var v = param.Valor.Trim().ToLowerInvariant();
+                obligatorio = v != "false" && v != "0" && v != "no" && v != "off";
+            }
+
+            return Ok(new
+            {
+                gpsObligatorioApps = obligatorio,
+                rolesAplicables = new[] { "CHOFER", "ADMIN" },
+                actualizadoPor = param?.ModificadoPor,
+                fechaActualizacion = param?.FechaModificacion
+            });
+        }
+
+        public sealed class GuardarPoliticaGpsRequest
+        {
+            public bool GpsObligatorioApps { get; set; }
+        }
+
+        [HttpPost("gps-politica")]
+        [RequirePermission("CONFIGURACION_VER", "USUARIOS_VER")]
+        public async Task<IActionResult> GuardarPoliticaGpsApps([FromBody] GuardarPoliticaGpsRequest req)
+        {
+            var username = User.Identity?.Name ?? "SISTEMA";
+            var dto = new GuardarParametroDto
+            {
+                Clave = CLAVE_GPS_OBLIGATORIO_APPS,
+                Valor = req.GpsObligatorioApps ? "true" : "false",
+                Categoria = "GPS",
+                Descripcion = "Habilita o deshabilita el GPS obligatorio en Apps Móviles (PWA y Expo). Si está activo aplica únicamente a Chofer y Admin; si está desactivado no se exige ni solicita ubicación."
+            };
+            var ok = await _configRepo.GuardarParametroAsync(dto, username);
+            if (!ok) return BadRequest(new { message = "No se pudo actualizar la política de GPS." });
+
+            return Ok(new
+            {
+                gpsObligatorioApps = req.GpsObligatorioApps,
+                actualizadoPor = username,
+                fechaActualizacion = DateTime.UtcNow,
+                message = req.GpsObligatorioApps
+                    ? "GPS obligatorio HABILITADO en Apps (aplica solo a Chofer y Admin)."
+                    : "GPS obligatorio DESHABILITADO en Apps (no se exigirá ni solicitará ubicación)."
+            });
+        }
+
+        // ====================================================================
+        // POLÍTICA DE VERIFICACIÓN IA (GEMINI) DE RECIBOS EN APPS MÓVILES
+        // ====================================================================
+        private const string CLAVE_OCR_RECIBO_IA_ACTIVO = "OCR_RECIBO_IA_ACTIVO";
+
+        [HttpGet("ocr-recibo-politica")]
+        public async Task<IActionResult> ObtenerPoliticaOcrRecibo()
+        {
+            var param = await _configRepo.ObtenerParametroPorClaveAsync(CLAVE_OCR_RECIBO_IA_ACTIVO);
+            bool activo = true; // Activo por defecto
+            if (param != null && !string.IsNullOrWhiteSpace(param.Valor))
+            {
+                var v = param.Valor.Trim().ToLowerInvariant();
+                activo = v != "false" && v != "0" && v != "no" && v != "off";
+            }
+
+            return Ok(new
+            {
+                ocrReciboIaActivo = activo,
+                actualizadoPor = param?.ModificadoPor,
+                fechaActualizacion = param?.FechaModificacion
+            });
+        }
+
+        public sealed class GuardarPoliticaOcrReciboRequest
+        {
+            public bool OcrReciboIaActivo { get; set; }
+        }
+
+        [HttpPost("ocr-recibo-politica")]
+        [RequirePermission("CONFIGURACION_VER", "USUARIOS_VER")]
+        public async Task<IActionResult> GuardarPoliticaOcrRecibo([FromBody] GuardarPoliticaOcrReciboRequest req)
+        {
+            var username = User.Identity?.Name ?? "SISTEMA";
+            var dto = new GuardarParametroDto
+            {
+                Clave = CLAVE_OCR_RECIBO_IA_ACTIVO,
+                Valor = req.OcrReciboIaActivo ? "true" : "false",
+                Categoria = "IA",
+                Descripcion = "Habilita o deshabilita la lectura automática con Gemini IA de los litros en la foto del recibo de finca (online y en segundo plano al sincronizar offline)."
+            };
+            var ok = await _configRepo.GuardarParametroAsync(dto, username);
+            if (!ok) return BadRequest(new { message = "No se pudo actualizar la configuración de verificación IA de recibos." });
+
+            return Ok(new
+            {
+                ocrReciboIaActivo = req.OcrReciboIaActivo,
+                actualizadoPor = username,
+                fechaActualizacion = DateTime.UtcNow,
+                message = req.OcrReciboIaActivo
+                    ? "Verificación IA de recibos HABILITADA para esta empresa."
+                    : "Verificación IA de recibos DESHABILITADA para esta empresa."
+            });
+        }
+
+        // ====================================================================
+        // REGLAS DE NOTIFICACIONES POR EVENTO, CANAL (CAMPANA / PUSH) Y ROL
+        // ====================================================================
+        [HttpGet("notificaciones-reglas")]
+        [RequirePermission("CONFIGURACION_VER", "ADMINISTRACION_VER")]
+        public async Task<IActionResult> ObtenerReglasNotificaciones()
+        {
+            var connStr = _tenantService.GetConnectionString();
+            var cfg = await NotificacionesPoliticaHelper.ObtenerConfiguracionAsync(connStr, ignorarCache: true);
+            return Ok(cfg);
+        }
+
+        [HttpPost("notificaciones-reglas")]
+        [RequirePermission("CONFIGURACION_VER", "USUARIOS_VER", "ADMINISTRACION_VER")]
+        public async Task<IActionResult> GuardarReglasNotificaciones([FromBody] GuardarReglasNotificacionesRequestDto req)
+        {
+            if (req?.Eventos == null || req.Eventos.Count == 0)
+                return BadRequest(new { message = "Debe enviar al menos una regla de notificación." });
+
+            var username = User.Identity?.Name ?? "SISTEMA";
+            var json = NotificacionesPoliticaHelper.SerializarReglas(req.Eventos);
+            var dto = new GuardarParametroDto
+            {
+                Clave = NotificacionesPoliticaHelper.CLAVE_PARAMETRO,
+                Valor = json,
+                Categoria = "NOTIFICACIONES",
+                Descripcion = "Reglas personalizadas de notificaciones por evento, canal (Campana Web/PWA/Expo vs Push móvil FCM) y roles de TB_ROLES."
+            };
+            var ok = await _configRepo.GuardarParametroAsync(dto, username);
+            if (!ok) return BadRequest(new { message = "No se pudo guardar la configuración de notificaciones." });
+
+            var connStr = _tenantService.GetConnectionString();
+            NotificacionesPoliticaHelper.InvalidarCache(connStr);
+            var updated = await NotificacionesPoliticaHelper.ObtenerConfiguracionAsync(connStr, ignorarCache: true);
+
+            return Ok(new
+            {
+                success = true,
+                message = "Configuración de notificaciones guardada. Aplica de inmediato en Web, PWA y App Expo.",
+                config = updated
+            });
         }
 
         // ====================================================================

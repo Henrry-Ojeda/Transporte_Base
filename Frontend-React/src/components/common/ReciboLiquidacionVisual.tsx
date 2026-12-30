@@ -12,6 +12,14 @@ export const DEFAULT_RECIBO_CONFIG: ReciboLiquidacionConfig = {
   titulo: 'COMPROBANTE DE LIQUIDACIÓN SEMANAL',
   subtitulo: 'Recolección y Transporte de Leche',
   colorAcento: '#0f172a',
+  colorTextoEncabezado: '',
+  colorSubtextoEncabezado: '',
+  colorTituloRecibo: '',
+  colorTextoCuerpo: '#0f172a',
+  tamanoNombreEmpresa: 18,
+  tamanoSubtextoEncabezado: 11.5,
+  tamanoTituloRecibo: 12.5,
+  tamanoTextoCuerpo: 12,
   orientacion: 'vertical',
   layoutHorizontal: 'apilado',
   estiloEncabezado: 'barra-solida',
@@ -121,6 +129,27 @@ export const ReciboLiquidacionVisual: React.FC<Props> = ({
   const esHorizontal = config.orientacion === 'horizontal';
   const esLimpio = config.estiloEncabezado === 'limpio-borde';
 
+  // Colores y tamaños de texto personalizables desde "Datos de Empresa"
+  const headerTitleColor =
+    (config.colorTextoEncabezado || '').trim() || (esLimpio ? '#0f172a' : '#ffffff');
+  const headerSubColor =
+    (config.colorSubtextoEncabezado || '').trim() || (esLimpio ? '#475569' : '#e2e8f0');
+  const tituloReciboColor = (config.colorTituloRecibo || '').trim() || accent;
+  const bodyTextColor = (config.colorTextoCuerpo || '').trim() || '#0f172a';
+
+  const sizeNombre = Number(config.tamanoNombreEmpresa) > 0
+    ? Number(config.tamanoNombreEmpresa)
+    : config.densidad === 'compacto' ? 15 : 18;
+  const sizeSubHeader = Number(config.tamanoSubtextoEncabezado) > 0
+    ? Number(config.tamanoSubtextoEncabezado)
+    : 11.5;
+  const sizeTituloRecibo = Number(config.tamanoTituloRecibo) > 0
+    ? Number(config.tamanoTituloRecibo)
+    : 12.5;
+  const sizeBody = Number(config.tamanoTextoCuerpo) > 0
+    ? Number(config.tamanoTextoCuerpo)
+    : config.densidad === 'compacto' ? 10.5 : config.densidad === 'amplio' ? 13 : 12;
+
   // Escala según densidad
   const padHeader =
     config.densidad === 'compacto' ? '12px 16px' : config.densidad === 'amplio' ? '22px 26px' : '16px 20px';
@@ -128,7 +157,7 @@ export const ReciboLiquidacionVisual: React.FC<Props> = ({
     config.densidad === 'compacto' ? '12px 16px' : config.densidad === 'amplio' ? '22px 26px' : '16px 20px';
   const gapSec = config.densidad === 'compacto' ? '10px' : config.densidad === 'amplio' ? '18px' : '14px';
   const cellPad = config.densidad === 'compacto' ? '4px 8px' : config.densidad === 'amplio' ? '8px 12px' : '6px 10px';
-  const fontTable = config.densidad === 'compacto' ? '10.5px' : config.densidad === 'amplio' ? '12.5px' : '11.5px';
+  const fontTable = `${sizeBody}px`;
 
   const hasBufala =
     (datos.totalLitrosBufala || 0) > 0 ||
@@ -225,11 +254,11 @@ export const ReciboLiquidacionVisual: React.FC<Props> = ({
     <div style={{ textAlign: align, minWidth: 0 }}>
       <div
         style={{
-          fontSize: config.densidad === 'compacto' ? '14px' : '16.5px',
+          fontSize: `${sizeNombre}px`,
           fontWeight: 900,
           letterSpacing: '-0.02em',
           textTransform: 'uppercase',
-          color: esLimpio ? '#0f172a' : '#ffffff',
+          color: headerTitleColor,
           lineHeight: 1.15,
         }}
       >
@@ -237,10 +266,10 @@ export const ReciboLiquidacionVisual: React.FC<Props> = ({
       </div>
       <div
         style={{
-          fontSize: '11px',
-          color: esLimpio ? '#475569' : '#e2e8f0',
+          fontSize: `${sizeSubHeader}px`,
+          color: headerSubColor,
           marginTop: '3px',
-          fontWeight: 600,
+          fontWeight: 700,
         }}
       >
         {empresa.rif ? `RIF: ${empresa.rif}` : 'RIF: No registrado'}
@@ -249,9 +278,11 @@ export const ReciboLiquidacionVisual: React.FC<Props> = ({
       {config.mostrarContacto && (empresa.telefono || empresa.email) && (
         <div
           style={{
-            fontSize: '10.5px',
-            color: esLimpio ? '#64748b' : '#cbd5e1',
+            fontSize: `${Math.max(9.5, sizeSubHeader - 0.5)}px`,
+            color: headerSubColor,
+            opacity: 0.92,
             marginTop: '2px',
+            fontWeight: 500,
           }}
         >
           {[empresa.telefono, empresa.email].filter(Boolean).join('  |  ')}
@@ -265,12 +296,12 @@ export const ReciboLiquidacionVisual: React.FC<Props> = ({
       <div
         style={{
           display: 'inline-block',
-          background: esLimpio ? accent : 'rgba(255,255,255,0.16)',
-          border: esLimpio ? `1px solid ${accent}` : '1px solid rgba(255,255,255,0.28)',
-          color: '#ffffff',
-          fontSize: '10.5px',
+          background: esLimpio ? accent : 'rgba(255,255,255,0.18)',
+          border: esLimpio ? `1px solid ${accent}` : '1px solid rgba(255,255,255,0.35)',
+          color: esLimpio ? '#ffffff' : headerTitleColor,
+          fontSize: `${Math.max(10, sizeSubHeader - 0.5)}px`,
           fontWeight: 800,
-          padding: '3px 9px',
+          padding: '3px 10px',
           borderRadius: '6px',
           letterSpacing: '0.04em',
         }}
@@ -279,8 +310,8 @@ export const ReciboLiquidacionVisual: React.FC<Props> = ({
       </div>
       <div
         style={{
-          fontSize: '11px',
-          color: esLimpio ? '#334155' : '#e2e8f0',
+          fontSize: `${sizeSubHeader}px`,
+          color: headerTitleColor,
           fontWeight: 700,
           marginTop: '4px',
         }}
@@ -288,7 +319,15 @@ export const ReciboLiquidacionVisual: React.FC<Props> = ({
         {datos.semanaTexto}
       </div>
       {datos.fechaEmision && (
-        <div style={{ fontSize: '10px', color: esLimpio ? '#64748b' : '#cbd5e1', marginTop: '1px' }}>
+        <div
+          style={{
+            fontSize: `${Math.max(9.5, sizeSubHeader - 1)}px`,
+            color: headerSubColor,
+            opacity: 0.92,
+            marginTop: '2px',
+            fontWeight: 600,
+          }}
+        >
           Emitido: {datos.fechaEmision}
         </div>
       )}
@@ -315,11 +354,11 @@ export const ReciboLiquidacionVisual: React.FC<Props> = ({
         <div style={{ fontSize: '9.5px', fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>
           Productor / Propietario
         </div>
-        <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#0f172a', marginTop: '1px' }}>
+        <div style={{ fontSize: `${Math.max(12, sizeBody + 2)}px`, fontWeight: 800, color: bodyTextColor, marginTop: '1px' }}>
           {datos.propietarioNombre}
         </div>
-        <div style={{ fontSize: '11.5px', color: '#334155', fontWeight: 600, marginTop: '2px' }}>
-          Finca: <strong style={{ color: '#0f172a' }}>{datos.fincaNombre}</strong>
+        <div style={{ fontSize: `${sizeBody}px`, color: '#334155', fontWeight: 600, marginTop: '2px' }}>
+          Finca: <strong style={{ color: bodyTextColor }}>{datos.fincaNombre}</strong>
           {datos.cedulaRif && datos.cedulaRif !== 'N/A' ? `  •  CI/RIF: ${datos.cedulaRif}` : ''}
         </div>
       </div>
@@ -722,13 +761,14 @@ export const ReciboLiquidacionVisual: React.FC<Props> = ({
   return (
     <div
       id={containerId}
+      className="recibo-visual-root"
       style={{
         background: '#ffffff',
         border: '1.5px solid #cbd5e1',
         borderRadius: '14px',
         overflow: 'hidden',
         fontFamily: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-        color: '#0f172a',
+        color: bodyTextColor,
         boxShadow: '0 6px 20px rgba(15, 23, 42, 0.06)',
         width: '100%',
       }}
@@ -737,7 +777,7 @@ export const ReciboLiquidacionVisual: React.FC<Props> = ({
       <div
         style={{
           background: esLimpio ? '#ffffff' : accent,
-          color: esLimpio ? '#0f172a' : '#ffffff',
+          color: headerTitleColor,
           borderBottom: esLimpio ? `3px solid ${accent}` : 'none',
           padding: padHeader,
         }}
@@ -790,9 +830,9 @@ export const ReciboLiquidacionVisual: React.FC<Props> = ({
         >
           <div
             style={{
-              fontSize: '12px',
+              fontSize: `${sizeTituloRecibo}px`,
               fontWeight: 900,
-              color: accent,
+              color: tituloReciboColor,
               letterSpacing: '0.04em',
               textTransform: 'uppercase',
             }}

@@ -84,7 +84,8 @@ builder.Services.AddScoped<IDbConnectionFactory, SqlConnectionFactory>();
 builder.Services.AddSingleton<IPasswordService, BcryptPasswordService>();
 builder.Services.AddSingleton<IJwtTokenService, JwtTokenService>();
 builder.Services.AddSingleton<IFirebaseFcmService, FirebaseFcmService>();
-builder.Services.AddHostedService<TrazaLac.API.Services.ActualizacionAppPushWorker>();
+builder.Services.AddSingleton<TrazaLac.API.Services.ActualizacionAppPushWorker>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<TrazaLac.API.Services.ActualizacionAppPushWorker>());
 builder.Services.AddScoped<IGeminiOcrService, GeminiOcrService>();
 builder.Services.AddScoped<IGeminiGastosOcrService, GeminiGastosOcrService>();
 builder.Services.AddScoped<IEvolutionWhatsAppService, EvolutionWhatsAppService>();
@@ -120,8 +121,11 @@ builder.Services.AddScoped<IAdministracionRepository, AdministracionRepository>(
 builder.Services.AddScoped<IGastosOperativosRepository, GastosOperativosRepository>();
 builder.Services.AddScoped<TrazaLac.Core.Interfaces.ISeguimientoFincasRepository, SeguimientoFincasRepository>();
 
-// 2. Controladores
-builder.Services.AddControllers();
+// 2. Controladores + Filtro global anti-fuga de excepciones internas en HTTP 5xx
+builder.Services.AddControllers(options =>
+{
+    options.Filters.Add<TrazaLac.API.Security.SanitizeServerErrorResultFilter>();
+});
 
 // 3. CORS Configurable (sin AllowAll abierto en Producción)
 var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? Array.Empty<string>();

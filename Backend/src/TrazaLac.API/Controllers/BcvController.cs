@@ -16,10 +16,14 @@ namespace TrazaLac.API.Controllers
     public class BcvController : ControllerBase
     {
         private readonly IBcvRepository _bcvRepository;
+        private readonly Microsoft.Extensions.Logging.ILogger<BcvController>? _logger;
 
-        public BcvController(IBcvRepository bcvRepository)
+        public BcvController(
+            IBcvRepository bcvRepository,
+            Microsoft.Extensions.Logging.ILogger<BcvController>? logger = null)
         {
             _bcvRepository = bcvRepository;
+            _logger = logger;
         }
 
         [HttpGet("hoy")]
@@ -71,7 +75,8 @@ namespace TrazaLac.API.Controllers
             }
             catch (Exception ex)
             {
-                return StatusCode(500, new { message = ex.Message });
+                _logger?.LogError(ex, "Error en operación BCV.");
+                return StatusCode(500, new { message = "Ocurrió un error al procesar la tasa BCV. Intenta nuevamente." });
             }
         }
 
@@ -94,7 +99,8 @@ namespace TrazaLac.API.Controllers
             }
             catch (Exception ex)
             {
-                return StatusCode(500, new { message = ex.Message });
+                _logger?.LogError(ex, "Error en operación BCV.");
+                return StatusCode(500, new { message = "Ocurrió un error al procesar la tasa BCV. Intenta nuevamente." });
             }
         }
 
@@ -110,7 +116,8 @@ namespace TrazaLac.API.Controllers
             }
             catch (Exception ex)
             {
-                return StatusCode(500, new { message = ex.Message });
+                _logger?.LogError(ex, "Error en operación BCV.");
+                return StatusCode(500, new { message = "Ocurrió un error al procesar la tasa BCV. Intenta nuevamente." });
             }
         }
 

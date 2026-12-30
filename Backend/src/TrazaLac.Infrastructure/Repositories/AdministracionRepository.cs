@@ -17,13 +17,15 @@ namespace TrazaLac.Infrastructure.Repositories
             DateTime? fechaInicio = null,
             DateTime? fechaFin = null,
             int tipoServicio = 0,
-            decimal? precioTransporteOverride = null);
+            decimal? precioTransporteOverride = null,
+            IReadOnlyList<int>? cicloIds = null);
 
         Task<int> ActualizarPrecioDespachoAsync(
             int despachoId,
             decimal precioLitroUSD,
             bool aplicarATodosEnCiclo,
-            int? usuarioId);
+            int? usuarioId,
+            IReadOnlyList<int>? cicloIds = null);
     }
 
     public class AdministracionRepository : IAdministracionRepository
@@ -45,30 +47,76 @@ namespace TrazaLac.Infrastructure.Repositories
             _balanceRepo = balanceRepo;
         }
 
+        private static string ExtraerEtiquetaCortaCiclo(string? codigo, int id)
+        {
+            if (string.IsNullOrWhiteSpace(codigo)) return $"Semana #{id}";
+            int idxParen = codigo.IndexOf('(');
+            return idxParen > 0 ? codigo.Substring(0, idxParen).Trim() : codigo.Trim();
+        }
+
         public async Task<AdministracionRadiografiaDto> ObtenerRadiografiaAsync(
             int? cicloId = null,
             DateTime? fechaInicio = null,
             DateTime? fechaFin = null,
             int tipoServicio = 0,
-            decimal? precioTransporteOverride = null)
+            decimal? precioTransporteOverride = null,
+            IReadOnlyList<int>? cicloIds = null)
         {
             using var conn = new SqlConnection(_connectionString);
 
-            // 1. Resolver ciclo / rango de fechas
-            int? resolvedCicloId = cicloId;
+            // 1. Resolver ciclo(s) / rango de fechas (soporta 1 semana, varias semanas o rango manual)
+            int? resolvedCicloId = null;
+            var resolvedCicloIds = new List<int>();
             string codigoCiclo = "Rango Personalizado";
             DateTime fInicio = fechaInicio?.Date ?? DateTime.Today.AddDays(-6);
             DateTime fFin = fechaFin?.Date ?? DateTime.Today;
 
-            if (cicloId.HasValue && cicloId.Value > 0)
+            var inputCicloIds = (cicloIds ?? Array.Empty<int>())
+                .Where(id => id > 0)
+                .Distinct()
+                .ToList();
+            if (inputCicloIds.Count == 0 && cicloId.HasValue && cicloId.Value > 0)
+            {
+                inputCicloIds.Add(cicloId.Value);
+            }
+
+            if (inputCicloIds.Count > 1)
+            {
+                var ciclosFound = (await conn.QueryAsync<dynamic>(
+                    "SELECT Id, Codigo, FechaInicio, FechaFin FROM TB_CICLOS_OPERATIVOS WHERE Id IN @ids ORDER BY FechaInicio ASC, Id ASC",
+                    new { ids = inputCicloIds })).ToList();
+
+                if (ciclosFound.Count == 1)
+                {
+                    var c = ciclosFound[0];
+                    int idVal = (int)c.Id;
+                    resolvedCicloId = idVal;
+                    resolvedCicloIds.Add(idVal);
+                    codigoCiclo = (string)(c.Codigo ?? $"Semana #{idVal}");
+                    fInicio = ((DateTime)c.FechaInicio).Date;
+                    fFin = ((DateTime)c.FechaFin).Date;
+                }
+                else if (ciclosFound.Count > 1)
+                {
+                    resolvedCicloIds.AddRange(ciclosFound.Select(c => (int)c.Id));
+                    fInicio = ciclosFound.Min(c => ((DateTime)c.FechaInicio).Date);
+                    fFin = ciclosFound.Max(c => ((DateTime)c.FechaFin).Date);
+                    string firstLbl = ExtraerEtiquetaCortaCiclo((string?)ciclosFound[0].Codigo, (int)ciclosFound[0].Id);
+                    string lastLbl = ExtraerEtiquetaCortaCiclo((string?)ciclosFound[ciclosFound.Count - 1].Codigo, (int)ciclosFound[ciclosFound.Count - 1].Id);
+                    codigoCiclo = $"{ciclosFound.Count} Semanas ({firstLbl} – {lastLbl})";
+                }
+            }
+            else if (inputCicloIds.Count == 1)
             {
                 var c = await conn.QueryFirstOrDefaultAsync<dynamic>(
                     "SELECT TOP 1 Id, Codigo, FechaInicio, FechaFin FROM TB_CICLOS_OPERATIVOS WHERE Id = @id",
-                    new { id = cicloId.Value });
+                    new { id = inputCicloIds[0] });
                 if (c != null)
                 {
-                    resolvedCicloId = (int)c.Id;
-                    codigoCiclo = (string)(c.Codigo ?? $"Semana #{c.Id}");
+                    int idVal = (int)c.Id;
+                    resolvedCicloId = idVal;
+                    resolvedCicloIds.Add(idVal);
+                    codigoCiclo = (string)(c.Codigo ?? $"Semana #{idVal}");
                     fInicio = ((DateTime)c.FechaInicio).Date;
                     fFin = ((DateTime)c.FechaFin).Date;
                 }
@@ -79,8 +127,10 @@ namespace TrazaLac.Infrastructure.Repositories
                     "SELECT TOP 1 Id, Codigo, FechaInicio, FechaFin FROM TB_CICLOS_OPERATIVOS WHERE Estado IN ('ABIERTO','ACTIVO','ACTIVA') ORDER BY Id DESC");
                 if (c != null)
                 {
-                    resolvedCicloId = (int)c.Id;
-                    codigoCiclo = (string)(c.Codigo ?? $"Semana #{c.Id}");
+                    int idVal = (int)c.Id;
+                    resolvedCicloId = idVal;
+                    resolvedCicloIds.Add(idVal);
+                    codigoCiclo = (string)(c.Codigo ?? $"Semana #{idVal}");
                     fInicio = ((DateTime)c.FechaInicio).Date;
                     fFin = ((DateTime)c.FechaFin).Date;
                 }
@@ -92,14 +142,34 @@ namespace TrazaLac.Infrastructure.Repositories
                     new { fInicio, fFin });
                 if (cMatch != null)
                 {
-                    resolvedCicloId = (int)cMatch.Id;
-                    codigoCiclo = (string)(cMatch.Codigo ?? $"Semana #{cMatch.Id}");
+                    int idVal = (int)cMatch.Id;
+                    resolvedCicloId = idVal;
+                    resolvedCicloIds.Add(idVal);
+                    codigoCiclo = (string)(cMatch.Codigo ?? $"Semana #{idVal}");
                 }
                 else
                 {
                     codigoCiclo = $"{fInicio:dd/MM/yyyy} al {fFin:dd/MM/yyyy}";
                 }
             }
+
+            bool usarMultiCiclo = resolvedCicloIds.Count > 1;
+            bool usarUnCiclo = resolvedCicloIds.Count == 1;
+            bool esPeriodoMultiSemana = usarMultiCiclo || (!usarUnCiclo && (fFin - fInicio).TotalDays > 7);
+
+            string BuildDatePredicate(string dateExpr) =>
+                usarMultiCiclo
+                    ? $"EXISTS (SELECT 1 FROM TB_CICLOS_OPERATIVOS cy WHERE cy.Id IN @cIds AND CAST({dateExpr} AS DATE) BETWEEN CAST(cy.FechaInicio AS DATE) AND CAST(cy.FechaFin AS DATE))"
+                    : $"CAST({dateExpr} AS DATE) BETWEEN @fInicio AND @fFin";
+
+            string BuildCicloOrDatePredicate(string alias, string dateExpr) =>
+                usarMultiCiclo
+                    ? $"({alias}.CicloId IN @cIds OR ({alias}.CicloId IS NULL AND {BuildDatePredicate(dateExpr)}))"
+                    : (usarUnCiclo
+                        ? $"({alias}.CicloId = @cId OR ({alias}.CicloId IS NULL AND CAST({dateExpr} AS DATE) BETWEEN @fInicio AND @fFin))"
+                        : $"CAST({dateExpr} AS DATE) BETWEEN @fInicio AND @fFin");
+
+            var queryParams = new { cId = resolvedCicloId, cIds = resolvedCicloIds, fInicio, fFin };
 
             // 2. Tasa BCV efectiva del período (última tasa disponible <= fFin, o la más reciente)
             decimal tasaBcv = await conn.ExecuteScalarAsync<decimal?>(
@@ -113,14 +183,13 @@ namespace TrazaLac.Infrastructure.Repositories
 
             // 3. Balance Volumétrico oficial (única fuente de verdad de silos y ajuste final)
             var bal = await _balanceRepo.ObtenerBalanceVolumetricoAsync(
-                resolvedCicloId,
-                resolvedCicloId.HasValue ? null : fInicio,
-                resolvedCicloId.HasValue ? null : fFin);
+                usarUnCiclo ? resolvedCicloId : null,
+                resolvedCicloIds.Count > 0 ? null : fInicio,
+                resolvedCicloIds.Count > 0 ? null : fFin,
+                usarMultiCiclo ? resolvedCicloIds : null);
 
             // 4. Recolecciones / Entradas en Fincas (con soporte dual Ruta + Transporte)
-            string filtroFechaRecol = resolvedCicloId.HasValue
-                ? "(r.CicloId = @cId OR (r.CicloId IS NULL AND CAST(r.Fecha AS DATE) BETWEEN @fInicio AND @fFin))"
-                : "CAST(r.Fecha AS DATE) BETWEEN @fInicio AND @fFin";
+            string filtroFechaRecol = BuildCicloOrDatePredicate("r", "r.Fecha");
 
             var recolRows = (await conn.QueryAsync<dynamic>($@"
                 SELECT
@@ -144,18 +213,34 @@ namespace TrazaLac.Infrastructure.Repositories
                 LEFT JOIN TB_FINCAS f ON r.FincaId = f.Id
                 LEFT JOIN TB_PROPIETARIOS p ON f.PropietarioId = p.Id
                 WHERE {filtroFechaRecol} AND ISNULL(r.Litros, 0) > 0",
-                new { cId = resolvedCicloId, fInicio, fFin })).ToList();
+                queryParams)).ToList();
 
-            // Consultar pagos de liquidación registrados en el ciclo/rango
+            // Consultar pagos de liquidación registrados en el ciclo / ciclos / rango
+            string filtroPagosLiq = usarMultiCiclo
+                ? "CicloId IN @cIds"
+                : (usarUnCiclo
+                    ? "CicloId = @cId"
+                    : "CAST(FechaInicioCiclo AS DATE) >= @fInicio AND CAST(FechaFinCiclo AS DATE) <= @fFin");
+
             var pagosLiqList = (await conn.QueryAsync<dynamic>($@"
-                SELECT FincaId, SUM(ISNULL(TotalUSD, 0)) AS TotalUSD, SUM(ISNULL(TotalAdelantosUSD, 0)) AS AdelantosUSD,
-                       SUM(ISNULL(TotalNetoBs, 0)) AS TotalNetoBs, MAX(EstadoPago) AS EstadoPago, MAX(FechaPago) AS FechaPago
+                SELECT FincaId,
+                       SUM(ISNULL(TotalUSD, 0)) AS TotalUSD,
+                       SUM(ISNULL(TotalAdelantosUSD, 0)) AS AdelantosUSD,
+                       SUM(ISNULL(TotalNetoBs, 0)) AS TotalNetoBs,
+                       SUM(CASE WHEN UPPER(ISNULL(EstadoPago, '')) = 'PAGADO'
+                                THEN CASE WHEN ISNULL(TotalUSD, 0) - ISNULL(TotalAdelantosUSD, 0) > 0
+                                          THEN ISNULL(TotalUSD, 0) - ISNULL(TotalAdelantosUSD, 0)
+                                          ELSE 0 END
+                                ELSE 0 END) AS PagadoNetoUSD,
+                       SUM(CASE WHEN UPPER(ISNULL(EstadoPago, '')) = 'PAGADO' THEN 1 ELSE 0 END) AS CantidadPagos,
+                       MAX(EstadoPago) AS EstadoPago,
+                       MAX(FechaPago) AS FechaPago
                 FROM TB_PAGOS_LIQUIDACION
-                WHERE {(resolvedCicloId.HasValue ? "CicloId = @cId" : "CAST(FechaInicioCiclo AS DATE) >= @fInicio AND CAST(FechaFinCiclo AS DATE) <= @fFin")}
+                WHERE {filtroPagosLiq}
                   AND FincaId IS NOT NULL
                   AND UPPER(ISNULL(EstadoPago, '')) <> 'ANULADO'
                 GROUP BY FincaId",
-                new { cId = resolvedCicloId, fInicio, fFin })).ToList();
+                queryParams)).ToList();
             var pagosLiqRows = new Dictionary<int, dynamic>();
             foreach (var plRow in pagosLiqList)
             {
@@ -258,15 +343,45 @@ namespace TrazaLac.Infrastructure.Repositories
                     item.PrecioLitroUSD = Math.Round(item.BrutoUSD / item.LitrosTotal, 4);
                 item.BrutoBs = Math.Round(item.BrutoUSD * tasaBcv, 2);
 
-                if (pagosLiqRows.TryGetValue(item.FincaId, out var pago) && item.TipoServicioId == 1)
+                decimal pagadoFincaUSD = 0m;
+                bool tienePagoLiq = pagosLiqRows.TryGetValue(item.FincaId, out var pago) && pago != null && item.TipoServicioId == 1;
+                if (tienePagoLiq && pago != null)
                 {
                     item.AdelantosUSD = Convert.ToDecimal(pago.AdelantosUSD ?? 0m);
-                    item.EstadoPago = string.Equals((string?)pago.EstadoPago, "PAGADO", StringComparison.OrdinalIgnoreCase) ? "PAGADO" : "PENDIENTE";
                     item.FechaPago = pago.FechaPago != null ? (DateTime?)Convert.ToDateTime(pago.FechaPago) : null;
                 }
 
                 item.NetoUSD = Math.Max(0m, item.BrutoUSD - item.AdelantosUSD);
                 item.NetoBs = Math.Round(item.NetoUSD * tasaBcv, 2);
+
+                if (tienePagoLiq && pago != null)
+                {
+                    if (esPeriodoMultiSemana)
+                    {
+                        decimal pagadoReal = Convert.ToDecimal(pago.PagadoNetoUSD ?? 0m);
+                        pagadoFincaUSD = Math.Min(item.NetoUSD, Math.Max(0m, pagadoReal));
+                        if (pagadoFincaUSD >= item.NetoUSD - 0.05m && item.NetoUSD > 0m)
+                        {
+                            item.EstadoPago = "PAGADO";
+                            pagadoFincaUSD = item.NetoUSD;
+                        }
+                        else if (pagadoFincaUSD > 0.01m)
+                        {
+                            item.EstadoPago = "PARCIAL";
+                        }
+                        else
+                        {
+                            item.EstadoPago = "PENDIENTE";
+                        }
+                    }
+                    else
+                    {
+                        bool esPagado = string.Equals((string?)pago.EstadoPago, "PAGADO", StringComparison.OrdinalIgnoreCase);
+                        item.EstadoPago = esPagado ? "PAGADO" : "PENDIENTE";
+                        pagadoFincaUSD = esPagado ? item.NetoUSD : 0m;
+                    }
+                }
+
                 pagosFincasLista.Add(item);
 
                 pagosFincasResumen.CantidadFincas++;
@@ -277,6 +392,12 @@ namespace TrazaLac.Infrastructure.Repositories
                 {
                     pagosFincasResumen.FincasPagadas++;
                     pagosFincasResumen.TotalPagadoUSD += item.NetoUSD;
+                }
+                else if (item.EstadoPago == "PARCIAL")
+                {
+                    pagosFincasResumen.FincasPendientes++;
+                    pagosFincasResumen.TotalPagadoUSD += pagadoFincaUSD;
+                    pagosFincasResumen.TotalPendienteUSD += Math.Max(0m, item.NetoUSD - pagadoFincaUSD);
                 }
                 else
                 {
@@ -290,9 +411,7 @@ namespace TrazaLac.Infrastructure.Repositories
             pagosFincasResumen.TotalPendienteBs = Math.Round(pagosFincasResumen.TotalPendienteUSD * tasaBcv, 2);
 
             // 5. Ventas / Salidas y Cobros a Compañías Externas (Queseras / Plantas)
-            string filtroFechaCC = resolvedCicloId.HasValue
-                ? "(cc.CicloId = @cId OR (cc.CicloId IS NULL AND CAST(cc.Fecha AS DATE) BETWEEN @fInicio AND @fFin))"
-                : "CAST(cc.Fecha AS DATE) BETWEEN @fInicio AND @fFin";
+            string filtroFechaCC = BuildCicloOrDatePredicate("cc", "cc.Fecha");
 
             var ccRows = (await conn.QueryAsync<dynamic>($@"
                 SELECT
@@ -317,7 +436,7 @@ namespace TrazaLac.Infrastructure.Repositories
                 WHERE {filtroFechaCC}
                   AND ISNULL(c.EsPrincipal, 0) = 0
                   AND UPPER(ISNULL(cc.Estado, '')) IN ('FINALIZADO', 'CUADRADO', 'ENTREGADO', 'CERRADO')",
-                new { cId = resolvedCicloId, fInicio, fFin })).ToList();
+                queryParams)).ToList();
 
             // Abonos reales de compañías (columnas reales: Fecha, TipoPago, ReferenciaBancaria)
             var abonosLista = new List<AbonoCompaniaAdminItemDto>();
@@ -338,9 +457,9 @@ namespace TrazaLac.Infrastructure.Repositories
                     FROM TB_ABONOS_COMPANIAS a
                     INNER JOIN TB_COMPANIAS c ON a.CompaniaId = c.Id
                     WHERE a.DeudaViejaId IS NULL
-                      AND {(resolvedCicloId.HasValue ? "(a.CicloId = @cId OR (a.CicloId IS NULL AND CAST(a.Fecha AS DATE) BETWEEN @fInicio AND @fFin))" : "CAST(a.Fecha AS DATE) BETWEEN @fInicio AND @fFin")}
+                      AND {BuildCicloOrDatePredicate("a", "a.Fecha")}
                     ORDER BY a.Fecha DESC, a.Id DESC",
-                    new { cId = resolvedCicloId, fInicio, fFin });
+                    queryParams);
                 foreach (var ab in abonosRaw)
                 {
                     int compSvcId = Convert.ToInt32(ab.CompTipoServicioId);
@@ -518,7 +637,7 @@ namespace TrazaLac.Infrastructure.Repositories
                 WHERE {filtroFechaCC}
                   AND ISNULL(c.EsPrincipal, 0) = 0
                   AND UPPER(ISNULL(cc.Estado, '')) <> 'ANULADO'",
-                new { cId = resolvedCicloId, fInicio, fFin })).ToList();
+                queryParams)).ToList();
 
             var litrosExternosPorRuta = new Dictionary<int, decimal>();
             var externosPendientesPorRuta = new HashSet<int>();
@@ -596,9 +715,9 @@ namespace TrazaLac.Infrastructure.Repositories
                        cr.Observacion
                 FROM TB_CONTROL_RUTAS cr
                 LEFT JOIN TB_USUARIOS u ON cr.UsuarioId = u.Id
-                WHERE {(resolvedCicloId.HasValue ? "cr.CicloId = @cId" : "CAST(cr.Fecha AS DATE) BETWEEN @fInicio AND @fFin")}
+                WHERE {BuildCicloOrDatePredicate("cr", "cr.Fecha")}
                   AND UPPER(ISNULL(cr.Estado, '')) <> 'ANULADO'",
-                new { cId = resolvedCicloId, fInicio, fFin })).ToList();
+                queryParams)).ToList();
 
             decimal totalMermaRuta = 0m;
             foreach (var mr in rutasControlRows)
@@ -721,9 +840,9 @@ namespace TrazaLac.Infrastructure.Repositories
                            ISNULL(p.TotalNetoUSD, 0) AS NetoUSD, ISNULL(p.EstadoPago, 'PENDIENTE') AS Estado, p.Observaciones
                     FROM TB_PAGOS_USUARIOS p
                     LEFT JOIN TB_USUARIOS u ON p.UsuarioId = u.Id
-                    WHERE {(resolvedCicloId.HasValue ? "(p.CicloId = @cId OR (p.CicloId IS NULL AND CAST(ISNULL(p.FechaPago, p.CreatedAt) AS DATE) BETWEEN @fInicio AND @fFin))" : "CAST(ISNULL(p.FechaPago, p.CreatedAt) AS DATE) BETWEEN @fInicio AND @fFin")}
+                    WHERE {BuildCicloOrDatePredicate("p", "ISNULL(p.FechaPago, p.CreatedAt)")}
                       AND UPPER(ISNULL(p.EstadoPago, '')) <> 'ANULADO'",
-                    new { cId = resolvedCicloId, fInicio, fFin });
+                    queryParams);
                 foreach (var n in nomRows)
                 {
                     decimal mUsd = Convert.ToDecimal(n.BrutoUSD) > 0m ? Convert.ToDecimal(n.BrutoUSD) : Convert.ToDecimal(n.NetoUSD);
@@ -748,14 +867,14 @@ namespace TrazaLac.Infrastructure.Repositories
             // 7.2 Combustible
             try
             {
-                var combRows = await conn.QueryAsync<dynamic>(@"
+                var combRows = await conn.QueryAsync<dynamic>($@"
                     SELECT h.Id, h.Fecha, h.TipoMovimiento, h.TipoCombustible, ISNULL(h.Litros, 0) AS Litros,
                            ISNULL(h.CostoPorLitroUSD, 0) AS CostoLitro, ISNULL(c.Placa, ISNULL(h.Proveedor, 'Flota')) AS Entidad, h.Observaciones
                     FROM TB_COMBUSTIBLE_HISTORIAL h
                     LEFT JOIN TB_CAMIONES c ON h.CamionId = c.Id
-                    WHERE CAST(h.Fecha AS DATE) BETWEEN @fInicio AND @fFin
+                    WHERE {BuildDatePredicate("h.Fecha")}
                       AND ISNULL(h.CostoPorLitroUSD, 0) > 0 AND ISNULL(h.Litros, 0) > 0",
-                    new { fInicio, fFin });
+                    queryParams);
                 foreach (var cb in combRows)
                 {
                     decimal mUsd = Math.Round(Convert.ToDecimal(cb.Litros) * Convert.ToDecimal(cb.CostoLitro), 2);
@@ -778,14 +897,14 @@ namespace TrazaLac.Infrastructure.Repositories
             // 7.3 Mantenimiento de Camiones
             try
             {
-                var mantRows = await conn.QueryAsync<dynamic>(@"
+                var mantRows = await conn.QueryAsync<dynamic>($@"
                     SELECT m.Id, m.FechaEvento AS Fecha, ISNULL(m.Titulo, m.TipoEvento) AS Concepto,
                            ISNULL(c.Placa, 'Camión') AS Placa, ISNULL(m.CostoTotalUSD, 0) AS CostoUSD, ISNULL(m.Estado, 'REGISTRADO') AS Estado
                     FROM TB_MANTENIMIENTO_CAMIONES m
                     LEFT JOIN TB_CAMIONES c ON m.CamionId = c.Id
-                    WHERE CAST(m.FechaEvento AS DATE) BETWEEN @fInicio AND @fFin
+                    WHERE {BuildDatePredicate("m.FechaEvento")}
                       AND ISNULL(m.CostoTotalUSD, 0) > 0",
-                    new { fInicio, fFin });
+                    queryParams);
                 foreach (var mt in mantRows)
                 {
                     decimal mUsd = Convert.ToDecimal(mt.CostoUSD);
@@ -808,16 +927,16 @@ namespace TrazaLac.Infrastructure.Repositories
             // 7.4 Repuestos
             try
             {
-                var repRows = await conn.QueryAsync<dynamic>(@"
+                var repRows = await conn.QueryAsync<dynamic>($@"
                     SELECT mr.Id, mr.Fecha, ISNULL(r.Nombre, 'Repuesto') AS Repuesto, ISNULL(mr.Cantidad, 0) AS Cant,
                            ISNULL(mr.CostoUnitarioUSD, 0) AS CostoU, ISNULL(c.Placa, 'Taller') AS Entidad, mr.TipoMovimiento
                     FROM TB_MOVIMIENTOS_REPUESTOS mr
                     LEFT JOIN TB_INVENTARIO_REPUESTOS r ON mr.RepuestoId = r.Id
                     LEFT JOIN TB_CAMIONES c ON mr.CamionId = c.Id
-                    WHERE CAST(mr.Fecha AS DATE) BETWEEN @fInicio AND @fFin
+                    WHERE {BuildDatePredicate("mr.Fecha")}
                       AND UPPER(ISNULL(mr.TipoMovimiento, '')) LIKE 'SALIDA%'
                       AND ISNULL(mr.CostoUnitarioUSD, 0) > 0",
-                    new { fInicio, fFin });
+                    queryParams);
                 foreach (var rp in repRows)
                 {
                     decimal mUsd = Math.Round(Convert.ToDecimal(rp.Cant) * Convert.ToDecimal(rp.CostoU), 2);
@@ -843,7 +962,7 @@ namespace TrazaLac.Infrastructure.Repositories
             {
                 try
                 {
-                    var waRows = await conn.QueryAsync<dynamic>(@"
+                    var waRows = await conn.QueryAsync<dynamic>($@"
                         SELECT o.Id, o.Fecha, g.Nombre AS GrupoNombre, ISNULL(c.Nombre, 'General') AS CatNombre,
                                o.Descripcion, ISNULL(o.ReportadoPorNombre, 'WhatsApp') AS Reportante,
                                ISNULL(o.MontoUSD, 0) AS MontoUSD, ISNULL(o.MontoBs, 0) AS MontoBs, o.Estado
@@ -852,8 +971,8 @@ namespace TrazaLac.Infrastructure.Repositories
                         LEFT JOIN TB_CATEGORIAS_GASTOS c ON c.Id = o.CategoriaId
                         WHERE g.IncluirEnPyL = 1
                           AND o.Estado IN ('APROBADO', 'EXCEDE_LIMITE')
-                          AND CAST(o.Fecha AS DATE) BETWEEN @fInicio AND @fFin",
-                        new { fInicio, fFin });
+                          AND {BuildDatePredicate("o.Fecha")}",
+                        queryParams);
                     foreach (var w in waRows)
                     {
                         decimal mUsd = Convert.ToDecimal(w.MontoUSD);
@@ -880,8 +999,8 @@ namespace TrazaLac.Infrastructure.Repositories
             try
             {
                 adelantosOtorgados = await conn.ExecuteScalarAsync<decimal?>(
-                    "SELECT SUM(ISNULL(MontoTotalUSD, 0)) FROM TB_ADELANTOS WHERE CAST(FechaSolicitud AS DATE) BETWEEN @fInicio AND @fFin AND UPPER(ISNULL(Estado, '')) <> 'ANULADO'",
-                    new { fInicio, fFin }) ?? 0m;
+                    $"SELECT SUM(ISNULL(MontoTotalUSD, 0)) FROM TB_ADELANTOS WHERE {BuildDatePredicate("FechaSolicitud")} AND UPPER(ISNULL(Estado, '')) <> 'ANULADO'",
+                    queryParams) ?? 0m;
             }
             catch { }
 
@@ -918,6 +1037,8 @@ namespace TrazaLac.Infrastructure.Repositories
             return new AdministracionRadiografiaDto
             {
                 CicloId = resolvedCicloId,
+                CicloIds = resolvedCicloIds,
+                CantidadSemanas = resolvedCicloIds.Count > 0 ? resolvedCicloIds.Count : Math.Max(1, (int)Math.Ceiling(((fFin - fInicio).TotalDays + 1) / 7.0)),
                 CodigoCiclo = codigoCiclo,
                 FechaInicio = fInicio,
                 FechaFin = fFin,
@@ -1004,7 +1125,8 @@ namespace TrazaLac.Infrastructure.Repositories
             int despachoId,
             decimal precioLitroUSD,
             bool aplicarATodosEnCiclo,
-            int? usuarioId)
+            int? usuarioId,
+            IReadOnlyList<int>? cicloIds = null)
         {
             using var conn = new SqlConnection(_connectionString);
             if (!aplicarATodosEnCiclo)
@@ -1025,6 +1147,27 @@ namespace TrazaLac.Infrastructure.Repositories
                 new { id = despachoId });
 
             if (refRow == null) return 0;
+
+            var targetCicloIds = (cicloIds ?? Array.Empty<int>()).Where(c => c > 0).Distinct().ToList();
+            if (targetCicloIds.Count > 1)
+            {
+                return await conn.ExecuteAsync(@"
+                    UPDATE TB_CONTROL_COMPANIAS
+                    SET PrecioLitroUSD = @precio,
+                        ModifiedAt = GETDATE(),
+                        ModifiedBy = ISNULL(@usuarioId, ModifiedBy)
+                    WHERE CompaniaId = @companiaId
+                      AND ISNULL(TipoLeche, 'VACA') = @tipoLeche
+                      AND CicloId IN @targetCicloIds",
+                    new
+                    {
+                        precio = precioLitroUSD,
+                        usuarioId,
+                        companiaId = (int)refRow.CompaniaId,
+                        targetCicloIds,
+                        tipoLeche = (string)refRow.TipoLeche
+                    });
+            }
 
             return await conn.ExecuteAsync(@"
                 UPDATE TB_CONTROL_COMPANIAS

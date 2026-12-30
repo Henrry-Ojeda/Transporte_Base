@@ -38,8 +38,12 @@ export interface FincaCacheLocal {
   productor: string;
   codigo?: string;
   ubicacion?: string;
+  rutaId?: number | null;
   orden?: number;
   tipoLecheDefault?: string;
+  tieneDosTiposLeche?: boolean;
+  latitud?: number | null;
+  longitud?: number | null;
   activa: boolean;
   updatedAt: string;
 }
@@ -453,6 +457,8 @@ class LocalDatabase {
       const now = new Date().toISOString();
       for (const f of fincas) {
         if (!f || !f.id) continue;
+        const latVal = f.latitud != null ? Number(f.latitud) : f.Latitud != null ? Number(f.Latitud) : null;
+        const lngVal = f.longitud != null ? Number(f.longitud) : f.Longitud != null ? Number(f.Longitud) : null;
         const item: FincaCacheLocal = {
           idKey: `${empresaCodigo || 'EMP'}_${f.id}`,
           empresaCodigo: empresaCodigo || 'EMP',
@@ -461,13 +467,45 @@ class LocalDatabase {
           productor: f.propietarioNombre || f.propietario || '',
           codigo: f.codigo || '',
           ubicacion: f.ubicacion || '',
+          rutaId: f.rutaId != null ? Number(f.rutaId) : f.rutaLogisticaId != null ? Number(f.rutaLogisticaId) : null,
           orden: f.orden || 0,
           tipoLecheDefault: f.tipoLeche || 'VACA',
+          tieneDosTiposLeche: Boolean(f.tieneDosTiposLeche),
+          latitud: latVal != null && !isNaN(latVal) ? latVal : null,
+          longitud: lngVal != null && !isNaN(lngVal) ? lngVal : null,
           activa: f.activa !== false,
           updatedAt: now,
         };
         store.put(item);
       }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  async actualizarCoordenadasFincaCache(
+    empresaCodigo: string,
+    fincaId: number,
+    latitud: number,
+    longitud: number
+  ): Promise<void> {
+    const db = await this.openDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction('fincas_cache', 'readwrite');
+      const store = tx.objectStore('fincas_cache');
+      const idKey = `${empresaCodigo || 'EMP'}_${fincaId}`;
+      const req = store.get(idKey);
+      req.onsuccess = () => {
+        const existing = req.result as FincaCacheLocal | undefined;
+        if (existing) {
+          store.put({
+            ...existing,
+            latitud,
+            longitud,
+            updatedAt: new Date().toISOString(),
+          });
+        }
+      };
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
@@ -490,8 +528,12 @@ class LocalDatabase {
           propietarioNombre: item.productor,
           codigo: item.codigo,
           ubicacion: item.ubicacion,
+          rutaId: item.rutaId ?? undefined,
           orden: item.orden,
           tipoLeche: item.tipoLecheDefault || 'VACA',
+          tieneDosTiposLeche: Boolean(item.tieneDosTiposLeche),
+          latitud: item.latitud ?? null,
+          longitud: item.longitud ?? null,
           activa: item.activa,
         }));
         resolve(mapped);

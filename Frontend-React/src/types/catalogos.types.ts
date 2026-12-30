@@ -207,6 +207,14 @@ export interface ReciboLiquidacionConfig {
   titulo: string;
   subtitulo: string;
   colorAcento: string;
+  colorTextoEncabezado?: string;
+  colorSubtextoEncabezado?: string;
+  colorTituloRecibo?: string;
+  colorTextoCuerpo?: string;
+  tamanoNombreEmpresa?: number;
+  tamanoSubtextoEncabezado?: number;
+  tamanoTituloRecibo?: number;
+  tamanoTextoCuerpo?: number;
   orientacion: 'vertical' | 'horizontal';
   layoutHorizontal: 'dos-columnas' | 'apilado';
   estiloEncabezado: 'barra-solida' | 'limpio-borde';

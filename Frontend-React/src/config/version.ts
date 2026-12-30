@@ -22,11 +22,11 @@ export interface VersionInfo {
 export const VERSION_DATA: VersionInfo = {
   major: 3,
   minor: 114,
-  patch: 4,
-  tag: 'v3.114.4',
+  patch: 5,
+  tag: 'v3.114.5',
   ultimaActualizacion: '2026-12-30',
   tipoUltimoCambio: 'DISEÑO',
-  descripcion: 'v3.114.4: Reordenamiento ejecutivo del modal Iniciar Nuevo Viaje de Recolección — Datos del Viaje en barra horizontal superior, y dos paneles gemelos abajo (Ruta(s) Logística(s) con buscador y tarjetas con checkbox igual que Fincas del Viaje), montado en Portal con soporte nativo Modo Claro/Oscuro.',
+  descripcion: 'v3.114.5: Rediseño Carbono Fleet Pro del modal Nuevo Ticket Salida a Compañía en Portal (Modo Claro/Oscuro), ensanchamiento de columna Tipo Leche sin recorte y validación diferida: "Selecciona una compañía de la lista" solo aparece al presionar Emitir Ticket sin haber elegido compañía.',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

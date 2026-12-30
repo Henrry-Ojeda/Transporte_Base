@@ -3819,6 +3819,112 @@ div.swal2-popup.swal2-toast .swal2-html-container {
   border-top: 1px solid var(--iv-border);
 }
 
+/* ==========================================================================
+   MODAL EJECUTIVO: NUEVO TICKET SALIDA A COMPAÑÍA (CARBONO FLEET PRO)
+   ========================================================================== */
+.tzl-sc-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2060;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(11, 18, 32, 0.64);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.tzl-sc-dialog {
+  --sc-surface: #ffffff;
+  --sc-surface-alt: #f8fafc;
+  --sc-card-bg: #ffffff;
+  --sc-border: #e2e8f0;
+  --sc-border-strong: #cbd5e1;
+  --sc-text: #0f172a;
+  --sc-text-sec: #475569;
+  --sc-muted: #64748b;
+  width: 100%;
+  max-width: 1180px;
+  max-height: min(90dvh, 780px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 20px;
+  background: var(--sc-surface);
+  color: var(--sc-text);
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  box-shadow: 0 28px 64px -14px rgba(15, 23, 42, 0.4);
+}
+
+.dark .tzl-sc-dialog,
+[data-theme="dark"] .tzl-sc-dialog {
+  --sc-surface: #0f172a;
+  --sc-surface-alt: #131d33;
+  --sc-card-bg: #111c33;
+  --sc-border: rgba(148, 163, 184, 0.18);
+  --sc-border-strong: rgba(148, 163, 184, 0.3);
+  --sc-text: #f8fafc;
+  --sc-text-sec: #cbd5e1;
+  --sc-muted: #94a3b8;
+  border-color: rgba(148, 163, 184, 0.24);
+  box-shadow: 0 28px 64px -12px rgba(0, 0, 0, 0.72);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tzl-sc-dialog {
+    animation: tzl-swal-enter 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
+.tzl-sc-body {
+  padding: 16px 20px;
+  overflow-y: auto;
+  flex: 1;
+  background: var(--sc-surface-alt);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.tzl-sc-section {
+  background: var(--sc-card-bg);
+  border: 1px solid var(--sc-border);
+  border-radius: 14px;
+  padding: 14px 16px;
+}
+
+.tzl-sc-dest-row {
+  border-radius: 12px;
+  border: 1px solid var(--sc-border);
+  background: var(--sc-surface-alt);
+  padding: 10px 12px;
+  transition: border-color 150ms ease, background 150ms ease;
+}
+
+.tzl-sc-dest-row:hover {
+  border-color: var(--sc-border-strong);
+  background: var(--sc-card-bg);
+}
+
+.tzl-sc-dest-row.is-error {
+  border-color: rgba(245, 158, 11, 0.65);
+  background: rgba(245, 158, 11, 0.08);
+}
+
+.tzl-sc-footer {
+  padding: 13px 20px;
+  border-top: 1px solid var(--sc-border);
+  background: var(--sc-surface);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+
 
 /* ==========================================================================
    REEL R7 — FROSTED GLASS SIDEBAR + BUSCADOR INTEGRADO + TOOLTIPS MINI-RAIL

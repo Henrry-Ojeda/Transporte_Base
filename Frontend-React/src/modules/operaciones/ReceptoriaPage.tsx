@@ -1,5 +1,6 @@
 import { getHoyLocalYMD } from '@/utils/fechaLocal';
 import React, { useState, useMemo, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -90,6 +91,13 @@ export const ReceptoriaPage: React.FC = () => {
 
   // Modales
   const [modalNuevoDespacho, setModalNuevoDespacho] = useState<boolean>(false);
+  const [intentoEmitirSalida, setIntentoEmitirSalida] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!modalNuevoDespacho) {
+      setIntentoEmitirSalida(false);
+    }
+  }, [modalNuevoDespacho]);
   const [modalConfirmar, setModalConfirmar] = useState<boolean>(false);
   const [modalVerFotoRecibo, setModalVerFotoRecibo] = useState<string | null>(null);
   const [rotacionWebFoto, setRotacionWebFoto] = useState<number>(0);
@@ -3942,59 +3950,48 @@ export const ReceptoriaPage: React.FC = () => {
       </div>
 
       {/* MODAL NUEVO TICKET SALIDA / ENVÍO */}
-      {modalNuevoDespacho && (
+      {modalNuevoDespacho && createPortal(
         <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 1000,
-            background: 'rgba(15, 23, 42, 0.65)',
-            backdropFilter: 'blur(4px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '20px',
+          className="tzl-sc-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Nuevo Ticket Salida a Compañía"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setModalNuevoDespacho(false);
           }}
         >
-          <div
-            className="content-card"
-            style={{
-              width: '100%',
-              maxWidth: '1140px',
-              maxHeight: '88vh',
-              display: 'flex',
-              flexDirection: 'column',
-              background: '#ffffff',
-              borderRadius: '16px',
-              padding: 0,
-              overflow: 'hidden',
-              boxShadow: '0 25px 50px -12px rgba(0,0,0,0.25)',
-            }}
-          >
-            {/* Cabecera del Modal */}
-            <div
-              style={{
-                padding: '13px 20px',
-                background: 'linear-gradient(135deg, #9333ea, #7e22ce)',
-                color: '#ffffff',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                flexShrink: 0,
-              }}
-            >
-              <div>
-                <h3 style={{ margin: 0, fontSize: '15.5px', fontWeight: 800, color: '#ffffff', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <i className="fa-solid fa-truck-arrow-right"></i> Nuevo Ticket Salida a Compañía
-                </h3>
-                <span style={{ fontSize: '11.5px', color: '#e9d5ff', marginTop: '2px', display: 'block' }}>
-                  Despacho desde tanques de receptoría hacia plantas procesadoras (soporta múltiples destinos)
-                </span>
+          <div className="tzl-sc-dialog">
+            {/* Cabecera Ejecutiva Carbono Fleet Pro */}
+            <div className="tzl-af-header">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                <div className="tzl-af-header-icon" style={{ background: 'rgba(139, 92, 246, 0.18)', borderColor: 'rgba(167, 139, 250, 0.38)', color: '#c4b5fd' }}>
+                  <i className="fa-solid fa-truck-arrow-right"></i>
+                </div>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '16.5px', fontWeight: 800, color: '#ffffff', letterSpacing: '-0.01em' }}>
+                    Nuevo Ticket Salida a Compañía
+                  </h3>
+                  <span style={{ fontSize: '12px', color: '#94a3b8', marginTop: '2px', display: 'block' }}>
+                    Despacho desde tanques de receptoría hacia plantas procesadoras (soporta múltiples destinos)
+                  </span>
+                </div>
               </div>
               <button
                 type="button"
                 onClick={() => setModalNuevoDespacho(false)}
-                style={{ background: 'transparent', border: 'none', color: '#ffffff', fontSize: '18px', cursor: 'pointer', padding: '4px' }}
+                style={{
+                  background: 'rgba(255, 255, 255, 0.08)',
+                  border: '1px solid rgba(148, 163, 184, 0.24)',
+                  width: '34px',
+                  height: '34px',
+                  borderRadius: '10px',
+                  color: '#e2e8f0',
+                  fontSize: '16px',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
                 aria-label="Cerrar modal"
               >
                 <i className="fa-solid fa-xmark"></i>
@@ -4002,21 +3999,27 @@ export const ReceptoriaPage: React.FC = () => {
             </div>
 
             <form
+              noValidate
               onSubmit={(e) => {
                 e.preventDefault();
+                setIntentoEmitirSalida(true);
                 if (despachoCamionId === 0) {
-                  toast.error('Debe seleccionar el camión cisterna asignado');
+                  toast.error('Debe seleccionar el camión cisterna asignado.');
+                  return;
+                }
+                if (despachoUsuarioId === 0) {
+                  toast.error('Debe seleccionar el conductor asignado.');
                   return;
                 }
                 if (destinosSalida.length === 0) {
-                  toast.error('Debe agregar al menos un destino con compañía y litros válidos');
+                  toast.error('Debe agregar al menos un destino con compañía y litros válidos.');
                   return;
                 }
                 for (let i = 0; i < destinosSalida.length; i++) {
                   const d = destinosSalida[i];
                   const compMatch = companias.find((c) => Number(c.id) === Number(d.companiaId) && Boolean(String(c.nombre || '').trim()));
                   if (!d.companiaId || Number(d.companiaId) <= 0 || (companias.length > 0 && !compMatch)) {
-                    toast.error(`Destino #${i + 1}: no se puede agregar una salida sin seleccionar el nombre de la compañía.`);
+                    toast.error(`Destino #${i + 1}: selecciona una compañía de la lista.`);
                     return;
                   }
                   if (!d.litrosDespachados || Number(d.litrosDespachados) <= 0) {
@@ -4034,52 +4037,46 @@ export const ReceptoriaPage: React.FC = () => {
               style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}
             >
               {/* Cuerpo scrollable */}
-              <div style={{ padding: '16px 20px', overflowY: 'auto', flex: 1 }}>
-                {/* SECCIÓN 1: TRANSPORTE Y CONDUCTOR (compacta) */}
-                <div style={{ background: '#faf5ff', border: '1px solid #d8b4fe', borderRadius: '11px', padding: '10px 14px', marginBottom: '12px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
-                    <div style={{ fontSize: '11.5px', fontWeight: 800, color: '#6b21a8', textTransform: 'uppercase', letterSpacing: '0.04em', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <i className="fa-solid fa-truck"></i> 1. Unidad de Transporte y Conductor
+              <div className="tzl-sc-body">
+                {/* SECCIÓN 1: TRANSPORTE Y CONDUCTOR */}
+                <div className="tzl-sc-section">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px', paddingBottom: '8px', borderBottom: '1px solid var(--sc-border)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <span style={{ width: '22px', height: '22px', borderRadius: '6px', background: 'rgba(139, 92, 246, 0.14)', color: '#7c3aed', fontSize: '11px', fontWeight: 900, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                        1
+                      </span>
+                      <strong style={{ fontSize: '12px', color: 'var(--sc-text)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                        Unidad de Transporte y Conductor
+                      </strong>
                     </div>
                     {despachoCamionId > 0 && (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '11.5px', color: '#7e22ce', fontWeight: 600 }}>
-                        <span>
-                          <i className="fa-solid fa-gauge-high"></i> Cap:{' '}
-                          <strong>{(camiones.find((c) => c.id === despachoCamionId)?.capacidadLitros || 0).toLocaleString()} L</strong>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '11.5px', fontWeight: 700, flexWrap: 'wrap' }}>
+                        <span style={{ padding: '2px 9px', borderRadius: '999px', background: 'rgba(2, 132, 199, 0.12)', color: '#0284c7' }}>
+                          <i className="fa-solid fa-gauge-high" style={{ marginRight: '5px' }}></i>
+                          Cap: {(camiones.find((c) => c.id === despachoCamionId)?.capacidadLitros || 0).toLocaleString()} L
                         </span>
-                        <span>&bull;</span>
-                        <span>
-                          <i className="fa-solid fa-user-check"></i>{' '}
-                          <strong>{camiones.find((c) => c.id === despachoCamionId)?.choferNombre || 'Sin chofer fijo'}</strong>
+                        <span style={{ padding: '2px 9px', borderRadius: '999px', background: 'rgba(16, 185, 129, 0.12)', color: '#059669' }}>
+                          <i className="fa-solid fa-user-check" style={{ marginRight: '5px' }}></i>
+                          {camiones.find((c) => c.id === despachoCamionId)?.choferNombre || 'Sin chofer fijo'}
                         </span>
                       </div>
                     )}
                   </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '10px' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '12px' }}>
                     <div>
-                      <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
+                      <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--sc-text-sec)', marginBottom: '4px' }}>
                         Fecha del Despacho *
                       </label>
                       <input
                         type="date"
                         value={fechaDespacho}
                         onChange={(e) => setFechaDespacho(e.target.value)}
-                        required
-                        style={{
-                          width: '100%',
-                          height: '38px',
-                          padding: '6px 10px',
-                          fontSize: '12.5px',
-                          fontWeight: 700,
-                          color: '#1e293b',
-                          background: '#ffffff',
-                          border: '1.5px solid #cbd5e1',
-                          borderRadius: '8px',
-                        }}
+                        className="form-input w-full"
+                        style={{ height: '38px', borderRadius: '9px', fontSize: '13px', fontWeight: 700 }}
                       />
                     </div>
                     <div>
-                      <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
+                      <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--sc-text-sec)', marginBottom: '4px' }}>
                         Camión Cisterna *
                       </label>
                       <CamionSelect
@@ -4094,9 +4091,14 @@ export const ReceptoriaPage: React.FC = () => {
                         }}
                         placeholder="-- Seleccionar Camión --"
                       />
+                      {intentoEmitirSalida && despachoCamionId === 0 && (
+                        <span style={{ display: 'block', marginTop: '3px', fontSize: '10.5px', fontWeight: 700, color: '#d97706' }}>
+                          <i className="fa-solid fa-triangle-exclamation mr-1"></i>Selecciona un camión cisterna
+                        </span>
+                      )}
                     </div>
                     <div>
-                      <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
+                      <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--sc-text-sec)', marginBottom: '4px' }}>
                         Conductor Asignado *
                       </label>
                       <ChoferSelect
@@ -4104,17 +4106,26 @@ export const ReceptoriaPage: React.FC = () => {
                         onChange={(val) => setDespachoUsuarioId(val || 0)}
                         placeholder="-- Seleccionar Conductor --"
                       />
+                      {intentoEmitirSalida && despachoUsuarioId === 0 && (
+                        <span style={{ display: 'block', marginTop: '3px', fontSize: '10.5px', fontWeight: 700, color: '#d97706' }}>
+                          <i className="fa-solid fa-triangle-exclamation mr-1"></i>Selecciona el conductor
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>
 
-                {/* SECCIÓN 2: DESTINOS Y CARGAS (FILAS COMPACTAS EN 1 LÍNEA) */}
-                <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', gap: '8px', flexWrap: 'wrap' }}>
-                    <div style={{ fontSize: '11.5px', fontWeight: 800, color: '#0f172a', textTransform: 'uppercase', letterSpacing: '0.04em', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <i className="fa-solid fa-building-wheat" style={{ color: '#9333ea' }}></i>
-                      2. Destinos y Plantas a Despachar
-                      <span style={{ fontSize: '10.5px', fontWeight: 800, background: '#f3e8ff', color: '#7e22ce', padding: '1px 7px', borderRadius: '999px' }}>
+                {/* SECCIÓN 2: DESTINOS Y PLANTAS A DESPACHAR */}
+                <div className="tzl-sc-section">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', paddingBottom: '8px', borderBottom: '1px solid var(--sc-border)', gap: '8px', flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <span style={{ width: '22px', height: '22px', borderRadius: '6px', background: 'rgba(16, 185, 129, 0.14)', color: '#059669', fontSize: '11px', fontWeight: 900, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                        2
+                      </span>
+                      <strong style={{ fontSize: '12px', color: 'var(--sc-text)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                        Destinos y Plantas a Despachar
+                      </strong>
+                      <span style={{ fontSize: '10.5px', fontWeight: 800, background: 'rgba(139, 92, 246, 0.14)', color: '#7c3aed', padding: '2px 8px', borderRadius: '999px' }}>
                         {destinosSalida.length}
                       </span>
                     </div>
@@ -4126,6 +4137,7 @@ export const ReceptoriaPage: React.FC = () => {
                           return !d.companiaId || Number(d.companiaId) <= 0 || (companias.length > 0 && !match);
                         });
                         if (idxSinComp !== -1) {
+                          setIntentoEmitirSalida(true);
                           toast.warning(`Primero selecciona el nombre de la compañía en el Destino #${idxSinComp + 1} antes de añadir otro destino.`);
                           return;
                         }
@@ -4145,24 +4157,24 @@ export const ReceptoriaPage: React.FC = () => {
                         background: 'linear-gradient(135deg, #10b981, #059669)',
                         border: 'none',
                         color: '#ffffff',
-                        fontWeight: 700,
+                        fontWeight: 800,
                         fontSize: '11.5px',
                         cursor: 'pointer',
                         display: 'inline-flex',
                         alignItems: 'center',
-                        gap: '5px',
-                        padding: '6px 12px',
-                        borderRadius: '7px',
-                        boxShadow: '0 2px 4px rgba(16, 185, 129, 0.25)',
+                        gap: '6px',
+                        padding: '6px 13px',
+                        borderRadius: '8px',
+                        boxShadow: '0 2px 8px rgba(16, 185, 129, 0.25)',
                       }}
                     >
                       <i className="fa-solid fa-plus"></i> Añadir Destino
                     </button>
                   </div>
 
-                  {/* Cabecera única de columnas en desktop (evita repetir 5 labels por destino) */}
-                  <div className="hidden lg:grid lg:grid-cols-[32px_minmax(210px,1.75fr)_110px_148px_minmax(145px,1.05fr)_minmax(175px,1.2fr)_34px] gap-2.5 px-3 pb-1.5 text-[10.5px] font-bold uppercase tracking-wide text-slate-500">
-                    <span>#</span>
+                  {/* Cabecera única de columnas en desktop (ancho optimizado para no truncar Tipo Leche) */}
+                  <div className="hidden lg:grid lg:grid-cols-[34px_minmax(220px,1.55fr)_108px_172px_minmax(145px,1fr)_minmax(175px,1.15fr)_34px] gap-2.5 px-3 pb-1.5 text-[10.5px] font-extrabold uppercase tracking-wide" style={{ color: 'var(--sc-muted)' }}>
+                    <span className="text-center">#</span>
                     <span>Planta Destino *</span>
                     <span>Litros *</span>
                     <span>Tipo Leche *</span>
@@ -4174,15 +4186,18 @@ export const ReceptoriaPage: React.FC = () => {
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                     {destinosSalida.map((dest, idx) => {
                       const compValida = Number(dest.companiaId) > 0 && (companias.length === 0 || companias.some((c) => Number(c.id) === Number(dest.companiaId) && Boolean(String(c.nombre || '').trim())));
+                      const litrosValidos = Number(dest.litrosDespachados || 0) > 0;
+                      const mostrarErrorComp = intentoEmitirSalida && !compValida;
+                      const mostrarErrorLitros = intentoEmitirSalida && !litrosValidos;
                       return (
                       <div
                         key={dest.id}
-                        className={`rounded-xl border px-3 py-2.5 transition-colors ${!compValida ? 'border-amber-300 bg-amber-50/40' : 'border-slate-200 bg-slate-50/80 hover:border-purple-300 hover:bg-white'}`}
+                        className={`tzl-sc-dest-row ${mostrarErrorComp || mostrarErrorLitros ? 'is-error' : ''}`}
                       >
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[32px_minmax(210px,1.75fr)_110px_148px_minmax(145px,1.05fr)_minmax(175px,1.2fr)_34px] items-center gap-2.5">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[34px_minmax(220px,1.55fr)_108px_172px_minmax(145px,1fr)_minmax(175px,1.15fr)_34px] items-start gap-2.5">
                           {/* Número de destino */}
-                          <div className="flex items-center justify-between lg:justify-center">
-                            <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-md bg-purple-100 px-1.5 text-[11px] font-extrabold text-purple-700">
+                          <div className="flex items-center justify-between lg:justify-center lg:pt-1.5">
+                            <span style={{ display: 'inline-flex', height: '24px', minWidth: '26px', alignItems: 'center', justifyContent: 'center', borderRadius: '7px', background: 'rgba(139, 92, 246, 0.14)', color: '#7c3aed', fontSize: '11px', fontWeight: 800, padding: '0 6px' }}>
                               #{idx + 1}
                             </span>
                             {destinosSalida.length > 1 && (
@@ -4199,10 +4214,9 @@ export const ReceptoriaPage: React.FC = () => {
 
                           {/* Compañía Destino */}
                           <div>
-                            <label className="mb-0.5 block text-[10.5px] font-bold text-slate-500 lg:hidden">Planta Destino *</label>
+                            <label className="mb-0.5 block text-[10.5px] font-bold lg:hidden" style={{ color: 'var(--sc-muted)' }}>Planta Destino *</label>
                             <CompaniaSelect
                               value={dest.companiaId || undefined}
-                              required
                               onChange={(val) => {
                                 const updated = destinosSalida.map((d) =>
                                   d.id === dest.id ? { ...d, companiaId: val || 0 } : d
@@ -4211,8 +4225,8 @@ export const ReceptoriaPage: React.FC = () => {
                               }}
                               placeholder="-- Seleccionar Planta --"
                             />
-                            {!compValida && (
-                              <span style={{ display: 'block', marginTop: '3px', fontSize: '10.5px', fontWeight: 700, color: '#b45309' }}>
+                            {mostrarErrorComp && (
+                              <span style={{ display: 'block', marginTop: '4px', fontSize: '10.5px', fontWeight: 800, color: '#d97706' }}>
                                 <i className="fa-solid fa-triangle-exclamation mr-1"></i>Selecciona una compañía de la lista
                               </span>
                             )}
@@ -4220,11 +4234,10 @@ export const ReceptoriaPage: React.FC = () => {
 
                           {/* Litros */}
                           <div>
-                            <label className="mb-0.5 block text-[10.5px] font-bold text-slate-500 lg:hidden">Litros *</label>
+                            <label className="mb-0.5 block text-[10.5px] font-bold lg:hidden" style={{ color: 'var(--sc-muted)' }}>Litros *</label>
                             <input
                               type="number"
-                              className="form-input"
-                              required
+                              className="form-input w-full"
                               placeholder="Litros"
                               value={dest.litrosDespachados || ''}
                               onChange={(e) => {
@@ -4234,13 +4247,18 @@ export const ReceptoriaPage: React.FC = () => {
                                 );
                                 setDestinosSalida(updated);
                               }}
-                              style={{ height: '38px', fontWeight: 800, fontSize: '14px', color: '#7e22ce', padding: '0 10px' }}
+                              style={{ height: '38px', fontWeight: 800, fontSize: '14px', padding: '0 10px', borderRadius: '9px' }}
                             />
+                            {mostrarErrorLitros && (
+                              <span style={{ display: 'block', marginTop: '4px', fontSize: '10.5px', fontWeight: 800, color: '#d97706' }}>
+                                <i className="fa-solid fa-triangle-exclamation mr-1"></i>Ingresa litros
+                              </span>
+                            )}
                           </div>
 
                           {/* Tipo de Leche */}
                           <div>
-                            <label className="mb-0.5 block text-[10.5px] font-bold text-slate-500 lg:hidden">Tipo Leche *</label>
+                            <label className="mb-0.5 block text-[10.5px] font-bold lg:hidden" style={{ color: 'var(--sc-muted)' }}>Tipo Leche *</label>
                             <TipoLecheSelect
                               value={dest.tipoLeche}
                               onChange={(val) => {
@@ -4255,10 +4273,10 @@ export const ReceptoriaPage: React.FC = () => {
 
                           {/* Guía SADA / Observación */}
                           <div>
-                            <label className="mb-0.5 block text-[10.5px] font-bold text-slate-500 lg:hidden">Guía SADA / Obs</label>
+                            <label className="mb-0.5 block text-[10.5px] font-bold lg:hidden" style={{ color: 'var(--sc-muted)' }}>Guía SADA / Obs</label>
                             <input
                               type="text"
-                              className="form-input"
+                              className="form-input w-full"
                               placeholder="Guía / Obs..."
                               value={dest.numeroGuiaSADA}
                               onChange={(e) => {
@@ -4268,13 +4286,13 @@ export const ReceptoriaPage: React.FC = () => {
                                 );
                                 setDestinosSalida(updated);
                               }}
-                              style={{ height: '38px', fontSize: '12.5px', padding: '0 10px' }}
+                              style={{ height: '38px', fontSize: '12.5px', padding: '0 10px', borderRadius: '9px' }}
                             />
                           </div>
 
-                          {/* Semana Operativa Contable (inline compacta) */}
+                          {/* Semana Operativa Contable */}
                           <div>
-                            <label className="mb-0.5 block text-[10.5px] font-bold text-purple-700 lg:hidden">Semana Contable (opcional)</label>
+                            <label className="mb-0.5 block text-[10.5px] font-bold lg:hidden" style={{ color: 'var(--sc-muted)' }}>Semana Contable (opcional)</label>
                             <SearchableSelect
                               options={ciclosDespachoOptions}
                               value={dest.cicloId ? String(dest.cicloId) : ''}
@@ -4291,8 +4309,8 @@ export const ReceptoriaPage: React.FC = () => {
                             />
                           </div>
 
-                          {/* Botón Quitar (icono compacto en desktop) */}
-                          <div className="hidden lg:flex lg:justify-center">
+                          {/* Botón Quitar */}
+                          <div className="hidden lg:flex lg:justify-center lg:pt-1">
                             {destinosSalida.length > 1 ? (
                               <button
                                 type="button"
@@ -4300,9 +4318,9 @@ export const ReceptoriaPage: React.FC = () => {
                                 style={{
                                   width: '30px',
                                   height: '30px',
-                                  borderRadius: '7px',
-                                  border: '1px solid #fecaca',
-                                  background: '#fef2f2',
+                                  borderRadius: '8px',
+                                  border: '1px solid rgba(239, 68, 68, 0.35)',
+                                  background: 'rgba(239, 68, 68, 0.1)',
                                   color: '#dc2626',
                                   cursor: 'pointer',
                                   display: 'inline-flex',
@@ -4321,7 +4339,7 @@ export const ReceptoriaPage: React.FC = () => {
                         </div>
 
                         {dest.cicloId ? (
-                          <div style={{ fontSize: '10.5px', color: '#7e22ce', fontWeight: 600, marginTop: '4px', paddingLeft: '2px' }}>
+                          <div style={{ fontSize: '10.5px', color: '#7c3aed', fontWeight: 700, marginTop: '6px', paddingLeft: '2px' }}>
                             <i className="fa-solid fa-calendar-week" style={{ marginRight: '4px' }}></i>
                             Imputado a la semana seleccionada (fecha física {fechaDespacho}).
                           </div>
@@ -4333,20 +4351,8 @@ export const ReceptoriaPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* PIE FIJO DEL MODAL: Resumen + Botones siempre visibles */}
-              <div
-                style={{
-                  padding: '12px 18px',
-                  borderTop: '1px solid #e2e8f0',
-                  background: '#ffffff',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  flexWrap: 'wrap',
-                  gap: '10px',
-                  flexShrink: 0,
-                }}
-              >
+              {/* PIE FIJO DEL MODAL: Resumen + Botones */}
+              <div className="tzl-sc-footer">
                 {(() => {
                   const camionSel = camiones.find((c) => c.id === despachoCamionId);
                   const cap = camionSel?.capacidadLitros || 0;
@@ -4356,40 +4362,35 @@ export const ReceptoriaPage: React.FC = () => {
                   return (
                     <div
                       style={{
-                        background: excede ? '#fef2f2' : '#f0fdf4',
-                        border: `1px solid ${excede ? '#fca5a5' : '#86efac'}`,
-                        borderRadius: '9px',
-                        padding: '7px 12px',
+                        background: excede ? 'rgba(239, 68, 68, 0.1)' : 'rgba(16, 185, 129, 0.1)',
+                        border: `1px solid ${excede ? 'rgba(239, 68, 68, 0.4)' : 'rgba(16, 185, 129, 0.35)'}`,
+                        borderRadius: '10px',
+                        padding: '7px 13px',
                         display: 'flex',
                         alignItems: 'center',
                         flexWrap: 'wrap',
                         gap: '10px',
-                        flex: 1,
-                        minWidth: '240px',
                       }}
                     >
-                      <div style={{ display: 'flex', alignItems: 'baseline', gap: '6px', flexWrap: 'wrap' }}>
-                        <span style={{ fontSize: '11px', color: excede ? '#991b1b' : '#166534', fontWeight: 700, textTransform: 'uppercase' }}>
+                      <div style={{ display: 'flex', alignItems: 'baseline', gap: '6px' }}>
+                        <span style={{ fontSize: '11px', color: excede ? '#dc2626' : '#059669', fontWeight: 800, textTransform: 'uppercase' }}>
                           Total:
                         </span>
-                        <strong style={{ fontSize: '16px', color: excede ? '#dc2626' : '#15803d', fontFamily: 'monospace' }}>
+                        <strong style={{ fontSize: '16px', color: excede ? '#dc2626' : '#059669', fontVariantNumeric: 'tabular-nums' }}>
                           {totLitros.toLocaleString()} Lts
                         </strong>
                         {cap > 0 && (
-                          <span style={{ fontSize: '11.5px', color: '#64748b' }}>
+                          <span style={{ fontSize: '11.5px', color: 'var(--sc-muted)', fontWeight: 600 }}>
                             / {cap.toLocaleString()} Lts
                           </span>
                         )}
                       </div>
-                      {excede ? (
-                        <span style={{ fontSize: '11.5px', color: '#dc2626', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
-                          <i className="fa-solid fa-triangle-exclamation"></i> Excede por {(totLitros - cap).toLocaleString()} Lts
-                        </span>
-                      ) : (
-                        <span style={{ fontSize: '11.5px', color: '#16a34a', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
-                          <i className="fa-solid fa-circle-check"></i> Dentro del límite ({destinosSalida.length} destino{destinosSalida.length > 1 ? 's' : ''})
-                        </span>
-                      )}
+                      <span style={{ fontSize: '11.5px', color: excede ? '#dc2626' : '#059669', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                        <i className={`fa-solid ${excede ? 'fa-triangle-exclamation' : 'fa-circle-check'}`}></i>
+                        {excede
+                          ? `Excede por ${(totLitros - cap).toLocaleString()} Lts`
+                          : `Dentro del límite (${destinosSalida.length} destino${destinosSalida.length > 1 ? 's' : ''})`}
+                      </span>
                     </div>
                   );
                 })()}
@@ -4399,57 +4400,65 @@ export const ReceptoriaPage: React.FC = () => {
                     const match = companias.find((c) => Number(c.id) === Number(d.companiaId) && Boolean(String(c.nombre || '').trim()));
                     return !d.companiaId || Number(d.companiaId) <= 0 || (companias.length > 0 && !match);
                   }).length;
-                  const destinosSinLitros = destinosSalida.filter((d) => !d.litrosDespachados || Number(d.litrosDespachados) <= 0).length;
-                  const bloqueoEmitir = crearDespachosMultiMutation.isPending || despachoCamionId === 0 || destinosSalida.length === 0 || destinosSinComp > 0 || destinosSinLitros > 0;
+
                   return (
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
-                  {destinosSinComp > 0 && (
-                    <span style={{ fontSize: '11.5px', color: '#dc2626', fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
-                      <i className="fa-solid fa-circle-exclamation"></i>
-                      {destinosSinComp === 1 ? 'Falta seleccionar 1 compañía' : `Faltan seleccionar ${destinosSinComp} compañías`}
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    className="btn btn-outline"
-                    onClick={() => setModalNuevoDespacho(false)}
-                    style={{ height: '38px', padding: '0 16px', fontWeight: 600 }}
-                  >
-                    Cancelar
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={bloqueoEmitir}
-                    title={destinosSinComp > 0 ? 'Debes seleccionar el nombre de la compañía en todos los destinos' : undefined}
-                    style={{
-                      height: '38px',
-                      padding: '0 22px',
-                      fontWeight: 800,
-                      fontSize: '13px',
-                      color: '#ffffff',
-                      background: bloqueoEmitir ? '#94a3b8' : 'linear-gradient(135deg, #9333ea, #7e22ce)',
-                      border: 'none',
-                      borderRadius: '9px',
-                      boxShadow: bloqueoEmitir ? 'none' : '0 4px 12px rgba(147, 51, 234, 0.32)',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '7px',
-                      cursor: bloqueoEmitir ? 'not-allowed' : 'pointer',
-                      opacity: bloqueoEmitir ? 0.7 : 1,
-                    }}
-                  >
-                    <i className="fa-solid fa-paper-plane"></i>
-                    {crearDespachosMultiMutation.isPending
-                      ? 'Emitiendo...'
-                      : `Emitir ${destinosSalida.length > 1 ? `${destinosSalida.length} Tickets de Salida` : 'Ticket de Salida'}`}
-                  </button>
-                </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                      {intentoEmitirSalida && destinosSinComp > 0 && (
+                        <span style={{ fontSize: '11.5px', color: '#dc2626', fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                          <i className="fa-solid fa-circle-exclamation"></i>
+                          {destinosSinComp === 1 ? 'Falta seleccionar 1 compañía' : `Faltan seleccionar ${destinosSinComp} compañías`}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setModalNuevoDespacho(false)}
+                        style={{
+                          height: '38px',
+                          padding: '0 16px',
+                          borderRadius: '10px',
+                          border: '1px solid var(--sc-border-strong)',
+                          background: 'var(--sc-card-bg)',
+                          color: 'var(--sc-text-sec)',
+                          fontSize: '12.5px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={crearDespachosMultiMutation.isPending}
+                        style={{
+                          height: '38px',
+                          padding: '0 22px',
+                          fontWeight: 800,
+                          fontSize: '13px',
+                          color: '#ffffff',
+                          background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+                          border: 'none',
+                          borderRadius: '10px',
+                          boxShadow: '0 4px 14px rgba(16, 185, 129, 0.32)',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '7px',
+                          cursor: crearDespachosMultiMutation.isPending ? 'wait' : 'pointer',
+                          opacity: crearDespachosMultiMutation.isPending ? 0.65 : 1,
+                        }}
+                      >
+                        <i className={`fa-solid ${crearDespachosMultiMutation.isPending ? 'fa-spinner fa-spin' : 'fa-paper-plane'}`}></i>
+                        {crearDespachosMultiMutation.isPending
+                          ? 'Emitiendo...'
+                          : `Emitir ${destinosSalida.length > 1 ? `${destinosSalida.length} Tickets de Salida` : 'Ticket de Salida'}`}
+                      </button>
+                    </div>
                   );
                 })()}
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* MODAL VALIDAR ENTREGA COMPAÑÍA (1:1 V2_3_11_26) */}

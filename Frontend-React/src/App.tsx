@@ -1,18 +1,23 @@
 import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, MutationCache } from '@tanstack/react-query';
 import { Toaster } from 'sonner';
-import apiClient from '@/api/client';
+import apiClient, { isMobileDevice as detectMobileDevice } from '@/api/client';
+import { getAuthToken } from '@/utils/webSessionGuard';
 import { updateAppIcon } from '@/utils/pwaIcons';
 
 import { LoginPage } from '@/modules/auth/LoginPage';
 import { DescargarAppPage } from '@/modules/auth/DescargarAppPage';
+import { PrivacidadPage } from '@/modules/auth/PrivacidadPage';
+import { TerminosPage } from '@/modules/auth/TerminosPage';
 import { ProtectedRoute } from '@/components/common/ProtectedRoute';
 import { MainLayout } from '@/components/layout/MainLayout';
 import { SessionMonitor } from '@/components/common/SessionMonitor';
 import { TenantModuleMonitor } from '@/components/common/TenantModuleMonitor';
 import { ErrorBoundary } from '@/components/common/ErrorBoundary';
+import { TrazaLacLoader } from '@/components/common/TrazaLacLoader';
 import { setOnLogoutListener, useAuthStore } from '@/stores/authStore';
+import { registerLiveSyncQueryClient } from '@/utils/liveDataSync';
 
 // Helper para lazy-loading limpio con auto-recuperación silenciosa si un deploy nuevo invalidó chunks previos
 const lazyNamed = <T extends Record<string, any>>(
@@ -22,6 +27,9 @@ const lazyNamed = <T extends Record<string, any>>(
   lazy(async () => {
     try {
       const mod = await loader();
+      if (!mod || !mod[exportName]) {
+        throw new Error(`Loading chunk failed: missing export ${String(exportName)}`);
+      }
       return { default: mod[exportName] as React.ComponentType<any> };
     } catch (err: any) {
       const msg = String(err?.message || err || '');
@@ -29,7 +37,10 @@ const lazyNamed = <T extends Record<string, any>>(
         msg.includes('Failed to fetch dynamically imported module') ||
         msg.includes('Importing a module script failed') ||
         msg.includes('Loading chunk') ||
-        msg.includes('error loading dynamically imported module');
+        msg.includes('error loading dynamically imported module') ||
+        msg.includes('MIME type') ||
+        msg.includes('text/html') ||
+        msg.includes('Unexpected token');
 
       if (isChunkError && typeof window !== 'undefined' && navigator.onLine) {
         const lastReload = Number(sessionStorage.getItem('vite_chunk_reload_at') || '0');
@@ -56,6 +67,7 @@ const RecoleccionRutasPage = lazyNamed(() => import('@/modules/operaciones/Recol
 const ViajesTicketsPage = lazyNamed(() => import('@/modules/operaciones/ViajesTicketsPage'), 'ViajesTicketsPage');
 const ReceptoriaPage = lazyNamed(() => import('@/modules/operaciones/ReceptoriaPage'), 'ReceptoriaPage');
 const CalidadLechePage = lazyNamed(() => import('@/modules/operaciones/CalidadLechePage'), 'CalidadLechePage');
+const SeguimientoFincasPage = lazyNamed(() => import('@/modules/operaciones/SeguimientoFincasPage'), 'SeguimientoFincasPage');
 const BalanceLechePage = lazyNamed(() => import('@/modules/operaciones/BalanceLechePage'), 'BalanceLechePage');
 const BufalaPage = lazyNamed(() => import('@/modules/operaciones/BufalaPage'), 'BufalaPage');
 const EvolucionFincasPage = lazyNamed(() => import('@/modules/operaciones/EvolucionFincasPage'), 'EvolucionFincasPage');
@@ -80,6 +92,7 @@ const SemanasPage = lazyNamed(() => import('@/modules/finanzas/SemanasPage'), 'S
 const LiquidacionesPage = lazyNamed(() => import('@/modules/finanzas/LiquidacionesPage'), 'LiquidacionesPage');
 const PagosNominaPage = lazyNamed(() => import('@/modules/finanzas/PagosNominaPage'), 'PagosNominaPage');
 const AdministracionGeneralPage = lazyNamed(() => import('@/modules/finanzas/AdministracionGeneralPage'), 'AdministracionGeneralPage');
+const GastosOperativosPage = lazyNamed(() => import('@/modules/finanzas/GastosOperativosPage'), 'GastosOperativosPage');
 
 // Adelantos
 const AbonosCompaniasPage = lazyNamed(() => import('@/modules/finanzas/AbonosCompaniasPage'), 'AbonosCompaniasPage');
@@ -96,23 +109,27 @@ const ConfiguracionPage = lazyNamed(() => import('@/modules/sistema/Configuracio
 const AppMovilPage = lazyNamed(() => import('@/modules/movil/AppMovilPage'), 'AppMovilPage');
 
 const RouteFallback: React.FC = () => (
-  <div className="flex items-center justify-center min-h-[55vh]">
-    <div className="flex flex-col items-center gap-3 text-slate-500">
-      <div className="w-8 h-8 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin" />
-      <span className="text-xs font-semibold tracking-wide uppercase">Cargando módulo...</span>
-    </div>
-  </div>
+  <TrazaLacLoader fullHeight showBrand label="Cargando módulo..." />
 );
 
-const queryClient = new QueryClient({
+const queryClient: QueryClient = new QueryClient({
+  mutationCache: new MutationCache({
+    onSuccess: () => {
+      queryClient.invalidateQueries();
+    },
+  }),
   defaultOptions: {
     queries: {
-      refetchOnWindowFocus: false,
+      refetchOnWindowFocus: true,
+      refetchOnMount: 'always',
+      refetchOnReconnect: true,
       retry: 1,
-      staleTime: 1000 * 60 * 5,
+      staleTime: 0,
     },
   },
 });
+
+registerLiveSyncQueryClient(queryClient);
 
 setOnLogoutListener(() => {
   queryClient.clear();
@@ -152,17 +169,18 @@ const HomeRedirect: React.FC = () => {
     (window.navigator as any)?.standalone === true
   );
 
-  const isMobileDevice = typeof window !== 'undefined' && (
-    window.innerWidth <= 768 ||
-    /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent)
-  );
+  const isMobileDevice = detectMobileDevice();
 
-  // Si se abre como PWA instalada en teléfono o es un chofer/conductor, siempre abrir la vista Móvil
-  if (isStandalonePwa || rol.includes('CHOFER') || rol.includes('CONDUCTOR')) {
+  // Solo redirigir automáticamente a /movil si es teléfono/tablet (PWA o navegador móvil) o chofer autenticado.
+  // En PC/laptop de escritorio sin sesión activa, SIEMPRE ir a /login.
+  if ((isStandalonePwa && isMobileDevice) || (isAuthenticated && (rol.includes('CHOFER') || rol.includes('CONDUCTOR')))) {
     return <Navigate to="/movil" replace />;
   }
   if (!isAuthenticated) {
-    if (tieneDispositivoValido || isMobileDevice) {
+    if (isMobileDevice && tieneDispositivoValido) {
+      return <Navigate to="/movil" replace />;
+    }
+    if (isMobileDevice) {
       return <Navigate to="/movil" replace />;
     }
     return <Navigate to="/login" replace />;
@@ -174,20 +192,27 @@ const DynamicAppIconSync: React.FC = () => {
   React.useEffect(() => {
     try {
       const savedLogo = localStorage.getItem('app_empresa_logo') || localStorage.getItem('movil_tenant_logo');
-      if (savedLogo) {
-        updateAppIcon(savedLogo);
+      const savedNombre = localStorage.getItem('app_empresa_nombre') || localStorage.getItem('movil_tenant_nombre') || undefined;
+      if (savedLogo || savedNombre) {
+        updateAppIcon(savedLogo || undefined, savedNombre);
       }
 
-      const hasToken = !!(localStorage.getItem('transporte_jwt_token') || localStorage.getItem('token'));
+      const hasToken = !!getAuthToken();
       if (!hasToken) return;
 
       apiClient.get<any>('/catalogos/empresa')
         .then((res) => {
           const logo = res.data?.logoUrl || res.data?.LogoUrl;
+          const nombre = res.data?.nombre || res.data?.nombreEmpresa || res.data?.Nombre;
           if (logo) {
             localStorage.setItem('app_empresa_logo', logo);
             localStorage.setItem('movil_tenant_logo', logo);
-            updateAppIcon(logo);
+          }
+          if (nombre) {
+            localStorage.setItem('app_empresa_nombre', nombre);
+          }
+          if (logo || nombre) {
+            updateAppIcon(logo, nombre);
           }
         })
         .catch(() => {});
@@ -202,13 +227,15 @@ export const App: React.FC = () => {
     <ErrorBoundary>
       <QueryClientProvider client={queryClient}>
         <DynamicAppIconSync />
-        <BrowserRouter>
+        <BrowserRouter useTransitions={false}>
           <SessionMonitor />
           <TenantModuleMonitor />
           <Suspense fallback={<RouteFallback />}>
             <Routes>
               <Route index element={<HomeRedirect />} />
               <Route path="/login" element={<LoginPage />} />
+              <Route path="/privacidad" element={<PrivacidadPage />} />
+              <Route path="/terminos" element={<TerminosPage />} />
               <Route path="/descargar-app" element={<DescargarAppPage />} />
               <Route path="/movil" element={<AppMovilPage />} />
               <Route path="/app" element={<AppMovilPage />} />
@@ -226,6 +253,7 @@ export const App: React.FC = () => {
                 <Route path="/viajes" element={<ProtectedRoute requiredTabId="viajes"><ViajesTicketsPage /></ProtectedRoute>} />
                 <Route path="/receptoria" element={<ProtectedRoute requiredTabId="receptoria" requiredTenantModule="MOD_RECEPTORIA"><ReceptoriaPage /></ProtectedRoute>} />
                 <Route path="/calidad-leche" element={<ProtectedRoute requiredTabId="calidad-leche" requiredTenantModule="MOD_CALIDAD_LECHE"><CalidadLechePage /></ProtectedRoute>} />
+                <Route path="/seguimiento-fincas" element={<ProtectedRoute requiredTabId="seguimiento-fincas"><SeguimientoFincasPage /></ProtectedRoute>} />
                 <Route path="/balance" element={<ProtectedRoute requiredTabId="balance"><BalanceLechePage /></ProtectedRoute>} />
                 <Route path="/evolucion-fincas" element={<ProtectedRoute requiredTabId="evolucion-fincas"><EvolucionFincasPage /></ProtectedRoute>} />
                 <Route path="/control-tanques" element={<ProtectedRoute requiredTabId="control-tanques" requiredTenantModule="MOD_CONTROL_TANQUES"><ControlTanquesPage /></ProtectedRoute>} />
@@ -256,6 +284,7 @@ export const App: React.FC = () => {
                 <Route path="/pagos-personal" element={<Navigate to="/pagos-nomina?tab=nomina" replace />} />
                 <Route path="/historial-pagos" element={<Navigate to="/pagos-nomina?tab=historial" replace />} />
                 <Route path="/administracion" element={<ProtectedRoute requiredTabId="administracion"><AdministracionGeneralPage /></ProtectedRoute>} />
+                <Route path="/gastos-operativos" element={<ProtectedRoute requiredTabId="gastos-operativos" requiredTenantModule="MOD_CONTROL_GASTOS"><GastosOperativosPage /></ProtectedRoute>} />
 
                 {/* Adelantos & Cobranzas */}
                 <Route path="/adelantos" element={<ProtectedRoute requiredTabId="adelantos" requiredTenantModule="MOD_LIQUIDACIONES"><AdelantosUnificadoPage /></ProtectedRoute>} />

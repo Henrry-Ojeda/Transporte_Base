@@ -1,17 +1,22 @@
 import React, { useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { seguimientoFincasApi, type CategoriaIncidenciaFincaDto } from '@/api/seguimientoFincas.api';
 
 export interface FotoEvidenciaItem {
   titulo: string;
   imagen: string;
 }
 
-const ETIQUETAS_RAPIDAS = [
-  'Foto del Tanque',
-  'Foto de la Manguera',
-  'Muestra de Leche',
-  'Estado del Ordeño',
-  'Otra Evidencia',
-];
+export function toggleEtiquetaEnObservacion(prev: string, tag: string): string {
+  const token = `[${tag}]`;
+  const clean = (prev || '').trim();
+  if (clean.toLowerCase().includes(token.toLowerCase())) {
+    return clean
+      .replace(new RegExp(`\\[${tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\]\\s*`, 'ig'), '')
+      .trim();
+  }
+  return clean ? `${token} ${clean}` : token;
+}
 
 export function parseFotosEvidencia(raw?: string | null): FotoEvidenciaItem[] {
   if (!raw || typeof raw !== 'string') return [];
@@ -68,17 +73,27 @@ interface EvidenciasFincaSectionProps {
   fotos: FotoEvidenciaItem[];
   onChange: (next: FotoEvidenciaItem[]) => void;
   onPreview?: (img: string) => void;
+  observacionActual?: string;
+  onToggleEtiquetaObservacion?: (tag: string) => void;
 }
 
 export const EvidenciasFincaSection: React.FC<EvidenciasFincaSectionProps> = ({
   fotos,
   onChange,
   onPreview,
+  observacionActual = '',
+  onToggleEtiquetaObservacion,
 }) => {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const inputCamRef = useRef<HTMLInputElement | null>(null);
-  const [etiquetaActiva, setEtiquetaActiva] = useState<string>('Foto del Tanque');
+  const [etiquetaActiva, setEtiquetaActiva] = useState<string>('Evidencia');
   const [procesando, setProcesando] = useState(false);
+
+  const { data: categoriasDinamicas = [] } = useQuery<CategoriaIncidenciaFincaDto[]>({
+    queryKey: ['seguimiento-fincas-categorias-activas'],
+    queryFn: () => seguimientoFincasApi.getCategorias(true),
+    staleTime: 1000 * 60 * 5,
+  });
 
   const handleFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
@@ -144,31 +159,41 @@ export const EvidenciasFincaSection: React.FC<EvidenciasFincaSectionProps> = ({
         Seleccione el tipo de evidencia antes de adjuntar (puede editar el título de cada foto para mostrar al propietario):
       </div>
 
-      {/* Etiquetas rápidas */}
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '10px' }}>
-        {ETIQUETAS_RAPIDAS.map((tag) => {
-          const active = etiquetaActiva === tag;
-          return (
-            <button
-              key={tag}
-              type="button"
-              onClick={() => setEtiquetaActiva(tag)}
-              style={{
-                fontSize: '11px',
-                fontWeight: 700,
-                padding: '4px 9px',
-                borderRadius: '999px',
-                border: active ? '1.5px solid #4f46e5' : '1px solid #cbd5e1',
-                background: active ? '#eef2ff' : '#ffffff',
-                color: active ? '#3730a3' : '#475569',
-                cursor: 'pointer',
-              }}
-            >
-              {tag}
-            </button>
-          );
-        })}
-      </div>
+      {/* Etiquetas rápidas dinámicas desde BD (TB_CATEGORIAS_INCIDENCIA_FINCA) */}
+      {categoriasDinamicas.length > 0 && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '10px' }}>
+          {categoriasDinamicas.map((cat) => {
+            const enObs = Boolean(
+              observacionActual && observacionActual.toLowerCase().includes(`[${cat.nombre.toLowerCase()}]`)
+            );
+            const active = etiquetaActiva === cat.nombre || enObs;
+            const color = cat.colorHex || '#4f46e5';
+            return (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => {
+                  setEtiquetaActiva(cat.nombre);
+                  onToggleEtiquetaObservacion?.(cat.nombre);
+                }}
+                style={{
+                  fontSize: '11px',
+                  fontWeight: 800,
+                  padding: '4px 9px',
+                  borderRadius: '999px',
+                  border: active ? `1.5px solid ${color}` : '1px solid #cbd5e1',
+                  background: active ? `${color}18` : '#ffffff',
+                  color: active ? color : '#475569',
+                  cursor: 'pointer',
+                }}
+              >
+                {enObs ? '✓ ' : ''}
+                {cat.nombre}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       <input
         ref={inputCamRef}

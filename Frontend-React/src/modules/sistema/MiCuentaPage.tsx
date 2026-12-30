@@ -3,6 +3,7 @@ import { User, Landmark, Clock, Eye, EyeOff, ShieldCheck } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Tabs } from '@/components/ui/Tabs';
 import { PerfilPage } from '@/modules/sistema/PerfilPage';
+import { TwoFactorSettingsCard } from '@/modules/sistema/TwoFactorSettingsCard';
 import { DatosBancariosPage } from '@/modules/sistema/DatosBancariosPage';
 import { TiempoSesionPage } from '@/modules/sistema/TiempoSesionPage';
 
@@ -48,7 +49,12 @@ export const MiCuentaPage: React.FC<MiCuentaPageProps> = ({ defaultTab = 'perfil
         />
       </div>
 
-      {tab === 'perfil' && <PerfilPage />}
+      {tab === 'perfil' && (
+        <>
+          <PerfilPage esIntegrado />
+          <TwoFactorSettingsCard />
+        </>
+      )}
 
       {tab === 'banco' && (
         <div>
@@ -82,7 +88,7 @@ export const MiCuentaPage: React.FC<MiCuentaPageProps> = ({ defaultTab = 'perfil
                   <EyeOff className="w-4 h-4" /> Ocultar Datos Bancarios
                 </button>
               </div>
-              <DatosBancariosPage />
+              <DatosBancariosPage esIntegrado />
             </div>
           )}
         </div>

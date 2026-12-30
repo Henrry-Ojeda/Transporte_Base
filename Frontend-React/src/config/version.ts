@@ -21,12 +21,12 @@ export interface VersionInfo {
 
 export const VERSION_DATA: VersionInfo = {
   major: 3,
-  minor: 94,
-  patch: 2,
-  tag: 'v3.94.2',
-  ultimaActualizacion: '2026-11-23',
-  tipoUltimoCambio: 'DISEÑO_LOGICA',
-  descripcion: 'Web Vergel & Carrillo v3.94.2: Página pública blanca /descargar-app para descargar APK v1.0.2 sin bloqueo de Custom Tab y exclusión de /downloads/ en Service Worker.',
+  minor: 114,
+  patch: 3,
+  tag: 'v3.114.3',
+  ultimaActualizacion: '2026-12-29',
+  tipoUltimoCambio: 'DISEÑO',
+  descripcion: 'v3.114.3: Fix global de posicionamiento de modales fixed (eliminado containing block en tzl-route-crossfade) + rediseño ejecutivo Carbono Fleet Pro en 2 columnas con createPortal para el modal Agregar Finca al Ticket en Web (centrado, sin recortes y con soporte Modo Claro/Oscuro).',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

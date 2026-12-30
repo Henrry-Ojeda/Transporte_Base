@@ -1,5 +1,7 @@
+import { formatFechaLocalYMD } from '@/utils/fechaLocal';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { createPortal } from 'react-dom';
+import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import apiClient from '@/api/client';
@@ -14,14 +16,17 @@ import Swal from 'sweetalert2';
 import { confirmDialog } from '@/lib/sweetalert';
 import * as XLSX from 'xlsx';
 import { useAuthStore } from '@/stores/authStore';
+import { useModulePermissions } from '@/hooks/useModulePermissions';
 import type { ControlRutaDto, FincaDto, CamionDto, CompaniaDto, DespachoCompaniaDto, PlanificacionRutaChoferDto } from '@/types';
 import { PlanificacionRutasChoferesPage } from './PlanificacionRutasChoferesPage';
 import { getTimestampParada, formatFechaHoraParada } from '@/utils/timelapseUtils';
-import { esReceptoriaPrincipal, getPermisosTipoLecheFinca } from '@/utils/procesoViaje';
+import { esReceptoriaPrincipal, getEstadoTipoLecheEnTicket, getPermisosTipoLecheFinca } from '@/utils/procesoViaje';
+import { buscarDuplicadoDiarioFincaLitros, normalizarTipoLeche } from '@/utils/recoleccionRules';
 import {
   EvidenciasFincaSection,
   EvidenciasGaleriaModal,
   parseFotosEvidencia,
+  toggleEtiquetaEnObservacion,
   type FotoEvidenciaItem,
 } from '@/components/common/EvidenciasFincaSection';
 
@@ -57,10 +62,13 @@ export const RecoleccionRutasPage: React.FC = () => {
   const queryClient = useQueryClient();
   const user = useAuthStore((state) => state.user);
   const hasBufala = useAuthStore((state) => state.hasTenantModule('MOD_LECHE_BUFALA'));
+  const hasPlanificacion = useAuthStore((state) => state.hasActionPermission('RUTAS_PLANIFICACION', 'VER'));
+  const { canCreate: canCreateRutas, canEdit: canEditRutas, canDelete: canDeleteRutas } = useModulePermissions('RUTAS');
+  const isAdminStore = useAuthStore((state) => state.isAdmin());
+  const isSuperAdmin = useAuthStore((state) => state.isSuperAdmin());
   const rol = user?.rol?.toUpperCase() || '';
-  const esAdminOSup = ['ADMIN', 'ADMINISTRADOR', 'SUPERVISOR', 'GERENTE', 'SUPERADMIN', 'SUPER_ADMIN'].includes(rol) || rol.includes('ADMIN');
-  const esChofer = rol === 'CHOFER';
-  const isSuperAdmin = ['SUPERADMIN', 'SUPER_ADMIN'].includes(rol);
+  const esAdminOSup = isAdminStore || canEditRutas || canDeleteRutas || hasPlanificacion;
+  const esChofer = !esAdminOSup && (rol === 'CHOFER' || rol === 'CONDUCTOR');
 
   // Fecha local real (evita saltos al día siguiente por UTC en horario nocturno)
   const hoyStr = (() => {
@@ -76,12 +84,14 @@ export const RecoleccionRutasPage: React.FC = () => {
   // 2) 'viajes': Control de Rutas & Camiones en Ruta / Tickets
   // 3) 'fincas': Detalle por Fincas (Historial / Buscador)
   const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const canAccessReceptoria = useAuthStore(
+    (s) => s.canAccessTab('receptoria') && s.hasTenantModule('MOD_RECEPTORIA')
+  );
+  const [menuMasivoAbierto, setMenuMasivoAbierto] = useState(false);
+  const [mostrarFinalizados, setMostrarFinalizados] = useState(false);
 
-  const [modoVista, setModoVista] = useState<'planificacion' | 'viajes' | 'fincas'>(() => {
-    const qVista = new URLSearchParams(window.location.search).get('vista');
-    if (qVista === 'viajes' || qVista === 'fincas' || qVista === 'planificacion') return qVista;
-    return 'viajes'; // Iniciar en viajes para ver tickets de inmediato o alternar a planificacion
-  });
+  const [modoVista, setModoVista] = useState<'planificacion' | 'viajes' | 'fincas'>('viajes');
   const [fechaFiltro, setFechaFiltro] = useState<string>(() => {
     const qFecha = new URLSearchParams(window.location.search).get('fecha');
     return qFecha || hoyStr;
@@ -89,7 +99,7 @@ export const RecoleccionRutasPage: React.FC = () => {
 
   // Sub-filtros en la vista de Rutas & Camiones
   const [filtroOrigenTicket, setFiltroOrigenTicket] = useState<'todos' | 'RUTA' | 'RECEPTORIA' | 'SALIDAS'>('todos');
-  const [filtroEstadoTicket, setFiltroEstadoTicket] = useState<'activos' | 'todos'>('activos');
+  const [filtroEstadoTicket, setFiltroEstadoTicket] = useState<'activos' | 'todos'>('todos');
   const [busquedaTexto, setBusquedaTexto] = useState<string>(() => {
     return new URLSearchParams(window.location.search).get('ticket') || '';
   });
@@ -105,7 +115,8 @@ export const RecoleccionRutasPage: React.FC = () => {
     if (pTicket) {
       setBusquedaTexto(pTicket);
       setModoVista('viajes');
-      setFiltroEstadoTicket('todos'); // Para asegurar que se muestre el ticket esté activo o finalizado
+      setFiltroEstadoTicket('todos');
+      setMostrarFinalizados(true);
     }
   }, [searchParams]);
 
@@ -298,6 +309,13 @@ export const RecoleccionRutasPage: React.FC = () => {
     fotosEvidencia: [] as FotoEvidenciaItem[],
   });
   const [fotoReciboModal, setFotoReciboModal] = useState<string | null>(null);
+  const [salidaValidarModal, setSalidaValidarModal] = useState<{
+    item: any;
+    litros: string;
+    obs: string;
+    foto: string;
+  } | null>(null);
+  const [validandoSalida, setValidandoSalida] = useState(false);
   const [evidenciasModal, setEvidenciasModal] = useState<{
     fincaNombre: string;
     propietarioNombre?: string;
@@ -598,7 +616,7 @@ export const RecoleccionRutasPage: React.FC = () => {
   const fecha90DiasAtrasStr = useMemo(() => {
     const d = new Date();
     d.setDate(d.getDate() - 90);
-    return d.toISOString().split('T')[0];
+    return formatFechaLocalYMD(d);
   }, []);
 
   const { data: reporteFincasPromedios = [] } = useQuery({
@@ -658,6 +676,7 @@ export const RecoleccionRutasPage: React.FC = () => {
       }
       toast.success(data.message || 'Viaje iniciado exitosamente');
       queryClient.invalidateQueries({ queryKey: ['rutas-viajes-hoy'] });
+      queryClient.invalidateQueries({ queryKey: ['planificaciones-choferes'] });
       setModalIniciarViaje(false);
       setFincasSeleccionadasIniciar([]);
       setFormIniciar({
@@ -764,6 +783,24 @@ export const RecoleccionRutasPage: React.FC = () => {
       const ltsDiferir = dto.esDiferido ? Number(dto.litrosDiferir || totalLts) : 0;
       if (dto.esDiferido && (ltsDiferir <= 0 || ltsDiferir > totalLts)) {
         throw new Error(`Los litros a diferir deben ser mayores a 0 y menores o iguales a ${totalLts} L`);
+      }
+      const fechaTarget = (dto.fecha || (viajeActivo.fecha ? viajeActivo.fecha.split('T')[0] : '') || fechaFiltro || hoyStr).split('T')[0];
+      const poolRegistrosDia = [
+        ...(Array.isArray(recolecciones) ? recolecciones : []),
+        ...Object.values(fincasTicketsMap || {}).flat(),
+      ];
+      const dupWeb = buscarDuplicadoDiarioFincaLitros(poolRegistrosDia as any[], {
+        fincaId: Number(dto.fincaId),
+        fecha: fechaTarget,
+        litros: totalLts,
+        tipoLeche: dto.tipoLeche,
+        esAcida: dto.esAcida,
+        excluirControlRutaIdMismaFinca: Number(viajeActivo.id),
+      });
+      if (dupWeb) {
+        throw new Error(
+          `Duplicado bloqueado: esta finca ya tiene un registro el ${fechaTarget} con exactamente ${totalLts.toLocaleString('es-VE')} L (${dupWeb.tipoDesc}) en ${dupWeb.ticketRef} (${dupWeb.choferNombre}). Puede recolectar la misma finca en otro turno (mañana/tarde), pero nunca con los mismos litros exactos el mismo día.`
+        );
       }
       const payload: any = {
         controlRutaId: viajeActivo.id,
@@ -1051,6 +1088,11 @@ export const RecoleccionRutasPage: React.FC = () => {
       if (filasValidas.length === 0) {
         throw new Error('Debes completar al menos una finca con sus litros recolectados.');
       }
+      const clavesLote = new Set<string>();
+      const poolRegistrosDia = [
+        ...(Array.isArray(recolecciones) ? recolecciones : []),
+        ...Object.values(fincasTicketsMap || {}).flat(),
+      ];
       for (let i = 0; i < filasValidas.length; i++) {
         const f = filasValidas[i];
         if (!f.fincaId || f.fincaId <= 0) {
@@ -1058,6 +1100,23 @@ export const RecoleccionRutasPage: React.FC = () => {
         }
         if (!f.litros || Number(f.litros) <= 0) {
           throw new Error(`La fila #${i + 1} debe tener una cantidad válida de litros.`);
+        }
+        const claveFila = `${Number(f.fincaId)}|${Math.round(Number(f.litros) * 100)}|${normalizarTipoLeche(f.tipoLeche)}|${f.esAcida ? 1 : 0}`;
+        if (clavesLote.has(claveFila)) {
+          throw new Error(`La fila #${i + 1} repite exactamente la misma finca, litros (${f.litros} L), tipo de leche y acidez dentro de esta carga del ${masivoFecha}.`);
+        }
+        clavesLote.add(claveFila);
+        const dupMasivo = buscarDuplicadoDiarioFincaLitros(poolRegistrosDia as any[], {
+          fincaId: Number(f.fincaId),
+          fecha: masivoFecha,
+          litros: Number(f.litros),
+          tipoLeche: f.tipoLeche,
+          esAcida: f.esAcida,
+        });
+        if (dupMasivo) {
+          throw new Error(
+            `Fila #${i + 1} bloqueada: esta finca ya tiene ${Number(f.litros).toLocaleString('es-VE')} L (${dupMasivo.tipoDesc}) el ${masivoFecha} en ${dupMasivo.ticketRef} (${dupMasivo.choferNombre}).`
+          );
         }
       }
       const litrosEfectivosRecibidos = masivoLitrosRecibidos !== '' && Number(masivoLitrosRecibidos) > 0
@@ -1103,7 +1162,7 @@ export const RecoleccionRutasPage: React.FC = () => {
       detenerCamara();
     },
     onError: (err: any) => {
-      toast.error(err.message || 'Error al guardar recolección masiva');
+      toast.error(err.response?.data?.message || err.message || 'Error al guardar recolección masiva');
     },
   });
 
@@ -1141,7 +1200,7 @@ export const RecoleccionRutasPage: React.FC = () => {
     const num = Number(str);
     if (!isNaN(num) && num > 30000 && num < 75000) {
       const date = new Date(Math.round((num - 25569) * 86400 * 1000));
-      return !isNaN(date.getTime()) ? date.toISOString().split('T')[0] : '';
+      return !isNaN(date.getTime()) ? formatFechaLocalYMD(date) : '';
     }
 
     // 2. Formato YYYY-MM-DD
@@ -1160,7 +1219,7 @@ export const RecoleccionRutasPage: React.FC = () => {
     const parsed = Date.parse(str);
     if (!isNaN(parsed)) {
       const d = new Date(parsed);
-      return !isNaN(d.getTime()) ? d.toISOString().split('T')[0] : '';
+      return !isNaN(d.getTime()) ? formatFechaLocalYMD(d) : '';
     }
 
     return '';
@@ -1666,6 +1725,24 @@ export const RecoleccionRutasPage: React.FC = () => {
       if (dto.esDiferido && (ltsDiferir <= 0 || ltsDiferir > totalLts)) {
         throw new Error(`Los litros a diferir deben ser mayores a 0 y menores o iguales a ${totalLts} L`);
       }
+      const fechaEdicion = (viajeActivo?.fecha ? viajeActivo.fecha.split('T')[0] : '') || fechaFiltro || hoyStr;
+      const poolRegistrosDia = [
+        ...(Array.isArray(recolecciones) ? recolecciones : []),
+        ...Object.values(fincasTicketsMap || {}).flat(),
+      ];
+      const dupEdit = buscarDuplicadoDiarioFincaLitros(poolRegistrosDia as any[], {
+        fincaId: Number(dto.fincaId),
+        fecha: fechaEdicion,
+        litros: totalLts,
+        tipoLeche: dto.tipoLeche,
+        esAcida: dto.esAcida,
+        excluirRutaId: Number(dto.id),
+      });
+      if (dupEdit) {
+        throw new Error(
+          `Duplicado bloqueado: esta finca ya tiene otro registro el ${fechaEdicion} con exactamente ${totalLts.toLocaleString('es-VE')} L (${dupEdit.tipoDesc}) en ${dupEdit.ticketRef} (${dupEdit.choferNombre}).`
+        );
+      }
       const res = await operacionesApi.editarRecoleccion(dto.id, {
         fincaId: dto.fincaId,
         litros: totalLts,
@@ -1699,7 +1776,7 @@ export const RecoleccionRutasPage: React.FC = () => {
       setModalEditarRecoleccion(false);
     },
     onError: (err: any) => {
-      toast.error(err.response?.data?.message || 'Error al actualizar recolección');
+      toast.error(err.response?.data?.message || err?.message || 'Error al actualizar recolección');
     },
   });
 
@@ -1998,19 +2075,53 @@ export const RecoleccionRutasPage: React.FC = () => {
     }
   };
 
+  const extraerFechaYmdTicket = (item?: any): string => {
+    const raw = item?.fecha ? String(item.fecha).split('T')[0] : '';
+    return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : fechaFiltro || hoyStr;
+  };
+
+  const formatearFechaCortaDMY = (ymd: string): string => {
+    const [y, m, d] = ymd.split('-');
+    return y && m && d ? `${d}/${m}/${y}` : ymd;
+  };
+
+  const irAReceptoriaConFecha = (item?: any) => {
+    if (!canAccessReceptoria) return;
+    const f = extraerFechaYmdTicket(item);
+    navigate(`/receptoria?fecha=${encodeURIComponent(f)}`);
+  };
+
   const enviarReceptoriaMutation = useMutation({
     mutationFn: (ticketId: number) => operacionesApi.enviarAReceptoria(ticketId, formReceptoria.observacion),
     onSuccess: (data) => {
-      Swal.fire({
-        icon: 'success',
-        title: '¡Despachado a Receptoría!',
-        text: data?.message || 'El viaje ha sido enviado a receptoría para pesaje y control.',
-        confirmButtonColor: '#d97706',
-        timer: 2800,
-        showConfirmButton: false,
-      });
+      const fechaTicketYmd = extraerFechaYmdTicket(viajeActivo);
       queryClient.invalidateQueries({ queryKey: ['rutas-viajes-hoy'] });
       setModalEnviarReceptoria(false);
+      if (canAccessReceptoria) {
+        Swal.fire({
+          icon: 'success',
+          title: '¡Despachado a Receptoría!',
+          text: data?.message || 'El viaje ha sido enviado a receptoría para pesaje y control.',
+          showCancelButton: true,
+          confirmButtonText: `🏭 Ir a Receptoría (${formatearFechaCortaDMY(fechaTicketYmd)})`,
+          cancelButtonText: 'Seguir en Rutas',
+          confirmButtonColor: '#2563eb',
+          cancelButtonColor: '#64748b',
+        }).then((res) => {
+          if (res.isConfirmed) {
+            navigate(`/receptoria?fecha=${encodeURIComponent(fechaTicketYmd)}`);
+          }
+        });
+      } else {
+        Swal.fire({
+          icon: 'success',
+          title: '¡Despachado a Receptoría!',
+          text: data?.message || 'El viaje ha sido enviado a receptoría para pesaje y control.',
+          confirmButtonColor: '#d97706',
+          timer: 2800,
+          showConfirmButton: false,
+        });
+      }
     },
     onError: (err: any) => {
       toast.error(err.response?.data?.message || 'Error al enviar a receptoría');
@@ -2033,17 +2144,35 @@ export const RecoleccionRutasPage: React.FC = () => {
       });
     },
     onSuccess: (data) => {
-      Swal.fire({
-        icon: 'success',
-        title: '¡Entrega Registrada Exitosamente!',
-        text: data?.message || 'Se registraron los despachos a compañía correctamente.',
-        confirmButtonColor: '#059669',
-        timer: 2800,
-        showConfirmButton: false,
-      });
+      const fechaTicketYmd = extraerFechaYmdTicket(viajeActivo);
       queryClient.invalidateQueries({ queryKey: ['rutas-viajes-hoy'] });
       queryClient.invalidateQueries({ queryKey: ['rutas-despachos-hoy'] });
       setModalEnviarCompania(false);
+      if (canAccessReceptoria) {
+        Swal.fire({
+          icon: 'success',
+          title: '¡Entrega Registrada Exitosamente!',
+          text: data?.message || 'Se registraron los despachos a compañía correctamente.',
+          showCancelButton: true,
+          confirmButtonText: `🏭 Ir a Receptoría (${formatearFechaCortaDMY(fechaTicketYmd)})`,
+          cancelButtonText: 'Seguir en Rutas',
+          confirmButtonColor: '#2563eb',
+          cancelButtonColor: '#64748b',
+        }).then((res) => {
+          if (res.isConfirmed) {
+            navigate(`/receptoria?fecha=${encodeURIComponent(fechaTicketYmd)}`);
+          }
+        });
+      } else {
+        Swal.fire({
+          icon: 'success',
+          title: '¡Entrega Registrada Exitosamente!',
+          text: data?.message || 'Se registraron los despachos a compañía correctamente.',
+          confirmButtonColor: '#059669',
+          timer: 2800,
+          showConfirmButton: false,
+        });
+      }
     },
     onError: (err: any) => {
       toast.error(err.response?.data?.message || 'Error al despachar a compañía');
@@ -2217,6 +2346,7 @@ export const RecoleccionRutasPage: React.FC = () => {
 
       return {
         id: d.id,
+        controlRutaId: d.controlRutaId,
         codigoTicket: String(d.id),
         fecha: d.fecha,
         camionPlaca: d.camionPlaca,
@@ -2233,6 +2363,7 @@ export const RecoleccionRutasPage: React.FC = () => {
         _litrosEntregados: d.litrosRecibidosCompania || d.litrosConfirmados || 0,
         _conductor: d.choferNombre || d.nombreConductor || 'Chofer Asignado',
         nombreCompania: d.nombreCompania || d.companiaNombre,
+        fotoReciboUrl: d.fotoReciboUrl || (d as any).fotoReciboCompania || '',
         esSalida,
         esConfirmado,
       };
@@ -2242,7 +2373,15 @@ export const RecoleccionRutasPage: React.FC = () => {
     if (filtroOrigenTicket === 'RUTA') combinados = normRutas;
     else if (filtroOrigenTicket === 'RECEPTORIA') combinados = normDespachos.filter((d) => !d.esSalida);
     else if (filtroOrigenTicket === 'SALIDAS') combinados = normDespachos.filter((d) => d.esSalida);
-    else combinados = [...normRutas, ...normDespachos];
+    else {
+      // Evitar duplicación visual: si un despacho a Receptoría ya está representado por su Ticket de Ruta (mismo controlRutaId)
+      // en normRutas, no renderizar una segunda tarjeta duplicada en la vista "Todos".
+      const rutaIdsEnVista = new Set(normRutas.map((r) => Number(r.id)).filter((id) => id > 0));
+      const despachosSinEspejo = normDespachos.filter(
+        (d) => d.esSalida || !d.controlRutaId || !rutaIdsEnVista.has(Number(d.controlRutaId))
+      );
+      combinados = [...normRutas, ...despachosSinEspejo];
+    }
 
     if (busquedaTexto.trim()) {
       const q = busquedaTexto.toLowerCase();
@@ -2505,17 +2644,10 @@ export const RecoleccionRutasPage: React.FC = () => {
       ? fincasTicketsMap[viajeTimelapse.id]
       : recolecciones.filter((r) => r.controlRutaId != null && Number(r.controlRutaId) === Number(viajeTimelapse.id));
 
-    // Identificar planificación asociada a este ticket (priorizando controlRutaId exacto y fecha)
-    const fechaViaje = String(viajeTimelapse.fecha || '').split('T')[0];
-    const planCorrespondiente =
-      planificaciones.find((p) => Number(p.controlRutaId) === Number(viajeTimelapse.id)) ||
-      planificaciones.find(
-        (p) =>
-          (!p.controlRutaId || Number(p.controlRutaId) <= 0) &&
-          String(p.fecha || '').split('T')[0] === fechaViaje &&
-          p.camionId === viajeTimelapse.camionId &&
-          (p.conductorId === viajeTimelapse.usuarioId || (viajeTimelapse as any).choferId === p.conductorId)
-      );
+    // Aislamiento estricto por ControlRutaId: NUNCA heredar fincas/planificaciones de otros tickets del mismo chofer en el mismo día
+    const planCorrespondiente = planificaciones.find(
+      (p) => Number(p.controlRutaId) === Number(viajeTimelapse.id)
+    );
 
     // REGLA FUNDAMENTAL: Solo las paradas con LITROS > 0 son RECOLECTADAS (VERDE)
     const paradasRecolectadas = paradasDelTicket.filter(
@@ -2553,41 +2685,73 @@ export const RecoleccionRutasPage: React.FC = () => {
     const idsRecolectadas = new Set(visitadas.map((v) => Number(v.fincaId || (v as any).FincaId)));
 
     // REGLA FUNDAMENTAL: PARADAS PENDIENTES (GRIS CON BOTÓN AGREGAR LITROS)
-    // Solo deben mostrarse las fincas asignadas a ESTE ticket.
-    // Las fincas que se sacaron de la planificación NO deben aparecer aquí (quedan libres para otro chofer).
-    let pendientes: any[] = [];
+    // Nunca se crean filas con 0 litros en BD: solo se registran fincas CON litros.
+    // Por eso las pendientes SIEMPRE se calculan desde el plan exacto del ticket (o sus rutas asignadas)
+    // descontando las fincas que ya fueron recolectadas (idsRecolectadas).
+    const pendientesMap = new Map<number, any>();
     if (!esFinalizado) {
-      if (paradasDelTicket.length > 0) {
-        // Prioridad absoluta: las paradas reales registradas en ESTE ticket (las mismas que muestra "Ver Paradas")
-        pendientes = paradasDelTicket
-          .filter((p) => Number(p.litros || (p as any).Litros || (p as any).litrosLeche || 0) <= 0 && !idsRecolectadas.has(Number(p.fincaId || (p as any).FincaId)))
-          .map((p) => {
-            const fId = Number(p.fincaId || (p as any).FincaId);
-            const fObj = fincas.find((f) => f.id === fId);
-            return {
-              id: fId,
-              nombre: p.fincaNombre || fObj?.nombre || `Finca #${fId}`,
-              propietario: p.propietarioNombre || fObj?.propietario || 'No especificado',
-              promedioLitrosDiarios: fObj?.promedioLitrosDiarios || (fObj as any)?.promedioLitros || 0,
-              tipoLeche: p.tipoLeche || fObj?.tipoLeche || 'VACA',
-            };
+      // 1. Si existen filas legacy con 0 litros en el ticket, incluirlas
+      for (const p of paradasDelTicket) {
+        const ltsP = Number(p.litros || (p as any).Litros || (p as any).litrosLeche || 0);
+        const fId = Number(p.fincaId || (p as any).FincaId);
+        if (ltsP <= 0 && fId > 0 && !idsRecolectadas.has(fId) && !pendientesMap.has(fId)) {
+          const fObj = fincas.find((f) => f.id === fId);
+          pendientesMap.set(fId, {
+            id: fId,
+            nombre: p.fincaNombre || fObj?.nombre || `Finca #${fId}`,
+            propietario: p.propietarioNombre || fObj?.propietario || 'No especificado',
+            promedioLitrosDiarios: fObj?.promedioLitrosDiarios || (fObj as any)?.promedioLitros || 0,
+            tipoLeche: p.tipoLeche || fObj?.tipoLeche || 'VACA',
           });
-      } else if (planCorrespondiente && Array.isArray(planCorrespondiente.listaFincasIds) && planCorrespondiente.listaFincasIds.length > 0) {
-        // Ticket recién planificado sin filas aún en TB_RUTAS_RECOLECCION: usar las fincas del plan exacto
-        pendientes = planCorrespondiente.listaFincasIds
-          .filter((fId) => !idsRecolectadas.has(fId))
-          .map((fId) => {
+        }
+      }
+
+      // 2. Plan explícito del ticket (Plan Fincas / Planificación Rutas-Choferes)
+      if (planCorrespondiente && Array.isArray(planCorrespondiente.listaFincasIds) && planCorrespondiente.listaFincasIds.length > 0) {
+        for (const fId of planCorrespondiente.listaFincasIds) {
+          if (fId > 0 && !idsRecolectadas.has(fId) && !pendientesMap.has(fId)) {
             const fObj = fincas.find((f) => f.id === fId);
-            return {
+            pendientesMap.set(fId, {
               id: fId,
               nombre: fObj?.nombre || `Finca #${fId}`,
               propietario: fObj?.propietario || fObj?.propietarioNombre || 'No especificado',
               promedioLitrosDiarios: fObj?.promedioLitrosDiarios || (fObj as any)?.promedioLitros || 0,
               tipoLeche: fObj?.tipoLeche || 'VACA',
-            };
-          });
+            });
+          }
+        }
+      } else if (parsedRutasActivas.length > 0) {
+        // 3. Sin plan personalizado: usar las fincas activas asignadas a las rutas logísticas del ticket
+        const rutasSet = new Set(parsedRutasActivas.map((id: number) => Number(id)));
+        const idsRutasFincas = new Set<number>();
+        for (const r of rutasLogistica) {
+          if (!rutasSet.has(Number(r.id))) continue;
+          const fincasArr = (r as any).fincas || (r as any).fincasAsignadas || [];
+          if (Array.isArray(fincasArr)) {
+            for (const item of fincasArr) {
+              const fid = typeof item === 'number' ? item : Number(item?.id ?? item?.fincaId ?? item?.FincaId ?? 0);
+              if (fid > 0) idsRutasFincas.add(fid);
+            }
+          }
+        }
+        for (const fObj of fincas) {
+          if (fObj.activo === false) continue;
+          const pertenece =
+            rutasSet.has(Number(fObj.rutaId || 0)) ||
+            idsRutasFincas.has(Number(fObj.id));
+          if (pertenece && !idsRecolectadas.has(Number(fObj.id)) && !pendientesMap.has(Number(fObj.id))) {
+            pendientesMap.set(Number(fObj.id), {
+              id: Number(fObj.id),
+              nombre: fObj.nombre || `Finca #${fObj.id}`,
+              propietario: fObj.propietario || fObj.propietarioNombre || 'No especificado',
+              promedioLitrosDiarios: fObj.promedioLitrosDiarios || (fObj as any)?.promedioLitros || 0,
+              tipoLeche: fObj.tipoLeche || 'VACA',
+            });
+          }
+        }
       }
     }
+    const pendientes: any[] = Array.from(pendientesMap.values());
 
     const totalLitrosCalculado = paradasConIntervalo.length > 0 ? paradasConIntervalo[paradasConIntervalo.length - 1].acumulado : 0;
     const totalLitros = totalLitrosCalculado > 0 ? totalLitrosCalculado : (viajeTimelapse.totalLitrosFinca || viajeTimelapse.totalLitrosReceptoria || 0);
@@ -2611,7 +2775,7 @@ export const RecoleccionRutasPage: React.FC = () => {
       esFinalizado,
       estaEnReceptoria,
       tieneRuta,
-      rutaNombre: nombresRutas || viajeTimelapse.rutaLogisticaNombre || (tieneRuta ? `Ruta #${viajeTimelapse.rutaLogisticaId}` : 'Modo Libre (Sin Ruta)'),
+      rutaNombre: nombresRutas || viajeTimelapse.rutasLogisticasNombres || viajeTimelapse.rutaLogisticaNombre || (tieneRuta ? `Ruta #${viajeTimelapse.rutaLogisticaId}` : 'LIBRE'),
       chofer: viajeTimelapse.choferNombre || viajeTimelapse.nombreConductor || 'Sin Asignar',
       camion: camionMatch ? `${camionMatch.placa} (${camionMatch.capacidadLitros.toLocaleString()} Lts)` : viajeTimelapse.camionPlaca || 'Cisterna',
       capacidadMax,
@@ -2621,44 +2785,56 @@ export const RecoleccionRutasPage: React.FC = () => {
       pendientes: esFinalizado ? [] : pendientes,
       totalParadasEstimadas: paradasConIntervalo.length + (esFinalizado ? 0 : pendientes.length),
     };
-  }, [viajeTimelapse, fincasTicketsMap, recolecciones, fincas, camiones, planificaciones]);
+  }, [viajeTimelapse, fincasTicketsMap, recolecciones, fincas, camiones, planificaciones, rutasLogistica]);
 
   const abrirTimelapse = async (viaje: ControlRutaDto) => {
+    setBusquedaTimelapse('');
     setViajeTimelapse(viaje);
     setModalTimelapse(true);
     await cargarFincasTicket(viaje.id);
   };
 
-  const handleAbrirReceptoria = (item: any) => {
+  const handleAbrirReceptoria = async (item: any) => {
+    let fincasT = fincasTicketsMap[item.id] || [];
+    if (!fincasT || fincasT.length === 0) {
+      fincasT = await cargarFincasTicket(item.id, true);
+    }
+    const fincasConLitros = (fincasT || []).filter((f: any) => Number(f.litros || f.Litros || 0) > 0);
+    const totalLts = fincasConLitros.reduce((a: number, f: any) => a + Number(f.litros || f.Litros || 0), 0);
+    if (fincasConLitros.length === 0 || totalLts <= 0) {
+      toast.error('No se puede enviar a Receptoría un ticket sin fincas ni litros asociados. Registra al menos una finca con litros primero.');
+      return;
+    }
     setViajeActivo(item);
     setFormReceptoria({ observacion: '' });
     setModalEnviarReceptoria(true);
   };
 
   const handleAbrirCompania = async (item: any) => {
-    setViajeActivo(item);
     let fincasT = fincasTicketsMap[item.id] || [];
     if (!fincasT || fincasT.length === 0) {
       fincasT = await cargarFincasTicket(item.id, true);
     }
-    const totalCamion = item._litrosRecogidos > 0 ? item._litrosRecogidos : fincasT.reduce((a: number, f: any) => a + Number(f.litros || f.Litros || 0), 0);
+    const fincasConLitros = (fincasT || []).filter((f: any) => Number(f.litros || f.Litros || 0) > 0);
+    const totalCamion = fincasConLitros.reduce((a: number, f: any) => a + Number(f.litros || f.Litros || 0), 0);
+    if (fincasConLitros.length === 0 || totalCamion <= 0) {
+      toast.error('No se puede despachar un ticket sin fincas ni litros asociados. Registra al menos una finca con litros primero.');
+      return;
+    }
+    setViajeActivo(item);
     const yaAsignado = item._litrosEntregados || 0;
     const faltante = Math.max(0, totalCamion - yaAsignado);
 
-    // Identificar compañías por defecto para Receptoría y Transporte (ej. COLONA, Campo Verde)
+    // Identificar compañías por defecto para Receptoría y Transporte
     const compRecep = companias.find((c) => {
       const nom = (c.nombre || '').toUpperCase();
       return nom.includes('RECEPTORIA') || nom.includes('RECEPTORÍA') || esReceptoriaPrincipal(c);
     });
 
     const compTranspDefault = companias.find((c) => {
-      const nom = (c.nombre || '').toUpperCase();
       const ts = Number((c as any).tipoServicioId || 1);
-      return ts === 2 || nom.includes('COLONA');
-    }) || companias.find((c) => {
-      const nom = (c.nombre || '').toUpperCase();
-      return !nom.includes('RECEPTORIA') && !nom.includes('RECEPTORÍA');
-    });
+      return ts === 2;
+    }) || companias.find((c) => !esReceptoriaPrincipal(c));
 
     // Detectar si alguna finca del ticket tiene compañía asignada
     let compTicketTranspId: number | undefined = undefined;
@@ -2993,7 +3169,7 @@ export const RecoleccionRutasPage: React.FC = () => {
     {
       header: 'ACCIONES',
       cell: (row) => {
-        const puedeEditar = esAdminOSup || row.puedeModificar !== false;
+        const puedeEditar = canEditRutas && (esAdminOSup || row.puedeModificar !== false);
         const esDiferido = Boolean(row.esDiferido);
 
         return (
@@ -3023,27 +3199,29 @@ export const RecoleccionRutasPage: React.FC = () => {
             )}
 
             {esDiferido ? (
-              <button
-                type="button"
-                onClick={() => handleRevertirDiferir(row)}
-                className="btn btn-xs btn-outline"
-                style={{
-                  padding: '4px 8px',
-                  fontSize: '11px',
-                  borderColor: '#fca5a5',
-                  color: '#dc2626',
-                  background: '#fef2f2',
-                  fontWeight: 800,
-                  borderRadius: '6px',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                  cursor: 'pointer',
-                }}
-                title="Revertir diferimiento y reintegrar a la recolección original"
-              >
-                <i className="fa-solid fa-rotate-left"></i> Revertir
-              </button>
+              puedeEditar && (
+                <button
+                  type="button"
+                  onClick={() => handleRevertirDiferir(row)}
+                  className="btn btn-xs btn-outline"
+                  style={{
+                    padding: '4px 8px',
+                    fontSize: '11px',
+                    borderColor: '#fca5a5',
+                    color: '#dc2626',
+                    background: '#fef2f2',
+                    fontWeight: 800,
+                    borderRadius: '6px',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    cursor: 'pointer',
+                  }}
+                  title="Revertir diferimiento y reintegrar a la recolección original"
+                >
+                  <i className="fa-solid fa-rotate-left"></i> Revertir
+                </button>
+              )
             ) : (
               puedeEditar && row.litros > 0 && (
                 <button
@@ -3070,7 +3248,7 @@ export const RecoleccionRutasPage: React.FC = () => {
               )
             )}
 
-            {esAdminOSup && row.litros > 0 && (
+            {canEditRutas && esAdminOSup && row.litros > 0 && (
               <button
                 type="button"
                 onClick={async () => {
@@ -3114,7 +3292,7 @@ export const RecoleccionRutasPage: React.FC = () => {
               </button>
             )}
 
-            {esAdminOSup && (
+            {canDeleteRutas && (
               <button
                 type="button"
                 onClick={async () => {
@@ -3158,321 +3336,183 @@ export const RecoleccionRutasPage: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* ========================================================================= */}
-      {/* ENCABEZADO Y KPIS SUPERIORES                                              */}
+      {/* ENCABEZADO LIMPIO (1 CTA PRINCIPAL + ACCESOS DISCRETOS)                   */}
       {/* ========================================================================= */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '14px' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
         <div>
-          <h2 style={{ fontSize: '22px', fontWeight: 800, color: '#0f172a', margin: 0, display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <span style={{ width: '38px', height: '38px', borderRadius: '10px', background: 'linear-gradient(135deg, #2563eb, #1d4ed8)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', boxShadow: '0 4px 10px rgba(37,99,235,0.25)' }}>
-              <i className="fa-solid fa-truck-moving" style={{ fontSize: '18px' }}></i>
+          <h2 style={{ fontSize: '20px', fontWeight: 800, color: '#0f172a', margin: 0, display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <span style={{ width: '34px', height: '34px', borderRadius: '9px', background: 'linear-gradient(135deg, #2563eb, #1d4ed8)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', boxShadow: '0 3px 8px rgba(37,99,235,0.22)' }}>
+              <i className="fa-solid fa-truck-moving" style={{ fontSize: '15px' }}></i>
             </span>
-            Control de Recolección & Flota Cisterna
+            Operación de Rutas en Vivo
           </h2>
-          <p style={{ margin: '4px 0 0 0', fontSize: '13px', color: '#64748b' }}>
-            Supervisión integral de viajes, camiones en ruta, recolección por circuito y trazabilidad de leche.
-          </p>
         </div>
 
-        <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
-          {isSuperAdmin && (
-            <>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => {
-                  setModalExcelMasivo(true);
-                  setFilasExcel([]);
-                  setValidacionExcel(null);
-                  setArchivoExcelNombre(null);
-                  if (fileInputExcelRef.current) fileInputExcelRef.current.value = '';
-                }}
-                style={{
-                  fontWeight: 800,
-                  fontSize: '13px',
-                  padding: '9px 18px',
-                  borderRadius: '9px',
-                  background: 'linear-gradient(135deg, #059669 0%, #10b981 100%)',
-                  border: 'none',
-                  boxShadow: '0 4px 14px rgba(16,185,129,0.35)',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '8px',
-                  color: '#ffffff',
-                  cursor: 'pointer',
-                }}
-                title="Importar Excel con FECHA, FINCA, LITROS, CONDUCTOR, OBSERVACION, ACIDA para crear tickets nuevos"
-              >
-                <i className="fa-solid fa-file-excel"></i> Importar Excel (Tickets Masivos)
-              </button>
-
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => abrirModalRutasMasivo()}
-                style={{
-                  fontWeight: 700,
-                  fontSize: '13px',
-                  padding: '9px 18px',
-                  borderRadius: '9px',
-                  background: 'linear-gradient(135deg, #4f46e5 0%, #2563eb 100%)',
-                  border: 'none',
-                  boxShadow: '0 4px 14px rgba(37,99,235,0.35)',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '8px',
-                  color: '#ffffff',
-                  cursor: 'pointer',
-                }}
-                title="Registro masivo rápido y escaneo por IA / OCR exclusivo para SuperAdmin"
-              >
-                <i className="fa-solid fa-bolt"></i> Carga Masiva / Escanear Foto
-              </button>
-            </>
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+          {hasPlanificacion && (
+            <button
+              type="button"
+              className="btn btn-outline"
+              onClick={() => navigate('/logistica?tab=planificacion')}
+              style={{ height: '36px', padding: '0 12px', fontSize: '12px', fontWeight: 700, borderRadius: '8px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+              title="Ir a Planificación de Flota en Logística"
+            >
+              <i className="fa-solid fa-calendar-check text-blue-600"></i> Planificación <i className="fa-solid fa-arrow-up-right-from-square text-[10px] opacity-60"></i>
+            </button>
           )}
           <button
             type="button"
-            className="btn btn-primary"
-            onClick={() => setModoVista('planificacion')}
-            style={{
-              fontWeight: 800,
-              fontSize: '13px',
-              padding: '9px 18px',
-              borderRadius: '9px',
-              background: 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)',
-              border: 'none',
-              boxShadow: '0 4px 12px rgba(37,99,235,0.3)',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '8px',
-              color: '#ffffff',
-              cursor: 'pointer',
-            }}
-          >
-            <i className="fa-solid fa-calendar-check"></i> Planificar Flota (15 Días)
-          </button>
-          <button
-            type="button"
             className="btn btn-outline"
-            onClick={abrirModalIniciarViaje}
-            style={{
-              fontWeight: 700,
-              fontSize: '12.5px',
-              padding: '8px 14px',
-              borderRadius: '9px',
-              background: '#ffffff',
-              border: '1.5px solid #cbd5e1',
-              color: '#334155',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              cursor: 'pointer',
-            }}
-            title="Iniciar ticket rápido de recolección sin planificación previa"
+            onClick={() => navigate('/viajes')}
+            style={{ height: '36px', padding: '0 12px', fontSize: '12px', fontWeight: 700, borderRadius: '8px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+            title="Auditar o editar tickets cerrados e historial de fincas en Control de Viajes"
           >
-            <i className="fa-solid fa-bolt" style={{ color: '#f59e0b' }}></i> Viaje Rápido
+            <i className="fa-solid fa-clock-rotate-left text-slate-500"></i> Control de Viajes <i className="fa-solid fa-arrow-up-right-from-square text-[10px] opacity-60"></i>
           </button>
+
+          {isSuperAdmin && (
+            <div style={{ position: 'relative' }}>
+              <button
+                type="button"
+                className="btn btn-outline"
+                onClick={() => setMenuMasivoAbierto((v) => !v)}
+                style={{ height: '36px', padding: '0 12px', fontSize: '12px', fontWeight: 700, borderRadius: '8px', display: 'inline-flex', alignItems: 'center', gap: '6px', borderColor: '#cbd5e1' }}
+              >
+                <i className="fa-solid fa-bolt text-indigo-600"></i> Carga Masiva <i className="fa-solid fa-chevron-down text-[10px]"></i>
+              </button>
+              {menuMasivoAbierto && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    right: 0,
+                    top: '40px',
+                    zIndex: 40,
+                    minWidth: '230px',
+                    background: '#ffffff',
+                    border: '1px solid #e2e8f0',
+                    borderRadius: '10px',
+                    boxShadow: '0 10px 25px rgba(15,23,42,0.14)',
+                    padding: '6px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '4px',
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuMasivoAbierto(false);
+                      setModalExcelMasivo(true);
+                      setFilasExcel([]);
+                      setValidacionExcel(null);
+                      setArchivoExcelNombre(null);
+                      if (fileInputExcelRef.current) fileInputExcelRef.current.value = '';
+                    }}
+                    style={{ textAlign: 'left', padding: '8px 10px', borderRadius: '7px', border: 'none', background: 'transparent', fontSize: '12.5px', fontWeight: 700, color: '#065f46', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px' }}
+                  >
+                    <i className="fa-solid fa-file-excel text-emerald-600"></i> Importar Excel (Tickets)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuMasivoAbierto(false);
+                      abrirModalRutasMasivo();
+                    }}
+                    style={{ textAlign: 'left', padding: '8px 10px', borderRadius: '7px', border: 'none', background: 'transparent', fontSize: '12.5px', fontWeight: 700, color: '#1e3a8a', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px' }}
+                  >
+                    <i className="fa-solid fa-camera text-indigo-600"></i> Carga Masiva / Escanear Foto
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {canCreateRutas && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={abrirModalIniciarViaje}
+              style={{
+                height: '36px',
+                padding: '0 16px',
+                fontWeight: 800,
+                fontSize: '13px',
+                borderRadius: '9px',
+                background: 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)',
+                border: 'none',
+                color: '#ffffff',
+                boxShadow: '0 4px 12px rgba(37,99,235,0.28)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                cursor: 'pointer',
+              }}
+            >
+              <i className="fa-solid fa-plus"></i> Iniciar Viaje
+            </button>
+          )}
         </div>
       </div>
 
-      {/* METRICAS KPI DE FLOTA */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '14px' }}>
-        <div className="content-card" style={{ padding: '16px 18px', borderLeft: '4px solid #2563eb', borderRadius: '12px' }}>
-          <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 700, textTransform: 'uppercase' }}>Viajes Operativos</span>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginTop: '6px' }}>
-            <span style={{ fontSize: '24px', fontWeight: 800, color: '#0f172a' }}>{kpisFlota.totalViajes}</span>
-            <span className="badge" style={{ background: '#eff6ff', color: '#1d4ed8', fontWeight: 700, fontSize: '11px' }}>
-              Fecha: {fechaFiltro}
-            </span>
+      {/* FRANJA EJECUTIVA COMPACTA DE 4 KPIS */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))', gap: '10px' }}>
+        <div className="content-card" style={{ padding: '10px 14px', borderLeft: '4px solid #2563eb', borderRadius: '10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div>
+            <span style={{ fontSize: '10.5px', color: '#64748b', fontWeight: 700, textTransform: 'uppercase', display: 'block' }}>Viajes del Día</span>
+            <span style={{ fontSize: '20px', fontWeight: 900, color: '#0f172a' }}>{kpisFlota.totalViajes}</span>
           </div>
+          <span className="badge" style={{ background: '#eff6ff', color: '#1d4ed8', fontWeight: 700, fontSize: '10.5px' }}>{fechaFiltro}</span>
         </div>
 
-        <div className="content-card" style={{ padding: '16px 18px', borderLeft: '4px solid #10b981', borderRadius: '12px' }}>
-          <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 700, textTransform: 'uppercase' }}>Cisternas en Ruta</span>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginTop: '6px' }}>
-            <span style={{ fontSize: '24px', fontWeight: 800, color: '#059669' }}>{kpisFlota.activosEnRuta}</span>
-            <span className="badge" style={{ background: '#ecfdf5', color: '#047857', fontWeight: 700, fontSize: '11px' }}>
-              En recolección
-            </span>
+        <div className="content-card" style={{ padding: '10px 14px', borderLeft: '4px solid #10b981', borderRadius: '10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div>
+            <span style={{ fontSize: '10.5px', color: '#64748b', fontWeight: 700, textTransform: 'uppercase', display: 'block' }}>En Operación</span>
+            <span style={{ fontSize: '20px', fontWeight: 900, color: '#059669' }}>{kpisFlota.activosEnRuta}</span>
           </div>
+          <span className="badge" style={{ background: '#ecfdf5', color: '#047857', fontWeight: 700, fontSize: '10.5px' }}>Activos</span>
         </div>
 
-        <div className="content-card" style={{ padding: '16px 18px', borderLeft: '4px solid #0284c7', borderRadius: '12px' }}>
-          <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 700, textTransform: 'uppercase' }}>Litros Recogidos Campo</span>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginTop: '6px' }}>
-            <span style={{ fontSize: '24px', fontWeight: 800, color: '#0284c7' }}>{kpisFlota.totalRecogido.toLocaleString()} L</span>
-            <span style={{ fontSize: '11.5px', color: '#64748b' }}>{recolecciones.length} paradas</span>
+        <div className="content-card" style={{ padding: '10px 14px', borderLeft: '4px solid #0284c7', borderRadius: '10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div>
+            <span style={{ fontSize: '10.5px', color: '#64748b', fontWeight: 700, textTransform: 'uppercase', display: 'block' }}>Recogido Campo</span>
+            <span style={{ fontSize: '20px', fontWeight: 900, color: '#0284c7' }}>{kpisFlota.totalRecogido.toLocaleString()} L</span>
           </div>
+          <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 600 }}>{recolecciones.length} paradas</span>
         </div>
 
-        <div className="content-card" style={{ padding: '16px 18px', borderLeft: '4px solid #9333ea', borderRadius: '12px' }}>
-          <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 700, textTransform: 'uppercase' }}>Litros Despachados</span>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginTop: '6px' }}>
-            <span style={{ fontSize: '24px', fontWeight: 800, color: '#7e22ce' }}>{kpisFlota.totalDespachado.toLocaleString()} L</span>
-            <span style={{ fontSize: '11.5px', color: '#64748b' }}>{despachos.length} despachos</span>
+        <div className="content-card" style={{ padding: '10px 14px', borderLeft: '4px solid #9333ea', borderRadius: '10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div>
+            <span style={{ fontSize: '10.5px', color: '#64748b', fontWeight: 700, textTransform: 'uppercase', display: 'block' }}>Despachado</span>
+            <span style={{ fontSize: '20px', fontWeight: 900, color: '#7e22ce' }}>{kpisFlota.totalDespachado.toLocaleString()} L</span>
           </div>
+          <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 600 }}>{despachos.length} desp.</span>
         </div>
       </div>
 
-      {/* ========================================================================= */}
-      {/* BARRA DE NAVEGACIÓN ENTRE VISTAS (2 PESTAÑAS: TICKETS & DETALLE FINCAS)     */}
-      {/* ========================================================================= */}
+      {/* BARRA DE FECHA OPERATIVA Y SEMANA (SIN PESTAÑAS DUPLICADAS) */}
       <div
         className="content-card"
         style={{
-          padding: '10px 16px',
-          borderRadius: '12px',
+          padding: '8px 14px',
+          borderRadius: '10px',
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
           flexWrap: 'wrap',
-          gap: '12px',
-          boxShadow: '0 2px 8px rgba(0,0,0,0.04)',
+          gap: '10px',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-          <span style={{ fontSize: '12px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', marginRight: '4px' }}>
-            <i className="fa-solid fa-layer-group" style={{ color: '#4f46e5', marginRight: '4px' }}></i>
-            Vista Operativa:
-          </span>
-          <div
-            className="vista-operativa-switcher"
-            style={{
-              display: 'inline-flex',
-              background: '#f1f5f9',
-              padding: '3px',
-              borderRadius: '10px',
-              border: '1px solid #e2e8f0',
-              gap: '4px',
-            }}
-          >
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => cambiarModoVista('planificacion')}
-              style={{
-                minHeight: '38px',
-                height: 'auto',
-                padding: '6px 14px',
-                borderRadius: '7px',
-                border: 'none',
-                fontSize: '12px',
-                fontWeight: modoVista === 'planificacion' ? 800 : 600,
-                background: modoVista === 'planificacion' ? '#ffffff' : 'transparent',
-                color: modoVista === 'planificacion' ? '#2563eb' : '#64748b',
-                boxShadow: modoVista === 'planificacion' ? '0 2px 6px rgba(0,0,0,0.08)' : 'none',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '6px',
-                cursor: 'pointer',
-                textAlign: 'center',
-              }}
-            >
-              <i className="fa-solid fa-calendar-check" style={{ color: modoVista === 'planificacion' ? '#2563eb' : '#64748b', flexShrink: 0 }}></i>
-              <span>
-                <span className="hidden sm:inline">1. </span>Planificación Flota
-              </span>
-              <span
-                className="badge"
-                style={{
-                  background: modoVista === 'planificacion' ? '#eff6ff' : '#e2e8f0',
-                  color: modoVista === 'planificacion' ? '#1d4ed8' : '#475569',
-                  fontSize: '11px',
-                  padding: '2px 7px',
-                  borderRadius: '10px',
-                  fontWeight: 800,
-                  flexShrink: 0,
-                }}
-              >
-                {planificaciones.length > 0 ? `${planificaciones.length} Cisternas` : '15 Días'}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => cambiarModoVista('viajes')}
-              style={{
-                minHeight: '38px',
-                height: 'auto',
-                padding: '6px 12px',
-                borderRadius: '7px',
-                border: 'none',
-                fontSize: '12px',
-                fontWeight: modoVista === 'viajes' ? 800 : 600,
-                background: modoVista === 'viajes' ? '#ffffff' : 'transparent',
-                color: modoVista === 'viajes' ? '#1e293b' : '#64748b',
-                boxShadow: modoVista === 'viajes' ? '0 2px 6px rgba(0,0,0,0.08)' : 'none',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '6px',
-                cursor: 'pointer',
-                textAlign: 'center',
-              }}
-            >
-              <i className="fa-solid fa-truck-moving" style={{ color: modoVista === 'viajes' ? '#2563eb' : '#64748b', flexShrink: 0 }}></i>
-              <span>
-                <span className="hidden sm:inline">2. </span>Control Rutas & Camiones
-              </span>
-              <span
-                className="badge"
-                style={{
-                  background: modoVista === 'viajes' ? '#eff6ff' : '#e2e8f0',
-                  color: modoVista === 'viajes' ? '#1d4ed8' : '#475569',
-                  fontSize: '11px',
-                  padding: '2px 7px',
-                  borderRadius: '10px',
-                  fontWeight: 800,
-                  flexShrink: 0,
-                }}
-              >
-                {viajesFiltrados.length}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => cambiarModoVista('fincas')}
-              style={{
-                minHeight: '38px',
-                height: 'auto',
-                padding: '6px 12px',
-                borderRadius: '7px',
-                border: 'none',
-                fontSize: '12px',
-                fontWeight: modoVista === 'fincas' ? 800 : 600,
-                background: modoVista === 'fincas' ? '#ffffff' : 'transparent',
-                color: modoVista === 'fincas' ? '#1e293b' : '#64748b',
-                boxShadow: modoVista === 'fincas' ? '0 2px 6px rgba(0,0,0,0.08)' : 'none',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '6px',
-                cursor: 'pointer',
-                textAlign: 'center',
-              }}
-            >
-              <i className="fa-solid fa-list-check" style={{ color: modoVista === 'fincas' ? '#2563eb' : '#64748b', flexShrink: 0 }}></i>
-              <span>
-                <span className="hidden sm:inline">3. </span>Detalle Fincas<span className="hidden md:inline"> (Historial)</span>
-              </span>
-              <span
-                className="badge"
-                style={{
-                  background: modoVista === 'fincas' ? '#eff6ff' : '#e2e8f0',
-                  color: modoVista === 'fincas' ? '#1d4ed8' : '#475569',
-                  fontSize: '11px',
-                  padding: '2px 7px',
-                  borderRadius: '10px',
-                  fontWeight: 800,
-                  flexShrink: 0,
-                }}
-              >
-                {filtroDetalleChoferId || filtroDetalleFincaId ? `${recoleccionesFiltradas.length}/${recoleccionesFiltradas.length}` : recoleccionesFiltradas.length}
-              </span>
-            </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <div style={{ position: 'relative', width: '230px' }}>
+            <i className="fa-solid fa-magnifying-glass" style={{ position: 'absolute', left: '10px', top: '10px', color: '#94a3b8', fontSize: '12px' }}></i>
+            <input
+              type="text"
+              placeholder="Buscar chofer, camión, ticket..."
+              value={busquedaTexto}
+              onChange={(e) => setBusquedaTexto(e.target.value)}
+              className="form-input"
+              style={{ height: '32px', paddingLeft: '28px', fontSize: '12px', borderRadius: '7px' }}
+            />
           </div>
         </div>
 
@@ -3625,56 +3665,15 @@ export const RecoleccionRutasPage: React.FC = () => {
               </button>
             </div>
 
-            {/* Buscador de texto y filtro Activos vs Histórico */}
+            {/* Resumen rápido Activos vs Finalizados */}
             <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-              <div style={{ position: 'relative', width: '220px' }}>
-                <i className="fa-solid fa-magnifying-glass" style={{ position: 'absolute', left: '10px', top: '10px', color: '#94a3b8', fontSize: '12px' }}></i>
-                <input
-                  type="text"
-                  placeholder="Buscar chofer, cisterna, ticket..."
-                  value={busquedaTexto}
-                  onChange={(e) => setBusquedaTexto(e.target.value)}
-                  className="form-input"
-                  style={{ height: '32px', paddingLeft: '28px', fontSize: '12px', borderRadius: '7px' }}
-                />
-              </div>
-
-              <div style={{ display: 'flex', gap: '4px', background: '#f1f5f9', padding: '3px', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
-                <button
-                  type="button"
-                  onClick={() => setFiltroEstadoTicket('activos')}
-                  style={{
-                    border: 'none',
-                    padding: '4px 10px',
-                    borderRadius: '6px',
-                    fontSize: '11.5px',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    background: filtroEstadoTicket === 'activos' ? '#ffffff' : 'transparent',
-                    color: filtroEstadoTicket === 'activos' ? '#059669' : '#64748b',
-                    boxShadow: filtroEstadoTicket === 'activos' ? '0 1px 3px rgba(0,0,0,0.06)' : 'none',
-                  }}
-                >
-                  Solo En Ruta / Activos
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFiltroEstadoTicket('todos')}
-                  style={{
-                    border: 'none',
-                    padding: '4px 10px',
-                    borderRadius: '6px',
-                    fontSize: '11.5px',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    background: filtroEstadoTicket === 'todos' ? '#ffffff' : 'transparent',
-                    color: filtroEstadoTicket === 'todos' ? '#1d4ed8' : '#64748b',
-                    boxShadow: filtroEstadoTicket === 'todos' ? '0 1px 3px rgba(0,0,0,0.06)' : 'none',
-                  }}
-                >
-                  Histórico Completo
-                </button>
-              </div>
+              <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#059669', background: '#ecfdf5', border: '1px solid #a7f3d0', padding: '4px 10px', borderRadius: '7px' }}>
+                <i className="fa-solid fa-circle-play mr-1"></i>
+                En Operación: {ticketsCombinados.filter((it: any) => {
+                  const esR = it._tipoTicket === 'RUTA';
+                  return !(it.estado === 'FINALIZADO' || it.estado === 'CERRADO' || it.estado === 'CUADRADO' || it.estado === 'ENTREGADO' || it.estado === 'AUDITADO' || it.estadoProceso === 'CERRADO' || it.estadoProceso === 'FINALIZADO' || it.procesoActualId === 4 || (!esR && it.esConfirmado));
+                }).length}
+              </span>
             </div>
           </div>
 
@@ -3716,34 +3715,60 @@ export const RecoleccionRutasPage: React.FC = () => {
             }
           `}</style>
 
-          {/* GRID / TABLA DE TICKETS / CAMIONES EN RUTA */}
-          {ticketsCombinados.length === 0 ? (
-            <div className="content-card" style={{ padding: '48px 20px', textAlign: 'center', color: '#94a3b8' }}>
-              <i className="fa-solid fa-truck-moving" style={{ fontSize: '38px', color: '#0284c7', marginBottom: '12px', display: 'block' }}></i>
-              <h4 style={{ color: '#1e293b', fontSize: '16px', margin: '0 0 6px 0', fontWeight: 700 }}>
-                No hay viajes o camiones registrados para esta fecha ({fechaFiltro})
+          {/* GRID / TABLA DE TICKETS: ACTIVOS ARRIBA + FINALIZADOS EN ACORDEÓN COMPACTO ABAJO */}
+          {(() => {
+            const esTicketFinalizadoFn = (it: any) => {
+              const esR = it._tipoTicket === 'RUTA';
+              return (
+                it.estado === 'FINALIZADO' ||
+                it.estado === 'CERRADO' ||
+                it.estado === 'CUADRADO' ||
+                it.estado === 'ENTREGADO' ||
+                it.estado === 'AUDITADO' ||
+                it.estadoProceso === 'CERRADO' ||
+                it.estadoProceso === 'FINALIZADO' ||
+                it.procesoActualId === 4 ||
+                (!esR && it.esConfirmado)
+              );
+            };
+            const ticketsActivosLista = ticketsCombinados.filter((it: any) => !esTicketFinalizadoFn(it));
+            const ticketsFinalizadosLista = ticketsCombinados.filter((it: any) => esTicketFinalizadoFn(it));
+
+            return (
+              <>
+          {ticketsActivosLista.length === 0 ? (
+            <div className="content-card" style={{ padding: '32px 20px', textAlign: 'center', color: '#94a3b8' }}>
+              <i className="fa-solid fa-truck-moving" style={{ fontSize: '32px', color: '#0284c7', marginBottom: '10px', display: 'block' }}></i>
+              <h4 style={{ color: '#1e293b', fontSize: '15px', margin: '0 0 6px 0', fontWeight: 700 }}>
+                {ticketsFinalizadosLista.length > 0
+                  ? `Todos los viajes del ${fechaFiltro} están finalizados`
+                  : `No hay viajes en operación para esta fecha (${fechaFiltro})`}
               </h4>
-              <p style={{ color: '#64748b', fontSize: '13px', margin: '0 0 16px 0' }}>
-                Inicia un nuevo viaje de recolección para comenzar a registrar cargas en fincas.
+              <p style={{ color: '#64748b', fontSize: '12.5px', margin: '0 0 14px 0' }}>
+                {ticketsFinalizadosLista.length > 0
+                  ? 'Puedes consultarlos en el bloque colapsable de Finalizados abajo o auditarlos en Control de Viajes.'
+                  : 'Inicia un nuevo viaje de recolección para comenzar a registrar cargas en fincas.'}
               </p>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={abrirModalIniciarViaje}
-                style={{
-                  fontWeight: 700,
-                  background: 'linear-gradient(135deg, #10b981, #059669)',
-                  border: 'none',
-                  padding: '8px 18px',
-                  borderRadius: '8px',
-                }}
-              >
-                <i className="fa-solid fa-plus-circle"></i> Iniciar Nuevo Viaje / Ticket
-              </button>
+              {canCreateRutas && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={abrirModalIniciarViaje}
+                  style={{
+                    fontWeight: 700,
+                    background: 'linear-gradient(135deg, #10b981, #059669)',
+                    border: 'none',
+                    padding: '8px 18px',
+                    borderRadius: '8px',
+                  }}
+                >
+                  <i className="fa-solid fa-plus-circle"></i> Iniciar Nuevo Viaje / Ticket
+                </button>
+              )}
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              {ticketsCombinados.map((item: any) => {
+              {ticketsActivosLista.map((item: any) => {
                 const esRuta = item._tipoTicket === 'RUTA';
                 const esFinalizado =
                   item.estado === 'FINALIZADO' ||
@@ -3758,12 +3783,10 @@ export const RecoleccionRutasPage: React.FC = () => {
 
                 const esAbierto = !esFinalizado && (item.estado === 'ABIERTO' || item.procesoActualId === 1);
                 const esMiTicket = item.usuarioId === user?.id || item.conductorId === user?.id || (item as any).choferId === user?.id;
-                const tieneRutaLogistica = Boolean((item.rutaLogisticaId && item.rutaLogisticaId > 0) || item.rutaLogisticaNombre || item.rutaNombre);
+                const tieneRutaLogistica = Boolean((item.rutaLogisticaId && item.rutaLogisticaId > 0) || item.rutasLogisticasNombres || item.rutaLogisticaNombre || item.rutaNombre);
+                // Aislamiento estricto por ControlRutaId: nunca mezclar fincas del ticket anterior del mismo chofer
                 const planCorrespondiente = planificaciones.find(
-                  (p) =>
-                    p.controlRutaId === item.id ||
-                    (p.camionId === item.camionId &&
-                      (p.conductorId === item.usuarioId || p.conductorId === item.conductorId || (item as any).choferId === p.conductorId))
+                  (p) => Number(p.controlRutaId) === Number(item.id)
                 );
 
                 const fincasTicketRaw = esRuta
@@ -3772,7 +3795,72 @@ export const RecoleccionRutasPage: React.FC = () => {
                       : recolecciones.filter((r) => r.controlRutaId != null && Number(r.controlRutaId) === Number(item.id)))
                   : [];
 
-                const fincasTicket = [...fincasTicketRaw].sort((a: any, b: any) => {
+                // Fincas pendientes asignadas al ticket desde Planificación o desde sus Rutas Logísticas (sin crear filas 0L en BD)
+                const fincasPendientesPlan: any[] = [];
+                if (esRuta && !esFinalizado) {
+                  const idsYaEnTicket = new Set(
+                    fincasTicketRaw.map((r: any) => Number(r.fincaId || r.FincaId || 0)).filter((x: number) => x > 0)
+                  );
+                  const parsedRutasTicket = (() => {
+                    const obs = String(item.observacion || '');
+                    const match = obs.match(/\[RUTAS:([^\]]+)\]/);
+                    if (match) {
+                      return match[1].split(',').map((idStr: string) => Number(idStr.trim())).filter((x: number) => x > 0);
+                    }
+                    return item.rutaLogisticaId && Number(item.rutaLogisticaId) > 0 ? [Number(item.rutaLogisticaId)] : [];
+                  })();
+
+                  if (planCorrespondiente && Array.isArray(planCorrespondiente.listaFincasIds) && planCorrespondiente.listaFincasIds.length > 0) {
+                    for (const fIdPlan of planCorrespondiente.listaFincasIds) {
+                      const fid = Number(fIdPlan);
+                      if (fid > 0 && !idsYaEnTicket.has(fid)) {
+                        idsYaEnTicket.add(fid);
+                        const fObj = fincas.find((fx) => Number(fx.id) === fid);
+                        fincasPendientesPlan.push({
+                          id: -fid,
+                          fincaId: fid,
+                          fincaNombre: fObj?.nombre || `Finca #${fid}`,
+                          propietarioNombre: fObj?.propietario || fObj?.propietarioNombre || 'Productor',
+                          tipoLeche: fObj?.tipoLeche || 'VACA',
+                          litros: 0,
+                          _esPendientePlan: true,
+                        });
+                      }
+                    }
+                  } else if (parsedRutasTicket.length > 0) {
+                    const rutasSetTicket = new Set(parsedRutasTicket);
+                    const idsRutasFincasTicket = new Set<number>();
+                    for (const rl of rutasLogistica) {
+                      if (!rutasSetTicket.has(Number(rl.id))) continue;
+                      const fincasArr = (rl as any).fincas || (rl as any).fincasAsignadas || [];
+                      if (Array.isArray(fincasArr)) {
+                        for (const it of fincasArr) {
+                          const fid = typeof it === 'number' ? it : Number(it?.id ?? it?.fincaId ?? it?.FincaId ?? 0);
+                          if (fid > 0) idsRutasFincasTicket.add(fid);
+                        }
+                      }
+                    }
+                    for (const fObj of fincas) {
+                      if (fObj.activo === false) continue;
+                      const fid = Number(fObj.id);
+                      const pertenece = rutasSetTicket.has(Number(fObj.rutaId || 0)) || idsRutasFincasTicket.has(fid);
+                      if (pertenece && !idsYaEnTicket.has(fid)) {
+                        idsYaEnTicket.add(fid);
+                        fincasPendientesPlan.push({
+                          id: -fid,
+                          fincaId: fid,
+                          fincaNombre: fObj.nombre || `Finca #${fid}`,
+                          propietarioNombre: fObj.propietario || fObj.propietarioNombre || 'Productor',
+                          tipoLeche: fObj.tipoLeche || 'VACA',
+                          litros: 0,
+                          _esPendientePlan: true,
+                        });
+                      }
+                    }
+                  }
+                }
+
+                const fincasTicket = [...fincasTicketRaw, ...fincasPendientesPlan].sort((a: any, b: any) => {
                   const ltsA = Number(a.litros ?? a.Litros ?? 0);
                   const ltsB = Number(b.litros ?? b.Litros ?? 0);
                   const recA = ltsA > 0;
@@ -3790,9 +3878,10 @@ export const RecoleccionRutasPage: React.FC = () => {
                   return nomA.localeCompare(nomB);
                 });
 
-                const cantParadas = fincasTicket.length > 0 ? fincasTicket.length : (item.totalFincas || 0);
-                const sumFincasLts = fincasTicket.reduce((acc, f: any) => acc + Number(f.litros ?? f.Litros ?? 0), 0);
-                const ltsRecolectados = fincasTicket.length > 0
+                const cantParadasRegistradas = fincasTicketRaw.filter((f: any) => Number(f.litros ?? f.Litros ?? 0) > 0).length;
+                const cantParadas = cantParadasRegistradas > 0 ? cantParadasRegistradas : (item.totalFincas || 0);
+                const sumFincasLts = fincasTicketRaw.reduce((acc, f: any) => acc + Number(f.litros ?? f.Litros ?? 0), 0);
+                const ltsRecolectados = fincasTicketRaw.length > 0
                   ? sumFincasLts
                   : (esRuta && cantParadas === 0 && !esFinalizado ? 0 : (item._litrosRecogidos > 0 ? item._litrosRecogidos : sumFincasLts));
                 const ltsEntregados = item._litrosEntregados || 0;
@@ -3811,7 +3900,7 @@ export const RecoleccionRutasPage: React.FC = () => {
                   item.estado === 'PENDIENTE'
                 );
                 const esAbiertoReal = !esFinalizado && !estaEnReceptoriaOCompania && (item.estado === 'ABIERTO' || item.procesoActualId === 1 || item.procesoActualId == null);
-                const puedeEditarTicket = (esAdminOSup || esMiTicket) && esAbiertoReal;
+                const puedeEditarTicket = (canCreateRutas || canEditRutas) && (esAdminOSup || esMiTicket) && esAbiertoReal;
 
                 const camionMatch = camiones.find((c) => c.id === item.camionId || c.placa === item.camionPlaca);
                 const capacidadCisterna = camionMatch?.capacidadLitros || item.capacidadCamionLitros || 10000;
@@ -4001,7 +4090,7 @@ export const RecoleccionRutasPage: React.FC = () => {
                                 }}
                               >
                                 <i className="fa-solid fa-lock mr-1 text-slate-400"></i>
-                                {tieneRutaLogistica ? (item.rutaLogisticaNombre || item.rutaNombre) : 'Modo Libre'}
+                                {tieneRutaLogistica ? (item.rutasLogisticasNombres || item.rutaLogisticaNombre || item.rutaNombre) : 'LIBRE'}
                               </span>
                             ) : tieneRutaLogistica ? (
                               <button
@@ -4023,27 +4112,43 @@ export const RecoleccionRutasPage: React.FC = () => {
                                 }}
                                 title="Clic para cambiar rutas"
                               >
-                                {item.rutaLogisticaNombre || item.rutaNombre}
+                                {item.rutasLogisticasNombres || item.rutaLogisticaNombre || item.rutaNombre}
                                 <i className="fa-solid fa-pen-to-square" style={{ fontSize: '10px', color: '#a855f7' }}></i>
                               </button>
                             ) : (
-                              <button
-                                type="button"
-                                onClick={() => abrirModalAsignarRutas(item)}
-                                className="badge"
-                                style={{
-                                  background: '#ffffff',
-                                  color: '#2563eb',
-                                  border: '1px dashed #93c5fd',
-                                  fontWeight: 700,
-                                  fontSize: '11px',
-                                  padding: '3px 8px',
-                                  borderRadius: '6px',
-                                  cursor: 'pointer',
-                                }}
-                              >
-                                <i className="fa-solid fa-plus mr-1"></i> Asignar Ruta
-                              </button>
+                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                                <span
+                                  className="badge"
+                                  style={{
+                                    background: '#f1f5f9',
+                                    color: '#334155',
+                                    border: '1px solid #cbd5e1',
+                                    fontWeight: 800,
+                                    fontSize: '11px',
+                                    padding: '3px 8px',
+                                    borderRadius: '6px',
+                                  }}
+                                >
+                                  LIBRE
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => abrirModalAsignarRutas(item)}
+                                  className="badge"
+                                  style={{
+                                    background: '#ffffff',
+                                    color: '#2563eb',
+                                    border: '1px dashed #93c5fd',
+                                    fontWeight: 700,
+                                    fontSize: '11px',
+                                    padding: '3px 8px',
+                                    borderRadius: '6px',
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  <i className="fa-solid fa-plus mr-1"></i> Asignar Ruta
+                                </button>
+                              </div>
                             )
                           ) : (
                             <span style={{ fontSize: '11px', color: '#7e22ce', fontWeight: 700 }}>
@@ -4258,24 +4363,51 @@ export const RecoleccionRutasPage: React.FC = () => {
 
                       {esRuta && !esFinalizado ? (
                         estaEnReceptoriaOCompania ? (
-                          <span
-                            className="badge"
-                            style={{
-                              background: '#faf5ff',
-                              color: '#7e22ce',
-                              border: '1.5px solid #d8b4fe',
-                              fontWeight: 800,
-                              fontSize: '11.5px',
-                              padding: '6px 14px',
-                              borderRadius: '7px',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '6px',
-                              boxShadow: '0 1px 3px rgba(147, 51, 234, 0.12)',
-                            }}
-                          >
-                            <i className="fa-solid fa-building-circle-check"></i> EN RECEPTORÍA (EN VERIFICACIÓN)
-                          </span>
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                            <span
+                              className="badge"
+                              style={{
+                                background: '#faf5ff',
+                                color: '#7e22ce',
+                                border: '1.5px solid #d8b4fe',
+                                fontWeight: 800,
+                                fontSize: '11.5px',
+                                padding: '6px 14px',
+                                borderRadius: '7px',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '6px',
+                                boxShadow: '0 1px 3px rgba(147, 51, 234, 0.12)',
+                              }}
+                            >
+                              <i className="fa-solid fa-building-circle-check"></i> EN RECEPTORÍA (EN VERIFICACIÓN)
+                            </span>
+                            {canAccessReceptoria && (
+                              <button
+                                type="button"
+                                onClick={() => irAReceptoriaConFecha(item)}
+                                className="btn btn-sm"
+                                style={{
+                                  background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
+                                  color: '#ffffff',
+                                  border: 'none',
+                                  fontWeight: 800,
+                                  fontSize: '11.5px',
+                                  padding: '6px 12px',
+                                  borderRadius: '7px',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '6px',
+                                  cursor: 'pointer',
+                                  boxShadow: '0 2px 6px rgba(37, 99, 235, 0.25)',
+                                }}
+                                title={`Abrir Receptoría en la fecha ${formatearFechaCortaDMY(extraerFechaYmdTicket(item))}`}
+                              >
+                                <i className="fa-solid fa-arrow-up-right-from-square"></i>
+                                Ir a Receptoría ({formatearFechaCortaDMY(extraerFechaYmdTicket(item))})
+                              </button>
+                            )}
+                          </div>
                         ) : (
                           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                             <button
@@ -4319,7 +4451,7 @@ export const RecoleccionRutasPage: React.FC = () => {
                                 boxShadow: '0 1px 3px rgba(126,34,206,0.1)',
                                 cursor: 'pointer',
                               }}
-                              title="Despachar a Compañías / Queseras externas"
+                              title="Despachar a Compañías externas"
                             >
                               <i className="fa-solid fa-building"></i> Despachar a Compañía
                             </button>
@@ -4349,25 +4481,77 @@ export const RecoleccionRutasPage: React.FC = () => {
                           </div>
                         )
                       ) : (
-                        <div>
-                          {!esRuta && !item.esConfirmado && item.estado !== 'FINALIZADO' ? (
-                            <span
-                              className="badge"
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                          {item.fotoReciboUrl && (
+                            <button
+                              type="button"
+                              onClick={() => setFotoReciboModal(item.fotoReciboUrl)}
                               style={{
-                                background: '#fef3c7',
-                                color: '#b45309',
-                                border: '1px solid #fde68a',
-                                fontWeight: 800,
-                                fontSize: '11px',
-                                padding: '5px 12px',
+                                padding: '5px 10px',
                                 borderRadius: '6px',
+                                border: '1px solid #86efac',
+                                background: '#f0fdf4',
+                                color: '#15803d',
+                                fontSize: '11px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
                                 display: 'inline-flex',
                                 alignItems: 'center',
                                 gap: '5px',
                               }}
+                              title="Ver imagen del recibo de entrega"
                             >
-                              <i className="fa-solid fa-clock-rotate-left"></i> RECEPCIONADO
-                            </span>
+                              <i className="fa-solid fa-image"></i> Ver Foto
+                            </button>
+                          )}
+                          {!esRuta && !item.esConfirmado && item.estado !== 'FINALIZADO' ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setSalidaValidarModal({
+                                    item,
+                                    litros: String(Math.round(Number(item._litrosRecogidos || 0))),
+                                    obs: '',
+                                    foto: item.fotoReciboUrl || '',
+                                  })
+                                }
+                                style={{
+                                  padding: '5px 12px',
+                                  borderRadius: '6px',
+                                  border: 'none',
+                                  background: 'linear-gradient(135deg, #059669, #10b981)',
+                                  color: '#ffffff',
+                                  fontSize: '11px',
+                                  fontWeight: 800,
+                                  cursor: 'pointer',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '5px',
+                                  boxShadow: '0 2px 6px rgba(5, 150, 105, 0.25)',
+                                }}
+                                title="Confirmar entrega en planta y adjuntar foto del recibo"
+                              >
+                                <i className="fa-solid fa-camera"></i> Validar Entrega / Foto
+                              </button>
+                              <span
+                                className="badge"
+                                style={{
+                                  background: '#fef3c7',
+                                  color: '#b45309',
+                                  border: '1px solid #fde68a',
+                                  fontWeight: 800,
+                                  fontSize: '11px',
+                                  padding: '5px 12px',
+                                  borderRadius: '6px',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '5px',
+                                }}
+                              >
+                                <i className="fa-solid fa-clock-rotate-left"></i> RECEPCIONADO
+                              </span>
+                            </>
                           ) : (
                             <span
                               className="badge"
@@ -4591,12 +4775,55 @@ export const RecoleccionRutasPage: React.FC = () => {
                                       </div>
                                     )}
 
-                                    {/* BOTONES DE EDICIÓN Y ELIMINACIÓN CON BLINDAJE */}
-                                    {puedeEditarTicket && (
-                                      <div style={{ display: 'flex', gap: '4px' }}>
+                                    {/* BOTONES DE ACCIÓN: + AGREGAR LITROS (si es pendiente del plan) O EDITAR/ELIMINAR (si ya está en BD) */}
+                                    {f._esPendientePlan ? (
+                                      puedeEditarTicket && (
                                         <button
                                           type="button"
                                           onClick={() => {
+                                            setViajeActivo(item);
+                                            const fMatchPlan = fincas.find((fx) => Number(fx.id) === Number(f.fincaId));
+                                            const permisosPlan = getPermisosTipoLecheFinca(fMatchPlan);
+                                            setFormFinca({
+                                              fincaId: Number(f.fincaId),
+                                              litros: '',
+                                              tipoLeche: permisosPlan.defaultTipo,
+                                              esAcida: false,
+                                              esDiferido: false,
+                                              litrosDiferir: '',
+                                              fechaDiferido: '',
+                                              cicloDestinoId: 0,
+                                              fecha: '',
+                                              observacion: '',
+                                              fotoComprobante: '',
+                                              fotosEvidencia: [],
+                                            });
+                                            setModalRegistroFinca(true);
+                                          }}
+                                          className="btn btn-xs"
+                                          style={{
+                                            background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+                                            color: '#ffffff',
+                                            border: 'none',
+                                            padding: '4px 9px',
+                                            borderRadius: '6px',
+                                            fontSize: '11px',
+                                            fontWeight: 800,
+                                            cursor: 'pointer',
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: '4px',
+                                          }}
+                                        >
+                                          <i className="fa-solid fa-plus"></i> Agregar Litros
+                                        </button>
+                                      )
+                                    ) : (canEditRutas || canDeleteRutas) && puedeEditarTicket && (
+                                      <div style={{ display: 'flex', gap: '4px' }}>
+                                        {canEditRutas && (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
                                             setViajeActivo(item);
                                             const fMatchEdit = fincas.find((fx) => Number(fx.id) === Number(f.fincaId || f.FincaId));
                                             const permisosEdit = getPermisosTipoLecheFinca(fMatchEdit);
@@ -4627,10 +4854,11 @@ export const RecoleccionRutasPage: React.FC = () => {
                                           }}
                                           className="btn btn-xs btn-outline"
                                           style={{ padding: '3px 6px', borderColor: '#bfdbfe', color: '#1d4ed8' }}
-                                          title="Editar litros de esta finca"
-                                        >
-                                          <i className="fa-solid fa-pen-to-square"></i>
-                                        </button>
+                                            title="Editar litros de esta finca"
+                                          >
+                                            <i className="fa-solid fa-pen-to-square"></i>
+                                          </button>
+                                        )}
 
                                         {fLitros > 0 ? (
                                           <>
@@ -4683,7 +4911,7 @@ export const RecoleccionRutasPage: React.FC = () => {
                                             </button>
                                           </>
                                         ) : (
-                                          (esAdminOSup || !tieneRutaLogistica) && (
+                                          canDeleteRutas && (esAdminOSup || !tieneRutaLogistica) && (
                                             <button
                                               type="button"
                                               onClick={async () => {
@@ -4723,6 +4951,320 @@ export const RecoleccionRutasPage: React.FC = () => {
               })}
             </div>
           )}
+
+          {/* BLOQUE COLAPSABLE DE VIAJES FINALIZADOS DEL DÍA (DATATABLE PROFESIONAL + KPIS) */}
+          {ticketsFinalizadosLista.length > 0 && (() => {
+            const filasFinalizados = ticketsFinalizadosLista.map((it: any) => {
+              const esR = it._tipoTicket === 'RUTA';
+              const camObj: any = camiones.find((c: any) => Number(c.id) === Number(it.camionId));
+              const camLabel = camObj?.marcaModelo
+                ? `${camObj.marcaModelo} · ${camObj.placa}`
+                : (it.camionPlaca || camObj?.placa || 'Unidad no asignada');
+              const lts = esR
+                ? Number(it.totalLitrosFinca || it.totalLitrosRecogidos || it.litrosTotales || 0)
+                : Number(
+                    it.litrosDespachados ||
+                    it.litrosRecibidosCompania ||
+                    it.litrosEntregadosCompania ||
+                    it.totalLitrosReceptoria ||
+                    it.litros ||
+                    0
+                  );
+              const ltsReceptoria = Number(it.totalLitrosReceptoria || it.litrosRecibidosReceptoria || 0);
+              const fechaStr = it.fecha ? String(it.fecha).split('T')[0] : '';
+              const fechaFmt = fechaStr
+                ? (() => {
+                    const [yy, mm, dd] = fechaStr.split('-');
+                    return dd && mm && yy ? `${dd}/${mm}/${yy}` : fechaStr;
+                  })()
+                : '—';
+              const chofer = it.nombreConductor || it.choferNombre || it.conductorNombre || (esR ? 'Sin chofer' : 'Despacho Planta');
+              const rutaODestino = esR
+                ? (it.rutasLogisticasNombres || it.rutaLogisticaNombre || it.rutaNombre || 'LIBRE')
+                : (it.nombreCompania || it.companiaNombre || it.nombreCompaniaDestino || 'Compañía');
+              return {
+                ...it,
+                _esR: esR,
+                _camLabel: camLabel,
+                _lts: lts,
+                _ltsReceptoria: ltsReceptoria,
+                _fechaFmt: fechaFmt,
+                _chofer: chofer,
+                _rutaODestino: rutaODestino,
+                _estadoLabel: String(it.estado || 'FINALIZADO').toUpperCase(),
+              };
+            });
+
+            const totalRutasFin = filasFinalizados.filter((r: any) => r._esR).length;
+            const totalSalidasFin = filasFinalizados.filter((r: any) => !r._esR).length;
+            const totalLitrosFin = filasFinalizados.reduce((acc: number, r: any) => acc + Number(r._lts || 0), 0);
+
+            const colsFinalizados: ColumnDef<any>[] = [
+              {
+                accessorKey: 'id',
+                header: 'Ticket / Fecha',
+                sortable: true,
+                cell: (r: any) => (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                    <span style={{ fontFamily: 'monospace', fontWeight: 900, fontSize: '13px', color: 'var(--text-primary, #0f172a)' }}>
+                      #{r.codigoTicket || r.id}
+                    </span>
+                    <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 600 }}>
+                      <i className="fa-regular fa-calendar mr-1"></i>{r._fechaFmt}
+                    </span>
+                  </div>
+                ),
+              },
+              {
+                accessorKey: '_tipoTicket',
+                header: 'Tipo',
+                sortable: true,
+                cell: (r: any) => (
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                      fontSize: '11px',
+                      fontWeight: 800,
+                      padding: '4px 10px',
+                      borderRadius: '999px',
+                      background: r._esR ? '#dbeafe' : '#f3e8ff',
+                      color: r._esR ? '#1d4ed8' : '#7e22ce',
+                      border: r._esR ? '1px solid #bfdbfe' : '1px solid #d8b4fe',
+                    }}
+                  >
+                    <i className={`fa-solid ${r._esR ? 'fa-route' : 'fa-truck-ramp-box'}`}></i>
+                    {r._esR ? 'RUTA' : 'SALIDA'}
+                  </span>
+                ),
+              },
+              {
+                accessorKey: '_chofer',
+                header: 'Chofer & Unidad',
+                sortable: true,
+                cell: (r: any) => (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                    <span style={{ fontWeight: 800, fontSize: '13px', color: 'var(--text-primary, #0f172a)' }}>
+                      {r._chofer}
+                    </span>
+                    <span style={{ fontSize: '11.5px', color: '#64748b', fontWeight: 600 }}>
+                      <i className="fa-solid fa-truck mr-1 text-slate-400"></i>
+                      {r._camLabel}
+                    </span>
+                  </div>
+                ),
+              },
+              {
+                accessorKey: '_rutaODestino',
+                header: 'Ruta / Destino',
+                sortable: true,
+                cell: (r: any) => {
+                  const esLibre = r._esR && String(r._rutaODestino || '').trim().toUpperCase() === 'LIBRE';
+                  return esLibre ? (
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '5px',
+                        fontSize: '11.5px',
+                        fontWeight: 800,
+                        padding: '3px 9px',
+                        borderRadius: '999px',
+                        background: '#f1f5f9',
+                        color: '#334155',
+                        border: '1px solid #cbd5e1',
+                        letterSpacing: '0.4px',
+                      }}
+                    >
+                      LIBRE
+                    </span>
+                  ) : (
+                    <span
+                      style={{
+                        fontSize: '12.5px',
+                        fontWeight: 700,
+                        color: r._esR ? 'var(--text-primary, #0f172a)' : '#7e22ce',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                      }}
+                    >
+                      {!r._esR && <i className="fa-solid fa-arrow-right text-purple-500"></i>}
+                      {r._rutaODestino}
+                    </span>
+                  );
+                },
+              },
+              {
+                accessorKey: '_lts',
+                header: 'Volumen',
+                sortable: true,
+                style: { textAlign: 'right' },
+                cell: (r: any) => (
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px' }}>
+                    <span style={{ fontFamily: 'monospace', fontWeight: 900, fontSize: '14px', color: r._lts > 0 ? '#0284c7' : '#94a3b8' }}>
+                      {r._lts.toLocaleString()} L
+                    </span>
+                    {r._esR && r._ltsReceptoria > 0 && (
+                      <span style={{ fontSize: '10.5px', fontWeight: 700, color: '#059669' }}>
+                        Silos: {r._ltsReceptoria.toLocaleString()} L
+                      </span>
+                    )}
+                  </div>
+                ),
+              },
+              {
+                accessorKey: '_estadoLabel',
+                header: 'Estado',
+                sortable: true,
+                style: { textAlign: 'center' },
+                cell: (r: any) => (
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      fontSize: '11px',
+                      fontWeight: 800,
+                      padding: '4px 10px',
+                      borderRadius: '999px',
+                      background: '#ecfdf5',
+                      color: '#047857',
+                      border: '1px solid #a7f3d0',
+                    }}
+                  >
+                    <i className="fa-solid fa-check"></i>
+                    {r._estadoLabel}
+                  </span>
+                ),
+              },
+              {
+                header: 'Detalle',
+                style: { textAlign: 'center' },
+                cell: (r: any) =>
+                  r._esR ? (
+                    <button
+                      type="button"
+                      onClick={() => abrirTimelapse(r)}
+                      className="btn btn-xs btn-outline"
+                      style={{
+                        fontSize: '11.5px',
+                        fontWeight: 800,
+                        padding: '5px 11px',
+                        borderRadius: '8px',
+                        color: '#1d4ed8',
+                        borderColor: '#bfdbfe',
+                        background: '#eff6ff',
+                      }}
+                      title="Ver recorrido, paradas y auditoría"
+                    >
+                      <i className="fa-solid fa-timeline mr-1.5"></i> Ver
+                    </button>
+                  ) : (
+                    <span style={{ fontSize: '11px', color: '#94a3b8', fontWeight: 600 }}>Solo lectura</span>
+                  ),
+              },
+            ];
+
+            return (
+              <div
+                className="content-card"
+                style={{
+                  marginTop: '18px',
+                  padding: '0',
+                  borderRadius: '14px',
+                  border: '1px solid var(--border-color, #cbd5e1)',
+                  overflow: 'hidden',
+                  boxShadow: '0 2px 10px rgba(15, 23, 42, 0.04)',
+                }}
+              >
+                <div
+                  onClick={() => setMostrarFinalizados((v) => !v)}
+                  style={{
+                    padding: '14px 18px',
+                    background: 'var(--bg-subtle, #f8fafc)',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: '12px',
+                    cursor: 'pointer',
+                    userSelect: 'none',
+                    borderBottom: mostrarFinalizados ? '1px solid var(--border-color, #e2e8f0)' : 'none',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                    <i
+                      className={`fa-solid fa-chevron-${mostrarFinalizados ? 'down' : 'right'}`}
+                      style={{ color: '#64748b', fontSize: '13px' }}
+                    ></i>
+                    <div>
+                      <div style={{ fontSize: '14.5px', fontWeight: 900, color: 'var(--text-primary, #0f172a)', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <i className="fa-solid fa-circle-check text-emerald-600"></i>
+                        <span>Finalizados del Día ({filasFinalizados.length})</span>
+                      </div>
+                      <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>
+                        Solo lectura · Para editar o auditar usa Control de Viajes
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: '11.5px', fontWeight: 800, padding: '3px 9px', borderRadius: '8px', background: '#dbeafe', color: '#1d4ed8' }}>
+                        🛣️ {totalRutasFin} Rutas
+                      </span>
+                      <span style={{ fontSize: '11.5px', fontWeight: 800, padding: '3px 9px', borderRadius: '8px', background: '#f3e8ff', color: '#7e22ce' }}>
+                        📤 {totalSalidasFin} Salidas
+                      </span>
+                      <span style={{ fontSize: '11.5px', fontWeight: 900, padding: '3px 10px', borderRadius: '8px', background: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0', fontFamily: 'monospace' }}>
+                        🥛 {totalLitrosFin.toLocaleString()} L
+                      </span>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      navigate('/viajes');
+                    }}
+                    className="btn btn-xs btn-outline"
+                    style={{ fontSize: '12px', fontWeight: 800, padding: '6px 12px', borderRadius: '8px' }}
+                  >
+                    Abrir en Control de Viajes <i className="fa-solid fa-arrow-up-right-from-square ml-1.5"></i>
+                  </button>
+                </div>
+
+                {mostrarFinalizados && (
+                  <div style={{ padding: '14px 16px' }}>
+                    <DataTable
+                      data={filasFinalizados}
+                      columns={colsFinalizados}
+                      searchPlaceholder="Buscar por ticket, chofer, camión, ruta o destino..."
+                      searchFilter={(r: any, term: string) => {
+                        const q = term.toLowerCase();
+                        return (
+                          String(r.id || '').includes(q) ||
+                          String(r.codigoTicket || '').toLowerCase().includes(q) ||
+                          String(r._chofer || '').toLowerCase().includes(q) ||
+                          String(r._camLabel || '').toLowerCase().includes(q) ||
+                          String(r._rutaODestino || '').toLowerCase().includes(q) ||
+                          String(r._tipoTicket || '').toLowerCase().includes(q) ||
+                          String(r._estadoLabel || '').toLowerCase().includes(q)
+                        );
+                      }}
+                      pageSizeDefault={10}
+                      exportFileName={`Finalizados_Dia_${fechaFiltro || 'hoy'}`}
+                      emptyMessage="No hay viajes finalizados que coincidan con la búsqueda."
+                    />
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+              </>
+            );
+          })()}
         </div>
       )}
 
@@ -4893,9 +5435,9 @@ export const RecoleccionRutasPage: React.FC = () => {
                   <span className="badge" style={{ background: '#3b82f6', color: '#ffffff', fontWeight: 800, fontSize: '11px' }}>
                     <i className="fa-solid fa-truck"></i> {timelapseData.camion}
                   </span>
-                  <span style={{ fontSize: '13px', color: '#94a3b8' }}>• Chofer: <strong style={{ color: '#ffffff' }}>{timelapseData.chofer}</strong></span>
+                  <span style={{ fontSize: '13px', color: '#cbd5e1' }}>• Chofer: <strong style={{ color: '#ffffff' }}>{timelapseData.chofer}</strong></span>
                 </div>
-                <h3 style={{ margin: 0, fontSize: '19px', fontWeight: 800 }}>
+                <h3 style={{ margin: 0, fontSize: '19px', fontWeight: 800, color: '#ffffff' }}>
                   <i className="fa-solid fa-timeline" style={{ color: '#38bdf8', marginRight: '8px' }}></i>
                   Timelapse de Paradas — {timelapseData.rutaNombre}
                 </h3>
@@ -4921,6 +5463,7 @@ export const RecoleccionRutasPage: React.FC = () => {
                     FINALIZADO
                   </span>
                 ) : timelapseData.estaEnReceptoria ? (
+                  <>
                   <span
                     style={{
                       background: 'rgba(245, 158, 11, 0.15)',
@@ -4939,6 +5482,32 @@ export const RecoleccionRutasPage: React.FC = () => {
                     <i className="fa-solid fa-lock text-[11px]"></i>
                     EN RECEPTORÍA (SOLO LECTURA)
                   </span>
+                  {canAccessReceptoria && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setModalTimelapse(false);
+                        irAReceptoriaConFecha(viajeActivo);
+                      }}
+                      style={{
+                        background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
+                        border: 'none',
+                        color: '#ffffff',
+                        padding: '5px 12px',
+                        borderRadius: '20px',
+                        fontSize: '11px',
+                        fontWeight: 800,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <i className="fa-solid fa-arrow-up-right-from-square"></i>
+                      Ir a Receptoría ({formatearFechaCortaDMY(extraerFechaYmdTicket(viajeActivo))})
+                    </button>
+                  )}
+                  </>
                 ) : (
                   <span
                     style={{
@@ -4959,7 +5528,7 @@ export const RecoleccionRutasPage: React.FC = () => {
                     EN VIVO (Sin Recargar)
                   </span>
                 )}
-                <button type="button" onClick={() => setModalTimelapse(false)} style={{ background: 'none', border: 'none', fontSize: '20px', color: '#94a3b8', cursor: 'pointer' }}>
+                <button type="button" onClick={() => setModalTimelapse(false)} style={{ background: 'none', border: 'none', fontSize: '20px', color: '#e2e8f0', cursor: 'pointer' }}>
                   <i className="fa-solid fa-xmark"></i>
                 </button>
               </div>
@@ -5240,11 +5809,6 @@ export const RecoleccionRutasPage: React.FC = () => {
                               <span style={{ fontSize: '12px', color: '#64748b', display: 'block', marginTop: '2px' }}>
                                 Productor: {p.propietarioNombre || p.propietario || 'No especificado'}
                               </span>
-                              {p.observacion && (
-                                <span style={{ fontSize: '11px', color: '#475569', display: 'block', marginTop: '3px', fontStyle: 'italic' }}>
-                                  Nota: {p.observacion}
-                                </span>
-                              )}
                             </div>
 
                             <div style={{ textAlign: 'right' }}>
@@ -5256,6 +5820,130 @@ export const RecoleccionRutasPage: React.FC = () => {
                               </span>
                             </div>
                           </div>
+
+                          {/* Panel Enriquecido de Notas, Comentarios y Galería Visual de Evidencias */}
+                          {(() => {
+                            const evFotos = parseFotosEvidencia((p as any).fotosEvidenciaJson || (p as any).FotosEvidenciaJson);
+                            const notaLimpia = String(p.observacion || '').trim();
+                            const tieneRecibo = Boolean(p.fotoComprobante);
+                            const totalEvidencias = (tieneRecibo ? 1 : 0) + evFotos.length;
+                            if (!notaLimpia && totalEvidencias === 0) return null;
+
+                            const lineasNota = notaLimpia
+                              ? notaLimpia.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+                              : [];
+
+                            return (
+                              <div
+                                style={{
+                                  marginTop: '10px',
+                                  padding: '10px 12px',
+                                  borderRadius: '10px',
+                                  background: notaLimpia ? '#fffbeb' : '#f8fafc',
+                                  border: `1px solid ${notaLimpia ? '#fde68a' : '#e2e8f0'}`,
+                                  borderLeft: `3.5px solid ${notaLimpia ? '#f59e0b' : '#2563eb'}`,
+                                }}
+                              >
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: lineasNota.length > 0 || totalEvidencias > 0 ? '6px' : 0 }}>
+                                  <span style={{ fontSize: '10.5px', fontWeight: 800, color: notaLimpia ? '#b45309' : '#1d4ed8', textTransform: 'uppercase', letterSpacing: '0.05em', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                                    <i className={`fa-solid ${notaLimpia ? 'fa-comment-dots' : 'fa-camera'}`}></i>
+                                    {notaLimpia ? 'Observaciones y Evidencias' : 'Evidencias Fotográficas'}
+                                  </span>
+                                  {totalEvidencias > 0 && (
+                                    <span style={{ fontSize: '10.5px', fontWeight: 800, color: '#1d4ed8', background: '#eff6ff', border: '1px solid #bfdbfe', padding: '1px 7px', borderRadius: '999px' }}>
+                                      📎 {totalEvidencias} {totalEvidencias === 1 ? 'foto' : 'fotos'}
+                                    </span>
+                                  )}
+                                </div>
+
+                                {lineasNota.length > 0 && (
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginBottom: totalEvidencias > 0 ? '9px' : 0 }}>
+                                    {lineasNota.map((linea, lIdx) => (
+                                      <div
+                                        key={lIdx}
+                                        style={{
+                                          fontSize: '12.5px',
+                                          color: '#1e293b',
+                                          fontWeight: 500,
+                                          lineHeight: 1.45,
+                                          display: 'flex',
+                                          alignItems: 'flex-start',
+                                          gap: '6px',
+                                        }}
+                                      >
+                                        {lineasNota.length > 1 && (
+                                          <span style={{ color: '#d97706', fontWeight: 900 }}>•</span>
+                                        )}
+                                        <span>{linea.replace(/^[•\-]\s*/, '')}</span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+
+                                {totalEvidencias > 0 && (
+                                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                                    {tieneRecibo && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setFotoReciboModal(p.fotoComprobante)}
+                                        title="Ver foto del Recibo de Finca"
+                                        style={{
+                                          display: 'flex',
+                                          flexDirection: 'column',
+                                          alignItems: 'center',
+                                          width: '86px',
+                                          padding: '4px',
+                                          borderRadius: '8px',
+                                          border: '1px solid #bfdbfe',
+                                          background: '#ffffff',
+                                          cursor: 'pointer',
+                                          overflow: 'hidden',
+                                        }}
+                                      >
+                                        <img
+                                          src={p.fotoComprobante}
+                                          alt="Recibo Finca"
+                                          style={{ width: '100%', height: '54px', objectFit: 'cover', borderRadius: '5px', display: 'block' }}
+                                        />
+                                        <span style={{ fontSize: '10px', fontWeight: 800, color: '#1d4ed8', marginTop: '4px', width: '100%', textAlign: 'center', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                          🧾 Recibo
+                                        </span>
+                                      </button>
+                                    )}
+                                    {evFotos.map((ev, evIdx) => (
+                                      <button
+                                        key={evIdx}
+                                        type="button"
+                                        onClick={() => setFotoReciboModal(ev.imagen)}
+                                        title={`Ver evidencia: ${ev.titulo || `Evidencia #${evIdx + 1}`}`}
+                                        style={{
+                                          display: 'flex',
+                                          flexDirection: 'column',
+                                          alignItems: 'center',
+                                          width: '86px',
+                                          padding: '4px',
+                                          borderRadius: '8px',
+                                          border: '1px solid #fde68a',
+                                          background: '#ffffff',
+                                          cursor: 'pointer',
+                                          overflow: 'hidden',
+                                        }}
+                                      >
+                                        <img
+                                          src={ev.imagen}
+                                          alt={ev.titulo || `Evidencia ${evIdx + 1}`}
+                                          style={{ width: '100%', height: '54px', objectFit: 'cover', borderRadius: '5px', display: 'block' }}
+                                        />
+                                        <span style={{ fontSize: '10px', fontWeight: 700, color: '#92400e', marginTop: '4px', width: '100%', textAlign: 'center', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                          📷 {ev.titulo || `Evidencia ${evIdx + 1}`}
+                                        </span>
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
 
                           <div style={{ marginTop: '8px', paddingTop: '8px', borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11.5px' }}>
                             <span style={{ color: '#64748b' }}>
@@ -5422,92 +6110,104 @@ export const RecoleccionRutasPage: React.FC = () => {
       )}
 
       {/* ========================================================================= */}
-      {/* MODAL 2: INICIAR NUEVO VIAJE (MULTISELECCIÓN, PERSONALIZACIÓN DE FINCAS Y CAPACIDAD) */}
+      {/* MODAL 2: INICIAR NUEVO VIAJE — DISEÑO LIMPIO EN 2 COLUMNAS CON HEADER/FOOTER FIJOS */}
       {/* ========================================================================= */}
       {modalIniciarViaje && (
-        <div style={{ position: 'fixed', inset: 0, zIndex: 1200, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(15, 23, 42, 0.72)', backdropFilter: 'blur(5px)', padding: '16px' }}>
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 1200,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            background: 'rgba(15, 23, 42, 0.72)',
+            backdropFilter: 'blur(5px)',
+            padding: '14px',
+          }}
+        >
           <div
             className="content-card"
             style={{
               width: '100%',
-              maxWidth: '820px',
-              maxHeight: '92vh',
-              overflowY: 'auto',
+              maxWidth: '1080px',
+              height: '90vh',
+              maxHeight: '780px',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
               padding: 0,
               borderRadius: '20px',
-              border: '1px solid rgba(255, 255, 255, 0.15)',
-              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.35)',
+              border: '1px solid #e2e8f0',
+              boxShadow: '0 25px 60px rgba(15, 23, 42, 0.45)',
               background: '#ffffff',
             }}
           >
-            {/* ENCABEZADO MODAL PREMIUM */}
+            {/* ENCABEZADO FIJO */}
             <div
               style={{
+                flexShrink: 0,
                 display: 'flex',
                 justifyContent: 'space-between',
                 alignItems: 'center',
-                padding: '20px 24px',
+                padding: '15px 22px',
                 background: 'linear-gradient(135deg, #0f172a 0%, #1e293b 100%)',
                 borderBottom: '1px solid #334155',
-                borderRadius: '19px 19px 0 0',
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
                 <div
                   style={{
-                    width: '44px',
-                    height: '44px',
-                    borderRadius: '12px',
+                    width: '40px',
+                    height: '40px',
+                    borderRadius: '11px',
                     background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                     color: '#ffffff',
-                    fontSize: '20px',
+                    fontSize: '18px',
+                    flexShrink: 0,
                     boxShadow: '0 4px 12px rgba(16, 185, 129, 0.35)',
                   }}
                 >
                   <i className="fa-solid fa-truck-droplet"></i>
                 </div>
                 <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <h3 style={{ fontSize: '18px', fontWeight: 800, margin: 0, color: '#ffffff', letterSpacing: '-0.02em' }}>
-                      Iniciar Nuevo Viaje de Recolección
-                    </h3>
-                    <span style={{ fontSize: '10.5px', fontWeight: 700, padding: '2px 8px', borderRadius: '9999px', background: 'rgba(56, 189, 248, 0.2)', color: '#38bdf8', border: '1px solid rgba(56, 189, 248, 0.35)' }}>
-                      Logística V2
-                    </span>
-                  </div>
-                  <span style={{ fontSize: '12px', color: '#94a3b8', display: 'block', marginTop: '2px' }}>
-                    Asigna cisterna, conductor y personaliza las paradas de las fincas para auditar la capacidad en vivo.
+                  <h3 style={{ fontSize: '17px', fontWeight: 900, margin: 0, color: '#ffffff', letterSpacing: '-0.01em' }}>
+                    Iniciar Nuevo Viaje de Recolección
+                  </h3>
+                  <span style={{ fontSize: '12px', color: '#cbd5e1', display: 'block', marginTop: '2px' }}>
+                    Asigna fecha, chofer, cisterna y selecciona las fincas del recorrido
                   </span>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setModalIniciarViaje(false)}
+                title="Cerrar"
                 style={{
-                  background: 'rgba(255, 255, 255, 0.08)',
-                  border: 'none',
-                  width: '36px',
-                  height: '36px',
+                  background: 'rgba(255, 255, 255, 0.16)',
+                  border: '1px solid rgba(255, 255, 255, 0.25)',
+                  width: '34px',
+                  height: '34px',
                   borderRadius: '10px',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  fontSize: '18px',
-                  color: '#cbd5e1',
+                  fontSize: '16px',
+                  color: '#ffffff',
                   cursor: 'pointer',
-                  transition: 'all 0.15s ease',
+                  flexShrink: 0,
                 }}
-                onMouseEnter={(e) => (e.currentTarget.style.background = 'rgba(255, 255, 255, 0.18)')}
-                onMouseLeave={(e) => (e.currentTarget.style.background = 'rgba(255, 255, 255, 0.08)')}
               >
                 <i className="fa-solid fa-xmark"></i>
               </button>
             </div>
 
+            {/* BODY EN 2 COLUMNAS */}
             <form
+              id="form-iniciar-viaje-v2"
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!formIniciar.camionId || formIniciar.camionId <= 0) {
@@ -5520,44 +6220,52 @@ export const RecoleccionRutasPage: React.FC = () => {
                 }
                 iniciarMutation.mutate(formIniciar);
               }}
-              style={{ padding: '22px 24px' }}
+              className="flex-1 min-h-0 overflow-y-auto lg:overflow-hidden p-4 sm:p-5 bg-slate-50/70"
             >
-              {/* SECCIÓN 1: RECURSOS ASIGNADOS (FECHA, CHOFER, CAMIÓN) */}
-              <div
-                style={{
-                  background: '#f8fafc',
-                  border: '1px solid #e2e8f0',
-                  borderRadius: '14px',
-                  padding: '16px',
-                  marginBottom: '18px',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
-                  <i className="fa-solid fa-id-card-clip" style={{ color: '#2563eb', fontSize: '14px' }}></i>
-                  <strong style={{ fontSize: '13px', color: '#1e293b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                    1. Asignación de Recursos Principales
-                  </strong>
-                </div>
-
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px' }}>
-                  <div className="form-group" style={{ margin: 0 }}>
-                    <label className="form-label" style={{ fontWeight: 700, fontSize: '12px', color: '#334155' }}>
-                      <i className="fa-regular fa-calendar" style={{ marginRight: '5px', color: '#64748b' }}></i>
-                      Fecha Operativa *
-                    </label>
-                    <input
-                      type="date"
-                      value={formIniciar.fecha}
-                      onChange={(e) => setFormIniciar({ ...formIniciar, fecha: e.target.value })}
-                      className="form-input"
-                      required
-                      style={{ height: '38px', borderRadius: '8px' }}
-                    />
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:h-full">
+                {/* COLUMNA IZQUIERDA (5 cols): DATOS + RUTAS + CAPACIDAD */}
+                <div className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-4 flex flex-col gap-3.5 lg:overflow-y-auto shadow-2xs">
+                  {/* Bloque 1: Datos principales */}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', paddingBottom: '8px', borderBottom: '1px solid #f1f5f9' }}>
+                    <span style={{ width: '22px', height: '22px', borderRadius: '6px', background: '#eff6ff', color: '#2563eb', fontSize: '11px', fontWeight: 900, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                      1
+                    </span>
+                    <strong style={{ fontSize: '12px', color: '#0f172a', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                      Datos del Viaje
+                    </strong>
                   </div>
 
-                  <div className="form-group" style={{ margin: 0 }}>
-                    <label className="form-label" style={{ fontWeight: 700, fontSize: '12px', color: '#334155' }}>
-                      <i className="fa-solid fa-user-tie" style={{ marginRight: '5px', color: '#64748b' }}></i>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                    <div>
+                      <label style={{ display: 'block', fontWeight: 700, fontSize: '11.5px', color: '#334155', marginBottom: '4px' }}>
+                        Fecha Operativa *
+                      </label>
+                      <input
+                        type="date"
+                        value={formIniciar.fecha}
+                        onChange={(e) => setFormIniciar({ ...formIniciar, fecha: e.target.value })}
+                        className="form-input w-full"
+                        required
+                        style={{ height: '38px', borderRadius: '8px', fontSize: '13px' }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', fontWeight: 700, fontSize: '11.5px', color: '#334155', marginBottom: '4px' }}>
+                        Odómetro Inicial (Km)
+                      </label>
+                      <input
+                        type="number"
+                        value={formIniciar.odometroInicialKm}
+                        onChange={(e) => setFormIniciar({ ...formIniciar, odometroInicialKm: e.target.value })}
+                        className="form-input w-full"
+                        placeholder="Opcional"
+                        style={{ height: '38px', borderRadius: '8px', fontSize: '13px' }}
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label style={{ display: 'block', fontWeight: 700, fontSize: '11.5px', color: '#334155', marginBottom: '4px' }}>
                       Chofer Responsable *
                     </label>
                     <ChoferSelect
@@ -5567,14 +6275,13 @@ export const RecoleccionRutasPage: React.FC = () => {
                     />
                   </div>
 
-                  <div className="form-group" style={{ margin: 0 }}>
+                  <div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                      <label className="form-label" style={{ fontWeight: 700, fontSize: '12px', color: '#334155', margin: 0 }}>
-                        <i className="fa-solid fa-truck" style={{ marginRight: '5px', color: '#64748b' }}></i>
+                      <label style={{ fontWeight: 700, fontSize: '11.5px', color: '#334155', margin: 0 }}>
                         Camión / Cisterna *
                       </label>
                       {calculoCapacidadModal.capacidad > 0 && (
-                        <span style={{ fontSize: '11px', fontWeight: 700, color: '#0369a1', background: '#e0f2fe', padding: '1px 6px', borderRadius: '6px' }}>
+                        <span style={{ fontSize: '10.5px', fontWeight: 800, color: '#0369a1', background: '#e0f2fe', padding: '1px 7px', borderRadius: '999px' }}>
                           Cap: {calculoCapacidadModal.capacidad.toLocaleString()} L
                         </span>
                       )}
@@ -5585,529 +6292,462 @@ export const RecoleccionRutasPage: React.FC = () => {
                       required
                     />
                   </div>
-                </div>
-              </div>
 
-              {/* SECCIÓN 2: SELECTOR DE RUTA(S) LOGÍSTICA(S) */}
-              <div
-                style={{
-                  background: '#f8fafc',
-                  border: '1px solid #e2e8f0',
-                  borderRadius: '14px',
-                  padding: '16px',
-                  marginBottom: '18px',
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <i className="fa-solid fa-route" style={{ color: '#0284c7', fontSize: '14px' }}></i>
-                    <strong style={{ fontSize: '13px', color: '#1e293b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                      2. Ruta(s) Logística(s) Planificada(s)
-                    </strong>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span style={{ fontSize: '11.5px', fontWeight: 600, color: formIniciar.rutasLogisticasIds.length > 0 ? '#1d4ed8' : '#64748b', background: formIniciar.rutasLogisticasIds.length > 0 ? '#dbeafe' : '#e2e8f0', padding: '2px 8px', borderRadius: '9999px' }}>
-                      {formIniciar.rutasLogisticasIds.length === 0 ? 'Modo Libre activo' : `${formIniciar.rutasLogisticasIds.length} ruta(s) vinculada(s)`}
-                    </span>
-                    {formIniciar.rutasLogisticasIds.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setFormIniciar((prev) => ({ ...prev, rutasLogisticasIds: [], rutaLogisticaId: 0 }));
-                          setFincasSeleccionadasIniciar([]);
-                        }}
-                        style={{
-                          background: 'none',
-                          border: 'none',
-                          fontSize: '11px',
-                          color: '#dc2626',
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                          padding: '2px 6px',
-                        }}
-                      >
-                        <i className="fa-solid fa-rotate-left"></i> Limpiar
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                <div
-                  style={{
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    gap: '8px',
-                    padding: '8px',
-                    background: '#ffffff',
-                    border: '1px solid #cbd5e1',
-                    borderRadius: '10px',
-                    maxHeight: '120px',
-                    overflowY: 'auto',
-                  }}
-                >
-                  {rutasLogistica.length === 0 ? (
-                    <span style={{ fontSize: '12px', color: '#94a3b8', padding: '6px' }}>No hay rutas registradas en el catálogo.</span>
-                  ) : (
-                    rutasLogistica.map((r: any) => {
-                      const isChecked = formIniciar.rutasLogisticasIds.includes(r.id);
-                      const fincasDeEsta = fincas.filter((f) => f.rutaId === r.id);
-                      const ltsEstimadosEsta = fincasDeEsta.reduce((acc, f) => acc + getPromedioFinca(f.id, f), 0);
-
-                      return (
-                        <button
-                          key={r.id}
-                          type="button"
-                          onClick={() => {
-                            const fincasDeEstaRuta = fincas.filter((f) => f.rutaId === r.id).map((f) => f.id);
-                            setFormIniciar((prev) => {
-                              const exists = prev.rutasLogisticasIds.includes(r.id);
-                              const newIds = exists
-                                ? prev.rutasLogisticasIds.filter((id) => id !== r.id)
-                                : [...prev.rutasLogisticasIds, r.id];
-
-                              // Sincronizar fincas seleccionadas en vivo
-                              setFincasSeleccionadasIniciar((fPrev) => {
-                                if (exists) {
-                                  return fPrev.filter((fid) => !fincasDeEstaRuta.includes(fid));
-                                } else {
-                                  return Array.from(new Set([...fPrev, ...fincasDeEstaRuta]));
-                                }
-                              });
-
-                              return {
-                                ...prev,
-                                rutasLogisticasIds: newIds,
-                                rutaLogisticaId: newIds.length > 0 ? newIds[0] : 0,
-                              };
-                            });
-                          }}
-                          style={{
-                            border: isChecked ? '1.5px solid #2563eb' : '1px solid #e2e8f0',
-                            background: isChecked ? '#eff6ff' : '#f8fafc',
-                            color: isChecked ? '#1d4ed8' : '#334155',
-                            fontWeight: isChecked ? 800 : 600,
-                            padding: '6px 12px',
-                            borderRadius: '8px',
-                            fontSize: '12px',
-                            cursor: 'pointer',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '7px',
-                            transition: 'all 0.15s ease',
-                            boxShadow: isChecked ? '0 2px 4px rgba(37, 99, 235, 0.15)' : 'none',
-                          }}
-                        >
-                          <i className={`fa-${isChecked ? 'solid fa-circle-check' : 'regular fa-circle'}`} style={{ color: isChecked ? '#2563eb' : '#94a3b8' }}></i>
-                          <span>{r.nombre}</span>
-                          <span style={{ fontSize: '10.5px', color: isChecked ? '#1e40af' : '#64748b', background: isChecked ? '#dbeafe' : '#f1f5f9', padding: '1px 5px', borderRadius: '4px' }}>
-                            ~{ltsEstimadosEsta.toLocaleString()} L
-                          </span>
-                        </button>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
-
-              {/* SECCIÓN 3: 🌾 LOGÍSTICA DE FINCAS (MODIFICACIÓN Y PERSONALIZACIÓN ANTES DE INICIAR) */}
-              <div
-                style={{
-                  background: '#ffffff',
-                  border: '1.5px solid #bfdbfe',
-                  borderRadius: '14px',
-                  padding: '16px',
-                  marginBottom: '18px',
-                  boxShadow: '0 4px 12px rgba(37, 99, 235, 0.05)',
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <i className="fa-solid fa-wheat-awn" style={{ color: '#059669', fontSize: '15px' }}></i>
-                    <div>
-                      <strong style={{ fontSize: '13.5px', color: '#0f172a', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                        3. Personalización de Fincas (Logística del Viaje)
-                      </strong>
-                      <span style={{ fontSize: '11px', color: '#64748b', display: 'block' }}>
-                        Puedes marcar o desmarcar fincas si hoy no ordeñan o si añadirás paradas extra fuera de ruta.
-                      </span>
-                    </div>
-                  </div>
-
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#059669', background: '#ecfdf5', padding: '3px 10px', borderRadius: '9999px', border: '1px solid #a7f3d0' }}>
-                      <i className="fa-solid fa-check" style={{ marginRight: '4px' }}></i>
-                      {fincasSeleccionadasIniciar.length} fincas seleccionadas
-                    </span>
-                  </div>
-                </div>
-
-                {/* BARRA DE HERRAMIENTAS: BUSCADOR Y ACCIONES RÁPIDAS */}
-                <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', marginBottom: '10px' }}>
-                  <div style={{ position: 'relative', flex: 1, minWidth: '200px' }}>
-                    <i className="fa-solid fa-magnifying-glass" style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8', fontSize: '12px' }}></i>
-                    <input
-                      type="text"
-                      placeholder="Buscar finca, productor o código..."
-                      value={busquedaFincaIniciar}
-                      onChange={(e) => setBusquedaFincaIniciar(e.target.value)}
-                      className="form-input"
-                      style={{ paddingLeft: '30px', height: '34px', fontSize: '12px', borderRadius: '8px' }}
-                    />
-                    {busquedaFincaIniciar && (
-                      <button
-                        type="button"
-                        onClick={() => setBusquedaFincaIniciar('')}
-                        style={{ position: 'absolute', right: '8px', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: '12px' }}
-                      >
-                        <i className="fa-solid fa-xmark"></i>
-                      </button>
-                    )}
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const idsVisibles = fincasModalIniciarDisponibles.map((f) => f.id);
-                      setFincasSeleccionadasIniciar((prev) => Array.from(new Set([...prev, ...idsVisibles])));
-                    }}
-                    className="btn btn-outline"
-                    style={{ fontSize: '11.5px', fontWeight: 700, padding: '6px 10px', height: '34px', borderRadius: '8px', color: '#0284c7', borderColor: '#bae6fd' }}
-                  >
-                    <i className="fa-solid fa-check-double" style={{ marginRight: '4px' }}></i> Marcar Visibles
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setFincasSeleccionadasIniciar([])}
-                    className="btn btn-outline"
-                    style={{ fontSize: '11.5px', fontWeight: 700, padding: '6px 10px', height: '34px', borderRadius: '8px', color: '#dc2626', borderColor: '#fecaca' }}
-                  >
-                    <i className="fa-solid fa-trash-can" style={{ marginRight: '4px' }}></i> Desmarcar Todo
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setMostrarTodasLasFincasIniciar(!mostrarTodasLasFincasIniciar)}
-                    className="btn btn-outline"
-                    style={{
-                      fontSize: '11.5px',
-                      fontWeight: 700,
-                      padding: '6px 10px',
-                      height: '34px',
-                      borderRadius: '8px',
-                      background: mostrarTodasLasFincasIniciar ? '#eff6ff' : '#ffffff',
-                      color: mostrarTodasLasFincasIniciar ? '#1d4ed8' : '#475569',
-                      borderColor: mostrarTodasLasFincasIniciar ? '#93c5fd' : '#cbd5e1',
-                    }}
-                    title="Alternar entre ver solo las fincas de la ruta o explorar todo el catálogo del sistema"
-                  >
-                    <i className={`fa-solid ${mostrarTodasLasFincasIniciar ? 'fa-filter-circle-xmark' : 'fa-list-check'}`} style={{ marginRight: '4px' }}></i>
-                    {mostrarTodasLasFincasIniciar ? 'Solo Fincas de Ruta' : 'Ver Todo el Catálogo'}
-                  </button>
-                </div>
-
-                {/* LISTADO INTERACTIVO DE FINCAS EN GRID */}
-                <div
-                  style={{
-                    maxHeight: '230px',
-                    overflowY: 'auto',
-                    border: '1px solid #e2e8f0',
-                    borderRadius: '10px',
-                    padding: '8px',
-                    background: '#f8fafc',
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))',
-                    gap: '8px',
-                  }}
-                >
-                  {fincasModalIniciarDisponibles.length === 0 ? (
-                    <div style={{ gridColumn: '1 / -1', textAlign: 'center', padding: '24px 16px', color: '#64748b' }}>
-                      <i className="fa-solid fa-triangle-exclamation" style={{ fontSize: '24px', color: '#cbd5e1', marginBottom: '8px', display: 'block' }}></i>
-                      <p style={{ margin: 0, fontSize: '12.5px', fontWeight: 600 }}>
-                        {formIniciar.rutasLogisticasIds.length === 0 && !mostrarTodasLasFincasIniciar
-                          ? 'Selecciona una ruta arriba o haz clic en "Ver Todo el Catálogo" para elegir fincas.'
-                          : 'No se encontraron fincas con ese criterio de búsqueda.'}
-                      </p>
-                    </div>
-                  ) : (
-                    fincasModalIniciarDisponibles.map((f: any) => {
-                      const isSelected = fincasSeleccionadasIniciar.includes(f.id);
-                      const promLts = getPromedioFinca(f.id, f);
-                      const rutaAsociada = rutasLogistica.find((r) => r.id === f.rutaId);
-
-                      return (
-                        <div
-                          key={f.id}
-                          onClick={() => {
-                            setFincasSeleccionadasIniciar((prev) =>
-                              isSelected ? prev.filter((id) => id !== f.id) : [...prev, f.id]
-                            );
-                          }}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '10px',
-                            padding: '8px 10px',
-                            borderRadius: '8px',
-                            border: isSelected ? '1.5px solid #10b981' : '1px solid #e2e8f0',
-                            background: isSelected ? '#f0fdf4' : '#ffffff',
-                            cursor: 'pointer',
-                            transition: 'all 0.12s ease',
-                            userSelect: 'none',
-                          }}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={isSelected}
-                            onChange={() => {}} // Manejado por el onClick del contenedor
-                            style={{ width: '16px', height: '16px', accentColor: '#10b981', cursor: 'pointer' }}
-                          />
-                          <div style={{ flex: 1, minWidth: 0 }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                              <span style={{ fontSize: '12.5px', fontWeight: isSelected ? 800 : 700, color: isSelected ? '#065f46' : '#1e293b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                {f.nombre}
-                              </span>
-                              <span style={{ fontSize: '11px', fontWeight: 800, color: isSelected ? '#059669' : '#0284c7', background: isSelected ? '#d1fae5' : '#e0f2fe', padding: '1px 5px', borderRadius: '4px', whiteSpace: 'nowrap' }}>
-                                ~{promLts.toLocaleString()} L
-                              </span>
-                            </div>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '2px', fontSize: '10.5px', color: '#64748b' }}>
-                              <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                {f.productorNombre || f.propietarioNombre || 'Productor S/N'}
-                              </span>
-                              {rutaAsociada && (
-                                <span style={{ fontSize: '10px', color: '#475569', background: '#f1f5f9', padding: '0 4px', borderRadius: '3px' }}>
-                                  {rutaAsociada.nombre}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
-
-              {/* SECCIÓN 4: AUDITORÍA DE CAPACIDAD EN TIEMPO REAL (±15% CONFIGURABLE) */}
-              {calculoCapacidadModal.capacidad > 0 && (
-                <div
-                  style={{
-                    marginBottom: '18px',
-                    padding: '14px 16px',
-                    borderRadius: '12px',
-                    border: calculoCapacidadModal.estado === 'EXCESO'
-                      ? '1.5px solid #f59e0b'
-                      : calculoCapacidadModal.estado === 'BAJO'
-                      ? '1.5px solid #93c5fd'
-                      : '1.5px solid #86efac',
-                    background: calculoCapacidadModal.estado === 'EXCESO'
-                      ? '#fffbeb'
-                      : calculoCapacidadModal.estado === 'BAJO'
-                      ? '#eff6ff'
-                      : '#f0fdf4',
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', flexWrap: 'wrap', gap: '8px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <strong style={{ fontSize: '13px', color: calculoCapacidadModal.estado === 'EXCESO' ? '#b45309' : calculoCapacidadModal.estado === 'BAJO' ? '#1e40af' : '#15803d' }}>
-                        {calculoCapacidadModal.estado === 'EXCESO' ? '⚠️ Sobrecarga Estimada de Cisterna' : calculoCapacidadModal.estado === 'BAJO' ? 'ℹ️ Capacidad Subutilizada' : '✅ Capacidad Óptima del Tanque'}
-                      </strong>
-                      <span style={{ fontSize: '11px', fontWeight: 800, padding: '2px 7px', borderRadius: '6px', background: '#ffffff', border: '1px solid #cbd5e1' }}>
-                        {calculoCapacidadModal.porcentajeLlenado}% de carga nominal
-                      </span>
+                  {/* Bloque 2: Rutas Logísticas */}
+                  <div style={{ paddingTop: '8px', borderTop: '1px solid #f1f5f9' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <span style={{ width: '22px', height: '22px', borderRadius: '6px', background: '#e0f2fe', color: '#0284c7', fontSize: '11px', fontWeight: 900, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                          2
+                        </span>
+                        <strong style={{ fontSize: '12px', color: '#0f172a', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                          Ruta(s) Logística(s)
+                        </strong>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <span style={{ fontSize: '11px', fontWeight: 700, color: formIniciar.rutasLogisticasIds.length > 0 ? '#1d4ed8' : '#64748b', background: formIniciar.rutasLogisticasIds.length > 0 ? '#dbeafe' : '#f1f5f9', padding: '2px 8px', borderRadius: '999px' }}>
+                          {formIniciar.rutasLogisticasIds.length === 0 ? 'Modo Libre' : `${formIniciar.rutasLogisticasIds.length} activa(s)`}
+                        </span>
+                        {formIniciar.rutasLogisticasIds.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFormIniciar((prev) => ({ ...prev, rutasLogisticasIds: [], rutaLogisticaId: 0 }));
+                              setFincasSeleccionadasIniciar([]);
+                            }}
+                            style={{ background: 'none', border: 'none', fontSize: '11px', color: '#dc2626', fontWeight: 700, cursor: 'pointer', padding: '2px 4px' }}
+                          >
+                            Limpiar
+                          </button>
+                        )}
+                      </div>
                     </div>
 
-                    {/* Selector de Tolerancia */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '11px', color: '#64748b' }}>
-                      <span>Tolerancia auditoría:</span>
-                      {[10, 15, 20].map((tol) => (
-                        <button
-                          key={tol}
-                          type="button"
-                          onClick={() => setFormIniciar({ ...formIniciar, toleranciaPorcentaje: tol })}
-                          style={{
-                            border: formIniciar.toleranciaPorcentaje === tol ? '1px solid #2563eb' : '1px solid #cbd5e1',
-                            background: formIniciar.toleranciaPorcentaje === tol ? '#2563eb' : '#ffffff',
-                            color: formIniciar.toleranciaPorcentaje === tol ? '#ffffff' : '#64748b',
-                            fontWeight: 700,
-                            padding: '2px 6px',
-                            borderRadius: '5px',
-                            cursor: 'pointer',
-                            fontSize: '10.5px',
-                          }}
-                        >
-                          ±{tol}%
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* BARRA DE PROGRESO DE LLENADO VISUAL */}
-                  <div style={{ width: '100%', height: '8px', background: '#e2e8f0', borderRadius: '9999px', overflow: 'hidden', marginBottom: '8px' }}>
                     <div
                       style={{
-                        height: '100%',
-                        width: `${Math.min(calculoCapacidadModal.porcentajeLlenado, 100)}%`,
-                        background: calculoCapacidadModal.estado === 'EXCESO' ? '#f59e0b' : calculoCapacidadModal.estado === 'BAJO' ? '#3b82f6' : '#10b981',
-                        borderRadius: '9999px',
-                        transition: 'width 0.3s ease',
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        gap: '6px',
+                        padding: '8px',
+                        background: '#f8fafc',
+                        border: '1px solid #e2e8f0',
+                        borderRadius: '10px',
+                        maxHeight: '132px',
+                        overflowY: 'auto',
                       }}
-                    ></div>
+                    >
+                      {rutasLogistica.length === 0 ? (
+                        <span style={{ fontSize: '12px', color: '#94a3b8', padding: '4px' }}>No hay rutas registradas.</span>
+                      ) : (
+                        rutasLogistica.map((r: any) => {
+                          const isChecked = formIniciar.rutasLogisticasIds.includes(r.id);
+                          const fincasDeEsta = fincas.filter((f) => f.rutaId === r.id);
+                          const ltsEstimadosEsta = fincasDeEsta.reduce((acc, f) => acc + getPromedioFinca(f.id, f), 0);
+
+                          return (
+                            <button
+                              key={r.id}
+                              type="button"
+                              onClick={() => {
+                                const fincasDeEstaRuta = fincas.filter((f) => f.rutaId === r.id).map((f) => f.id);
+                                setFormIniciar((prev) => {
+                                  const exists = prev.rutasLogisticasIds.includes(r.id);
+                                  const newIds = exists
+                                    ? prev.rutasLogisticasIds.filter((id) => id !== r.id)
+                                    : [...prev.rutasLogisticasIds, r.id];
+
+                                  setFincasSeleccionadasIniciar((fPrev) =>
+                                    exists
+                                      ? fPrev.filter((fid) => !fincasDeEstaRuta.includes(fid))
+                                      : Array.from(new Set([...fPrev, ...fincasDeEstaRuta]))
+                                  );
+
+                                  return {
+                                    ...prev,
+                                    rutasLogisticasIds: newIds,
+                                    rutaLogisticaId: newIds.length > 0 ? newIds[0] : 0,
+                                  };
+                                });
+                              }}
+                              style={{
+                                border: isChecked ? '1.5px solid #2563eb' : '1px solid #e2e8f0',
+                                background: isChecked ? '#eff6ff' : '#ffffff',
+                                color: isChecked ? '#1d4ed8' : '#334155',
+                                fontWeight: isChecked ? 800 : 600,
+                                padding: '5px 9px',
+                                borderRadius: '8px',
+                                fontSize: '11.5px',
+                                cursor: 'pointer',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '5px',
+                              }}
+                            >
+                              <i className={`fa-${isChecked ? 'solid fa-circle-check' : 'regular fa-circle'}`} style={{ color: isChecked ? '#2563eb' : '#94a3b8', fontSize: '11px' }}></i>
+                              <span>{r.nombre}</span>
+                              <span style={{ fontSize: '10px', color: isChecked ? '#1e40af' : '#64748b', background: isChecked ? '#dbeafe' : '#f1f5f9', padding: '1px 4px', borderRadius: '4px' }}>
+                                ~{ltsEstimadosEsta.toLocaleString()} L
+                              </span>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
                   </div>
 
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', fontSize: '12px', color: '#334155' }}>
-                    <span>
-                      Cisterna: <strong>{calculoCapacidadModal.capacidad.toLocaleString()} Lts</strong> nominales.
-                    </span>
-                    <span>
-                      Fincas asignadas ({calculoCapacidadModal.fincasDeRutas.length}): <strong>~{calculoCapacidadModal.litrosEstimados.toLocaleString()} Lts</strong> estimados.
-                    </span>
-                    <span>
-                      Margen: <strong>{calculoCapacidadModal.diferencia > 0 ? `+${calculoCapacidadModal.diferencia.toLocaleString()} L` : `${calculoCapacidadModal.diferencia.toLocaleString()} L`} ({calculoCapacidadModal.porcentajeDesviacion > 0 ? `+${calculoCapacidadModal.porcentajeDesviacion.toFixed(1)}%` : `${calculoCapacidadModal.porcentajeDesviacion.toFixed(1)}%`})</strong>
-                    </span>
+                  {/* Observaciones */}
+                  <div>
+                    <label style={{ display: 'block', fontWeight: 700, fontSize: '11.5px', color: '#334155', marginBottom: '4px' }}>
+                      Observaciones (Opcional)
+                    </label>
+                    <input
+                      type="text"
+                      value={formIniciar.observaciones}
+                      onChange={(e) => setFormIniciar({ ...formIniciar, observaciones: e.target.value })}
+                      className="form-input w-full"
+                      placeholder="Instrucciones o nota para el chofer..."
+                      style={{ height: '36px', borderRadius: '8px', fontSize: '12.5px' }}
+                    />
                   </div>
 
-                  {calculoCapacidadModal.estado === 'EXCESO' && (
-                    <span style={{ fontSize: '11px', color: '#b45309', display: 'block', fontWeight: 600, marginTop: '6px' }}>
-                      ⚠️ El promedio estimado supera el tanque. Si hoy la producción real es menor o el clima afectó el ordeño, puedes continuar el viaje normalmente.
-                    </span>
+                  {/* Capacidad Compacta */}
+                  {calculoCapacidadModal.capacidad > 0 && (
+                    <div
+                      style={{
+                        marginTop: 'auto',
+                        padding: '10px 12px',
+                        borderRadius: '11px',
+                        border: calculoCapacidadModal.estado === 'EXCESO' ? '1px solid #fcd34d' : '1px solid #bfdbfe',
+                        background: calculoCapacidadModal.estado === 'EXCESO' ? '#fffbeb' : '#f8fafc',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11.5px', marginBottom: '6px' }}>
+                        <strong style={{ color: calculoCapacidadModal.estado === 'EXCESO' ? '#b45309' : '#1e3a8a' }}>
+                          {calculoCapacidadModal.estado === 'EXCESO' ? '⚠️ Sobrecarga estimada' : '🚛 Carga estimada'}
+                        </strong>
+                        <span style={{ fontWeight: 800, color: '#0f172a' }}>
+                          ~{calculoCapacidadModal.litrosEstimados.toLocaleString()} / {calculoCapacidadModal.capacidad.toLocaleString()} L ({calculoCapacidadModal.porcentajeLlenado}%)
+                        </span>
+                      </div>
+                      <div style={{ width: '100%', height: '6px', background: '#e2e8f0', borderRadius: '999px', overflow: 'hidden' }}>
+                        <div
+                          style={{
+                            height: '100%',
+                            width: `${Math.min(calculoCapacidadModal.porcentajeLlenado, 100)}%`,
+                            background: calculoCapacidadModal.estado === 'EXCESO' ? '#f59e0b' : calculoCapacidadModal.estado === 'BAJO' ? '#3b82f6' : '#10b981',
+                            borderRadius: '999px',
+                            transition: 'width 0.3s ease',
+                          }}
+                        />
+                      </div>
+                    </div>
                   )}
                 </div>
-              )}
 
-              {/* SECCIÓN 5: ODÓMETRO Y OBSERVACIONES */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px', marginBottom: '18px' }}>
-                <div className="form-group" style={{ margin: 0 }}>
-                  <label className="form-label" style={{ fontWeight: 700, fontSize: '12px', color: '#334155' }}>
-                    <i className="fa-solid fa-gauge-high" style={{ marginRight: '5px', color: '#64748b' }}></i>
-                    Odómetro Inicial (Km)
-                  </label>
-                  <input
-                    type="number"
-                    value={formIniciar.odometroInicialKm}
-                    onChange={(e) => setFormIniciar({ ...formIniciar, odometroInicialKm: e.target.value })}
-                    className="form-input"
-                    placeholder="Ej: 145000"
-                    style={{ height: '38px', borderRadius: '8px' }}
-                  />
-                </div>
+                {/* COLUMNA DERECHA (7 cols): FINCAS DEL VIAJE A ALTURA COMPLETA */}
+                <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-4 flex flex-col min-h-[320px] lg:min-h-0 shadow-2xs">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', paddingBottom: '10px', marginBottom: '10px', borderBottom: '1px solid #f1f5f9', flexShrink: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <span style={{ width: '22px', height: '22px', borderRadius: '6px', background: '#ecfdf5', color: '#059669', fontSize: '11px', fontWeight: 900, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                        3
+                      </span>
+                      <div>
+                        <strong style={{ fontSize: '12.5px', color: '#0f172a', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                          Fincas del Viaje
+                        </strong>
+                        <span style={{ fontSize: '11px', color: '#64748b', display: 'block' }}>
+                          Marca o desmarca paradas para este recorrido
+                        </span>
+                      </div>
+                    </div>
+                    <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#059669', background: '#ecfdf5', padding: '4px 10px', borderRadius: '999px', border: '1px solid #a7f3d0', flexShrink: 0 }}>
+                      <i className="fa-solid fa-check mr-1"></i>
+                      {fincasSeleccionadasIniciar.length} seleccionadas
+                    </span>
+                  </div>
 
-                <div className="form-group" style={{ margin: 0 }}>
-                  <label className="form-label" style={{ fontWeight: 700, fontSize: '12px', color: '#334155' }}>
-                    <i className="fa-regular fa-comment-dots" style={{ marginRight: '5px', color: '#64748b' }}></i>
-                    Observaciones
-                  </label>
-                  <input
-                    type="text"
-                    value={formIniciar.observaciones}
-                    onChange={(e) => setFormIniciar({ ...formIniciar, observaciones: e.target.value })}
-                    className="form-input"
-                    placeholder="Notas de despacho, turno o instrucciones para el chofer..."
-                    style={{ height: '38px', borderRadius: '8px' }}
-                  />
+                  {/* Buscador + Botones rápidos compactos */}
+                  <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap', marginBottom: '10px', flexShrink: 0 }}>
+                    <div style={{ position: 'relative', flex: 1, minWidth: '170px' }}>
+                      <i className="fa-solid fa-magnifying-glass" style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8', fontSize: '12px' }}></i>
+                      <input
+                        type="text"
+                        placeholder="Buscar finca o productor..."
+                        value={busquedaFincaIniciar}
+                        onChange={(e) => setBusquedaFincaIniciar(e.target.value)}
+                        className="form-input w-full"
+                        style={{ paddingLeft: '30px', height: '34px', fontSize: '12px', borderRadius: '8px' }}
+                      />
+                      {busquedaFincaIniciar && (
+                        <button
+                          type="button"
+                          onClick={() => setBusquedaFincaIniciar('')}
+                          style={{ position: 'absolute', right: '8px', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: '12px' }}
+                        >
+                          <i className="fa-solid fa-xmark"></i>
+                        </button>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const idsVisibles = fincasModalIniciarDisponibles.map((f) => f.id);
+                        setFincasSeleccionadasIniciar((prev) => Array.from(new Set([...prev, ...idsVisibles])));
+                      }}
+                      className="btn btn-outline"
+                      style={{ fontSize: '11px', fontWeight: 700, padding: '0 9px', height: '34px', borderRadius: '8px', color: '#0284c7', borderColor: '#bae6fd' }}
+                    >
+                      <i className="fa-solid fa-check-double mr-1"></i> Marcar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFincasSeleccionadasIniciar([])}
+                      className="btn btn-outline"
+                      style={{ fontSize: '11px', fontWeight: 700, padding: '0 9px', height: '34px', borderRadius: '8px', color: '#dc2626', borderColor: '#fecaca' }}
+                    >
+                      <i className="fa-solid fa-trash-can mr-1"></i> Limpiar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMostrarTodasLasFincasIniciar(!mostrarTodasLasFincasIniciar)}
+                      className="btn btn-outline"
+                      style={{
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        padding: '0 9px',
+                        height: '34px',
+                        borderRadius: '8px',
+                        background: mostrarTodasLasFincasIniciar ? '#eff6ff' : '#ffffff',
+                        color: mostrarTodasLasFincasIniciar ? '#1d4ed8' : '#475569',
+                        borderColor: mostrarTodasLasFincasIniciar ? '#93c5fd' : '#cbd5e1',
+                      }}
+                    >
+                      <i className={`fa-solid ${mostrarTodasLasFincasIniciar ? 'fa-filter-circle-xmark' : 'fa-list-check'} mr-1`}></i>
+                      {mostrarTodasLasFincasIniciar ? 'Solo Ruta' : 'Catálogo'}
+                    </button>
+                  </div>
+
+                  {/* Grid de Fincas con scroll propio */}
+                  <div
+                    style={{
+                      flex: 1,
+                      minHeight: 0,
+                      overflowY: 'auto',
+                      border: '1px solid #e2e8f0',
+                      borderRadius: '12px',
+                      padding: '8px',
+                      background: '#f8fafc',
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
+                      alignContent: 'start',
+                      gap: '8px',
+                    }}
+                  >
+                    {fincasModalIniciarDisponibles.length === 0 ? (
+                      <div style={{ gridColumn: '1 / -1', textAlign: 'center', padding: '36px 16px', color: '#64748b' }}>
+                        <i className="fa-solid fa-wheat-awn" style={{ fontSize: '26px', color: '#cbd5e1', marginBottom: '8px', display: 'block' }}></i>
+                        <p style={{ margin: 0, fontSize: '12.5px', fontWeight: 600 }}>
+                          {formIniciar.rutasLogisticasIds.length === 0 && !mostrarTodasLasFincasIniciar
+                            ? 'Selecciona una ruta a la izquierda o presiona "Catálogo" para elegir fincas.'
+                            : 'No se encontraron fincas con ese criterio de búsqueda.'}
+                        </p>
+                      </div>
+                    ) : (
+                      fincasModalIniciarDisponibles.map((f: any) => {
+                        const isSelected = fincasSeleccionadasIniciar.includes(f.id);
+                        const promLts = getPromedioFinca(f.id, f);
+                        const rutaAsociada = rutasLogistica.find((r) => r.id === f.rutaId);
+
+                        return (
+                          <div
+                            key={f.id}
+                            onClick={() => {
+                              setFincasSeleccionadasIniciar((prev) =>
+                                isSelected ? prev.filter((id) => id !== f.id) : [...prev, f.id]
+                              );
+                            }}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '9px',
+                              padding: '8px 10px',
+                              borderRadius: '10px',
+                              border: isSelected ? '1.5px solid #10b981' : '1px solid #e2e8f0',
+                              background: isSelected ? '#f0fdf4' : '#ffffff',
+                              cursor: 'pointer',
+                              transition: 'all 0.12s ease',
+                              userSelect: 'none',
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => {}}
+                              style={{ width: '16px', height: '16px', accentColor: '#10b981', cursor: 'pointer', flexShrink: 0 }}
+                            />
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '4px' }}>
+                                <span style={{ fontSize: '12.5px', fontWeight: isSelected ? 800 : 700, color: isSelected ? '#065f46' : '#0f172a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                  {f.nombre}
+                                </span>
+                                <span style={{ fontSize: '10.5px', fontWeight: 800, color: isSelected ? '#059669' : '#0284c7', background: isSelected ? '#d1fae5' : '#e0f2fe', padding: '1px 5px', borderRadius: '5px', whiteSpace: 'nowrap', flexShrink: 0 }}>
+                                  ~{promLts.toLocaleString()} L
+                                </span>
+                              </div>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '2px', fontSize: '10.5px', color: '#64748b', gap: '4px' }}>
+                                <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                  {f.productorNombre || f.propietarioNombre || 'Productor'}
+                                </span>
+                                {rutaAsociada && (
+                                  <span style={{ fontSize: '9.5px', color: '#475569', background: '#f1f5f9', padding: '1px 4px', borderRadius: '3px', flexShrink: 0 }}>
+                                    {rutaAsociada.nombre}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
                 </div>
               </div>
+            </form>
 
-              {/* FOOTER ACCIONES */}
-              <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end', alignItems: 'center', paddingTop: '16px', borderTop: '1px solid #e2e8f0' }}>
+            {/* FOOTER FIJO SIEMPRE VISIBLE */}
+            <div
+              style={{
+                flexShrink: 0,
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '12px',
+                padding: '14px 22px',
+                background: '#ffffff',
+                borderTop: '1px solid #e2e8f0',
+              }}
+            >
+              <div style={{ fontSize: '12px', color: '#475569', fontWeight: 600 }}>
+                <strong style={{ color: '#059669' }}>{fincasSeleccionadasIniciar.length} finca(s)</strong>
+                {calculoCapacidadModal.litrosEstimados > 0 && (
+                  <span> • ~{calculoCapacidadModal.litrosEstimados.toLocaleString()} L estimados</span>
+                )}
+              </div>
+              <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
                 <button
                   type="button"
                   onClick={() => setModalIniciarViaje(false)}
                   className="btn btn-outline"
-                  style={{ fontWeight: 700, padding: '10px 20px', borderRadius: '10px' }}
+                  style={{ fontWeight: 700, padding: '9px 18px', borderRadius: '10px', fontSize: '13px' }}
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
+                  form="form-iniciar-viaje-v2"
                   disabled={iniciarMutation.isPending}
                   className="btn btn-primary"
                   style={{
                     fontWeight: 800,
-                    fontSize: '13.5px',
-                    padding: '10px 24px',
+                    fontSize: '13px',
+                    padding: '9px 22px',
                     borderRadius: '10px',
                     background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
                     border: 'none',
-                    boxShadow: '0 4px 14px rgba(16, 185, 129, 0.35)',
+                    color: '#ffffff',
+                    boxShadow: '0 4px 14px rgba(16, 185, 129, 0.32)',
                     display: 'inline-flex',
                     alignItems: 'center',
-                    gap: '8px',
+                    gap: '7px',
                     cursor: iniciarMutation.isPending ? 'not-allowed' : 'pointer',
                   }}
                 >
                   {iniciarMutation.isPending ? (
                     <>
-                      <i className="fa-solid fa-spinner fa-spin"></i> Iniciando Viaje...
+                      <i className="fa-solid fa-spinner fa-spin"></i> Iniciando...
                     </>
                   ) : (
                     <>
-                      <i className="fa-solid fa-circle-play"></i> Iniciar Viaje {fincasSeleccionadasIniciar.length > 0 ? `(${fincasSeleccionadasIniciar.length} fincas)` : ''}
+                      <i className="fa-solid fa-circle-play"></i> Iniciar Viaje
                     </>
                   )}
                 </button>
               </div>
-            </form>
+            </div>
           </div>
         </div>
       )}
 
       {/* ========================================================================= */}
-      {/* MODAL 3: REGISTRAR PARADA EN FINCA (DENTRO DEL TICKET ABIERTO)            */}
+      {/* MODAL 3: REGISTRAR PARADA EN FINCA (PORTAL CENTRADO · CARBONO FLEET PRO)  */}
       {/* ========================================================================= */}
-      {modalRegistroFinca && viajeActivo && (
+      {modalRegistroFinca && viajeActivo && createPortal(
         <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 2000,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            background: 'rgba(15, 23, 42, 0.75)',
-            backdropFilter: 'blur(4px)',
-            padding: '24px 16px',
-            overflowY: 'auto',
+          className="tzl-af-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Agregar Finca al Ticket #${viajeActivo.codigoTicket || viajeActivo.id}`}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setModalRegistroFinca(false);
           }}
         >
-          <div
-            className="w-full max-w-xl bg-white rounded-2xl border border-slate-300 shadow-2xl overflow-hidden flex flex-col my-auto"
-            style={{ maxHeight: '92vh', position: 'relative' }}
-          >
-            {/* CABECERA CON GRADIENTE OSCURO PREMIUM */}
-            <div
-              className="p-5 flex items-center justify-between border-b border-white/10 shrink-0"
-              style={{ background: 'linear-gradient(135deg, #0f172a 0%, #1e293b 55%, #0369a1 100%)' }}
-            >
-              <div className="flex items-center gap-3.5">
-                <div
-                  className="w-11 h-11 rounded-xl flex items-center justify-center text-xl text-emerald-400 shrink-0 shadow-xs"
-                  style={{
-                    background: 'rgba(16, 185, 129, 0.18)',
-                    border: '1.5px solid rgba(52, 211, 153, 0.35)',
-                  }}
-                >
+          <div className="tzl-af-dialog">
+            {/* CABECERA EJECUTIVA CARBONO FLEET PRO */}
+            <div className="tzl-af-header">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
+                <div className="tzl-af-header-icon">
                   <i className="fa-solid fa-cow"></i>
                 </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h3 className="m-0 text-base font-extrabold text-white">
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#ffffff', letterSpacing: '-0.01em' }}>
                       Agregar Finca al Ticket #{viajeActivo.codigoTicket || viajeActivo.id}
                     </h3>
-                    <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 uppercase tracking-wider">
+                    <span
+                      style={{
+                        fontSize: '10px',
+                        fontWeight: 800,
+                        padding: '2px 8px',
+                        borderRadius: '999px',
+                        background: 'rgba(16, 185, 129, 0.2)',
+                        color: '#6ee7b7',
+                        border: '1px solid rgba(52, 211, 153, 0.35)',
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.05em',
+                      }}
+                    >
                       {viajeActivo.estado || 'ABIERTO'}
                     </span>
                   </div>
-                  <div className="flex items-center gap-2 mt-1 text-xs text-sky-200">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '4px', fontSize: '11.5px', color: '#cbd5e1', flexWrap: 'wrap' }}>
                     <span>
-                      <i className="fa-solid fa-user-tie text-sky-300 mr-1"></i>
-                      Chofer: <strong>{viajeActivo.choferNombre || viajeActivo.nombreConductor || 'Conductor'}</strong>
+                      <i className="fa-solid fa-user-tie" style={{ color: '#38bdf8', marginRight: '5px' }}></i>
+                      <strong style={{ color: '#f8fafc' }}>{viajeActivo.choferNombre || viajeActivo.nombreConductor || 'Conductor'}</strong>
                     </span>
-                    <span className="text-white/40">•</span>
+                    <span style={{ opacity: 0.4 }}>•</span>
                     <span>
-                      <i className="fa-solid fa-truck-moving text-sky-300 mr-1"></i>
+                      <i className="fa-solid fa-truck-moving" style={{ color: '#38bdf8', marginRight: '5px' }}></i>
                       {viajeActivo.camionPlaca || 'Cisterna'}
+                    </span>
+                    <span style={{ opacity: 0.4 }}>•</span>
+                    <span>
+                      <i className="fa-regular fa-calendar" style={{ color: '#34d399', marginRight: '5px' }}></i>
+                      {viajeActivo.fecha
+                        ? new Date(viajeActivo.fecha).toLocaleDateString('es-VE', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })
+                        : new Date().toLocaleDateString('es-VE')}
+                    </span>
+                    <span
+                      style={{
+                        fontSize: '10.5px',
+                        fontWeight: 700,
+                        padding: '1px 7px',
+                        borderRadius: '6px',
+                        background: 'rgba(56, 189, 248, 0.16)',
+                        color: '#bae6fd',
+                        border: '1px solid rgba(56, 189, 248, 0.25)',
+                      }}
+                    >
+                      Sem #{viajeActivo.cicloId || '-'}
                     </span>
                   </div>
                 </div>
@@ -6115,12 +6755,81 @@ export const RecoleccionRutasPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setModalRegistroFinca(false)}
-                className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/10 text-2xl transition-colors cursor-pointer"
                 title="Cerrar modal"
+                style={{
+                  width: '32px',
+                  height: '32px',
+                  borderRadius: '9px',
+                  border: '1px solid rgba(148, 163, 184, 0.22)',
+                  background: 'rgba(255, 255, 255, 0.06)',
+                  color: '#cbd5e1',
+                  fontSize: '18px',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
               >
                 &times;
               </button>
             </div>
+
+            {/* BARRA COMPACTA DE RUTA LOGÍSTICA */}
+            {(() => {
+              const parsedRutasActivas = (() => {
+                const obs = viajeActivo.observacion || '';
+                const match = obs.match(/\[RUTAS:([^\]]+)\]/);
+                if (match) {
+                  return match[1].split(',').map((id: string) => Number(id.trim())).filter((x: number) => x > 0);
+                }
+                return viajeActivo.rutaLogisticaId ? [Number(viajeActivo.rutaLogisticaId)] : [];
+              })();
+              const tieneRuta = parsedRutasActivas.length > 0;
+              const nombresRutas = parsedRutasActivas
+                .map((id: number) => rutasLogistica.find((r) => r.id === id)?.nombre || `Ruta #${id}`)
+                .join(', ');
+
+              return (
+                <div className="tzl-af-meta-bar">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                    <i
+                      className={`fa-solid ${tieneRuta ? 'fa-route' : 'fa-compass'}`}
+                      style={{ color: tieneRuta ? '#8b5cf6' : 'var(--af-muted)', fontSize: '13px' }}
+                    ></i>
+                    <span style={{ color: 'var(--af-text-sec)' }}>
+                      <strong style={{ color: 'var(--af-text)' }}>Ruta Logística:</strong>{' '}
+                      <span style={{ color: tieneRuta ? '#7c3aed' : 'var(--af-muted)', fontWeight: 700 }}>
+                        {tieneRuta ? nombresRutas : 'LIBRE (Sin ruta asignada)'}
+                      </span>
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModalRegistroFinca(false);
+                      abrirModalAsignarRutas(viajeActivo);
+                    }}
+                    style={{
+                      fontSize: '11.5px',
+                      fontWeight: 800,
+                      color: '#4f46e5',
+                      background: 'rgba(99, 102, 241, 0.12)',
+                      border: '1px solid rgba(99, 102, 241, 0.3)',
+                      padding: '4px 10px',
+                      borderRadius: '8px',
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                    }}
+                  >
+                    <i className="fa-solid fa-map-location-dot"></i>
+                    <span>{tieneRuta ? 'Cambiar Rutas' : '+ Asignar Rutas'}</span>
+                  </button>
+                </div>
+              );
+            })()}
 
             {/* FORMULARIO */}
             <form
@@ -6153,16 +6862,16 @@ export const RecoleccionRutasPage: React.FC = () => {
                   const nombreFinca = fincaObj?.nombre || fincaYaConfirmada.fincaNombre || `Finca #${formFinca.fincaId}`;
 
                   const result = await Swal.fire({
-                    title: '⚠️ Finca ya confirmada en otra ruta',
+                    title: 'Finca ya confirmada en otra ruta',
                     html: `
                       <div style="text-align: left; font-size: 13px; line-height: 1.6;">
                         <p>La finca <strong>${nombreFinca}</strong> ya tiene recolección confirmada hoy con otro camión / chofer:</p>
-                        <div style="background: #fef2f2; border: 1.5px solid #fecaca; border-radius: 8px; padding: 10px 14px; margin: 12px 0;">
-                          <div>👤 <strong>Chofer:</strong> ${nombreChoferOtro}</div>
-                          <div>🎫 <strong>Ticket:</strong> #${fincaYaConfirmada.controlRutaId}</div>
-                          <div>🥛 <strong>Litros Confirmados:</strong> ${litrosOtro.toLocaleString()} Lts</div>
+                        <div style="background: rgba(239,68,68,0.08); border: 1.5px solid rgba(239,68,68,0.3); border-radius: 10px; padding: 10px 14px; margin: 12px 0;">
+                          <div><strong>Chofer:</strong> ${nombreChoferOtro}</div>
+                          <div><strong>Ticket:</strong> #${fincaYaConfirmada.controlRutaId}</div>
+                          <div><strong>Litros Confirmados:</strong> ${litrosOtro.toLocaleString()} Lts</div>
                         </div>
-                        <p style="color: #b91c1c; font-weight: 700; margin-bottom: 0;">
+                        <p style="color: #dc2626; font-weight: 700; margin-bottom: 0;">
                           ¿Está seguro que desea confirmar y agregar litros a esta misma finca para este chofer?
                         </p>
                       </div>
@@ -6182,120 +6891,19 @@ export const RecoleccionRutasPage: React.FC = () => {
 
                 guardarRecoleccionModalMutation.mutate(formFinca);
               }}
-              className="flex flex-col flex-1 overflow-hidden"
+              style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' }}
             >
-              <div className="p-5 md:p-6 overflow-y-auto space-y-4 flex-1">
-                {/* 1. BANNER ELEGANTE DE FECHA OPERATIVA Y ASOCIACIÓN AL TICKET */}
-                <div className="bg-gradient-to-r from-sky-50 to-indigo-50 border-[1.5px] border-sky-200 rounded-xl p-3.5 flex items-center justify-between gap-3 shadow-2xs">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-sky-600 text-white flex items-center justify-center text-lg shadow-xs shrink-0">
-                      <i className="fa-regular fa-calendar-days"></i>
-                    </div>
-                    <div>
-                      <div className="text-[11px] font-black text-sky-800 uppercase tracking-wider flex items-center gap-1.5">
-                        <span>Fecha de Carga / Recolección</span>
-                        <span className="text-[10px] bg-sky-200/80 text-sky-900 px-1.5 py-0.2 rounded font-bold">Asociada al Ticket</span>
-                      </div>
-                      <div className="text-sm font-extrabold text-slate-900 mt-0.5 flex items-center gap-2">
-                        <span>
-                          {viajeActivo.fecha
-                            ? new Date(viajeActivo.fecha).toLocaleDateString('es-VE', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })
-                            : new Date().toLocaleDateString('es-VE')}
-                        </span>
-                        <span className="inline-block text-[11px] font-bold px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 border border-indigo-200">
-                          Semana #{viajeActivo.cicloId || '-'}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="hidden sm:block text-right">
-                    <span className="text-[10.5px] font-bold text-slate-500 block">Identificador</span>
-                    <span className="font-mono text-xs font-black text-sky-700 bg-white px-2 py-0.5 rounded border border-sky-200 shadow-2xs">
-                      TKT-#{viajeActivo.id}
+              <div className="tzl-af-body">
+                {/* FILA 1: FINCA GANADERA (ANCHO COMPLETO) */}
+                <div>
+                  <label className="tzl-af-label">
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                      <i className="fa-solid fa-location-dot" style={{ color: '#10b981' }}></i>
+                      <span>Finca Ganadera *</span>
                     </span>
-                  </div>
-                </div>
-
-                {/* 1.1 BANNER DE RUTA LOGÍSTICA CON BOTÓN DE ASIGNAR / CAMBIAR */}
-                {(() => {
-                  const parsedRutasActivas = (() => {
-                    const obs = viajeActivo.observacion || '';
-                    const match = obs.match(/\[RUTAS:([^\]]+)\]/);
-                    if (match) {
-                      return match[1].split(',').map((id: string) => Number(id.trim())).filter((x: number) => x > 0);
-                    }
-                    return viajeActivo.rutaLogisticaId ? [Number(viajeActivo.rutaLogisticaId)] : [];
-                  })();
-                  const tieneRuta = parsedRutasActivas.length > 0;
-                  const nombresRutas = parsedRutasActivas
-                    .map((id: number) => rutasLogistica.find((r) => r.id === id)?.nombre || `Ruta #${id}`)
-                    .join(', ');
-
-                  return (
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        padding: '10px 14px',
-                        background: tieneRuta ? '#faf5ff' : '#f8fafc',
-                        border: `1.5px solid ${tieneRuta ? '#d8b4fe' : '#e2e8f0'}`,
-                        borderRadius: '12px',
-                        flexWrap: 'wrap',
-                        gap: '8px',
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px' }}>
-                        <i
-                          className={`fa-solid ${tieneRuta ? 'fa-route' : 'fa-compass'}`}
-                          style={{ color: tieneRuta ? '#9333ea' : '#64748b', fontSize: '14px' }}
-                        ></i>
-                        <span>
-                          <strong style={{ color: '#1e293b' }}>Ruta Logística: </strong>
-                          <span style={{ color: tieneRuta ? '#7e22ce' : '#64748b', fontWeight: 700 }}>
-                            {tieneRuta ? nombresRutas : 'Modo Libre (Sin Ruta Asignada)'}
-                          </span>
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setModalRegistroFinca(false);
-                          abrirModalAsignarRutas(viajeActivo);
-                        }}
-                        style={{
-                          fontSize: '11.5px',
-                          fontWeight: 800,
-                          color: '#4f46e5',
-                          background: '#eef2ff',
-                          border: '1px solid #c7d2fe',
-                          padding: '4px 10px',
-                          borderRadius: '7px',
-                          cursor: 'pointer',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '5px',
-                        }}
-                      >
-                        <i className="fa-solid fa-map-location-dot"></i>
-                        {tieneRuta ? 'Cambiar / Agregar Rutas' : '+ Asignar Rutas al Ticket'}
-                      </button>
-                    </div>
-                  );
-                })()}
-
-                {/* 2. FINCA GANADERA */}
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-800 flex items-center justify-between">
-                    <span className="flex items-center gap-1.5">
-                      <i className="fa-solid fa-location-dot text-emerald-600"></i>
-                      Finca Ganadera *
-                    </span>
-                    {formFinca.fincaId > 0 && (
-                      <span className="text-[11px] text-slate-500 font-medium">
-                        {fincas.find((f) => f.id === formFinca.fincaId)?.propietario
-                          ? `Productor: ${fincas.find((f) => f.id === formFinca.fincaId)?.propietario}`
-                          : ''}
+                    {formFinca.fincaId > 0 && fincas.find((f) => f.id === formFinca.fincaId)?.propietario && (
+                      <span style={{ fontSize: '11px', color: 'var(--af-muted)', fontWeight: 600 }}>
+                        Productor: <strong style={{ color: 'var(--af-text-sec)' }}>{fincas.find((f) => f.id === formFinca.fincaId)?.propietario}</strong>
                       </span>
                     )}
                   </label>
@@ -6312,355 +6920,411 @@ export const RecoleccionRutasPage: React.FC = () => {
                     })()}
                     onChange={(id) => {
                       const fMatch = fincas.find((f) => f.id === id);
-                      const permisos = getPermisosTipoLecheFinca(fMatch);
+                      const paradasTicketAct = viajeActivo ? (fincasTicketsMap[viajeActivo.id] || []) : [];
+                      const tiposUsados = paradasTicketAct
+                        .filter((p: any) => Number(p.fincaId || p.FincaId) === Number(id) && Number(p.litros || p.Litros || 0) > 0)
+                        .map((p: any) => String(p.tipoLeche || p.TipoLeche || 'VACA'));
+                      const estadoTl = getEstadoTipoLecheEnTicket(fMatch, tiposUsados, { tieneModuloBufala: hasBufala });
                       setFormFinca({
                         ...formFinca,
                         fincaId: id,
-                        tipoLeche: permisos.defaultTipo,
+                        tipoLeche: estadoTl.defaultTipo,
                       });
                     }}
                     required
                   />
                 </div>
 
-                {/* 3. LITROS RECOLECTADOS & TIPO DE LECHE */}
+                {/* FILA 2: LITROS RECOLECTADOS + TIPO DE LECHE (2 COLUMNAS) */}
                 {(() => {
                   const fSel = fincas.find((f) => Number(f.id) === Number(formFinca.fincaId));
-                  const permisosTl = getPermisosTipoLecheFinca(fSel);
-                  return (
-                <div className={`grid ${hasBufala ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'} gap-3.5`}>
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5 min-h-[22px] whitespace-nowrap">
-                      <i className="fa-solid fa-faucet-drip text-blue-600"></i>
-                      Litros Recolectados *
-                    </label>
-                    <div className="relative">
-                      <input
-                        type="number"
-                        value={formFinca.litros}
-                        onChange={(e) => setFormFinca({ ...formFinca, litros: e.target.value })}
-                        className="w-full h-11 pl-3 pr-12 rounded-xl border-[1.5px] border-slate-300 focus:border-blue-600 focus:ring-2 focus:ring-blue-100 font-mono font-black text-lg text-slate-900 transition-all placeholder:text-slate-400 placeholder:font-normal"
-                        placeholder="Ej: 450"
-                        min="1"
-                        required
-                        autoFocus
-                      />
-                      <div className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-black text-slate-400 pointer-events-none">
-                        LTS
-                      </div>
-                    </div>
-                  </div>
+                  const paradasTicketAct = viajeActivo ? (fincasTicketsMap[viajeActivo.id] || []) : [];
+                  const tiposUsados = paradasTicketAct
+                    .filter((p: any) => Number(p.fincaId || p.FincaId) === Number(formFinca.fincaId) && Number(p.litros || p.Litros || 0) > 0)
+                    .map((p: any) => String(p.tipoLeche || p.TipoLeche || 'VACA'));
+                  const permisosTl = getEstadoTipoLecheEnTicket(fSel, tiposUsados, { tieneModuloBufala: hasBufala });
 
-                  {hasBufala && (
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-bold text-slate-800 flex items-center justify-between gap-1.5 min-h-[22px]">
-                        <span className="flex items-center gap-1.5 whitespace-nowrap">
-                          <i className="fa-solid fa-cow text-sky-600"></i>
-                          Tipo de Leche *
-                        </span>
-                        {!permisosTl.esDual && formFinca.fincaId > 0 && (
-                          <span
-                            title="Asignado automáticamente según la finca"
-                            className="text-[10px] font-semibold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded whitespace-nowrap shrink-0"
-                          >
-                            Automático
+                  return (
+                    <div className={hasBufala ? 'tzl-af-grid-2' : ''}>
+                      <div>
+                        <label className="tzl-af-label">
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                            <i className="fa-solid fa-droplet" style={{ color: '#0284c7' }}></i>
+                            <span>Litros Recolectados *</span>
                           </span>
-                        )}
-                      </label>
-                      <div className="grid grid-cols-2 gap-2 h-11">
-                        <button
-                          type="button"
-                          disabled={!permisosTl.permiteVaca}
-                          onClick={() => permisosTl.permiteVaca && setFormFinca({ ...formFinca, tipoLeche: 'VACA' })}
-                          title={!permisosTl.permiteVaca ? 'Esta finca solo produce leche de Búfala' : undefined}
-                          className={`h-full rounded-xl border-[1.5px] font-bold text-xs flex items-center justify-center gap-1.5 transition-all ${
-                            !permisosTl.permiteVaca
-                              ? 'bg-slate-100 border-slate-200 text-slate-300 cursor-not-allowed opacity-50'
-                              : formFinca.tipoLeche === 'VACA'
-                                ? 'bg-blue-50 border-blue-500 text-blue-800 shadow-2xs font-extrabold ring-1 ring-blue-500/20 cursor-pointer'
-                                : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer'
-                          }`}
-                        >
-                          <span>🥛</span>
-                          <span>Vaca</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={!permisosTl.permiteBufala}
-                          onClick={() => permisosTl.permiteBufala && setFormFinca({ ...formFinca, tipoLeche: 'BUFALA' })}
-                          title={!permisosTl.permiteBufala ? 'Esta finca solo produce leche de Vaca' : undefined}
-                          className={`h-full rounded-xl border-[1.5px] font-bold text-xs flex items-center justify-center gap-1.5 transition-all ${
-                            !permisosTl.permiteBufala
-                              ? 'bg-slate-100 border-slate-200 text-slate-300 cursor-not-allowed opacity-50'
-                              : formFinca.tipoLeche === 'BUFALA'
-                                ? 'bg-purple-50 border-purple-500 text-purple-800 shadow-2xs font-extrabold ring-1 ring-purple-500/20 cursor-pointer'
-                                : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer'
-                          }`}
-                        >
-                          <span>🐃</span>
-                          <span>Búfala</span>
-                        </button>
+                        </label>
+                        <div style={{ position: 'relative' }}>
+                          <input
+                            type="number"
+                            value={formFinca.litros}
+                            onChange={(e) => setFormFinca({ ...formFinca, litros: e.target.value })}
+                            className="tzl-af-input"
+                            style={{ paddingRight: '52px', fontSize: '18px', fontWeight: 900, fontVariantNumeric: 'tabular-nums' }}
+                            placeholder="Ej: 450"
+                            min="1"
+                            required
+                            autoFocus
+                          />
+                          <span
+                            style={{
+                              position: 'absolute',
+                              right: '14px',
+                              top: '50%',
+                              transform: 'translateY(-50%)',
+                              fontSize: '11px',
+                              fontWeight: 900,
+                              color: 'var(--af-muted)',
+                              pointerEvents: 'none',
+                            }}
+                          >
+                            LTS
+                          </span>
+                        </div>
                       </div>
+
+                      {hasBufala && (
+                        <div>
+                          <label className="tzl-af-label">
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                              <i className="fa-solid fa-cow" style={{ color: '#0ea5e9' }}></i>
+                              <span>Tipo de Leche *</span>
+                            </span>
+                            {formFinca.fincaId > 0 && (
+                              <span
+                                title={permisosTl.etiquetaEstado}
+                                style={{
+                                  fontSize: '10px',
+                                  fontWeight: 800,
+                                  padding: '1px 7px',
+                                  borderRadius: '999px',
+                                  background: permisosTl.ambosRegistrados
+                                    ? 'rgba(239,68,68,0.14)'
+                                    : permisosTl.yaTieneVaca || permisosTl.yaTieneBufala
+                                      ? 'rgba(245,158,11,0.15)'
+                                      : 'rgba(148,163,184,0.16)',
+                                  color: permisosTl.ambosRegistrados
+                                    ? '#dc2626'
+                                    : permisosTl.yaTieneVaca || permisosTl.yaTieneBufala
+                                      ? '#b45309'
+                                      : 'var(--af-muted)',
+                                }}
+                              >
+                                {permisosTl.etiquetaEstado}
+                              </span>
+                            )}
+                          </label>
+                          {permisosTl.esDual ? (
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', height: '44px' }}>
+                              <button
+                                type="button"
+                                disabled={!permisosTl.permiteVaca}
+                                onClick={() => permisosTl.permiteVaca && setFormFinca({ ...formFinca, tipoLeche: 'VACA' })}
+                                title={permisosTl.motivoBloqueoVaca}
+                                style={{
+                                  height: '100%',
+                                  borderRadius: '11px',
+                                  border: formFinca.tipoLeche === 'VACA' && permisosTl.permiteVaca ? '1.5px solid #0284c7' : '1.5px solid var(--af-border-strong)',
+                                  background: formFinca.tipoLeche === 'VACA' && permisosTl.permiteVaca ? 'rgba(2, 132, 199, 0.12)' : 'var(--af-input-bg)',
+                                  color: formFinca.tipoLeche === 'VACA' && permisosTl.permiteVaca ? '#0284c7' : 'var(--af-text-sec)',
+                                  fontWeight: 800,
+                                  fontSize: '12.5px',
+                                  cursor: permisosTl.permiteVaca ? 'pointer' : 'not-allowed',
+                                  opacity: permisosTl.permiteVaca ? 1 : 0.45,
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  gap: '6px',
+                                }}
+                              >
+                                <span>🥛</span>
+                                <span>Vaca</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!permisosTl.permiteBufala}
+                                onClick={() => permisosTl.permiteBufala && setFormFinca({ ...formFinca, tipoLeche: 'BUFALA' })}
+                                title={permisosTl.motivoBloqueoBufala}
+                                style={{
+                                  height: '100%',
+                                  borderRadius: '11px',
+                                  border: formFinca.tipoLeche === 'BUFALA' && permisosTl.permiteBufala ? '1.5px solid #7c3aed' : '1.5px solid var(--af-border-strong)',
+                                  background: formFinca.tipoLeche === 'BUFALA' && permisosTl.permiteBufala ? 'rgba(124, 58, 237, 0.12)' : 'var(--af-input-bg)',
+                                  color: formFinca.tipoLeche === 'BUFALA' && permisosTl.permiteBufala ? '#7c3aed' : 'var(--af-text-sec)',
+                                  fontWeight: 800,
+                                  fontSize: '12.5px',
+                                  cursor: permisosTl.permiteBufala ? 'pointer' : 'not-allowed',
+                                  opacity: permisosTl.permiteBufala ? 1 : 0.45,
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  gap: '6px',
+                                }}
+                              >
+                                <span>🐃</span>
+                                <span>Búfala</span>
+                              </button>
+                            </div>
+                          ) : (
+                            <div
+                              style={{
+                                height: '44px',
+                                borderRadius: '11px',
+                                border: permisosTl.defaultTipo === 'BUFALA' ? '1.5px solid rgba(124, 58, 237, 0.45)' : '1.5px solid rgba(2, 132, 199, 0.4)',
+                                background: permisosTl.defaultTipo === 'BUFALA' ? 'rgba(124, 58, 237, 0.1)' : 'rgba(2, 132, 199, 0.09)',
+                                color: permisosTl.defaultTipo === 'BUFALA' ? '#7c3aed' : '#0284c7',
+                                fontWeight: 800,
+                                fontSize: '12.5px',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                gap: '7px',
+                              }}
+                            >
+                              <i className="fa-solid fa-lock" style={{ fontSize: '11px', opacity: 0.75 }}></i>
+                              <span>{permisosTl.defaultTipo === 'BUFALA' ? '🐃 Búfala (Fijo por finca)' : '🥛 Vaca (Fijo por finca)'}</span>
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
                   );
                 })()}
 
-                {/* 4. OPCIONES OPERATIVAS: DIFERIDO Y CALIDAD */}
-                <div className="space-y-2.5 pt-1">
-                  {/* OPCIÓN DIFERIR LITROS */}
-                  <div
-                    onClick={() => {
-                      const next = !formFinca.esDiferido;
-                      const def = getDefaultDiferidoDestino(formFinca.fecha || viajeActivo?.fecha);
-                      setFormFinca({
-                        ...formFinca,
-                        esDiferido: next,
-                        litrosDiferir: next ? (formFinca.litrosDiferir || formFinca.litros || '') : '',
-                        fechaDiferido: next ? (formFinca.fechaDiferido || def.fechaDiferido) : '',
-                        cicloDestinoId: next ? (formFinca.cicloDestinoId || def.cicloDestinoId) : 0,
-                      });
-                    }}
-                    className={`p-3.5 rounded-xl border-[1.5px] transition-all cursor-pointer select-none ${
-                      formFinca.esDiferido
-                        ? 'bg-amber-50/90 border-amber-400 shadow-xs'
-                        : 'bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50/50'
-                    }`}
-                  >
-                    <div className="flex items-start gap-3">
-                      <input
-                        type="checkbox"
-                        checked={formFinca.esDiferido}
-                        onChange={(e) => {
-                          const next = e.target.checked;
-                          const def = getDefaultDiferidoDestino(formFinca.fecha || viajeActivo?.fecha);
-                          setFormFinca({
-                            ...formFinca,
-                            esDiferido: next,
-                            litrosDiferir: next ? (formFinca.litrosDiferir || formFinca.litros || '') : '',
-                            fechaDiferido: next ? (formFinca.fechaDiferido || def.fechaDiferido) : '',
-                            cicloDestinoId: next ? (formFinca.cicloDestinoId || def.cicloDestinoId) : 0,
-                          });
-                        }}
-                        onClick={(e) => e.stopPropagation()}
-                        className="w-5 h-5 rounded border-slate-300 text-amber-600 focus:ring-amber-500 mt-0.5 cursor-pointer"
-                      />
-                      <div className="flex-1">
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-black text-amber-950 flex items-center gap-1.5">
-                            <i className="fa-solid fa-clock-rotate-left text-amber-600"></i>
-                            Diferir Litros para el Siguiente Ciclo
-                          </span>
-                          <span
-                            className={`text-[10px] font-extrabold px-2 py-0.5 rounded-md uppercase tracking-wider ${
-                              formFinca.esDiferido ? 'bg-amber-200 text-amber-900' : 'bg-slate-100 text-slate-500'
-                            }`}
-                          >
-                            {formFinca.esDiferido ? 'Diferido Activo' : 'Liquidación Normal'}
-                          </span>
-                        </div>
-                        <p className="text-[11.5px] text-slate-600 m-0 mt-1 leading-snug">
-                          Suma de inmediato al volumen de leche recolectada del camión en ruta, pero <strong>pospone el cálculo de pago</strong> para la liquidación de la próxima semana.
-                        </p>
-
-                        {formFinca.esDiferido && (
-                          <div
-                            className="mt-3 pt-3 border-t border-amber-200 grid grid-cols-1 sm:grid-cols-2 gap-3"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <div>
-                              <label className="block text-[11px] font-extrabold text-amber-900 mb-1">
-                                <i className="fa-solid fa-share mr-1"></i> Litros a Diferir (Sig. Sem.) *
-                              </label>
-                              <input
-                                type="number"
-                                min={1}
-                                max={Number(formFinca.litros) || undefined}
-                                value={formFinca.litrosDiferir}
-                                onChange={(e) => setFormFinca({ ...formFinca, litrosDiferir: e.target.value })}
-                                placeholder="Ej: 100"
-                                className="w-full h-9 px-2.5 rounded-lg border border-amber-300 bg-white font-mono font-extrabold text-sm text-amber-900"
-                                required
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[11px] font-extrabold text-amber-900 mb-1">
-                                <i className="fa-regular fa-calendar mr-1"></i> Fecha Destino Liquidación *
-                              </label>
-                              <input
-                                type="date"
-                                value={formFinca.fechaDiferido}
-                                onChange={(e) => {
-                                  const fStr = e.target.value;
-                                  const cid = resolverCicloPorFechaDiferido(fStr, formFinca.cicloDestinoId) || 0;
-                                  setFormFinca({ ...formFinca, fechaDiferido: fStr, cicloDestinoId: cid });
-                                }}
-                                className="w-full h-9 px-2.5 rounded-lg border border-amber-300 bg-white font-bold text-xs text-slate-800"
-                                required
-                              />
-                            </div>
-                            <div className="sm:col-span-2 flex items-center justify-between text-[11px] font-bold bg-amber-100/70 px-2.5 py-1.5 rounded-lg text-amber-950">
-                              <span>Esta semana: {Math.max(0, Number(formFinca.litros || 0) - Number(formFinca.litrosDiferir || 0))} L</span>
-                              <span>Próxima semana: {Number(formFinca.litrosDiferir || 0)} L</span>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* OPCIÓN LECHE ÁCIDA */}
-                  <div
-                    onClick={() => setFormFinca({ ...formFinca, esAcida: !formFinca.esAcida })}
-                    className={`p-3.5 rounded-xl border-[1.5px] transition-all cursor-pointer select-none ${
-                      formFinca.esAcida
-                        ? 'bg-rose-50/90 border-rose-400 shadow-xs'
-                        : 'bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50/50'
-                    }`}
-                  >
-                    <div className="flex items-start gap-3">
-                      <input
-                        type="checkbox"
-                        checked={formFinca.esAcida}
-                        onChange={(e) => setFormFinca({ ...formFinca, esAcida: e.target.checked })}
-                        onClick={(e) => e.stopPropagation()}
-                        className="w-5 h-5 rounded border-slate-300 text-rose-600 focus:ring-rose-500 mt-0.5 cursor-pointer"
-                      />
-                      <div className="flex-1">
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-black text-rose-950 flex items-center gap-1.5">
-                            <i className="fa-solid fa-triangle-exclamation text-rose-600"></i>
-                            ¿Es Leche Ácida / Deteriorada?
-                          </span>
-                          <span
-                            className={`text-[10px] font-extrabold px-2 py-0.5 rounded-md uppercase tracking-wider ${
-                              formFinca.esAcida ? 'bg-rose-200 text-rose-900' : 'bg-slate-100 text-slate-500'
-                            }`}
-                          >
-                            {formFinca.esAcida ? 'Leche Ácida' : 'Leche Dulce'}
-                          </span>
-                        </div>
-                        <p className="text-[11.5px] text-slate-600 m-0 mt-1 leading-snug">
-                          Aplica tarifa especial de leche ácida y marca la parada para recepción segregada en silo o receptoría.
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* 4.1 FOTO COMPROBANTE / RECIBO EN FINCA */}
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-800 flex items-center justify-between">
-                    <span className="flex items-center gap-1.5">
-                      <i className="fa-solid fa-camera text-sky-600"></i>
-                      Foto del Recibo / Comprobante en Finca (Opcional)
-                    </span>
-                    {formFinca.fotoComprobante && (
-                      <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200">
-                        <i className="fa-solid fa-check"></i> Foto Adjunta
+                {/* FILA 3: CALIDAD (LECHE ÁCIDA) + FOTO DEL RECIBO (2 COLUMNAS BALANCEADAS) */}
+                <div className="tzl-af-grid-2">
+                  {/* LECHE ÁCIDA */}
+                  <div>
+                    <span className="tzl-af-label">
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                        <i className="fa-solid fa-flask" style={{ color: formFinca.esAcida ? '#ef4444' : '#64748b' }}></i>
+                        <span>Calidad de la Leche</span>
                       </span>
-                    )}
-                  </label>
-
-                  <input
-                    ref={fileInputComprobanteRef}
-                    type="file"
-                    accept="image/*"
-                    capture="environment"
-                    style={{ display: 'none' }}
-                    onChange={handleFotoComprobanteChange}
-                  />
-
-                  {formFinca.fotoComprobante ? (
-                    <div className="relative rounded-xl overflow-hidden border-[1.5px] border-sky-300 bg-slate-900 group">
-                      <img
-                        src={formFinca.fotoComprobante}
-                        alt="Recibo en finca"
-                        className="w-full h-36 object-contain block"
-                      />
-                      <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-3">
-                        <button
-                          type="button"
-                          onClick={() => setFotoReciboModal(formFinca.fotoComprobante)}
-                          className="px-3 py-1.5 rounded-lg bg-white/90 text-slate-800 text-xs font-bold hover:bg-white flex items-center gap-1.5 cursor-pointer shadow-md"
-                        >
-                          <i className="fa-solid fa-eye"></i> Ver Grande
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setFormFinca((prev) => ({ ...prev, fotoComprobante: '' }))}
-                          className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold hover:bg-rose-700 flex items-center gap-1.5 cursor-pointer shadow-md"
-                        >
-                          <i className="fa-solid fa-trash-can"></i> Quitar Foto
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
+                      <span
+                        style={{
+                          fontSize: '10px',
+                          fontWeight: 800,
+                          padding: '1px 7px',
+                          borderRadius: '999px',
+                          background: formFinca.esAcida ? 'rgba(239,68,68,0.16)' : 'rgba(16,185,129,0.14)',
+                          color: formFinca.esAcida ? '#dc2626' : '#059669',
+                        }}
+                      >
+                        {formFinca.esAcida ? 'ÁCIDA' : 'DULCE'}
+                      </span>
+                    </span>
                     <div
-                      onClick={() => fileInputComprobanteRef.current?.click()}
-                      className="border-[1.5px] border-dashed border-sky-300 bg-sky-50/60 hover:bg-sky-50 hover:border-sky-400 rounded-xl p-3.5 flex items-center justify-center gap-2.5 cursor-pointer transition-colors text-sky-800"
+                      onClick={() => setFormFinca({ ...formFinca, esAcida: !formFinca.esAcida })}
+                      className={`tzl-af-card-toggle ${formFinca.esAcida ? 'is-danger' : ''}`}
                     >
-                      <i className="fa-solid fa-camera text-base text-sky-600"></i>
-                      <span className="text-xs font-bold">Tomar Foto o Adjuntar Recibo / Nota de Entrega</span>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: '12.5px', fontWeight: 800, color: formFinca.esAcida ? '#dc2626' : 'var(--af-text)' }}>
+                          ¿Es Leche Ácida?
+                        </div>
+                        <div style={{ fontSize: '11px', color: 'var(--af-muted)', marginTop: '1px' }}>
+                          Tarifa especial y recepción segregada
+                        </div>
+                      </div>
+                      <label className="tzl-switch-label" onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          role="switch"
+                          aria-label="Marcar como leche ácida"
+                          checked={formFinca.esAcida}
+                          onChange={(e) => setFormFinca({ ...formFinca, esAcida: e.target.checked })}
+                          className="tzl-switch-input tone-master"
+                          style={formFinca.esAcida ? { background: '#ef4444' } : undefined}
+                        />
+                      </label>
                     </div>
-                  )}
+                  </div>
+
+                  {/* FOTO DEL RECIBO */}
+                  <div>
+                    <span className="tzl-af-label">
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                        <i className="fa-solid fa-receipt" style={{ color: '#0284c7' }}></i>
+                        <span>Foto del Recibo (Opcional)</span>
+                      </span>
+                      {formFinca.fotoComprobante && (
+                        <span style={{ fontSize: '10px', fontWeight: 800, color: '#059669' }}>
+                          <i className="fa-solid fa-check"></i> Adjunta
+                        </span>
+                      )}
+                    </span>
+
+                    <input
+                      ref={fileInputComprobanteRef}
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      style={{ display: 'none' }}
+                      onChange={handleFotoComprobanteChange}
+                    />
+
+                    {formFinca.fotoComprobante ? (
+                      <div
+                        style={{
+                          height: '54px',
+                          borderRadius: '12px',
+                          border: '1.5px solid rgba(14, 165, 233, 0.5)',
+                          background: 'var(--af-surface-alt)',
+                          padding: '6px 10px',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '10px',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                          <img
+                            src={formFinca.fotoComprobante}
+                            alt="Recibo"
+                            style={{ width: '40px', height: '40px', borderRadius: '8px', objectFit: 'cover', flexShrink: 0 }}
+                          />
+                          <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--af-text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            Recibo cargado
+                          </span>
+                        </div>
+                        <div style={{ display: 'flex', gap: '6px', flexShrink: 0 }}>
+                          <button
+                            type="button"
+                            onClick={() => setFotoReciboModal(formFinca.fotoComprobante)}
+                            style={{
+                              padding: '5px 9px',
+                              borderRadius: '8px',
+                              border: '1px solid var(--af-border-strong)',
+                              background: 'var(--af-surface)',
+                              color: 'var(--af-text)',
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <i className="fa-solid fa-eye"></i>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setFormFinca((prev) => ({ ...prev, fotoComprobante: '' }))}
+                            style={{
+                              padding: '5px 9px',
+                              borderRadius: '8px',
+                              border: '1px solid rgba(239,68,68,0.4)',
+                              background: 'rgba(239,68,68,0.1)',
+                              color: '#dc2626',
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <i className="fa-solid fa-trash-can"></i>
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div
+                        onClick={() => fileInputComprobanteRef.current?.click()}
+                        className="tzl-af-dropzone"
+                      >
+                        <i className="fa-solid fa-camera"></i>
+                        <span>Adjuntar / Tomar Foto</span>
+                      </div>
+                    )}
+                  </div>
                 </div>
 
-                {/* 5. OBSERVACIONES */}
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                    <i className="fa-regular fa-comment-dots text-slate-500"></i>
-                    Observación Operativa (Opcional)
+                {/* FILA 4: OBSERVACIÓN OPERATIVA */}
+                <div>
+                  <label className="tzl-af-label">
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                      <i className="fa-regular fa-comment-dots" style={{ color: 'var(--af-muted)' }}></i>
+                      <span>Observación Operativa (Opcional)</span>
+                    </span>
                   </label>
                   <input
                     type="text"
                     value={formFinca.observacion}
                     onChange={(e) => setFormFinca({ ...formFinca, observacion: e.target.value })}
-                    className="w-full h-10 px-3 rounded-xl border-[1.5px] border-slate-300 focus:border-sky-600 focus:ring-2 focus:ring-sky-100 text-xs text-slate-800 transition-all placeholder:text-slate-400"
+                    className="tzl-af-input"
+                    style={{ height: '40px', fontSize: '12.5px' }}
                     placeholder="Ej: Muestra tomada en caneca, recolección con retraso..."
                   />
                 </div>
 
-                {/* 5.1 EVIDENCIAS / NOVEDADES EN FINCA (VARIAS FOTOS) */}
+                {/* FILA 5: EVIDENCIAS Y ETIQUETAS RÁPIDAS */}
                 <EvidenciasFincaSection
                   fotos={formFinca.fotosEvidencia}
                   onChange={(next) => setFormFinca((prev) => ({ ...prev, fotosEvidencia: next }))}
                   onPreview={(img) => setFotoReciboModal(img)}
+                  observacionActual={formFinca.observacion}
+                  onToggleEtiquetaObservacion={(tag) =>
+                    setFormFinca((prev) => ({
+                      ...prev,
+                      observacion: toggleEtiquetaEnObservacion(prev.observacion, tag),
+                    }))
+                  }
                 />
               </div>
 
-              {/* PIE DE ACCIONES */}
-              <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex justify-end items-center gap-2.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setModalRegistroFinca(false)}
-                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 transition-all cursor-pointer shadow-2xs"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={guardarRecoleccionModalMutation.isPending}
-                  className="px-5 py-2 rounded-xl text-xs font-extrabold text-white transition-all flex items-center gap-2 shadow-xs cursor-pointer disabled:opacity-50"
-                  style={{ background: 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)' }}
-                >
-                  {guardarRecoleccionModalMutation.isPending ? (
-                    <>
-                      <i className="fa-solid fa-circle-notch fa-spin text-xs"></i>
-                      Guardando...
-                    </>
+              {/* PIE FIJO SIEMPRE VISIBLE */}
+              <div className="tzl-af-footer">
+                <div style={{ fontSize: '12px', color: 'var(--af-muted)', fontWeight: 700 }}>
+                  {Number(formFinca.litros || 0) > 0 ? (
+                    <span style={{ color: '#059669', fontWeight: 800 }}>
+                      <i className="fa-solid fa-circle-check" style={{ marginRight: '5px' }}></i>
+                      +{Number(formFinca.litros).toLocaleString('es-VE')} L · {formFinca.tipoLeche === 'BUFALA' ? 'Búfala' : 'Vaca'}
+                      {formFinca.esAcida ? ' · Ácida' : ''}
+                    </span>
                   ) : (
-                    <>
-                      <i className="fa-solid fa-check"></i>
-                      Guardar Parada
-                    </>
+                    <span>Completa Finca y Litros para guardar</span>
                   )}
-                </button>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <button
+                    type="button"
+                    onClick={() => setModalRegistroFinca(false)}
+                    style={{
+                      height: '38px',
+                      padding: '0 16px',
+                      borderRadius: '10px',
+                      border: '1px solid var(--af-border-strong)',
+                      background: 'var(--af-surface)',
+                      color: 'var(--af-text-sec)',
+                      fontSize: '12.5px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={guardarRecoleccionModalMutation.isPending}
+                    style={{
+                      height: '38px',
+                      padding: '0 20px',
+                      borderRadius: '10px',
+                      border: 'none',
+                      background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+                      color: '#ffffff',
+                      fontSize: '12.5px',
+                      fontWeight: 800,
+                      cursor: guardarRecoleccionModalMutation.isPending ? 'wait' : 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '7px',
+                      boxShadow: '0 4px 14px rgba(16, 185, 129, 0.32)',
+                      opacity: guardarRecoleccionModalMutation.isPending ? 0.65 : 1,
+                    }}
+                  >
+                    <i className={`fa-solid ${guardarRecoleccionModalMutation.isPending ? 'fa-circle-notch fa-spin' : 'fa-check'}`}></i>
+                    <span>{guardarRecoleccionModalMutation.isPending ? 'Guardando...' : 'Guardar Parada'}</span>
+                  </button>
+                </div>
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ========================================================================= */}
@@ -7164,7 +7828,7 @@ export const RecoleccionRutasPage: React.FC = () => {
                     <i className="fa-solid fa-file-excel"></i>
                   </div>
                   <div>
-                    <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 900 }}>
+                    <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 900, color: '#ffffff' }}>
                       Carga Masiva de Tickets desde Excel (Super Admin)
                     </h3>
                     <p style={{ margin: '2px 0 0 0', fontSize: '12px', color: '#d1fae5' }}>
@@ -8065,24 +8729,15 @@ export const RecoleccionRutasPage: React.FC = () => {
                             </div>
                           </td>
                           <td style={{ padding: '8px 6px', verticalAlign: 'middle', textAlign: 'center' }}>
-                            <select
-                              className="form-select"
+                            <SearchableSelect
                               value={fila.tipoLeche}
-                              onChange={(e) => actualizarFilaMasiva(idx, 'tipoLeche', e.target.value)}
-                              style={{
-                                width: '100%',
-                                height: '36px',
-                                fontSize: '12px',
-                                fontWeight: 700,
-                                borderRadius: '7px',
-                                border: '1.5px solid #cbd5e1',
-                                background: fila.tipoLeche === 'BUFALA' ? '#fdf4ff' : '#f0fdf4',
-                                color: fila.tipoLeche === 'BUFALA' ? '#9333ea' : '#15803d',
-                              }}
-                            >
-                              <option value="VACA">🥛 Vaca</option>
-                              <option value="BUFALA">🐃 Búfala</option>
-                            </select>
+                              onChange={(val) => actualizarFilaMasiva(idx, 'tipoLeche', String(val || 'VACA'))}
+                              options={[
+                                { value: 'VACA', label: '🥛 Vaca' },
+                                ...(hasBufala ? [{ value: 'BUFALA', label: '🐃 Búfala' }] : []),
+                              ]}
+                              placeholder="Tipo..."
+                            />
                           </td>
                           <td style={{ padding: '8px 6px', verticalAlign: 'middle' }}>
                             <input
@@ -8269,18 +8924,11 @@ export const RecoleccionRutasPage: React.FC = () => {
                       <label style={{ fontSize: '11px', fontWeight: 700, color: '#475569', display: 'block', marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
                         <i className="fa-solid fa-building" style={{ color: '#10b981', marginRight: '4px' }}></i> Receptoría / Planta Destino *
                       </label>
-                      <select
-                        className="form-input"
+                      <CompaniaSelect
                         value={masivoCompaniaId}
-                        onChange={(e) => setMasivoCompaniaId(Number(e.target.value))}
-                        style={{ height: '38px', borderRadius: '7px', fontWeight: 700, fontSize: '12.5px', border: '1.5px solid #cbd5e1' }}
-                      >
-                        {companias.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.nombre} {(c as any).rif ? `- ${(c as any).rif}` : ''}
-                          </option>
-                        ))}
-                      </select>
+                        onChange={(val) => setMasivoCompaniaId(Number(val || 0))}
+                        placeholder="-- Seleccionar Receptoría / Planta --"
+                      />
                     </div>
 
                     <div>
@@ -8572,7 +9220,19 @@ export const RecoleccionRutasPage: React.FC = () => {
 
                   {hasBufala && (() => {
                     const fSelEdit = fincas.find((f) => Number(f.id) === Number(formEditar.fincaId));
-                    const permisosTlEdit = getPermisosTipoLecheFinca(fSelEdit);
+                    const paradasTicketEdit = viajeActivo ? (fincasTicketsMap[viajeActivo.id] || []) : [];
+                    const tiposUsadosEdit = paradasTicketEdit
+                      .filter(
+                        (p: any) =>
+                          Number(p.fincaId || p.FincaId) === Number(formEditar.fincaId) &&
+                          Number(p.id || p.Id) !== Number((formEditar as any)?.id || 0) &&
+                          Number(p.litros || p.Litros || 0) > 0
+                      )
+                      .map((p: any) => String(p.tipoLeche || p.TipoLeche || 'VACA'));
+                    const permisosTlEdit = getEstadoTipoLecheEnTicket(fSelEdit, tiposUsadosEdit, {
+                      tieneModuloBufala: hasBufala,
+                      tipoActualEdicion: formEditar.tipoLeche === 'BUFALA' ? 'BUFALA' : 'VACA',
+                    });
                     return (
                     <div className="space-y-1.5">
                       <label className="text-xs font-bold text-slate-800 flex items-center justify-between gap-1.5 min-h-[22px]">
@@ -8580,12 +9240,12 @@ export const RecoleccionRutasPage: React.FC = () => {
                           <i className="fa-solid fa-cow text-sky-600"></i>
                           Tipo de Leche *
                         </span>
-                        {!permisosTlEdit.esDual && formEditar.fincaId > 0 && (
+                        {formEditar.fincaId > 0 && (
                           <span
-                            title="Asignado automáticamente según la finca"
+                            title={permisosTlEdit.etiquetaEstado}
                             className="text-[10px] font-semibold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded whitespace-nowrap shrink-0"
                           >
-                            Automático
+                            {permisosTlEdit.etiquetaEstado}
                           </span>
                         )}
                       </label>
@@ -8594,7 +9254,7 @@ export const RecoleccionRutasPage: React.FC = () => {
                           type="button"
                           disabled={!permisosTlEdit.permiteVaca}
                           onClick={() => permisosTlEdit.permiteVaca && setFormEditar({ ...formEditar, tipoLeche: 'VACA' })}
-                          title={!permisosTlEdit.permiteVaca ? 'Esta finca solo produce leche de Búfala' : undefined}
+                          title={permisosTlEdit.motivoBloqueoVaca}
                           className={`h-full rounded-xl border-[1.5px] font-bold text-xs flex items-center justify-center gap-1.5 transition-all ${
                             !permisosTlEdit.permiteVaca
                               ? 'bg-slate-100 border-slate-200 text-slate-300 cursor-not-allowed opacity-50'
@@ -8610,7 +9270,7 @@ export const RecoleccionRutasPage: React.FC = () => {
                           type="button"
                           disabled={!permisosTlEdit.permiteBufala}
                           onClick={() => permisosTlEdit.permiteBufala && setFormEditar({ ...formEditar, tipoLeche: 'BUFALA' })}
-                          title={!permisosTlEdit.permiteBufala ? 'Esta finca solo produce leche de Vaca' : undefined}
+                          title={permisosTlEdit.motivoBloqueoBufala}
                           className={`h-full rounded-xl border-[1.5px] font-bold text-xs flex items-center justify-center gap-1.5 transition-all ${
                             !permisosTlEdit.permiteBufala
                               ? 'bg-slate-100 border-slate-200 text-slate-300 cursor-not-allowed opacity-50'
@@ -8628,109 +9288,8 @@ export const RecoleccionRutasPage: React.FC = () => {
                   })()}
                 </div>
 
-                {/* 2. OPCIONES DIFERIDO Y ÁCIDA */}
+                {/* 2. OPCIÓN ÁCIDA (Diferir Litros removido de captura en ruta) */}
                 <div className="space-y-2.5 pt-1">
-                  {/* DIFERIDO */}
-                  <div
-                    onClick={() => {
-                      const next = !formEditar.esDiferido;
-                      const def = getDefaultDiferidoDestino(formEditar.fecha);
-                      setFormEditar({
-                        ...formEditar,
-                        esDiferido: next,
-                        litrosDiferir: next ? (formEditar.litrosDiferir || formEditar.litros || '') : '',
-                        fechaDiferido: next ? (formEditar.fechaDiferido || def.fechaDiferido) : '',
-                        cicloDestinoId: next ? (formEditar.cicloDestinoId || def.cicloDestinoId) : 0,
-                      });
-                    }}
-                    className={`p-3.5 rounded-xl border-[1.5px] transition-all cursor-pointer select-none ${
-                      formEditar.esDiferido
-                        ? 'bg-amber-50/90 border-amber-400 shadow-xs'
-                        : 'bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50/50'
-                    }`}
-                  >
-                    <div className="flex items-start gap-3">
-                      <input
-                        type="checkbox"
-                        checked={formEditar.esDiferido}
-                        onChange={(e) => {
-                          const next = e.target.checked;
-                          const def = getDefaultDiferidoDestino(formEditar.fecha);
-                          setFormEditar({
-                            ...formEditar,
-                            esDiferido: next,
-                            litrosDiferir: next ? (formEditar.litrosDiferir || formEditar.litros || '') : '',
-                            fechaDiferido: next ? (formEditar.fechaDiferido || def.fechaDiferido) : '',
-                            cicloDestinoId: next ? (formEditar.cicloDestinoId || def.cicloDestinoId) : 0,
-                          });
-                        }}
-                        onClick={(e) => e.stopPropagation()}
-                        className="w-5 h-5 rounded border-slate-300 text-amber-600 focus:ring-amber-500 mt-0.5 cursor-pointer"
-                      />
-                      <div className="flex-1">
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-black text-amber-950 flex items-center gap-1.5">
-                            <i className="fa-solid fa-clock-rotate-left text-amber-600"></i>
-                            Diferir Litros para el Siguiente Ciclo
-                          </span>
-                          <span
-                            className={`text-[10px] font-extrabold px-2 py-0.5 rounded-md uppercase tracking-wider ${
-                              formEditar.esDiferido ? 'bg-amber-200 text-amber-900' : 'bg-slate-100 text-slate-500'
-                            }`}
-                          >
-                            {formEditar.esDiferido ? 'Diferido Activo' : 'Liquidación Normal'}
-                          </span>
-                        </div>
-                        <p className="text-[11.5px] text-slate-600 m-0 mt-1 leading-snug">
-                          Suma al volumen del camión, pero se liquida y paga en la semana operativa siguiente.
-                        </p>
-
-                        {formEditar.esDiferido && (
-                          <div
-                            className="mt-3 pt-3 border-t border-amber-200 grid grid-cols-1 sm:grid-cols-2 gap-3"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <div>
-                              <label className="block text-[11px] font-extrabold text-amber-900 mb-1">
-                                <i className="fa-solid fa-share mr-1"></i> Litros a Diferir (Sig. Sem.) *
-                              </label>
-                              <input
-                                type="number"
-                                min={1}
-                                max={Number(formEditar.litros) || undefined}
-                                value={formEditar.litrosDiferir}
-                                onChange={(e) => setFormEditar({ ...formEditar, litrosDiferir: e.target.value })}
-                                placeholder="Ej: 100"
-                                className="w-full h-9 px-2.5 rounded-lg border border-amber-300 bg-white font-mono font-extrabold text-sm text-amber-900"
-                                required
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[11px] font-extrabold text-amber-900 mb-1">
-                                <i className="fa-regular fa-calendar mr-1"></i> Fecha Destino Liquidación *
-                              </label>
-                              <input
-                                type="date"
-                                value={formEditar.fechaDiferido}
-                                onChange={(e) => {
-                                  const fStr = e.target.value;
-                                  const cid = resolverCicloPorFechaDiferido(fStr, formEditar.cicloDestinoId) || 0;
-                                  setFormEditar({ ...formEditar, fechaDiferido: fStr, cicloDestinoId: cid });
-                                }}
-                                className="w-full h-9 px-2.5 rounded-lg border border-amber-300 bg-white font-bold text-xs text-slate-800"
-                                required
-                              />
-                            </div>
-                            <div className="sm:col-span-2 flex items-center justify-between text-[11px] font-bold bg-amber-100/70 px-2.5 py-1.5 rounded-lg text-amber-950">
-                              <span>Esta semana: {Math.max(0, Number(formEditar.litros || 0) - Number(formEditar.litrosDiferir || 0))} L</span>
-                              <span>Próxima semana: {Number(formEditar.litrosDiferir || 0)} L</span>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
                   {/* ÁCIDA */}
                   <div
                     onClick={() => setFormEditar({ ...formEditar, esAcida: !formEditar.esAcida })}
@@ -8841,6 +9400,13 @@ export const RecoleccionRutasPage: React.FC = () => {
                   fotos={formEditar.fotosEvidencia}
                   onChange={(next) => setFormEditar((prev) => ({ ...prev, fotosEvidencia: next }))}
                   onPreview={(img) => setFotoReciboModal(img)}
+                  observacionActual={formEditar.observacion}
+                  onToggleEtiquetaObservacion={(tag) =>
+                    setFormEditar((prev) => ({
+                      ...prev,
+                      observacion: toggleEtiquetaEnObservacion(prev.observacion, tag),
+                    }))
+                  }
                 />
               </div>
 
@@ -8919,84 +9485,239 @@ export const RecoleccionRutasPage: React.FC = () => {
       {/* MODAL 5: ENVIAR A RECEPTORÍA (Image 1 Redesign)                           */}
       {/* ========================================================================= */}
       {modalEnviarReceptoria && viajeActivo && (() => {
-        const fincasT = fincasTicketsMap[viajeActivo.id] || [];
-        const totalLts = ((viajeActivo as any)._litrosRecogidos || viajeActivo.totalLitrosRecogidos || 0) > 0 ? ((viajeActivo as any)._litrosRecogidos || viajeActivo.totalLitrosRecogidos) : fincasT.reduce((a: number, f: any) => a + Number(f.litros || f.Litros || 0), 0);
+        const fincasT = (fincasTicketsMap[viajeActivo.id] || []).filter(
+          (f: any) => Number(f.litros || f.Litros || 0) > 0
+        );
+        const totalLts =
+          fincasT.length > 0
+            ? fincasT.reduce((a: number, f: any) => a + Number(f.litros || f.Litros || 0), 0)
+            : Number((viajeActivo as any)._litrosRecogidos || viajeActivo.totalLitrosRecogidos || 0);
         const cantFincas = fincasT.length > 0 ? fincasT.length : ((viajeActivo as any).cantidadParadas || 0);
+        const choferNom = viajeActivo.choferNombre || viajeActivo.nombreConductor || 'Sin asignar';
 
         return (
-          <div style={{ position: 'fixed', inset: 0, zIndex: 1200, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(15, 23, 42, 0.65)', backdropFilter: 'blur(4px)', padding: '16px' }}>
-            <div className="modal-custom-card" style={{ width: '100%', maxWidth: '480px', borderRadius: '16px', overflow: 'hidden', padding: 0, border: '1px solid #e2e8f0', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.3)', background: '#ffffff' }}>
-              {/* Header idéntico Image 1 y v2_11_26 */}
-              <div style={{ padding: '18px 24px', background: '#ffffff', borderBottom: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-                  <div style={{ width: '42px', height: '42px', borderRadius: '12px', background: 'rgba(245, 158, 11, 0.15)', color: '#d97706', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '19px' }}>
+          <div
+            style={{
+              position: 'fixed',
+              inset: 0,
+              zIndex: 1200,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              background: 'rgba(15, 23, 42, 0.72)',
+              backdropFilter: 'blur(4px)',
+              padding: '16px',
+            }}
+          >
+            <div
+              className="modal-custom-card"
+              style={{
+                width: '100%',
+                maxWidth: '520px',
+                borderRadius: '20px',
+                overflow: 'hidden',
+                padding: 0,
+                border: '1px solid #e2e8f0',
+                boxShadow: '0 25px 60px rgba(15, 23, 42, 0.4)',
+                background: '#ffffff',
+              }}
+            >
+              {/* Header Ejecutivo */}
+              <div
+                style={{
+                  padding: '16px 22px',
+                  background: 'linear-gradient(135deg, #d97706 0%, #b45309 100%)',
+                  color: '#ffffff',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '12px',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                  <div
+                    style={{
+                      width: '42px',
+                      height: '42px',
+                      borderRadius: '12px',
+                      background: 'rgba(255, 255, 255, 0.18)',
+                      border: '1px solid rgba(255, 255, 255, 0.28)',
+                      color: '#ffffff',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontSize: '18px',
+                      flexShrink: 0,
+                    }}
+                  >
                     <i className="fa-solid fa-truck-fast"></i>
                   </div>
                   <div>
-                    <h2 style={{ fontSize: '18px', fontWeight: 800, color: '#0f172a', margin: 0 }}>Enviar Viaje a Receptoría</h2>
-                    <p style={{ fontSize: '12.5px', color: '#64748b', margin: '2px 0 0 0', fontWeight: 500 }}>Despachar camión con las fincas recolectadas</p>
+                    <h2 style={{ fontSize: '16.5px', fontWeight: 900, color: '#ffffff', margin: 0, lineHeight: 1.2 }}>
+                      Enviar Viaje a Receptoría
+                    </h2>
+                    <p style={{ fontSize: '12px', color: '#fef3c7', margin: '3px 0 0 0', fontWeight: 600 }}>
+                      Ticket #{viajeActivo.codigoTicket || viajeActivo.id} • {choferNom}
+                    </p>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => setModalEnviarReceptoria(false)}
-                  style={{ color: '#94a3b8', background: 'transparent', border: 'none', width: '32px', height: '32px', borderRadius: '8px', fontSize: '22px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', transition: 'all 0.2s ease' }}
+                  title="Cerrar"
+                  style={{
+                    color: '#ffffff',
+                    background: 'rgba(255, 255, 255, 0.16)',
+                    border: '1px solid rgba(255, 255, 255, 0.25)',
+                    width: '34px',
+                    height: '34px',
+                    borderRadius: '10px',
+                    fontSize: '18px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                    flexShrink: 0,
+                  }}
                 >
                   &times;
                 </button>
               </div>
 
               <form
-                style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' }}
+                style={{ display: 'flex', flexDirection: 'column' }}
                 onSubmit={(e) => {
                   e.preventDefault();
+                  if (cantFincas <= 0 || totalLts <= 0) {
+                    toast.error('No se puede enviar a Receptoría un ticket sin fincas ni litros asociados.');
+                    return;
+                  }
                   enviarReceptoriaMutation.mutate(viajeActivo.id);
                 }}
               >
-                <div style={{ padding: '22px', background: '#ffffff' }}>
-                  {/* Tarjeta oscura con métricas (1:1 Image 1) */}
-                  <div style={{ background: '#334155', borderRadius: '12px', padding: '16px 20px', marginBottom: '16px', color: '#ffffff' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', fontSize: '13.5px' }}>
-                      <span style={{ color: '#94a3b8', fontWeight: 500 }}>Ticket:</span>
-                      <strong style={{ color: '#60a5fa', fontWeight: 800 }}>
-                        #{viajeActivo.codigoTicket || viajeActivo.id} ({viajeActivo.choferNombre || viajeActivo.nombreConductor})
-                      </strong>
+                <div style={{ padding: '20px 22px', display: 'flex', flexDirection: 'column', gap: '16px', background: '#ffffff' }}>
+                  {/* 3 Tarjetas Limpias de Resumen */}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px' }}>
+                    <div
+                      style={{
+                        background: '#f8fafc',
+                        border: '1px solid #e2e8f0',
+                        borderRadius: '12px',
+                        padding: '12px',
+                        textAlign: 'center',
+                      }}
+                    >
+                      <div style={{ fontSize: '10.5px', fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>
+                        Ticket
+                      </div>
+                      <div style={{ fontSize: '15px', fontWeight: 900, color: '#1d4ed8', marginTop: '3px' }}>
+                        #{viajeActivo.codigoTicket || viajeActivo.id}
+                      </div>
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', fontSize: '13.5px' }}>
-                      <span style={{ color: '#94a3b8', fontWeight: 500 }}>Total Litros en Tanque:</span>
-                      <strong style={{ color: '#34d399', fontSize: '17px', fontWeight: 900, fontFamily: 'monospace' }}>
-                        {totalLts.toLocaleString()} Lts
-                      </strong>
+                    <div
+                      style={{
+                        background: '#ecfdf5',
+                        border: '1px solid #a7f3d0',
+                        borderRadius: '12px',
+                        padding: '12px',
+                        textAlign: 'center',
+                      }}
+                    >
+                      <div style={{ fontSize: '10.5px', fontWeight: 800, color: '#047857', textTransform: 'uppercase' }}>
+                        En Cisterna
+                      </div>
+                      <div style={{ fontSize: '16px', fontWeight: 900, color: '#059669', marginTop: '3px' }}>
+                        {totalLts.toLocaleString('es-VE')} L
+                      </div>
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '13.5px' }}>
-                      <span style={{ color: '#94a3b8', fontWeight: 500 }}>Fincas Recolectadas:</span>
-                      <strong style={{ color: '#ffffff', fontWeight: 800 }}>
+                    <div
+                      style={{
+                        background: '#eff6ff',
+                        border: '1px solid #bfdbfe',
+                        borderRadius: '12px',
+                        padding: '12px',
+                        textAlign: 'center',
+                      }}
+                    >
+                      <div style={{ fontSize: '10.5px', fontWeight: 800, color: '#1e40af', textTransform: 'uppercase' }}>
+                        Fincas
+                      </div>
+                      <div style={{ fontSize: '16px', fontWeight: 900, color: '#1e3a8a', marginTop: '3px' }}>
                         {cantFincas}
-                      </strong>
+                      </div>
                     </div>
                   </div>
 
+                  {/* Aviso de flujo */}
+                  <div
+                    style={{
+                      background: '#fffbeb',
+                      border: '1px solid #fde68a',
+                      borderRadius: '10px',
+                      padding: '10px 12px',
+                      fontSize: '12px',
+                      color: '#92400e',
+                      fontWeight: 600,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                    }}
+                  >
+                    <i className="fa-solid fa-circle-info" style={{ color: '#d97706', fontSize: '14px' }}></i>
+                    <span>El viaje pasará a <strong>En Receptoría</strong> para verificación de calidad y descarga en silos.</span>
+                  </div>
+
+                  {/* Nota de Despacho */}
                   <div>
-                    <label style={{ fontSize: '12.5px', color: '#475569', marginBottom: '6px', display: 'block', fontWeight: 600 }}>
+                    <label style={{ fontSize: '12px', color: '#334155', marginBottom: '5px', display: 'block', fontWeight: 800 }}>
                       Nota de Despacho (Opcional)
                     </label>
-                    <input
-                      type="text"
+                    <textarea
+                      rows={2}
                       value={formReceptoria.observacion}
                       onChange={(e) => setFormReceptoria({ ...formReceptoria, observacion: e.target.value })}
                       className="form-input"
-                      placeholder="Ej: Camión precintado, temperatura 4°C..."
-                      style={{ height: '42px', fontSize: '13px', width: '100%', borderRadius: '8px', border: '1.5px solid #cbd5e1' }}
+                      placeholder="Ej: Camión precintado, temperatura 4°C, novedad en ruta..."
+                      style={{
+                        fontSize: '13px',
+                        width: '100%',
+                        borderRadius: '10px',
+                        border: '1.5px solid #cbd5e1',
+                        padding: '10px 12px',
+                        resize: 'none',
+                      }}
                     />
                   </div>
                 </div>
 
-                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', padding: '16px 22px', background: '#ffffff', borderTop: '1px solid #f1f5f9' }}>
+                {/* Footer Fijo */}
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'flex-end',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: '10px',
+                    padding: '14px 22px',
+                    background: '#f8fafc',
+                    borderTop: '1px solid #e2e8f0',
+                  }}
+                >
                   <button
                     type="button"
                     onClick={() => setModalEnviarReceptoria(false)}
                     className="btn btn-outline"
-                    style={{ height: '42px', padding: '0 22px', fontWeight: 700, borderRadius: '10px', border: '1px solid #cbd5e1', color: '#334155' }}
+                    style={{
+                      height: '40px',
+                      padding: '0 20px',
+                      fontWeight: 700,
+                      fontSize: '13px',
+                      borderRadius: '10px',
+                      border: '1px solid #cbd5e1',
+                      background: '#ffffff',
+                      color: '#334155',
+                      cursor: 'pointer',
+                    }}
                   >
                     Cancelar
                   </button>
@@ -9004,9 +9725,23 @@ export const RecoleccionRutasPage: React.FC = () => {
                     type="submit"
                     disabled={enviarReceptoriaMutation.isPending}
                     className="btn btn-warning"
-                    style={{ background: '#c25e00', border: 'none', fontWeight: 800, padding: '0 24px', height: '42px', color: '#ffffff', display: 'inline-flex', alignItems: 'center', gap: '8px', borderRadius: '10px', cursor: 'pointer', boxShadow: '0 4px 12px rgba(194, 94, 0, 0.25)' }}
+                    style={{
+                      background: 'linear-gradient(135deg, #d97706 0%, #b45309 100%)',
+                      border: 'none',
+                      fontWeight: 800,
+                      fontSize: '13px',
+                      padding: '0 22px',
+                      height: '40px',
+                      color: '#ffffff',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      borderRadius: '10px',
+                      cursor: enviarReceptoriaMutation.isPending ? 'not-allowed' : 'pointer',
+                      boxShadow: '0 6px 14px rgba(217, 119, 6, 0.28)',
+                    }}
                   >
-                    <i className={enviarReceptoriaMutation.isPending ? 'fa-solid fa-circle-notch fa-spin' : 'fa-solid fa-paper-plane'}></i>{' '}
+                    <i className={enviarReceptoriaMutation.isPending ? 'fa-solid fa-circle-notch fa-spin' : 'fa-solid fa-paper-plane'}></i>
                     {enviarReceptoriaMutation.isPending ? 'Enviando...' : 'Confirmar y Enviar'}
                   </button>
                 </div>
@@ -9073,7 +9808,7 @@ export const RecoleccionRutasPage: React.FC = () => {
                       Entrega Directa a Compañías / Receptoría
                     </h2>
                     <p style={{ margin: '2px 0 0 0', fontSize: '12.5px', color: '#d1fae5', fontWeight: 500 }}>
-                      Despacho directo o distribuido a una o varias queseras y receptoría
+                      Despacho directo o distribuido a una o varias compañías y receptoría
                     </p>
                   </div>
                 </div>
@@ -9175,7 +9910,7 @@ export const RecoleccionRutasPage: React.FC = () => {
                     </div>
 
                     <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 140px 130px 40px', gap: '10px', padding: '0 12px 6px 12px', fontSize: '11px', fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>
-                      <span>Destino / Quesera / Receptoría</span>
+                      <span>Destino / Compañía / Receptoría</span>
                       <span>Tipo de Leche</span>
                       <span style={{ textAlign: 'right', paddingRight: '14px' }}>Litros</span>
                       <span></span>
@@ -9212,17 +9947,17 @@ export const RecoleccionRutasPage: React.FC = () => {
                             />
                           </div>
                           <div>
-                            <select
+                            <SearchableSelect
                               value={fila.tipoLeche}
-                              onChange={(e) => actualizarFila(idx, 'tipoLeche', e.target.value)}
-                              className="form-input"
-                              style={{ height: '40px', fontSize: '12.5px', fontWeight: 700 }}
-                            >
-                              <option value="VACA">🥛 Vaca</option>
-                              {hasBufala && <option value="BUFALA">🐃 Búfala</option>}
-                              <option value="ACIDA">🍋 Ácida</option>
-                              {hasBufala && <option value="BUFALA_ACIDA">🍋🐃 Búfala Ácida</option>}
-                            </select>
+                              onChange={(val) => actualizarFila(idx, 'tipoLeche', String(val || 'VACA'))}
+                              options={[
+                                { value: 'VACA', label: '🥛 Vaca' },
+                                ...(hasBufala ? [{ value: 'BUFALA', label: '🐃 Búfala' }] : []),
+                                { value: 'ACIDA', label: '🍋 Ácida' },
+                                ...(hasBufala ? [{ value: 'BUFALA_ACIDA', label: '🍋🐃 Búfala Ácida' }] : []),
+                              ]}
+                              placeholder="Tipo..."
+                            />
                           </div>
                           <div style={{ position: 'relative' }}>
                             <input
@@ -9299,7 +10034,7 @@ export const RecoleccionRutasPage: React.FC = () => {
                   </div>
                 </div>
 
-                <div style={{ flexShrink: 0, display: 'flex', justifyContent: 'flex-end', gap: '10px', padding: '14px 22px', background: '#ffffff', borderTop: '1px solid #e2e8f0', borderRadius: '0 0 16px 16px' }}>
+                <div style={{ flexShrink: 0, display: 'flex', justifyContent: 'flex-end', alignItems: 'center', flexWrap: 'wrap', gap: '10px', padding: '14px 22px', background: '#ffffff', borderTop: '1px solid #e2e8f0', borderRadius: '0 0 16px 16px' }}>
                   <button
                     type="button"
                     className="btn btn-outline"
@@ -9457,20 +10192,18 @@ export const RecoleccionRutasPage: React.FC = () => {
                       <label style={{ fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px', display: 'block' }}>
                         <i className="fa-solid fa-ticket-simple" style={{ color: '#0d9488' }}></i> Seleccionar Ticket de Destino *
                       </label>
-                      <select
-                        value={formTraspaso.ticketDestinoId}
-                        onChange={(e) => setFormTraspaso({ ...formTraspaso, ticketDestinoId: Number(e.target.value) })}
-                        className="form-input"
-                        style={{ height: '42px', fontSize: '13px', fontWeight: 700, color: '#0f172a', borderRadius: '8px', border: '1.5px solid #cbd5e1' }}
-                        required
-                      >
-                        <option value="0">-- Seleccione Cisterna / Viaje Destino --</option>
-                        {ticketsDestino.map((t) => (
-                          <option key={t.id} value={t.id}>
-                            Ticket #{t.codigoTicket || t.id} — {t.choferNombre || t.nombreConductor} ({t.camionPlaca || 'Cisterna'})
-                          </option>
-                        ))}
-                      </select>
+                      <SearchableSelect
+                        value={formTraspaso.ticketDestinoId ? String(formTraspaso.ticketDestinoId) : ''}
+                        onChange={(val) => setFormTraspaso({ ...formTraspaso, ticketDestinoId: Number(val || 0) })}
+                        options={[
+                          { value: '', label: '-- Seleccione Cisterna / Viaje Destino --' },
+                          ...ticketsDestino.map((t) => ({
+                            value: String(t.id),
+                            label: `Ticket #${t.codigoTicket || t.id} — ${t.choferNombre || t.nombreConductor} (${t.camionPlaca || 'Cisterna'})`,
+                          })),
+                        ]}
+                        placeholder="-- Seleccione Cisterna / Viaje Destino --"
+                      />
                       <small style={{ fontSize: '11px', color: '#64748b', marginTop: '4px', display: 'block' }}>
                         Selecciona el viaje abierto del chofer receptor que recibirá los litros.
                       </small>
@@ -9934,6 +10667,208 @@ export const RecoleccionRutasPage: React.FC = () => {
           </div>
         );
       })()}
+
+      {/* MODAL VALIDAR ENTREGA DE SALIDA + ADJUNTAR IMAGEN */}
+      {salidaValidarModal && (
+        <div
+          onClick={() => !validandoSalida && setSalidaValidarModal(null)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 9998,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            background: 'rgba(15, 23, 42, 0.72)',
+            backdropFilter: 'blur(4px)',
+            padding: '16px',
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: '480px',
+              background: '#ffffff',
+              borderRadius: '16px',
+              border: '1px solid #e2e8f0',
+              boxShadow: '0 25px 50px -12px rgba(0,0,0,0.25)',
+              overflow: 'hidden',
+            }}
+          >
+            <div
+              style={{
+                background: 'linear-gradient(135deg, #065f46, #059669)',
+                color: '#ffffff',
+                padding: '14px 18px',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+              }}
+            >
+              <div>
+                <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#ffffff' }}>
+                  <i className="fa-solid fa-industry" style={{ marginRight: '8px' }}></i>
+                  Validar Entrega — Salida #{salidaValidarModal.item.id}
+                </h3>
+                <p style={{ margin: '2px 0 0', fontSize: '11.5px', color: '#d1fae5' }}>
+                  Destino: {salidaValidarModal.item.nombreCompania || 'Compañía'}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={validandoSalida}
+                onClick={() => setSalidaValidarModal(null)}
+                style={{ background: 'transparent', border: 'none', color: '#fff', fontSize: '18px', cursor: 'pointer' }}
+              >
+                <i className="fa-solid fa-xmark"></i>
+              </button>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const lts = Number(salidaValidarModal.litros || 0);
+                if (!lts || lts <= 0) {
+                  toast.error('Ingresa una cantidad válida de litros recibidos en planta.');
+                  return;
+                }
+                setValidandoSalida(true);
+                try {
+                  await operacionesApi.validarEntregaCompania(Number(salidaValidarModal.item.id), {
+                    litrosConfirmados: lts,
+                    litrosRecibidosCompania: lts,
+                    observaciones: salidaValidarModal.obs.trim(),
+                    observacion: salidaValidarModal.obs.trim(),
+                    fotoReciboUrl: salidaValidarModal.foto || undefined,
+                  });
+                  toast.success(`Entrega de Salida #${salidaValidarModal.item.id} validada exitosamente`);
+                  queryClient.invalidateQueries({ queryKey: ['rutas-despachos-hoy'] });
+                  queryClient.invalidateQueries({ queryKey: ['rutas-viajes-hoy'] });
+                  queryClient.invalidateQueries({ queryKey: ['despachos-companias'] });
+                  setSalidaValidarModal(null);
+                } catch (err: any) {
+                  toast.error(err?.response?.data?.message || 'Error al validar la entrega de salida');
+                } finally {
+                  setValidandoSalida(false);
+                }
+              }}
+              style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: '12px' }}
+            >
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
+                  Litros Confirmados por Medidor / Planta *
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  step="1"
+                  required
+                  value={salidaValidarModal.litros}
+                  onChange={(e) => setSalidaValidarModal((p) => (p ? { ...p, litros: e.target.value } : p))}
+                  className="form-input"
+                  style={{ width: '100%', fontWeight: 800, fontSize: '15px', color: '#059669' }}
+                />
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
+                  Adjuntar Imagen / Foto del Recibo (Opcional)
+                </label>
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    try {
+                      const b64 = await comprimirImagenRecibo(file);
+                      setSalidaValidarModal((p) => (p ? { ...p, foto: b64 } : p));
+                      toast.success('Imagen adjuntada correctamente');
+                    } catch {
+                      toast.error('No se pudo procesar la imagen');
+                    }
+                  }}
+                  style={{ fontSize: '12px', width: '100%' }}
+                />
+                {salidaValidarModal.foto && (
+                  <div style={{ marginTop: '8px', position: 'relative', display: 'inline-block' }}>
+                    <img
+                      src={salidaValidarModal.foto}
+                      alt="Recibo de salida"
+                      style={{ maxHeight: '140px', borderRadius: '8px', border: '1px solid #cbd5e1', display: 'block' }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setSalidaValidarModal((p) => (p ? { ...p, foto: '' } : p))}
+                      style={{
+                        position: 'absolute',
+                        top: '4px',
+                        right: '4px',
+                        width: '24px',
+                        height: '24px',
+                        borderRadius: '999px',
+                        border: 'none',
+                        background: '#e11d48',
+                        color: '#fff',
+                        fontSize: '11px',
+                        cursor: 'pointer',
+                      }}
+                      title="Quitar imagen"
+                    >
+                      <i className="fa-solid fa-trash"></i>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
+                  Observación / Ticket de Pesaje (Opcional)
+                </label>
+                <textarea
+                  rows={2}
+                  value={salidaValidarModal.obs}
+                  onChange={(e) => setSalidaValidarModal((p) => (p ? { ...p, obs: e.target.value } : p))}
+                  className="form-input"
+                  placeholder="Ej: Ticket #5829, recibido conforme..."
+                  style={{ width: '100%', resize: 'none' }}
+                />
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', paddingTop: '8px', borderTop: '1px solid #e2e8f0' }}>
+                <button
+                  type="button"
+                  disabled={validandoSalida}
+                  onClick={() => setSalidaValidarModal(null)}
+                  className="btn btn-outline"
+                  style={{ height: '38px', padding: '0 16px', fontWeight: 600 }}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={validandoSalida}
+                  className="btn btn-success"
+                  style={{
+                    height: '38px',
+                    padding: '0 18px',
+                    fontWeight: 800,
+                    background: 'linear-gradient(135deg, #059669, #10b981)',
+                    border: 'none',
+                    color: '#fff',
+                    borderRadius: '8px',
+                    cursor: 'pointer',
+                  }}
+                >
+                  {validandoSalida ? 'Guardando...' : 'Confirmar Entrega'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* MODAL GALERÍA DE EVIDENCIAS PARA PROPIETARIO */}
       <EvidenciasGaleriaModal

@@ -1,4 +1,6 @@
+import { getHoyLocalYMD } from '@/utils/fechaLocal';
 import React, { useState, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import Swal from 'sweetalert2';
 import { toast } from 'sonner';
 import { finanzasApi } from '@/api/finanzas.api';
@@ -38,8 +40,8 @@ export const ModalCrearAdelanto: React.FC<ModalCrearAdelantoProps> = ({
   const [entidadId, setEntidadId] = useState<string>('');
   const [montoTotalUSD, setMontoTotalUSD] = useState<number>(0);
   const [numeroCuotas, setNumeroCuotas] = useState<number>(1);
-  const [tasaBcv, setTasaBcv] = useState<number>(tasaBcvActual || 36.5);
-  const [fechaSolicitud, setFechaSolicitud] = useState<string>(() => new Date().toISOString().split('T')[0]);
+  const [tasaBcv, setTasaBcv] = useState<number>(tasaBcvActual || 0);
+  const [fechaSolicitud, setFechaSolicitud] = useState<string>(() => getHoyLocalYMD());
   const [semanaInicioId, setSemanaInicioId] = useState<string>(cicloActivoId ? String(cicloActivoId) : '');
   const [observacion, setObservacion] = useState<string>('');
   const [loading, setLoading] = useState(false);
@@ -49,8 +51,8 @@ export const ModalCrearAdelanto: React.FC<ModalCrearAdelantoProps> = ({
       setEntidadId('');
       setMontoTotalUSD(0);
       setNumeroCuotas(1);
-      setTasaBcv(tasaBcvActual || 36.5);
-      setFechaSolicitud(new Date().toISOString().split('T')[0]);
+      setTasaBcv(tasaBcvActual || 0);
+      setFechaSolicitud(getHoyLocalYMD());
       setSemanaInicioId(cicloActivoId ? String(cicloActivoId) : '');
       setObservacion('');
       setCuotasEditables([]);
@@ -185,14 +187,14 @@ export const ModalCrearAdelanto: React.FC<ModalCrearAdelantoProps> = ({
     return 'Adelanto operativo con amortización por semana';
   };
 
-  return (
+  return createPortal(
     <div
       style={{
         position: 'fixed',
         inset: 0,
         zIndex: 9999,
-        background: 'rgba(15, 23, 42, 0.75)',
-        backdropFilter: 'blur(4px)',
+        background: 'rgba(15, 23, 42, 0.72)',
+        backdropFilter: 'blur(3px)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -206,22 +208,18 @@ export const ModalCrearAdelanto: React.FC<ModalCrearAdelantoProps> = ({
           borderRadius: '16px',
           width: '100%',
           maxWidth: '700px',
-          boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
-          overflow: 'hidden',
+          boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.28)',
           display: 'flex',
           flexDirection: 'column',
-          maxHeight: '92vh',
+          maxHeight: '90vh',
         }}
       >
         {/* HEADER */}
         <div
           style={{
-            background: tipoEntidad === 'FINCA'
-              ? 'linear-gradient(135deg, #10b981, #059669)'
-              : tipoEntidad === 'COMPANIA'
-              ? 'linear-gradient(135deg, #6366f1, #4f46e5)'
-              : 'linear-gradient(135deg, #0284c7, #0369a1)',
-            padding: '18px 24px',
+            background: '#0f172a',
+            borderRadius: '16px 16px 0 0',
+            padding: '16px 22px',
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
@@ -256,7 +254,7 @@ export const ModalCrearAdelanto: React.FC<ModalCrearAdelantoProps> = ({
         </div>
 
         {/* BODY */}
-        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', flex: 1, overflow: 'hidden' }}>
+        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
           <div style={{ padding: '22px 24px', overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: '16px' }}>
             {/* ENTIDAD BENEFICIARIA */}
             <div>
@@ -570,7 +568,8 @@ export const ModalCrearAdelanto: React.FC<ModalCrearAdelantoProps> = ({
           </div>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
 
@@ -596,12 +595,12 @@ export const ModalActualizarValorDolar: React.FC<ModalActualizarValorDolarProps>
   tasaBcvActual,
   onSuccess,
 }) => {
-  const [nuevaTasa, setNuevaTasa] = useState<number>(tasaBcvActual || 36.5);
+  const [nuevaTasa, setNuevaTasa] = useState<number>(tasaBcvActual || 0);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
-      setNuevaTasa(tasaBcvActual || 36.5);
+      setNuevaTasa(tasaBcvActual || 0);
     }
   }, [isOpen, tasaBcvActual]);
 
@@ -637,14 +636,14 @@ export const ModalActualizarValorDolar: React.FC<ModalActualizarValorDolarProps>
     }
   };
 
-  return (
+  return createPortal(
     <div
       style={{
         position: 'fixed',
         inset: 0,
         zIndex: 10000,
-        background: 'rgba(15, 23, 42, 0.75)',
-        backdropFilter: 'blur(4px)',
+        background: 'rgba(15, 23, 42, 0.72)',
+        backdropFilter: 'blur(3px)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -657,14 +656,14 @@ export const ModalActualizarValorDolar: React.FC<ModalActualizarValorDolarProps>
           borderRadius: '16px',
           width: '100%',
           maxWidth: '520px',
-          boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
-          overflow: 'hidden',
+          boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.28)',
         }}
       >
         <div
           style={{
-            background: 'linear-gradient(135deg, #0284c7, #0369a1)',
-            padding: '18px 24px',
+            background: '#0f172a',
+            borderRadius: '16px 16px 0 0',
+            padding: '16px 22px',
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
@@ -792,7 +791,8 @@ export const ModalActualizarValorDolar: React.FC<ModalActualizarValorDolarProps>
           </div>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
 
@@ -817,7 +817,7 @@ export const ModalEditarCuota: React.FC<ModalEditarCuotaProps> = ({
   onSuccess,
 }) => {
   const [montoUSD, setMontoUSD] = useState<number>(0);
-  const [tasaBcv, setTasaBcv] = useState<number>(36.5);
+  const [tasaBcv, setTasaBcv] = useState<number>(0);
   const [semanaId, setSemanaId] = useState<string>('');
   const [estado, setEstado] = useState<string>('PENDIENTE');
   const [observacion, setObservacion] = useState<string>('');
@@ -826,7 +826,7 @@ export const ModalEditarCuota: React.FC<ModalEditarCuotaProps> = ({
   useEffect(() => {
     if (cuota && isOpen) {
       const u = Number(cuota.montoCobradoUSD > 0 ? cuota.montoCobradoUSD : (cuota.montoCuotaUSD ?? cuota.MontoCuotaUSD ?? 0));
-      const t = Number(cuota.tasaBcvAplicada > 0 ? cuota.tasaBcvAplicada : (adelanto?.tasaBCV ?? 36.5));
+      const t = Number(cuota.tasaBcvAplicada > 0 ? cuota.tasaBcvAplicada : (adelanto?.tasaBCV ?? 0));
       setMontoUSD(u);
       setTasaBcv(t);
       setSemanaId(String(cuota.semanaOperativaId || cuota.SemanaOperativaId || ''));
@@ -877,14 +877,14 @@ export const ModalEditarCuota: React.FC<ModalEditarCuotaProps> = ({
     }
   };
 
-  return (
+  return createPortal(
     <div
       style={{
         position: 'fixed',
         inset: 0,
         zIndex: 10000,
-        background: 'rgba(15, 23, 42, 0.75)',
-        backdropFilter: 'blur(4px)',
+        background: 'rgba(15, 23, 42, 0.72)',
+        backdropFilter: 'blur(3px)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -897,13 +897,13 @@ export const ModalEditarCuota: React.FC<ModalEditarCuotaProps> = ({
           borderRadius: '16px',
           width: '100%',
           maxWidth: '500px',
-          boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
-          overflow: 'hidden',
+          boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.28)',
         }}
       >
         <div
           style={{
-            background: 'linear-gradient(135deg, #0284c7, #0369a1)',
+            background: '#0f172a',
+            borderRadius: '16px 16px 0 0',
             padding: '16px 20px',
             display: 'flex',
             justifyContent: 'space-between',
@@ -1055,7 +1055,8 @@ export const ModalEditarCuota: React.FC<ModalEditarCuotaProps> = ({
           </div>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
 
@@ -1147,14 +1148,14 @@ export const ModalDividirCuota: React.FC<ModalDividirCuotaProps> = ({
     }
   };
 
-  return (
+  return createPortal(
     <div
       style={{
         position: 'fixed',
         inset: 0,
         zIndex: 10000,
-        background: 'rgba(15, 23, 42, 0.75)',
-        backdropFilter: 'blur(4px)',
+        background: 'rgba(15, 23, 42, 0.72)',
+        backdropFilter: 'blur(3px)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -1167,13 +1168,13 @@ export const ModalDividirCuota: React.FC<ModalDividirCuotaProps> = ({
           borderRadius: '16px',
           width: '100%',
           maxWidth: '520px',
-          boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
-          overflow: 'hidden',
+          boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.28)',
         }}
       >
         <div
           style={{
-            background: 'linear-gradient(135deg, #f59e0b, #d97706)',
+            background: '#0f172a',
+            borderRadius: '16px 16px 0 0',
             padding: '16px 20px',
             display: 'flex',
             justifyContent: 'space-between',
@@ -1315,7 +1316,8 @@ export const ModalDividirCuota: React.FC<ModalDividirCuotaProps> = ({
           </div>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
 
@@ -1383,14 +1385,14 @@ export const ModalPosponerCuota: React.FC<ModalPosponerCuotaProps> = ({
     }
   };
 
-  return (
+  return createPortal(
     <div
       style={{
         position: 'fixed',
         inset: 0,
         zIndex: 10000,
-        background: 'rgba(15, 23, 42, 0.75)',
-        backdropFilter: 'blur(4px)',
+        background: 'rgba(15, 23, 42, 0.72)',
+        backdropFilter: 'blur(3px)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -1403,13 +1405,13 @@ export const ModalPosponerCuota: React.FC<ModalPosponerCuotaProps> = ({
           borderRadius: '16px',
           width: '100%',
           maxWidth: '500px',
-          boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
-          overflow: 'hidden',
+          boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.28)',
         }}
       >
         <div
           style={{
-            background: 'linear-gradient(135deg, #9333ea, #7e22ce)',
+            background: '#0f172a',
+            borderRadius: '16px 16px 0 0',
             padding: '16px 20px',
             display: 'flex',
             justifyContent: 'space-between',
@@ -1522,7 +1524,8 @@ export const ModalPosponerCuota: React.FC<ModalPosponerCuotaProps> = ({
           </div>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
 
@@ -1605,14 +1608,14 @@ export const ModalReestructurarCuotas: React.FC<ModalReestructurarCuotasProps> =
     }
   };
 
-  return (
+  return createPortal(
     <div
       style={{
         position: 'fixed',
         inset: 0,
         zIndex: 10000,
-        background: 'rgba(15, 23, 42, 0.75)',
-        backdropFilter: 'blur(4px)',
+        background: 'rgba(15, 23, 42, 0.72)',
+        backdropFilter: 'blur(3px)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -1625,13 +1628,13 @@ export const ModalReestructurarCuotas: React.FC<ModalReestructurarCuotasProps> =
           borderRadius: '16px',
           width: '100%',
           maxWidth: '520px',
-          boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
-          overflow: 'hidden',
+          boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.28)',
         }}
       >
         <div
           style={{
-            background: 'linear-gradient(135deg, #0f766e, #0d9488)',
+            background: '#0f172a',
+            borderRadius: '16px 16px 0 0',
             padding: '16px 20px',
             display: 'flex',
             justifyContent: 'space-between',
@@ -1758,7 +1761,8 @@ export const ModalReestructurarCuotas: React.FC<ModalReestructurarCuotasProps> =
           </div>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
 

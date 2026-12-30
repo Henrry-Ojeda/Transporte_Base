@@ -8,6 +8,8 @@ import type {
   BalanceVolumetricoResumenDto,
   BalanceVolumetricoDto,
   ControlTanquesDiarioDto,
+  TanqueReceptoriaDto,
+  GuardarTanqueReceptoriaDto,
   PlanificacionRutaChoferDto,
   GuardarPlanificacionRutaChoferDto,
   FincaPromedioDto,
@@ -142,6 +144,34 @@ export const operacionesApi = {
     return res.data;
   },
 
+  editarFincaMovil: async (
+    id: number,
+    rutaId: number,
+    dto: {
+      litros?: number;
+      esAcida?: boolean;
+      tipoLeche?: string;
+      observacion?: string;
+      nuevoComentario?: string;
+      fotoComprobante?: string;
+      eliminarFotoComprobante?: boolean;
+      fotosEvidenciaJson?: string;
+      ocrReciboEstado?: string;
+      ocrReciboLitrosDetectados?: number;
+      ocrReciboMensaje?: string;
+    }
+  ): Promise<{ message: string }> => {
+    const res = await apiClient.put(`/control-rutas/${id}/fincas/${rutaId}/editar-movil`, dto);
+    return res.data;
+  },
+
+  eliminarFincaMovil: async (id: number, rutaId: number, motivo?: string): Promise<{ message: string }> => {
+    const res = await apiClient.delete(`/control-rutas/${id}/fincas/${rutaId}/eliminar-movil`, {
+      params: motivo ? { motivo } : undefined,
+    });
+    return res.data;
+  },
+
   editarEntregaViajeAuditado: async (id: number, entregaId: number, dto: { companiaId: number; litros: number; observacion?: string; motivo: string }): Promise<{ message: string }> => {
     const res = await apiClient.put(`/control-rutas/${id}/entregas/${entregaId}/editar-auditado`, dto);
     return res.data;
@@ -170,7 +200,27 @@ export const operacionesApi = {
     return res.data;
   },
 
-  agregarFincaViaje: async (id: number, dto: { choferId?: number; fincaId: number; litrosLeche?: number; litros?: number; esAcida?: boolean; esDiferido?: boolean; fecha?: string; hora?: string; tipoLeche?: string; observacion?: string; temperatura?: number; fotoComprobante?: string; fotosEvidenciaJson?: string }): Promise<{ success: boolean; message: string }> => {
+  ocrReciboFinca: async (dto: {
+    imagenBase64: string;
+    fincaId?: number;
+    litrosIngresados?: number;
+    fincaNombre?: string;
+  }): Promise<{
+    activo: boolean;
+    exito: boolean;
+    legible: boolean;
+    litrosDetectados?: number | null;
+    coincide?: boolean | null;
+    estado?: 'COINCIDE' | 'DISCREPANCIA' | 'ILEGIBLE' | null;
+    confianza?: string | null;
+    mensaje?: string | null;
+    ejemplosUsados?: number;
+  }> => {
+    const res = await apiClient.post('/control-rutas/ocr-recibo', dto, { timeout: 35000 });
+    return res.data;
+  },
+
+  agregarFincaViaje: async (id: number, dto: { choferId?: number; fincaId: number; litrosLeche?: number; litros?: number; esAcida?: boolean; esDiferido?: boolean; fecha?: string; hora?: string; tipoLeche?: string; observacion?: string; temperatura?: number; fotoComprobante?: string; fotosEvidenciaJson?: string; ocrReciboEstado?: string | null; ocrReciboLitrosDetectados?: number | null; ocrReciboMensaje?: string | null }): Promise<{ success: boolean; message: string }> => {
     const payload = {
       controlRutaId: id,
       choferId: dto.choferId || undefined,
@@ -185,6 +235,9 @@ export const operacionesApi = {
       temperatura: dto.temperatura,
       fotoComprobante: dto.fotoComprobante,
       fotosEvidenciaJson: dto.fotosEvidenciaJson,
+      ocrReciboEstado: dto.ocrReciboEstado || undefined,
+      ocrReciboLitrosDetectados: dto.ocrReciboLitrosDetectados ?? undefined,
+      ocrReciboMensaje: dto.ocrReciboMensaje || undefined,
     };
     const res = await apiClient.post(`/control-rutas/${id}/fincas`, payload);
     return res.data;
@@ -473,6 +526,7 @@ export const operacionesApi = {
     numeroGuiaSADA?: string;
     observaciones?: string;
     observacion?: string;
+    cicloId?: number;
   }): Promise<{ id: number; message: string }> => {
     const payload = {
       ...dto,
@@ -488,7 +542,41 @@ export const operacionesApi = {
     return res.data;
   },
 
-  validarEntregaCompania: async (id: number, dto: { litrosConfirmados?: number; litrosRecibidosCompania?: number; observaciones?: string; observacion?: string; tipoLeche?: string; fotoReciboUrl?: string; fotoExamenLeche?: string; fotoReciboCompania?: string; examenLeche?: any }): Promise<{ success: boolean; message: string }> => {
+  ocrReciboCompania: async (dto: {
+    imagenBase64: string;
+    companiaId?: number;
+    litrosIngresados?: number;
+    litrosDespachados?: number;
+    companiaNombre?: string;
+  }): Promise<{
+    activo: boolean;
+    exito: boolean;
+    legible: boolean;
+    litrosDetectados?: number | null;
+    coincide?: boolean | null;
+    estado?: 'COINCIDE' | 'DISCREPANCIA' | 'ILEGIBLE' | null;
+    confianza?: string | null;
+    mensaje?: string | null;
+    ejemplosUsados?: number;
+  }> => {
+    const res = await apiClient.post('/control-companias/ocr-recibo', dto, { timeout: 35000 });
+    return res.data;
+  },
+
+  validarEntregaCompania: async (id: number, dto: {
+    litrosConfirmados?: number;
+    litrosRecibidosCompania?: number;
+    observaciones?: string;
+    observacion?: string;
+    tipoLeche?: string;
+    fotoReciboUrl?: string;
+    fotoExamenLeche?: string;
+    fotoReciboCompania?: string;
+    ocrReciboEstado?: string | null;
+    ocrReciboLitrosDetectados?: number | null;
+    ocrReciboMensaje?: string | null;
+    examenLeche?: any;
+  }): Promise<{ success: boolean; message: string }> => {
     const lts = Number(dto.litrosRecibidosCompania ?? dto.litrosConfirmados ?? 0);
     const obs = dto.observaciones ?? dto.observacion ?? '';
     const res = await apiClient.post(`/controlcompanias/${id}/validar-entrega`, {
@@ -500,6 +588,9 @@ export const operacionesApi = {
       fotoReciboUrl: dto.fotoReciboUrl,
       fotoExamenLeche: dto.fotoExamenLeche,
       fotoReciboCompania: dto.fotoReciboCompania,
+      ocrReciboEstado: dto.ocrReciboEstado || undefined,
+      ocrReciboLitrosDetectados: dto.ocrReciboLitrosDetectados ?? undefined,
+      ocrReciboMensaje: dto.ocrReciboMensaje || undefined,
       examenLeche: dto.examenLeche,
     });
     return res.data;
@@ -507,6 +598,17 @@ export const operacionesApi = {
 
   recibirEnReceptoria: async (id: number, dto: {
     litrosRecibidos: number;
+    tipoLeche?: string;
+    litrosRecibidosVaca?: number;
+    litrosRecibidosBufala?: number;
+    litrosRecibidosAcida?: number;
+    desgloseTransporte?: Array<{
+      companiaId?: number;
+      companiaNombre: string;
+      tipoLeche?: string;
+      litrosCampo: number;
+      litrosRecibidos: number;
+    }>;
     accion?: string;
     litrosCargadosAdicional?: number;
     companiaDestinoId?: number;
@@ -525,6 +627,11 @@ export const operacionesApi = {
   }): Promise<{ success?: boolean; message?: string }> => {
     const body = {
       litrosRecibidos: Math.round(Number(dto.litrosRecibidos)),
+      tipoLeche: dto.tipoLeche,
+      litrosRecibidosVaca: dto.litrosRecibidosVaca,
+      litrosRecibidosBufala: dto.litrosRecibidosBufala,
+      litrosRecibidosAcida: dto.litrosRecibidosAcida,
+      desgloseTransporte: dto.desgloseTransporte,
       accion: dto.accion || 'DEJAR_EN_RECEPTORIA',
       litrosCargadosAdicional: dto.litrosCargadosAdicional,
       companiaDestinoId: dto.companiaDestinoId,
@@ -544,13 +651,25 @@ export const operacionesApi = {
   },
 
   // TRAZABILIDAD BÚFALA
-  getTrazabilidadBufala: async (fechaInicio?: string, fechaFin?: string): Promise<any[]> => {
+  getTrazabilidadBufala: async (filtros?: {
+    fechaDesde?: string;
+    fechaHasta?: string;
+    cicloId?: number;
+    fincaId?: number;
+    companiaId?: number;
+    usuarioId?: number;
+    tipoServicio?: string;
+  }): Promise<any> => {
     const params: Record<string, any> = {};
-
-    if (fechaInicio) params.fechaInicio = fechaInicio;
-    if (fechaFin) params.fechaFin = fechaFin;
-    const res = await apiClient.get<any[]>('/controlcompanias/trazabilidad-bufala', { params });
-    return Array.isArray(res.data) ? res.data : [];
+    if (filtros?.fechaDesde) params.fechaDesde = filtros.fechaDesde;
+    if (filtros?.fechaHasta) params.fechaHasta = filtros.fechaHasta;
+    if (filtros?.cicloId) params.cicloId = filtros.cicloId;
+    if (filtros?.fincaId) params.fincaId = filtros.fincaId;
+    if (filtros?.companiaId) params.companiaId = filtros.companiaId;
+    if (filtros?.usuarioId) params.usuarioId = filtros.usuarioId;
+    if (filtros?.tipoServicio && filtros.tipoServicio !== 'TODOS') params.tipoServicio = filtros.tipoServicio;
+    const res = await apiClient.get<any>('/controlcompanias/trazabilidad-bufala', { params });
+    return res.data || { detalle: [] };
   },
 
   // RECEPTORIA HOY / ENTREGAS
@@ -684,6 +803,29 @@ export const operacionesApi = {
     return res.data;
   },
 
+  // CATÁLOGO DINÁMICO DE TANQUES / SILOS DE RECEPTORÍA (CRUD)
+  getTanquesReceptoria: async (soloActivos = false): Promise<TanqueReceptoriaDto[]> => {
+    const res = await apiClient.get<TanqueReceptoriaDto[]>('/receptoria/tanques', {
+      params: { soloActivos },
+    });
+    return res.data;
+  },
+
+  crearTanqueReceptoria: async (dto: GuardarTanqueReceptoriaDto): Promise<{ id: number; message: string }> => {
+    const res = await apiClient.post('/receptoria/tanques', dto);
+    return res.data;
+  },
+
+  actualizarTanqueReceptoria: async (id: number, dto: GuardarTanqueReceptoriaDto): Promise<{ success: boolean; message: string }> => {
+    const res = await apiClient.put(`/receptoria/tanques/${id}`, dto);
+    return res.data;
+  },
+
+  eliminarTanqueReceptoria: async (id: number): Promise<{ success: boolean; message: string }> => {
+    const res = await apiClient.delete(`/receptoria/tanques/${id}`);
+    return res.data;
+  },
+
   // CONTROL DIARIO DE TANQUES / SILOS
   getControlTanquesDiario: async (fecha?: string): Promise<ControlTanquesDiarioDto | null> => {
     try {
@@ -726,6 +868,15 @@ export const operacionesApi = {
 
   updateStockInicialTanques: async (cicloId: number, stockInicial: number): Promise<{ success: boolean; message: string }> => {
     const res = await apiClient.put(`/ciclos/${cicloId}/stock-inicial`, { stockInicial });
+    return res.data;
+  },
+
+  updateAjusteFinalSilo: async (
+    cicloId: number,
+    ajusteLitros: number,
+    motivo?: string
+  ): Promise<{ message: string; cicloId: number; ajusteLitros: number; motivo?: string }> => {
+    const res = await apiClient.put(`/ciclos/${cicloId}/ajuste-final-silo`, { ajusteLitros, motivo });
     return res.data;
   },
 

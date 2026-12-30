@@ -1,3 +1,4 @@
+import { getHoyLocalYMD } from '@/utils/fechaLocal';
 import apiClient from './client';
 import type { BcvRateResponse } from '@/types';
 
@@ -65,10 +66,15 @@ export const bcvApi = {
     return res.data;
   },
 
+  sincronizarFaltantes: async (dias = 30): Promise<{ insertados: number; ultimaTasa: number; ultimaFecha?: string; message: string }> => {
+    const res = await apiClient.post('/bcv/sincronizar-faltantes', null, { params: { dias } });
+    return res.data;
+  },
+
   sincronizarTasaBcvLive: async (): Promise<{ tasa: number; fecha: string; fuente: string }> => {
     let valorTasa = 0;
     let fuenteNombre = 'DolarAPI (BCV)';
-    let fechaHoy = new Date().toISOString().split('T')[0];
+    let fechaHoy = getHoyLocalYMD();
 
     try {
       const resp = await fetch('https://ve.dolarapi.com/v1/dolares/oficial', { cache: 'no-store' });

@@ -1,5 +1,5 @@
 {
-  "version": "1.0.8",
-  "apkUrl": "https://transporte-vergel-carrillo.vercel.app/downloads/transporte-vergel-carrillo.apk",
-  "notas": "v1.0.3: Nuevo icono oficial de Transporte Vergel & Carrillo, tema claro y offline-first."
+  "version": "2.0.53",
+  "apkUrl": "https://transporte-base.vercel.app/downloads/trazalac-app-movil.apk",
+  "notas": "v2.0.53: Nueva gestión personalizada de Notificaciones (Campana y Push móvil separados por evento y rol dinámico) sincronizada con Web y PWA, con Modo Base limpio (Crear Ticket, Enviar a Receptoría y Finalizar Ticket)."
 }

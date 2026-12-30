@@ -3,33 +3,28 @@ import { useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { authApi } from '@/api/auth.api';
+import { catalogosApi } from '@/api/catalogos.api';
+import { SearchableSelect } from '@/components/common/SearchableSelect';
 import type { PerfilUsuarioDto, ActualizarPerfilDto } from '@/types';
 
-const BANCOS_VENEZUELA = [
-  { codigo: '0102', nombre: '0102 - Banco de Venezuela' },
-  { codigo: '0134', nombre: '0134 - Banesco' },
-  { codigo: '0105', nombre: '0105 - Banco Mercantil' },
-  { codigo: '0108', nombre: '0108 - BBVA Provincial' },
-  { codigo: '0172', nombre: '0172 - Bancamiga' },
-  { codigo: '0191', nombre: '0191 - BNC (Banco Nacional de Crédito)' },
-  { codigo: '0163', nombre: '0163 - Banco del Tesoro' },
-  { codigo: '0114', nombre: '0114 - Bancaribe' },
-  { codigo: '0115', nombre: '0115 - Banco Exterior' },
-  { codigo: '0175', nombre: '0175 - Banco Bicentenario' },
-  { codigo: '0166', nombre: '0166 - Banco Agrícola de Venezuela' },
-  { codigo: '0177', nombre: '0177 - BANFANB' },
-  { codigo: '0174', nombre: '0174 - Banplus' },
-  { codigo: '0128', nombre: '0128 - Banco Caroní' },
-  { codigo: '0168', nombre: '0168 - Bancrecer' },
-  { codigo: '0151', nombre: '0151 - BFC (Banco Fondo Común)' },
-  { codigo: '0138', nombre: '0138 - Banco Plaza' },
-  { codigo: '0157', nombre: '0157 - DelSur' },
-  { codigo: '0156', nombre: '0156 - 100% Banco' },
-];
-
-export const DatosBancariosPage: React.FC = () => {
+export const DatosBancariosPage: React.FC<{ esIntegrado?: boolean }> = ({ esIntegrado = false }) => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+
+  const { data: bancosCatalogo = [] } = useQuery({
+    queryKey: ['bancos-catalogo-perfil'],
+    queryFn: () => catalogosApi.getBancos(),
+    staleTime: 1000 * 60 * 10,
+  });
+
+  const bancosLista = React.useMemo(
+    () =>
+      bancosCatalogo.map((b) => ({
+        codigo: String(b.codigo || '').trim(),
+        nombre: b.codigo ? `${b.codigo} - ${b.nombre}` : b.nombre,
+      })),
+    [bancosCatalogo]
+  );
 
   const [bancoNombre, setBancoNombre] = useState('');
   const [bancoCuenta, setBancoCuenta] = useState('');
@@ -80,8 +75,8 @@ export const DatosBancariosPage: React.FC = () => {
     // Detección automática de banco si inicia con 4 dígitos conocidos
     if (raw.length >= 4) {
       const prefijo = raw.slice(0, 4);
-      const bancoMatch = BANCOS_VENEZUELA.find((b) => b.codigo === prefijo);
-      if (bancoMatch && (!bancoNombre || BANCOS_VENEZUELA.some((b) => b.nombre === bancoNombre))) {
+      const bancoMatch = bancosLista.find((b) => b.codigo === prefijo);
+      if (bancoMatch && (!bancoNombre || bancosLista.some((b) => b.nombre === bancoNombre))) {
         setBancoNombre(bancoMatch.nombre);
         if (mismoBancoPagoMovil) {
           setBancoPagoMovil(bancoMatch.nombre);
@@ -117,14 +112,17 @@ export const DatosBancariosPage: React.FC = () => {
       return;
     }
 
-    const payload: ActualizarPerfilDto = {
+    const payload: ActualizarPerfilDto & { tipoCuenta?: string; bancoPagoMovil?: string } = {
       nombreCompleto: perfil?.nombreCompleto || '',
       cedula: perfil?.cedula,
       telefono: perfil?.telefono,
+      fechaNacimiento: perfil?.fechaNacimiento || undefined,
       fotoUrl: perfil?.fotoUrl,
       bancoNombre: bancoNombre.trim(),
       numeroCuenta: bancoCuenta.trim(),
       bancoCuenta: bancoCuenta.trim(),
+      tipoCuenta,
+      bancoPagoMovil: (mismoBancoPagoMovil ? bancoNombre : bancoPagoMovil).trim(),
       cedulaPagoMovil: pagoMovilCedula.trim(),
       pagoMovilCedula: pagoMovilCedula.trim(),
       telefonoPagoMovil: pagoMovilTelefono.trim(),
@@ -157,6 +155,8 @@ export const DatosBancariosPage: React.FC = () => {
 
   return (
     <section id="tab-datos-bancarios" className="tab-content active" style={{ display: 'block' }}>
+      {!esIntegrado && (
+        <>
       {/* CABECERA & INDICADOR DE MÓDULO */}
       <div className="view-header" style={{ marginBottom: '18px' }}>
         <div>
@@ -229,6 +229,8 @@ export const DatosBancariosPage: React.FC = () => {
           Datos Bancarios &amp; Pago Móvil
         </button>
       </div>
+        </>
+      )}
 
       {/* TARJETAS VISUALES DIGITALES FINTECH (FINANCIAL SHOWCASE) */}
       <div
@@ -469,25 +471,20 @@ export const DatosBancariosPage: React.FC = () => {
                 <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
                   Banco Receptor *
                 </label>
-                <select
+                <SearchableSelect
                   value={bancoNombre}
-                  onChange={(e) => {
-                    const sel = e.target.value;
+                  onChange={(val) => {
+                    const sel = String(val ?? '');
                     setBancoNombre(sel);
                     if (mismoBancoPagoMovil) setBancoPagoMovil(sel);
                   }}
-                  className="form-input"
-                  style={{ width: '100%', height: '42px', fontWeight: 600 }}
-                  required
-                >
-                  <option value="">-- Seleccionar Institución Bancaria --</option>
-                  {BANCOS_VENEZUELA.map((b) => (
-                    <option key={b.codigo} value={b.nombre}>
-                      {b.nombre}
-                    </option>
-                  ))}
-                  <option value="Otro">Otro Banco Nacional / Internacional</option>
-                </select>
+                  options={[
+                    { value: '', label: '-- Seleccionar Institución Bancaria --' },
+                    ...bancosLista.map((b) => ({ value: b.nombre, label: b.nombre })),
+                    { value: 'Otro', label: 'Otro Banco Nacional / Internacional' },
+                  ]}
+                  placeholder="-- Seleccionar Institución Bancaria --"
+                />
               </div>
 
               <div>
@@ -541,15 +538,15 @@ export const DatosBancariosPage: React.FC = () => {
                   <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
                     Tipo de Cuenta
                   </label>
-                  <select
+                  <SearchableSelect
                     value={tipoCuenta}
-                    onChange={(e) => setTipoCuenta(e.target.value)}
-                    className="form-input"
-                    style={{ width: '100%', height: '42px', fontWeight: 600 }}
-                  >
-                    <option value="Corriente">Cuenta Corriente</option>
-                    <option value="Ahorro">Cuenta de Ahorro</option>
-                  </select>
+                    onChange={(val) => setTipoCuenta(String(val || 'Corriente'))}
+                    options={[
+                      { value: 'Corriente', label: 'Cuenta Corriente' },
+                      { value: 'Ahorro', label: 'Cuenta de Ahorro' },
+                    ]}
+                    placeholder="Cuenta Corriente"
+                  />
                 </div>
 
                 <div>
@@ -610,26 +607,16 @@ export const DatosBancariosPage: React.FC = () => {
                 <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
                   Banco de Pago Móvil *
                 </label>
-                <select
+                <SearchableSelect
                   value={bancoPagoMovil || (mismoBancoPagoMovil ? bancoNombre : '')}
-                  onChange={(e) => setBancoPagoMovil(e.target.value)}
+                  onChange={(val) => setBancoPagoMovil(String(val ?? ''))}
                   disabled={mismoBancoPagoMovil}
-                  className="form-input"
-                  style={{
-                    width: '100%',
-                    height: '42px',
-                    fontWeight: 600,
-                    background: mismoBancoPagoMovil ? '#f8fafc' : '#ffffff',
-                    cursor: mismoBancoPagoMovil ? 'not-allowed' : 'pointer',
-                  }}
-                >
-                  <option value="">-- Seleccionar Banco para Pago Móvil --</option>
-                  {BANCOS_VENEZUELA.map((b) => (
-                    <option key={`pm-${b.codigo}`} value={b.nombre}>
-                      {b.nombre}
-                    </option>
-                  ))}
-                </select>
+                  options={[
+                    { value: '', label: '-- Seleccionar Banco para Pago Móvil --' },
+                    ...bancosLista.map((b) => ({ value: b.nombre, label: b.nombre })),
+                  ]}
+                  placeholder="-- Seleccionar Banco para Pago Móvil --"
+                />
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
@@ -642,7 +629,7 @@ export const DatosBancariosPage: React.FC = () => {
                     value={pagoMovilCedula}
                     onChange={(e) => setPagoMovilCedula(e.target.value)}
                     className="form-input"
-                    placeholder="Ej: V-18408156"
+                    placeholder="Ej: V-00000000"
                     style={{ width: '100%', height: '42px', fontWeight: 600 }}
                     required
                   />
@@ -660,7 +647,7 @@ export const DatosBancariosPage: React.FC = () => {
                     value={pagoMovilTelefono}
                     onChange={(e) => setPagoMovilTelefono(e.target.value)}
                     className="form-input"
-                    placeholder="Ej: 04127869868"
+                    placeholder="Ej: 04140000000"
                     style={{ width: '100%', height: '42px', fontWeight: 600 }}
                     required
                   />

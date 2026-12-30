@@ -32,6 +32,13 @@ export interface ExamenLecheModalProps {
     litrosAsociados?: number | null;
     fecha?: string;
     tipoLeche?: string;
+    fincasTicket?: Array<{
+      fincaId: number;
+      nombre: string;
+      litros: number;
+      tipoLeche?: string;
+      rutaRecoleccionId?: number | null;
+    }>;
   };
   bloquearContexto?: boolean;
 }
@@ -40,6 +47,10 @@ const getTodayIso = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
+
+const inputCls =
+  'w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-slate-900 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition';
+const labelCls = 'block text-xs font-bold text-slate-700 mb-1';
 
 export const ExamenLecheModal: React.FC<ExamenLecheModalProps> = ({
   isOpen,
@@ -217,97 +228,143 @@ export const ExamenLecheModal: React.FC<ExamenLecheModalProps> = ({
   });
 
   return (
-    <div className="fixed inset-0 z-[9990] bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-3 overflow-y-auto">
+    <div
+      className="fixed inset-0 flex items-center justify-center p-3 overflow-y-auto"
+      style={{ zIndex: 10050, background: 'rgba(15, 23, 42, 0.72)', backdropFilter: 'blur(4px)' }}
+      onClick={onClose}
+    >
       <div
-        className="w-full max-w-4xl rounded-2xl shadow-2xl border overflow-hidden my-4"
-        style={{ background: 'var(--t-card)', borderColor: 'var(--t-border)', color: 'var(--t-text)' }}
+        className="w-full max-w-4xl rounded-2xl shadow-2xl border border-slate-200 bg-white text-slate-900 overflow-hidden my-4"
+        onClick={(e) => e.stopPropagation()}
       >
-        {/* Header */}
-        <div className="px-5 py-4 bg-gradient-to-r from-indigo-600 to-cyan-600 text-white flex items-center justify-between">
+        {/* Header limpio y nítido */}
+        <div className="px-5 py-4 bg-gradient-to-r from-indigo-700 via-blue-700 to-cyan-600 text-white flex items-center justify-between">
           <div>
-            <h3 className="text-base font-extrabold flex items-center gap-2">
+            <h3 className="text-base font-black flex items-center gap-2">
               <i className="fa-solid fa-flask-vial"></i>
-              {examenEditar ? `Editar Examen de Leche #${examenEditar.id}` : 'Registrar Examen de Calidad de Leche (Lactoscan S50)'}
+              {examenEditar ? `Editar Examen de Leche #${examenEditar.id}` : 'Examen de Calidad de Leche (Lactoscan S50)'}
             </h3>
-            <p className="text-xs text-indigo-100 mt-0.5">
-              {defaults?.fincaNombre
-                ? `Finca: ${defaults.fincaNombre}${defaults.controlRutaId ? ` • Ticket #${defaults.controlRutaId}` : ''}`
-                : form.controlRutaId
-                  ? `Ticket #${form.controlRutaId} • Nivel ${form.nivelPrueba}`
-                  : 'Todos los campos y fotografías son opcionales'}
+            <p className="text-xs text-blue-100 mt-0.5 font-medium">
+              {form.controlRutaId
+                ? `Ticket #${form.controlRutaId} • Modo ${form.nivelPrueba === 'FINCA' ? 'Finca Individual' : 'Ticket / Camión'}`
+                : 'Selecciona si la prueba corresponde a Ticket general o a una Finca'}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-lg bg-white/15 hover:bg-white/25 flex items-center justify-center text-white"
+            className="w-8 h-8 rounded-lg bg-white/20 hover:bg-white/30 flex items-center justify-center text-white transition"
           >
             <i className="fa-solid fa-xmark"></i>
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-5 max-h-[80vh] overflow-y-auto">
+        <form onSubmit={handleSubmit} className="p-5 space-y-4 max-h-[82vh] overflow-y-auto bg-white">
+          {/* Selector prominente: TICKET vs FINCA */}
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <span className="text-xs font-black text-slate-800 uppercase tracking-wide block">
+                Tipo de Prueba *
+              </span>
+              <span className="text-[11px] text-slate-500">
+                Elige si el análisis es del camión completo (Ticket) o de una finca específica
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2 sm:w-80">
+              <button
+                type="button"
+                onClick={() =>
+                  setForm((p) => ({
+                    ...p,
+                    nivelPrueba: 'TICKET',
+                    fincaId: null,
+                    rutaRecoleccionId: null,
+                    litrosAsociados: defaults?.litrosAsociados ?? p.litrosAsociados,
+                  }))
+                }
+                className={`px-3 py-2 rounded-xl text-xs font-extrabold border transition flex items-center justify-center gap-1.5 ${
+                  form.nivelPrueba !== 'FINCA'
+                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                    : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'
+                }`}
+              >
+                <i className="fa-solid fa-truck"></i>
+                <span>TICKET</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const ticketFincas = defaults?.fincasTicket || [];
+                  const pre =
+                    ticketFincas.find((f) => f.fincaId === form.fincaId) ||
+                    (ticketFincas.length === 1 ? ticketFincas[0] : null);
+                  setForm((p) => ({
+                    ...p,
+                    nivelPrueba: 'FINCA',
+                    fincaId: pre ? pre.fincaId : null,
+                    rutaRecoleccionId: pre ? (pre.rutaRecoleccionId ?? null) : null,
+                    litrosAsociados: pre ? pre.litros : (ticketFincas.length > 0 ? null : p.litrosAsociados),
+                    tipoLeche: pre?.tipoLeche || p.tipoLeche,
+                  }));
+                }}
+                className={`px-3 py-2 rounded-xl text-xs font-extrabold border transition flex items-center justify-center gap-1.5 ${
+                  form.nivelPrueba === 'FINCA'
+                    ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+                    : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'
+                }`}
+              >
+                <i className="fa-solid fa-cow"></i>
+                <span>FINCA</span>
+              </button>
+            </div>
+          </div>
+
           {/* Alerta parámetro principal */}
-          {parametroPrincipal ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-xl text-xs border bg-indigo-50/60 dark:bg-indigo-950/30 border-indigo-200 dark:border-indigo-800">
-              <span className="font-semibold text-indigo-800 dark:text-indigo-200">
-                <i className="fa-solid fa-shield-check mr-1.5"></i>
-                Evaluando contra Parámetro Principal: <strong>{parametroPrincipal.nombre}</strong>
+          {parametroPrincipal && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-xl text-xs border bg-indigo-50 border-indigo-200">
+              <span className="font-bold text-indigo-900">
+                <i className="fa-solid fa-shield-check mr-1.5 text-indigo-600"></i>
+                Parámetro Principal: <strong>{parametroPrincipal.nombre}</strong>
               </span>
               {alertasDetectadas.length > 0 ? (
-                <span className="px-2.5 py-0.5 rounded-full font-bold bg-rose-100 text-rose-700 dark:bg-rose-900/50 dark:text-rose-200">
+                <span className="px-2.5 py-0.5 rounded-full font-bold bg-rose-100 text-rose-700 border border-rose-200">
                   <i className="fa-solid fa-triangle-exclamation mr-1"></i>
-                  {alertasDetectadas.length} valor(es) fuera de rango
+                  {alertasDetectadas.length} fuera de rango
                 </span>
               ) : (
-                <span className="px-2.5 py-0.5 rounded-full font-bold bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-200">
+                <span className="px-2.5 py-0.5 rounded-full font-bold bg-emerald-100 text-emerald-700 border border-emerald-200">
                   <i className="fa-solid fa-check mr-1"></i>
                   Dentro de parámetros
                 </span>
               )}
             </div>
-          ) : null}
+          )}
 
           {/* Fila 1: Contexto del Examen */}
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
             <div>
-              <label className="block text-xs font-bold mb-1 opacity-80">Nivel de Prueba</label>
-              <SearchableSelect
-                value={form.nivelPrueba || 'TICKET'}
-                onChange={(val) => setForm((p) => ({ ...p, nivelPrueba: String(val || 'TICKET') }))}
-                options={[
-                  { value: 'TICKET', label: 'Ticket / Camión General' },
-                  { value: 'FINCA', label: 'Prueba Individual Finca' },
-                ]}
-                disabled={bloquearContexto}
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold mb-1 opacity-80">Fecha</label>
+              <label className={labelCls}>Fecha</label>
               <input
                 type="date"
                 value={form.fecha || ''}
                 onChange={(e) => setForm((p) => ({ ...p, fecha: e.target.value }))}
-                className="w-full px-3 py-2 rounded-lg border text-sm"
-                style={{ background: 'var(--t-input-bg)', borderColor: 'var(--t-border)', color: 'var(--t-text)' }}
+                className={inputCls}
               />
             </div>
 
             <div>
-              <label className="block text-xs font-bold mb-1 opacity-80">Hora Prueba</label>
+              <label className={labelCls}>Hora Prueba</label>
               <input
                 type="text"
                 placeholder="01:48:57"
                 value={form.horaPrueba || ''}
                 onChange={(e) => setForm((p) => ({ ...p, horaPrueba: e.target.value }))}
-                className="w-full px-3 py-2 rounded-lg border text-sm"
-                style={{ background: 'var(--t-input-bg)', borderColor: 'var(--t-border)', color: 'var(--t-text)' }}
+                className={inputCls}
               />
             </div>
 
             <div>
-              <label className="block text-xs font-bold mb-1 opacity-80">Resultado</label>
+              <label className={labelCls}>Resultado</label>
               <SearchableSelect
                 value={form.resultado || 'APROBADA'}
                 onChange={(val) => setForm((p) => ({ ...p, resultado: String(val || 'APROBADA') }))}
@@ -319,25 +376,62 @@ export const ExamenLecheModal: React.FC<ExamenLecheModalProps> = ({
                 ]}
               />
             </div>
+
+            <div>
+              <label className={labelCls}>Litros Asociados</label>
+              <input
+                type="number"
+                placeholder="Litros"
+                value={form.litrosAsociados ?? ''}
+                onChange={(e) =>
+                  setForm((p) => ({ ...p, litrosAsociados: e.target.value ? Number(e.target.value) : null }))
+                }
+                className={inputCls}
+              />
+            </div>
           </div>
 
-          {/* Fila 2: Finca / Ticket / Chofer / Camión / Litros / Tipo Leche */}
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+          {/* Fila 2: Finca (si es FINCA) / Ticket / Chofer / Camión / Tipo Leche */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
             {form.nivelPrueba === 'FINCA' && (
-              <div className="md:col-span-2">
-                <label className="block text-xs font-bold mb-1 opacity-80">Finca *</label>
+              <div className="sm:col-span-2">
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-bold text-slate-700">Finca *</label>
+                  {defaults?.fincasTicket && defaults.fincasTicket.length > 0 && (
+                    <span className="text-[10.5px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                      Solo fincas del Ticket #{form.controlRutaId} ({defaults.fincasTicket.length})
+                    </span>
+                  )}
+                </div>
                 <SearchableSelect
                   value={form.fincaId ? String(form.fincaId) : ''}
-                  onChange={(val) => setForm((p) => ({ ...p, fincaId: val ? Number(val) : null }))}
-                  options={fincas.map((f: any) => ({ value: String(f.id), label: f.nombre }))}
-                  placeholder="Seleccionar finca..."
-                  disabled={bloquearContexto && !!defaults?.fincaId}
+                  onChange={(val) => {
+                    const idNum = val ? Number(val) : null;
+                    const matchTicket = (defaults?.fincasTicket || []).find((ft) => ft.fincaId === idNum);
+                    setForm((p) => ({
+                      ...p,
+                      fincaId: idNum,
+                      rutaRecoleccionId: matchTicket ? (matchTicket.rutaRecoleccionId ?? p.rutaRecoleccionId) : p.rutaRecoleccionId,
+                      litrosAsociados: matchTicket ? matchTicket.litros : p.litrosAsociados,
+                      tipoLeche: matchTicket?.tipoLeche || p.tipoLeche,
+                    }));
+                  }}
+                  options={
+                    defaults?.fincasTicket && defaults.fincasTicket.length > 0
+                      ? defaults.fincasTicket.map((ft) => ({
+                          value: String(ft.fincaId),
+                          label: `${ft.nombre} — ${Number(ft.litros || 0).toLocaleString()} L (${ft.tipoLeche || 'VACA'})`,
+                        }))
+                      : fincas.map((f: any) => ({ value: String(f.id), label: f.nombre }))
+                  }
+                  placeholder="Seleccionar finca del ticket..."
+                  searchPlaceholder="Buscar finca..."
                 />
               </div>
             )}
 
             <div>
-              <label className="block text-xs font-bold mb-1 opacity-80">N° Ticket (Opcional)</label>
+              <label className={labelCls}>N° Ticket (Opcional)</label>
               <input
                 type="number"
                 placeholder="Ej. 1045"
@@ -346,29 +440,14 @@ export const ExamenLecheModal: React.FC<ExamenLecheModalProps> = ({
                   setForm((p) => ({ ...p, controlRutaId: e.target.value ? Number(e.target.value) : null }))
                 }
                 disabled={bloquearContexto && !!defaults?.controlRutaId}
-                className="w-full px-3 py-2 rounded-lg border text-sm"
-                style={{ background: 'var(--t-input-bg)', borderColor: 'var(--t-border)', color: 'var(--t-text)' }}
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold mb-1 opacity-80">Litros Asociados</label>
-              <input
-                type="number"
-                placeholder="Litros"
-                value={form.litrosAsociados ?? ''}
-                onChange={(e) =>
-                  setForm((p) => ({ ...p, litrosAsociados: e.target.value ? Number(e.target.value) : null }))
-                }
-                className="w-full px-3 py-2 rounded-lg border text-sm"
-                style={{ background: 'var(--t-input-bg)', borderColor: 'var(--t-border)', color: 'var(--t-text)' }}
+                className={inputCls}
               />
             </div>
 
             {form.nivelPrueba !== 'FINCA' && (
               <>
                 <div>
-                  <label className="block text-xs font-bold mb-1 opacity-80">Chofer</label>
+                  <label className={labelCls}>Chofer</label>
                   <ChoferSelect
                     value={form.choferId ? String(form.choferId) : ''}
                     onChange={(val) => setForm((p) => ({ ...p, choferId: val ? Number(val) : null }))}
@@ -376,7 +455,7 @@ export const ExamenLecheModal: React.FC<ExamenLecheModalProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold mb-1 opacity-80">Camión</label>
+                  <label className={labelCls}>Camión</label>
                   <CamionSelect
                     value={form.camionId ? String(form.camionId) : ''}
                     onChange={(val) => setForm((p) => ({ ...p, camionId: val ? Number(val) : null }))}
@@ -388,7 +467,7 @@ export const ExamenLecheModal: React.FC<ExamenLecheModalProps> = ({
 
             {hasBufala && (
               <div>
-                <label className="block text-xs font-bold mb-1 opacity-80">Tipo de Leche</label>
+                <label className={labelCls}>Tipo de Leche</label>
                 <SearchableSelect
                   value={form.tipoLeche || 'VACA'}
                   onChange={(val) => setForm((p) => ({ ...p, tipoLeche: String(val || 'VACA') }))}
@@ -401,125 +480,88 @@ export const ExamenLecheModal: React.FC<ExamenLecheModalProps> = ({
             )}
           </div>
 
-          {/* Bloque Fotos: 1. Examen de Leche + 2. Recibo de Leche */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* Imagen Examen */}
-            <div className="p-3.5 rounded-xl border space-y-2.5" style={{ borderColor: 'var(--t-border)' }}>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-extrabold uppercase tracking-wide text-indigo-600 dark:text-indigo-400">
-                  <i className="fa-solid fa-file-medical mr-1.5"></i>1. Imagen Examen de Leche (Opcional)
-                </span>
-                {form.imagenExamen && (
-                  <button
-                    type="button"
-                    onClick={handleLeerOcr}
-                    disabled={leyendoOcr}
-                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-gradient-to-r from-violet-600 to-indigo-600 text-white hover:opacity-90 disabled:opacity-60 flex items-center gap-1.5"
-                  >
-                    <i className={`fa-solid ${leyendoOcr ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'}`}></i>
-                    {leyendoOcr ? 'Leyendo...' : 'Auto-llenar con IA'}
-                  </button>
-                )}
-              </div>
-              <input
-                type="file"
-                accept="image/*"
-                capture="environment"
-                onChange={(e) => handleImageUpload(e, 'imagenExamen')}
-                className="block w-full text-xs file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-indigo-600 file:text-white hover:file:bg-indigo-500 cursor-pointer"
-              />
-              {form.imagenExamen && (
-                <div className="relative">
-                  <img
-                    src={form.imagenExamen}
-                    alt="Examen Lactoscan"
-                    className="w-full h-36 object-contain rounded-lg bg-slate-950/50 border border-slate-700/40"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setForm((p) => ({ ...p, imagenExamen: '' }))}
-                    className="absolute top-1.5 right-1.5 w-7 h-7 rounded-full bg-rose-600 text-white text-xs flex items-center justify-center shadow"
-                    title="Quitar imagen"
-                  >
-                    <i className="fa-solid fa-trash"></i>
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* Imagen Recibo */}
-            <div className="p-3.5 rounded-xl border space-y-2.5" style={{ borderColor: 'var(--t-border)' }}>
-              <span className="text-xs font-extrabold uppercase tracking-wide text-emerald-600 dark:text-emerald-400 block">
-                <i className="fa-solid fa-receipt mr-1.5"></i>2. Imagen Recibo de Leche (Opcional)
+          {/* Bloque Foto Examen Lactoscan (la foto del recibo se adjunta al Ticket, no al examen) */}
+          <div className="p-3.5 rounded-xl border border-indigo-200 bg-indigo-50/40 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-extrabold uppercase tracking-wide text-indigo-700">
+                <i className="fa-solid fa-file-medical mr-1.5"></i>Imagen Examen Lactoscan (Opcional)
               </span>
-              <input
-                type="file"
-                accept="image/*"
-                capture="environment"
-                onChange={(e) => handleImageUpload(e, 'imagenRecibo')}
-                className="block w-full text-xs file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-emerald-600 file:text-white hover:file:bg-emerald-500 cursor-pointer"
-              />
-              {form.imagenRecibo && (
-                <div className="relative">
-                  <img
-                    src={form.imagenRecibo}
-                    alt="Recibo de leche"
-                    className="w-full h-36 object-contain rounded-lg bg-slate-950/50 border border-slate-700/40"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setForm((p) => ({ ...p, imagenRecibo: '' }))}
-                    className="absolute top-1.5 right-1.5 w-7 h-7 rounded-full bg-rose-600 text-white text-xs flex items-center justify-center shadow"
-                    title="Quitar imagen"
-                  >
-                    <i className="fa-solid fa-trash"></i>
-                  </button>
-                </div>
+              {form.imagenExamen && (
+                <button
+                  type="button"
+                  onClick={handleLeerOcr}
+                  disabled={leyendoOcr}
+                  className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-indigo-600 text-white hover:bg-indigo-500 disabled:opacity-60 flex items-center gap-1.5"
+                >
+                  <i className={`fa-solid ${leyendoOcr ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'}`}></i>
+                  {leyendoOcr ? 'Leyendo...' : 'Auto-llenar IA'}
+                </button>
               )}
             </div>
+            <input
+              type="file"
+              accept="image/*"
+              capture="environment"
+              onChange={(e) => handleImageUpload(e, 'imagenExamen')}
+              className="block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-indigo-600 file:text-white hover:file:bg-indigo-500 cursor-pointer"
+            />
+            {form.imagenExamen && (
+              <div className="relative">
+                <img
+                  src={form.imagenExamen}
+                  alt="Examen Lactoscan"
+                  className="w-full h-36 object-contain rounded-lg bg-white border border-slate-200"
+                />
+                <button
+                  type="button"
+                  onClick={() => setForm((p) => ({ ...p, imagenExamen: '' }))}
+                  className="absolute top-1.5 right-1.5 w-7 h-7 rounded-full bg-rose-600 text-white text-xs flex items-center justify-center shadow"
+                  title="Quitar imagen"
+                >
+                  <i className="fa-solid fa-trash"></i>
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Metadatos Equipo */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-bold mb-1 opacity-80">Equipo</label>
+              <label className={labelCls}>Equipo</label>
               <input
                 type="text"
                 placeholder="Lactoscan S50"
                 value={form.equipo || ''}
                 onChange={(e) => setForm((p) => ({ ...p, equipo: e.target.value }))}
-                className="w-full px-3 py-1.5 rounded-lg border text-sm"
-                style={{ background: 'var(--t-input-bg)', borderColor: 'var(--t-border)', color: 'var(--t-text)' }}
+                className={inputCls}
               />
             </div>
             <div>
-              <label className="block text-xs font-bold mb-1 opacity-80">Número Serial</label>
+              <label className={labelCls}>Número Serial</label>
               <input
                 type="text"
                 placeholder="048680"
                 value={form.numeroSerial || ''}
                 onChange={(e) => setForm((p) => ({ ...p, numeroSerial: e.target.value }))}
-                className="w-full px-3 py-1.5 rounded-lg border text-sm"
-                style={{ background: 'var(--t-input-bg)', borderColor: 'var(--t-border)', color: 'var(--t-text)' }}
+                className={inputCls}
               />
             </div>
             <div>
-              <label className="block text-xs font-bold mb-1 opacity-80">Calibración</label>
+              <label className={labelCls}>Calibración</label>
               <input
                 type="text"
                 placeholder="Calibr 1 Vaca"
                 value={form.calibracion || ''}
                 onChange={(e) => setForm((p) => ({ ...p, calibracion: e.target.value }))}
-                className="w-full px-3 py-1.5 rounded-lg border text-sm"
-                style={{ background: 'var(--t-input-bg)', borderColor: 'var(--t-border)', color: 'var(--t-text)' }}
+                className={inputCls}
               />
             </div>
           </div>
 
           {/* 12 Campos Lactoscan S50 */}
-          <div>
-            <h4 className="text-xs font-extrabold uppercase tracking-wider mb-2.5 opacity-80">
-              <i className="fa-solid fa-vials mr-1.5 text-cyan-500"></i>
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+            <h4 className="text-xs font-black uppercase tracking-wider mb-3 text-slate-800">
+              <i className="fa-solid fa-vials mr-1.5 text-cyan-600"></i>
               Resultados de Laboratorio (12 Parámetros Lactoscan S50)
             </h4>
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
@@ -528,14 +570,14 @@ export const ExamenLecheModal: React.FC<ExamenLecheModalProps> = ({
                 const evalRes = evaluarValorContraParametro(val, parametroPrincipal, field.minKey, field.maxKey);
                 const borderClass =
                   evalRes.estado === 'alerta'
-                    ? 'border-rose-500 ring-1 ring-rose-400/50'
+                    ? 'border-rose-500 ring-1 ring-rose-400 bg-rose-50'
                     : evalRes.estado === 'ok'
-                      ? 'border-emerald-500/70'
-                      : '';
+                      ? 'border-emerald-500 bg-emerald-50/40'
+                      : 'border-slate-300 bg-white';
 
                 return (
                   <div key={String(field.key)}>
-                    <label className="flex items-center justify-between text-[11px] font-bold mb-1">
+                    <label className="flex items-center justify-between text-[11px] font-bold text-slate-700 mb-1">
                       <span className="truncate">{field.label} {field.unit ? `(${field.unit})` : ''}</span>
                       {evalRes.estado === 'alerta' && (
                         <i className="fa-solid fa-triangle-exclamation text-rose-500 ml-1" title={`Fuera de rango (${evalRes.rangoTexto})`}></i>
@@ -552,15 +594,10 @@ export const ExamenLecheModal: React.FC<ExamenLecheModalProps> = ({
                           [field.key]: e.target.value === '' ? null : Number(e.target.value),
                         }))
                       }
-                      className={`w-full px-2.5 py-1.5 rounded-lg border text-sm font-semibold ${borderClass}`}
-                      style={{
-                        background: 'var(--t-input-bg)',
-                        borderColor: evalRes.estado === 'neutro' ? 'var(--t-border)' : undefined,
-                        color: 'var(--t-text)',
-                      }}
+                      className={`w-full px-2.5 py-1.5 rounded-lg border text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 ${borderClass}`}
                     />
                     {evalRes.rangoTexto && (
-                      <div className="text-[10px] opacity-60 mt-0.5">Rango: {evalRes.rangoTexto}</div>
+                      <div className="text-[10px] text-slate-500 mt-0.5 font-medium">Rango: {evalRes.rangoTexto}</div>
                     )}
                   </div>
                 );
@@ -570,24 +607,22 @@ export const ExamenLecheModal: React.FC<ExamenLecheModalProps> = ({
 
           {/* Observación */}
           <div>
-            <label className="block text-xs font-bold mb-1 opacity-80">Observación</label>
+            <label className={labelCls}>Observación</label>
             <textarea
               rows={2}
               placeholder="Notas adicionales de laboratorio o recepción..."
               value={form.observacion || ''}
               onChange={(e) => setForm((p) => ({ ...p, observacion: e.target.value }))}
-              className="w-full px-3 py-2 rounded-lg border text-sm"
-              style={{ background: 'var(--t-input-bg)', borderColor: 'var(--t-border)', color: 'var(--t-text)' }}
+              className={inputCls}
             />
           </div>
 
           {/* Footer */}
-          <div className="flex items-center justify-end gap-2 pt-3 border-t" style={{ borderColor: 'var(--t-border)' }}>
+          <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-xl text-sm font-bold border hover:opacity-80"
-              style={{ borderColor: 'var(--t-border)' }}
+              className="px-4 py-2 rounded-xl text-sm font-bold border border-slate-300 text-slate-700 bg-white hover:bg-slate-50"
             >
               Cancelar
             </button>

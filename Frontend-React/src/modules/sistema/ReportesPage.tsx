@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import html2canvas from 'html2canvas';
 import Swal from 'sweetalert2';
@@ -9,6 +10,7 @@ import { catalogosApi } from '@/api/catalogos.api';
 import { finanzasApi } from '@/api/finanzas.api';
 import { SearchableSelect, type SelectOption } from '@/components/common/SearchableSelect';
 import { useAuthStore } from '@/stores/authStore';
+import { useModulePermissions } from '@/hooks/useModulePermissions';
 
 /** Limpia etiquetas y textos automáticos generados por el sistema para mostrar solo observaciones reales del chofer/usuario. */
 const limpiarObservacionFinca = (raw?: string | null): string => {
@@ -70,6 +72,7 @@ function formatearFechaLocal(fechaStr: string | undefined | null): string {
 export const ReportesPage: React.FC = () => {
   const queryClient = useQueryClient();
   const currentUser = useAuthStore((state) => state.user);
+  const { canEdit: canEditReportes } = useModulePermissions('REPORTES');
   const esChofer = (currentUser?.rol || '').toUpperCase() === 'CHOFER';
   const hasBufala = useAuthStore((state) => state.hasTenantModule('MOD_LECHE_BUFALA'));
 
@@ -96,8 +99,16 @@ export const ReportesPage: React.FC = () => {
     staleTime: 1000 * 60 * 10,
   });
 
+  // Lista de semanas operativas para selector rápido
+  const { data: ciclosLista = [] } = useQuery<any[]>({
+    queryKey: ['ciclos-semanas-reportes'],
+    queryFn: () => finanzasApi.getCiclos(),
+    staleTime: 1000 * 60 * 10,
+  });
+
   // Estados de Filtros Principales (inicializados por el ciclo operativo activo)
   const [tipoReporte, setTipoReporte] = useState<TipoReporteOficial>('DIARIOS');
+  const [cicloSeleccionadoId, setCicloSeleccionadoId] = useState<string>('');
   const [fechaInicio, setFechaInicio] = useState<string>('');
   const [fechaFin, setFechaFin] = useState<string>('');
   const [tasaManual, setTasaManual] = useState<string>('');
@@ -110,6 +121,7 @@ export const ReportesPage: React.FC = () => {
   useEffect(() => {
     if (fechasEditadasManualRef.current) return;
     if (cicloActivo?.fechaInicio && cicloActivo?.fechaFin) {
+      if (cicloActivo.id) setCicloSeleccionadoId(String(cicloActivo.id));
       setFechaInicio(String(cicloActivo.fechaInicio).split('T')[0]);
       setFechaFin(String(cicloActivo.fechaFin).split('T')[0]);
     } else {
@@ -124,6 +136,38 @@ export const ReportesPage: React.FC = () => {
       setFechaFin(formatLocalYMD(lunes));
     }
   }, [cicloActivo]);
+
+  const handleSeleccionarSemanaReporte = (val: string) => {
+    setCicloSeleccionadoId(val);
+    if (!val) return;
+    const found = ciclosLista.find((c: any) => String(c.id ?? c.Id) === val);
+    if (found) {
+      fechasEditadasManualRef.current = true;
+      const fi = found.fechaInicio ?? found.FechaInicio;
+      const ff = found.fechaFin ?? found.FechaFin;
+      if (fi) setFechaInicio(String(fi).split('T')[0]);
+      if (ff) setFechaFin(String(ff).split('T')[0]);
+    }
+  };
+
+  const limpiarFiltrosReportes = () => {
+    fechasEditadasManualRef.current = false;
+    setFinca1Id('');
+    setFinca2Id('');
+    setCompaniaId('');
+    if (!esChofer) setChoferId('');
+    setBancoId('');
+    setTasaManual('');
+    setFiltroServicioCompania('TODOS');
+    setFiltroEnVivoChoferes('');
+    if (cicloActivo?.fechaInicio && cicloActivo?.fechaFin) {
+      setCicloSeleccionadoId(cicloActivo.id ? String(cicloActivo.id) : '');
+      setFechaInicio(String(cicloActivo.fechaInicio).split('T')[0]);
+      setFechaFin(String(cicloActivo.fechaFin).split('T')[0]);
+    } else {
+      setCicloSeleccionadoId('');
+    }
+  };
 
   // Subfiltros contextuales
   const [finca1Id, setFinca1Id] = useState<string>('');
@@ -178,7 +222,7 @@ export const ReportesPage: React.FC = () => {
   });
 
   const { data: bcvHoy } = useQuery({
-    queryKey: ['bcv-hoy-reportes'],
+    queryKey: ['bcv-hoy'],
     queryFn: () => sistemaApi.getBcvHoy(),
     staleTime: 1000 * 60 * 5,
   });
@@ -187,7 +231,7 @@ export const ReportesPage: React.FC = () => {
     if (tasaManual && !isNaN(parseFloat(tasaManual)) && parseFloat(tasaManual) > 0) {
       return parseFloat(tasaManual);
     }
-    return Number(bcvHoy?.tasaDolarBs || bcvHoy?.tasa || 889.5754);
+    return Number(bcvHoy?.tasaDolarBs || bcvHoy?.tasa || 0);
   }, [tasaManual, bcvHoy]);
 
   // Options para SearchableSelects
@@ -311,7 +355,7 @@ export const ReportesPage: React.FC = () => {
       (tipoReporte === 'CHOFERES' && Boolean(esChofer ? currentUser?.id : choferId)) ||
       (tipoReporte === 'RELACION_CHOFER' && Boolean(esChofer ? currentUser?.id : choferId)) ||
       (tipoReporte === 'BANCOS' && Boolean(bancoId)) ||
-      (tipoReporte === 'RELACION_PAGOS_COMPANIAS' && Boolean(companiaId)),
+      tipoReporte === 'RELACION_PAGOS_COMPANIAS',
   });
 
   // Query de Historial de Precios para el modal de auditoría
@@ -482,40 +526,40 @@ export const ReportesPage: React.FC = () => {
   // =========================================================================
 
   // Ajustar precio leche ácida en caliente
-  const abrirModalAjustarPrecioAcida = async (fincaId: number, fincaNombre: string) => {
+  const abrirModalAjustarPrecioAcida = async (fincaId: number, fincaNombre: string, precioActual = 0) => {
     const { value: precioInput } = await Swal.fire({
-      title: 'Ajuste de Liquidación',
+      title: 'Precio Leche Ácida / Mala',
       html: `
         <div style="text-align: left; background: #f8fafc; padding: 14px; border-radius: 8px; border: 1px solid #cbd5e1; margin-top: 10px;">
           <div style="font-size: 13px; font-weight: 700; color: #334155; margin-bottom: 4px;">Finca: <span style="color: #2563eb; font-weight: 800;">${fincaNombre}</span></div>
-          <p style="font-size: 12px; color: #64748b; margin: 0 0 10px 0;">Ingrese el precio en USD por litro para la leche marcada como <strong>MALA / ÁCIDA</strong>:</p>
+          <p style="font-size: 12px; color: #64748b; margin: 0 0 10px 0;">Ingrese el precio en USD por litro para la leche marcada como <strong>MALA / ÁCIDA</strong> (0 si no tiene valor):</p>
         </div>
       `,
       input: 'text',
-      inputValue: '0.65',
-      inputAttributes: { inputmode: 'decimal', placeholder: 'Ej: 0.65' },
+      inputValue: precioActual > 0 ? String(precioActual) : '0',
+      inputAttributes: { inputmode: 'decimal', placeholder: 'Ej: 0.65 (o 0)' },
       showCancelButton: true,
       confirmButtonText: '<i class="fa-solid fa-floppy-disk"></i> Guardar Precio Ácida',
       cancelButtonText: 'Cancelar',
       confirmButtonColor: '#2563eb',
       cancelButtonColor: '#64748b',
       inputValidator: (val) => {
-        const raw = (val || '').trim().replace(',', '.');
+        const raw = (val ?? '').trim().replace(',', '.');
         const parsed = parseFloat(raw);
-        if (!val || isNaN(parsed) || parsed <= 0) {
-          return 'Por favor ingrese un precio válido mayor a 0.';
+        if (raw === '' || isNaN(parsed) || parsed < 0) {
+          return 'Por favor ingrese un precio válido mayor o igual a 0.';
         }
       },
     });
 
-    if (precioInput) {
-      const parsedVal = parseFloat(precioInput.trim().replace(',', '.'));
+    if (precioInput !== undefined) {
+      const parsedVal = parseFloat(String(precioInput).trim().replace(',', '.'));
       try {
         await catalogosApi.ajustarPrecioAcidaFinca({
           fincaId,
           precioLitroAcidaUSD: parsedVal,
         });
-        toast.success(`Precio de leche ácida guardado ($${parsedVal.toFixed(4)}/L).`);
+        toast.success(`Precio de leche ácida guardado ($${parsedVal.toFixed(2)}/L).`);
         refetch();
       } catch (err: any) {
         toast.error('No se pudo guardar el precio: ' + (err.message || ''));
@@ -557,11 +601,15 @@ export const ReportesPage: React.FC = () => {
 
   // Actualizar tarifas de compañía (Vaca, Búfala, Ácida) en caliente
   const abrirModalActualizarPrecioCompania = async (comp: any) => {
+    if (!canEditReportes) {
+      toast.error('No tienes permiso para modificar tarifas desde reportes.');
+      return;
+    }
     const compId = comp.companiaId || comp.CompaniaId || comp.id;
     const compNombre = comp.companiaNombre || comp.CompaniaNombre || comp.nombre;
     const esTransp = String(comp.tipoServicio || '').toUpperCase().includes('TRANSP');
 
-    const pVaca = Number(comp.precioLitroUSD || comp.PrecioLitroUSD || 0.85);
+    const pVaca = Number(comp.precioLitroUSD || comp.PrecioLitroUSD || 0);
     const pBufala = Number(comp.precioBufalaLitroUSD || comp.PrecioBufalaLitroUSD || pVaca);
     const pAcida = Number(comp.precioAcidaLitroUSD || comp.PrecioAcidaLitroUSD || 0);
 
@@ -658,29 +706,32 @@ export const ReportesPage: React.FC = () => {
 
   // Checkbox de pago bancario
   const togglePagoFinca = async (fincaId: number, isChecked: boolean, fInfo: any) => {
+    if (!canEditReportes) {
+      toast.error('No tienes permiso para registrar pagos bancarios.');
+      return;
+    }
     setPagosMarcados((prev) => ({ ...prev, [fincaId]: isChecked }));
     if (isChecked) {
       try {
         await finanzasApi.pagarPreliquidacion({
           fincaId,
-          cicloId: fInfo.cicloId || 1,
+          cicloId: fInfo.cicloId || cicloActivo?.id || 0,
           referenciaPago: `PAGO-REP-${Date.now().toString().slice(-6)}`,
           montoUSD: Number(fInfo.totalUSD || 0),
           montoBs: Number(fInfo.totalNetoBs || fInfo.totalBs || 0),
           tasaBCV: tasaBcvActiva,
         });
         toast.success(`Pago registrado para ${fInfo.fincaNombre || 'finca'}.`);
-      } catch {
-        // Marcado reactivo en UI
+      } catch (err: any) {
+        setPagosMarcados((prev) => ({ ...prev, [fincaId]: false }));
+        toast.error(err?.response?.data?.message || 'Error al registrar el pago bancario.');
       }
     }
   };
 
   return (
     <section id="tab-reportes" className="tab-content active" style={{ display: 'block', paddingBottom: '40px' }}>
-      {/* =======================================================================
-          ENCABEZADO DE VISTA MAESTRO (1:1 V2_3_11_26)
-         ======================================================================= */}
+      {/* ENCABEZADO COMPACTO LIMPIO */}
       <div
         className="view-header mb-4"
         style={{
@@ -688,47 +739,33 @@ export const ReportesPage: React.FC = () => {
           justifyContent: 'space-between',
           alignItems: 'center',
           flexWrap: 'wrap',
-          gap: '15px',
-          marginBottom: '20px',
+          gap: '12px',
+          marginBottom: '16px',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-          <div
+        <div>
+          <h2
+            className="view-title"
             style={{
-              width: '48px',
-              height: '48px',
-              borderRadius: '12px',
-              background: 'linear-gradient(135deg, #1e3a8a, #3b82f6)',
+              margin: 0,
+              fontSize: '19px',
+              fontWeight: 900,
+              color: '#0f172a',
+              letterSpacing: '-0.3px',
               display: 'flex',
               alignItems: 'center',
-              justifyContent: 'center',
-              color: 'white',
-              fontSize: '22px',
-              boxShadow: '0 4px 12px rgba(37, 99, 235, 0.3)',
+              gap: '8px',
             }}
           >
-            <i className="fa-solid fa-chart-pie"></i>
-          </div>
-          <div>
-            <h2
-              className="view-title"
-              style={{
-                margin: 0,
-                fontSize: '20px',
-                fontWeight: 800,
-                color: '#0f172a',
-                letterSpacing: '-0.5px',
-              }}
-            >
-              INFORMACIÓN GENERAL / REPORTES
-            </h2>
-            <span style={{ fontSize: '12px', color: '#64748b', fontWeight: 500 }}>
-              Generación de balances, nómina bancaria y resumen de recolección
-            </span>
-          </div>
+            <i className="fa-solid fa-chart-pie" style={{ color: '#2563eb' }}></i>
+            Reportes e Información General
+          </h2>
+          <span style={{ fontSize: '12px', color: '#64748b', fontWeight: 500 }}>
+            Balances, nómina bancaria, relación de compañías y resumen de recolección.
+          </span>
         </div>
 
-        <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
           <button
             type="button"
             className="btn btn-sm btn-outline"
@@ -736,8 +773,8 @@ export const ReportesPage: React.FC = () => {
             style={{
               borderRadius: '8px',
               padding: '7px 14px',
-              fontSize: '13px',
-              fontWeight: 600,
+              fontSize: '12.5px',
+              fontWeight: 700,
               background: '#ffffff',
               borderColor: '#cbd5e1',
               color: '#334155',
@@ -752,79 +789,62 @@ export const ReportesPage: React.FC = () => {
             style={{
               borderRadius: '8px',
               padding: '7px 16px',
-              fontSize: '13px',
+              fontSize: '12.5px',
               fontWeight: 700,
-              boxShadow: '0 4px 12px rgba(16, 185, 129, 0.35)',
-              background: '#10b981',
+              background: '#059669',
               color: '#ffffff',
               border: 'none',
             }}
           >
-            <i className="fa-solid fa-file-excel"></i> Exportar
+            <i className="fa-solid fa-file-excel"></i> Exportar Excel
           </button>
         </div>
       </div>
 
-      {/* =======================================================================
-          PANEL BUSCAR REPORTES (1:1 V2_3_11_26)
-         ======================================================================= */}
+      {/* PANEL DE FILTROS LIMPIO CON SELECTOR DE SEMANA OPERATIVA */}
       <div
         className="content-card"
         style={{
-          marginBottom: '20px',
-          padding: 0,
+          marginBottom: '18px',
+          padding: '16px 18px',
           overflow: 'visible',
           background: '#ffffff',
           borderRadius: '12px',
-          border: '1px solid #cbd5e1',
-          boxShadow: '0 2px 8px rgba(0,0,0,0.04)',
+          border: '1px solid #e2e8f0',
+          boxShadow: '0 1px 4px rgba(0,0,0,0.03)',
         }}
       >
-        <div
-          className="card-header-styled card-header-primary"
-          style={{
-            padding: '12px 18px',
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            background: 'linear-gradient(135deg, #1e3a8a, #2563eb)',
-            color: '#ffffff',
-            borderRadius: '12px 12px 0 0',
-          }}
-        >
-          <span style={{ fontWeight: 800, fontSize: '13.5px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <i className="fa-solid fa-magnifying-glass"></i> PARÁMETROS DE BÚSQUEDA
-          </span>
-          <span
-            className="badge badge-info"
-            style={{
-              fontSize: '11.5px',
-              fontWeight: 700,
-              background: '#38bdf8',
-              color: '#0f172a',
-              padding: '4px 10px',
-              borderRadius: '6px',
-            }}
-          >
-            {cicloActivo?.numeroSemana
-              ? `Semana ${cicloActivo.numeroSemana}: (${formatearFechaLocal(fechaInicio)} al ${formatearFechaLocal(fechaFin)})`
-              : `Semana Operativa: (${formatearFechaLocal(fechaInicio)} al ${formatearFechaLocal(fechaFin)})`}
-          </span>
-        </div>
-
-        <div style={{ padding: '18px' }}>
-          {/* FILA 1: DESDE, HASTA, TIPO, BOTÓN BUSCAR */}
+        <div>
+          {/* FILA 1: SEMANA, DESDE, HASTA, TIPO, BUSCAR Y LIMPIAR */}
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr)) 130px',
-              gap: '16px',
+              gridTemplateColumns: 'minmax(200px, 1.2fr) minmax(135px, 0.8fr) minmax(135px, 0.8fr) minmax(220px, 1.4fr) auto',
+              gap: '12px',
               alignItems: 'flex-end',
-              marginBottom: '14px',
+              marginBottom: '12px',
             }}
           >
             <div>
-              <label style={{ fontSize: '13px', color: '#1e293b', fontWeight: 700, display: 'block', marginBottom: '6px' }}>
+              <label style={{ fontSize: '12px', color: '#334155', fontWeight: 700, display: 'block', marginBottom: '5px' }}>
+                Semana Operativa:
+              </label>
+              <SearchableSelect
+                options={[
+                  { value: '', label: 'Rango Manual / Personalizado' },
+                  ...ciclosLista.map((c: any) => ({
+                    value: String(c.id ?? c.Id),
+                    label: `${c.codigo || c.Codigo || `Semana #${c.numeroSemana || c.id}`}${String(c.estado || c.Estado || '').toUpperCase() === 'ABIERTO' ? ' ★' : ''}`,
+                  })),
+                ]}
+                value={cicloSeleccionadoId}
+                onChange={(val) => handleSeleccionarSemanaReporte(String(val ?? ''))}
+                placeholder="Seleccionar semana..."
+                style={{ minHeight: '40px' }}
+              />
+            </div>
+            <div>
+              <label style={{ fontSize: '12px', color: '#334155', fontWeight: 700, display: 'block', marginBottom: '5px' }}>
                 Desde:
               </label>
               <input
@@ -833,6 +853,7 @@ export const ReportesPage: React.FC = () => {
                 value={fechaInicio}
                 onChange={(e) => {
                   fechasEditadasManualRef.current = true;
+                  setCicloSeleccionadoId('');
                   setFechaInicio(e.target.value);
                 }}
                 onKeyDown={(e) => {
@@ -841,11 +862,11 @@ export const ReportesPage: React.FC = () => {
                     refetch();
                   }
                 }}
-                style={{ height: '42px', fontSize: '14px', fontWeight: 600, color: '#0f172a', width: '100%', borderRadius: '8px' }}
+                style={{ height: '40px', fontSize: '13px', fontWeight: 600, color: '#0f172a', width: '100%', borderRadius: '8px' }}
               />
             </div>
             <div>
-              <label style={{ fontSize: '13px', color: '#1e293b', fontWeight: 700, display: 'block', marginBottom: '6px' }}>
+              <label style={{ fontSize: '12px', color: '#334155', fontWeight: 700, display: 'block', marginBottom: '5px' }}>
                 Hasta:
               </label>
               <input
@@ -854,6 +875,7 @@ export const ReportesPage: React.FC = () => {
                 value={fechaFin}
                 onChange={(e) => {
                   fechasEditadasManualRef.current = true;
+                  setCicloSeleccionadoId('');
                   setFechaFin(e.target.value);
                 }}
                 onKeyDown={(e) => {
@@ -862,11 +884,11 @@ export const ReportesPage: React.FC = () => {
                     refetch();
                   }
                 }}
-                style={{ height: '42px', fontSize: '14px', fontWeight: 600, color: '#0f172a', width: '100%', borderRadius: '8px' }}
+                style={{ height: '40px', fontSize: '13px', fontWeight: 600, color: '#0f172a', width: '100%', borderRadius: '8px' }}
               />
             </div>
             <div>
-              <label style={{ fontSize: '13px', color: '#1e293b', fontWeight: 700, display: 'block', marginBottom: '6px' }}>
+              <label style={{ fontSize: '12px', color: '#334155', fontWeight: 700, display: 'block', marginBottom: '5px' }}>
                 Tipo de Reporte:
               </label>
               <SearchableSelect
@@ -877,28 +899,46 @@ export const ReportesPage: React.FC = () => {
                 }}
                 placeholder="Seleccione Tipo de Reporte..."
                 allowClear={false}
-                style={{ minHeight: '42px' }}
+                style={{ minHeight: '40px' }}
               />
             </div>
-            <div>
+            <div style={{ display: 'flex', gap: '6px' }}>
               <button
                 type="button"
                 className="btn btn-primary"
                 onClick={() => refetch()}
                 style={{
-                  height: '42px',
-                  width: '100%',
+                  height: '40px',
+                  padding: '0 16px',
                   fontWeight: 800,
-                  fontSize: '14px',
+                  fontSize: '13px',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  gap: '8px',
+                  gap: '6px',
                   borderRadius: '8px',
-                  background: 'linear-gradient(135deg, #1e40af, #2563eb)',
+                  background: '#2563eb',
                 }}
               >
                 <i className="fa-solid fa-magnifying-glass"></i> Buscar
+              </button>
+              <button
+                type="button"
+                className="btn btn-outline"
+                onClick={limpiarFiltrosReportes}
+                title="Volver a la semana activa y limpiar filtros"
+                style={{
+                  height: '40px',
+                  padding: '0 12px',
+                  fontWeight: 700,
+                  fontSize: '12.5px',
+                  borderRadius: '8px',
+                  background: '#f8fafc',
+                  borderColor: '#cbd5e1',
+                  color: '#475569',
+                }}
+              >
+                Limpiar
               </button>
             </div>
           </div>
@@ -994,7 +1034,7 @@ export const ReportesPage: React.FC = () => {
                     type="number"
                     step="0.0001"
                     className="form-input"
-                    placeholder={`Hoy: ${formatearNumero(bcvHoy?.tasaDolarBs || bcvHoy?.tasa || 889.5754, 2)}`}
+                    placeholder={`Hoy: ${formatearNumero(bcvHoy?.tasaDolarBs || bcvHoy?.tasa || 0, 2)}`}
                     value={tasaManual}
                     onChange={(e) => setTasaManual(e.target.value)}
                     onKeyDown={(e) => {
@@ -1020,8 +1060,9 @@ export const ReportesPage: React.FC = () => {
                     options={companiasOptions}
                     value={companiaId}
                     onChange={(val) => setCompaniaId(String(val || ''))}
-                    placeholder="Seleccionar Compañía..."
+                    placeholder="Todas las Compañías (o buscar una)..."
                     searchPlaceholder="Buscar compañía..."
+                    allowClear
                   />
                 </div>
                 <div>
@@ -1032,7 +1073,7 @@ export const ReportesPage: React.FC = () => {
                     type="number"
                     step="0.0001"
                     className="form-input"
-                    placeholder={`Hoy: ${formatearNumero(bcvHoy?.tasaDolarBs || bcvHoy?.tasa || 889.5754, 2)}`}
+                    placeholder={`Hoy: ${formatearNumero(bcvHoy?.tasaDolarBs || bcvHoy?.tasa || 0, 2)}`}
                     value={tasaManual}
                     onChange={(e) => setTasaManual(e.target.value)}
                     onKeyDown={(e) => {
@@ -1154,14 +1195,6 @@ export const ReportesPage: React.FC = () => {
             <h3 style={{ fontSize: '16px', color: '#0f172a', fontWeight: 700, marginBottom: '6px' }}>Seleccione un Banco</h3>
             <p style={{ color: '#64748b', fontSize: '13px', margin: 0 }}>
               Seleccione una entidad bancaria para generar la nómina de transferencias y pagos.
-            </p>
-          </div>
-        ) : tipoReporte === 'RELACION_PAGOS_COMPANIAS' && !companiaId ? (
-          <div style={{ textAlign: 'center', padding: '48px 20px', background: '#ffffff', borderRadius: '12px', border: '1px dashed #cbd5e1', boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
-            <i className="fa-solid fa-building-wheat" style={{ fontSize: '40px', marginBottom: '12px', color: '#9333ea', display: 'block' }}></i>
-            <h3 style={{ fontSize: '16px', color: '#0f172a', fontWeight: 700, marginBottom: '6px' }}>Seleccione una Compañía / Planta</h3>
-            <p style={{ color: '#64748b', fontSize: '13px', margin: 0 }}>
-              Seleccione una planta o compañía receptora para ver la relación de pagos y entregas.
             </p>
           </div>
         ) : (
@@ -1421,7 +1454,7 @@ const RenderReporteReceptorias: React.FC<{
         const nom = comp.nombre || comp.companiaNombre || `Receptoría #${comp.id}`;
         const prop = comp.propietario || '';
         const totalLitros = comp.totalLitros || detalle.reduce((acc: number, d: any) => acc + Number(d.litros || 0), 0);
-        const precioUSD = Number(comp.precioLitroUSD || 0.85);
+        const precioUSD = Number(comp.precioLitroUSD || 0);
         const totalUSD = comp.totalUSD || totalLitros * precioUSD;
         const totalBs = comp.totalBs || totalUSD * tasaBcv;
 
@@ -1528,7 +1561,7 @@ const RenderReporteFincas: React.FC<{
   onToggleConsolidado: () => void;
   onCapturar: (el: HTMLElement | null, titulo: string) => void;
   onExportarExcel: (html: string, nombre: string) => void;
-  onAjustarPrecioAcida: (id: number, nombre: string) => void;
+  onAjustarPrecioAcida: (id: number, nombre: string, precioActual?: number) => void;
   onAjustarAdelantoManual: (id: number, nombre: string, actual: number) => void;
 }> = ({
   data,
@@ -1581,8 +1614,8 @@ const RenderReporteFincas: React.FC<{
     const soloNombreFinca = nomOriginal.split(' - ')[0].split(' (')[0].trim().toUpperCase();
     const precioBuena = Number(finca.precioLitroUSD ?? finca.PrecioLitroUSD ?? 0);
     const tienePrecioAcida = Number(finca.precioLitroAcidaUSD || finca.PrecioLitroAcidaUSD || 0) > 0;
-    const precioMala = tienePrecioAcida ? Number(finca.precioLitroAcidaUSD || finca.PrecioLitroAcidaUSD) : 0.65;
-    const tasaFinca = Number(finca.tasaBcv || finca.TasaBcv || tasaBcv || 0);
+    const precioMala = tienePrecioAcida ? Number(finca.precioLitroAcidaUSD || finca.PrecioLitroAcidaUSD) : 0;
+    const tasaFinca = Number(tasaBcv > 0 ? tasaBcv : (finca.tasaBcv || finca.TasaBcv || 0));
 
     const usdBuena = totalLitrosBuena * precioBuena;
     const usdMala = totalLitrosMala * (tienePrecioAcida ? precioMala : 0);
@@ -1603,7 +1636,18 @@ const RenderReporteFincas: React.FC<{
     const fincaNetoBs = Math.max(0, fincaTotalBs - adelantoBs);
 
     const nomNorm = nomOriginal.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
-    const esBufala = hasBufala && (nomOriginal.includes('(Búfala)') || nomOriginal.includes('(Bufala)') || nomNorm.includes('BUFAL') || (precioBuena === 0 && Number(finca.precioBufalaLitroUSD || finca.PrecioBufalaLitroUSD || 0) > 0));
+    const tieneBufalaDto = Boolean(finca.tieneBufala ?? finca.TieneBufala);
+    const tieneVacaDto = Boolean(finca.tieneVaca ?? finca.TieneVaca);
+    const totalLitrosBufalaDto = Number(finca.totalLitrosBufala ?? finca.TotalLitrosBufala ?? 0);
+    const totalLitrosVacaDto = Number(finca.totalLitrosVaca ?? finca.TotalLitrosVaca ?? 0);
+    const esBufala =
+      hasBufala &&
+      ((tieneBufalaDto && !tieneVacaDto) ||
+        (totalLitrosBufalaDto > 0 && totalLitrosVacaDto === 0) ||
+        nomOriginal.includes('(Búfala)') ||
+        nomOriginal.includes('(Bufala)') ||
+        nomNorm.includes('BUFAL') ||
+        (precioBuena === 0 && Number(finca.precioBufalaLitroUSD || finca.PrecioBufalaLitroUSD || 0) > 0));
 
     return {
       id: String(finca.id ?? finca.Id ?? ''),
@@ -1976,32 +2020,7 @@ const RenderReporteFincas: React.FC<{
                           {formatearNumero(finca.totalLitrosMala)}
                         </td>
                         <td style={{ fontWeight: 800, color: '#fef08a', textAlign: 'right', padding: '7px 10px', border: '1px solid #000000' }}>
-                          {finca.tienePrecioAcida ? (
-                            formatearNumero(finca.precioMala, 2)
-                          ) : (
-                            <button
-                              type="button"
-                              className="no-capture"
-                              onClick={() => onAjustarPrecioAcida(finca.numericId, finca.soloNombreFinca)}
-                              style={{
-                                background: '#f59e0b',
-                                color: '#ffffff',
-                                border: 'none',
-                                fontWeight: 800,
-                                fontSize: '11px',
-                                padding: '4px 10px',
-                                borderRadius: '6px',
-                                cursor: 'pointer',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '4px',
-                                boxShadow: '0 2px 4px rgba(245,158,11,0.3)',
-                              }}
-                              title="Agregar precio de leche ácida"
-                            >
-                              <i className="fa-solid fa-plus-circle"></i> Agregar Precio
-                            </button>
-                          )}
+                          $ {formatearNumero(finca.tienePrecioAcida ? finca.precioMala : 0, 2)} / Lt
                         </td>
                       </tr>
                     )}
@@ -2111,6 +2130,30 @@ const RenderReporteFincas: React.FC<{
 
               {/* ACCIONES DE CADA CARD */}
               <div style={{ padding: '12px 16px', background: '#f8fafc', borderTop: '1px solid #e2e8f0', display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                {tieneLecheMala && (
+                  <button
+                    type="button"
+                    className="no-capture"
+                    onClick={() => onAjustarPrecioAcida(finca.numericId, finca.soloNombreFinca, finca.tienePrecioAcida ? finca.precioMala : 0)}
+                    title={`Editar precio de leche ácida para ${finca.soloNombreFinca}`}
+                    style={{
+                      background: '#f59e0b',
+                      border: 'none',
+                      color: '#ffffff',
+                      fontWeight: 700,
+                      padding: '7px 14px',
+                      borderRadius: '6px',
+                      fontSize: '12.5px',
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      boxShadow: '0 2px 6px rgba(245,158,11,0.28)',
+                    }}
+                  >
+                    <i className="fa-solid fa-pen-to-square"></i> Precio Ácida
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn-exportar-card no-capture"
@@ -2744,7 +2787,7 @@ const RenderReporteBancos: React.FC<{
                           {f.numeroCuenta || '-'}
                         </td>
                         <td style={{ fontWeight: 800 }}>{formatearNumero(f.totalLitros)}</td>
-                        <td>${formatearNumero(f.precioLitroUSD || 0.82, 4)}</td>
+                        <td>${formatearNumero(f.precioLitroUSD || 0, 4)}</td>
                         <td style={{ color: '#047857', fontWeight: 800 }}>${formatearNumero(f.totalUSD, 2)}</td>
                         <td style={{ color: '#e11d48' }}>
                           {Number(f.totalAdelantosUSD || 0) > 0 ? `-$${formatearNumero(f.totalAdelantosUSD, 2)}` : '-'}
@@ -2999,7 +3042,7 @@ const RenderReporteRelacionCompanias: React.FC<{
                 const nom = c.companiaNombre || c.nombre;
                 const enc = c.encargado || '-';
                 const lts = Number(c.totalLitros || 0);
-                const pVaca = Number(c.precioLitroUSD || 0.85);
+                const pVaca = Number(c.precioLitroUSD || 0);
                 const pBuf = Number(c.precioBufalaLitroUSD || pVaca);
                 const pAcid = Number(c.precioAcidaLitroUSD || 0);
                 const bUSD = Number(c.totalUSD || 0);
@@ -3046,7 +3089,7 @@ const RenderReporteRelacionCompanias: React.FC<{
                       </div>
                     </td>
                     <td className="text-left" style={{ fontSize: '11.5px' }}>
-                      {lts > 0 ? `Vaca: ${formatearNumero(lts)} L` : '-'}
+                      {lts > 0 ? `${formatearNumero(lts)} L` : '-'}
                     </td>
                     <td style={{ fontWeight: 800 }}>${formatearNumero(bUSD, 2)}</td>
                     <td>Bs. {formatearNumero(bBs, 2)}</td>
@@ -3516,33 +3559,35 @@ const ModalDetalleEntregasCompania: React.FC<{ compania: any; onClose: () => voi
   const cantViajes = entregas.length;
   const promedio = cantViajes > 0 ? Math.round(totalLitros / cantViajes) : 0;
 
-  return (
+  return createPortal(
     <div
+      onClick={onClose}
       style={{
         position: 'fixed',
         inset: 0,
-        zIndex: 1000,
+        zIndex: 9999,
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        background: 'rgba(15, 23, 42, 0.7)',
-        backdropFilter: 'blur(4px)',
+        background: 'rgba(15, 23, 42, 0.72)',
+        backdropFilter: 'blur(3px)',
         padding: '16px',
       }}
     >
       <div
+        onClick={(e) => e.stopPropagation()}
         style={{
           width: '100%',
           maxWidth: '900px',
           background: '#ffffff',
           borderRadius: '14px',
-          overflow: 'hidden',
           boxShadow: '0 20px 50px rgba(0,0,0,0.4)',
         }}
       >
         <div
           style={{
-            background: 'linear-gradient(135deg, #0f172a, #1e293b)',
+            background: '#0f172a',
+            borderRadius: '14px 14px 0 0',
             padding: '16px 22px',
             display: 'flex',
             justifyContent: 'space-between',
@@ -3612,44 +3657,47 @@ const ModalDetalleEntregasCompania: React.FC<{ compania: any; onClose: () => voi
           </table>
         </div>
 
-        <div style={{ padding: '12px 20px', background: '#f8fafc', borderTop: '1px solid #e2e8f0', display: 'flex', justifyContent: 'flex-end' }}>
+        <div style={{ padding: '12px 20px', background: '#f8fafc', borderTop: '1px solid #e2e8f0', borderRadius: '0 0 14px 14px', display: 'flex', justifyContent: 'flex-end' }}>
           <button type="button" className="btn btn-outline" onClick={onClose} style={{ fontSize: '12px', padding: '6px 14px' }}>
             Cerrar
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
 
 const ModalHistorialPrecios: React.FC<{ historial: any[]; onClose: () => void }> = ({ historial, onClose }) => {
-  return (
+  return createPortal(
     <div
+      onClick={onClose}
       style={{
         position: 'fixed',
         inset: 0,
-        zIndex: 1000,
+        zIndex: 9999,
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        background: 'rgba(15, 23, 42, 0.7)',
-        backdropFilter: 'blur(4px)',
+        background: 'rgba(15, 23, 42, 0.72)',
+        backdropFilter: 'blur(3px)',
         padding: '16px',
       }}
     >
       <div
+        onClick={(e) => e.stopPropagation()}
         style={{
           width: '100%',
           maxWidth: '800px',
           background: '#ffffff',
           borderRadius: '14px',
-          overflow: 'hidden',
           boxShadow: '0 20px 50px rgba(0,0,0,0.4)',
         }}
       >
         <div
           style={{
-            background: 'linear-gradient(135deg, #1e1b4b, #312e81)',
+            background: '#0f172a',
+            borderRadius: '14px 14px 0 0',
             padding: '16px 20px',
             display: 'flex',
             justifyContent: 'space-between',
@@ -3657,10 +3705,14 @@ const ModalHistorialPrecios: React.FC<{ historial: any[]; onClose: () => void }>
             color: '#ffffff',
           }}
         >
-          <div style={{ fontSize: '16px', fontWeight: 800 }}>
-            <i className="fa-solid fa-clock-rotate-left" style={{ marginRight: '8px' }}></i> Historial de Precios y Tarifas (Log)
+          <div style={{ fontSize: '15px', fontWeight: 800 }}>
+            <i className="fa-solid fa-clock-rotate-left" style={{ marginRight: '8px', color: '#38bdf8' }}></i> Historial de Precios y Tarifas (Log)
           </div>
-          <button type="button" onClick={onClose} style={{ background: 'none', border: 'none', color: '#cbd5e1', fontSize: '22px', cursor: 'pointer' }}>
+          <button
+            type="button"
+            onClick={onClose}
+            style={{ background: 'rgba(255,255,255,0.16)', border: 'none', color: '#ffffff', width: '30px', height: '30px', borderRadius: '8px', fontSize: '18px', cursor: 'pointer' }}
+          >
             &times;
           </button>
         </div>
@@ -3700,13 +3752,14 @@ const ModalHistorialPrecios: React.FC<{ historial: any[]; onClose: () => void }>
           </table>
         </div>
 
-        <div style={{ padding: '12px 20px', background: '#f8fafc', borderTop: '1px solid #e2e8f0', display: 'flex', justifyContent: 'flex-end' }}>
+        <div style={{ padding: '12px 20px', background: '#f8fafc', borderTop: '1px solid #e2e8f0', borderRadius: '0 0 14px 14px', display: 'flex', justifyContent: 'flex-end' }}>
           <button type="button" className="btn btn-outline" onClick={onClose}>
             Cerrar
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
 
@@ -3725,27 +3778,28 @@ const ModalReciboLiquidacion: React.FC<{
   const netoUSD = Math.max(0, totalUSD - adelUSD);
   const netoBs = Number(datos.totalNetoBs || netoUSD * tasaBcv);
 
-  return (
+  return createPortal(
     <div
+      onClick={onClose}
       style={{
         position: 'fixed',
         inset: 0,
-        zIndex: 1000,
+        zIndex: 9999,
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        background: 'rgba(15, 23, 42, 0.7)',
-        backdropFilter: 'blur(4px)',
+        background: 'rgba(15, 23, 42, 0.72)',
+        backdropFilter: 'blur(3px)',
         padding: '16px',
       }}
     >
       <div
+        onClick={(e) => e.stopPropagation()}
         style={{
           width: '100%',
           maxWidth: '480px',
           background: '#ffffff',
           borderRadius: '16px',
-          overflow: 'hidden',
           boxShadow: '0 20px 50px rgba(0,0,0,0.4)',
         }}
       >
@@ -3806,7 +3860,7 @@ const ModalReciboLiquidacion: React.FC<{
           </div>
         </div>
 
-        <div style={{ padding: '14px 20px', background: '#f8fafc', borderTop: '1px solid #e2e8f0', display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+        <div style={{ padding: '14px 20px', background: '#f8fafc', borderTop: '1px solid #e2e8f0', borderRadius: '0 0 16px 16px', display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
           <button type="button" className="btn btn-outline" onClick={onClose}>
             Cerrar
           </button>
@@ -3814,13 +3868,14 @@ const ModalReciboLiquidacion: React.FC<{
             type="button"
             className="btn btn-primary"
             onClick={() => onCapturar(reciboRef.current, `Recibo_${nomFinca.replace(/\s+/g, '_')}`)}
-            style={{ background: 'linear-gradient(135deg, #0284c7, #2563eb)' }}
+            style={{ background: '#2563eb' }}
           >
             <i className="fa-solid fa-camera"></i> Capturar Recibo
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
 

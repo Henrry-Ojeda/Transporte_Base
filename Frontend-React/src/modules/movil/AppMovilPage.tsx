@@ -1,8 +1,9 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { getHoyLocalYMD, formatFechaLocalYMD } from '@/utils/fechaLocal';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import html2canvas from 'html2canvas';
 import { toast } from 'sonner';
 import Swal from 'sweetalert2';
-import { AUTH_TOKEN_KEY } from '@/api/client';
+import { AUTH_TOKEN_KEY, isMobileDevice } from '@/api/client';
 import { authApi } from '@/api/auth.api';
 import { catalogosApi } from '@/api/catalogos.api';
 import { operacionesApi } from '@/api/operaciones.api';
@@ -10,18 +11,35 @@ import { sistemaApi } from '@/api/sistema.api';
 import { mantenimientoApi } from '@/api/mantenimiento.api';
 import { combustibleApi } from '@/api/combustible.api';
 import { mapaRutasApi } from '@/api/mapaRutas.api';
-import { capturarGpsSilencioso, esTicketAbiertoGps } from '@/utils/gpsPrivacidad';
+import { capturarGpsSilencioso, construirGuiaPermisoGpsHtml, esTicketAbiertoGps, verificarGpsObligatorio } from '@/utils/gpsPrivacidad';
+import { registrarAccesoApp, sincronizarAccesosPendientes } from '@/utils/appAccessTracker';
+import { FlotaEnVivoMapPanel } from '@/components/maps/FlotaEnVivoMapPanel';
 import { movilAuditLog, type MovilAuditLogEntry } from '@/lib/movilAuditLog';
 import { notificacionesApi, type NotificacionMovil } from '@/api/notificaciones.api';
 import { finanzasApi } from '@/api/finanzas.api';
+import { bcvApi } from '@/api/bcv.api';
+import type { AdminGestionSeccion } from '@/modules/movil/admin/AdminGestionHub';
+const AdminGestionHubLazy = React.lazy(() =>
+  import('@/modules/movil/admin/AdminGestionHub').then((m) => ({ default: m.AdminGestionHub }))
+);
 import { useAuthStore } from '@/stores/authStore';
 import { updateAppIcon } from '@/utils/pwaIcons';
-import { getPermisosTipoLecheFinca } from '@/utils/procesoViaje';
+import { getEstadoTipoLecheEnTicket, getPermisosTipoLecheFinca } from '@/utils/procesoViaje';
+import {
+  MAX_TICKETS_NORMALES_ABIERTOS_DIA,
+  buscarDuplicadoDiarioFincaLitros,
+  buscarBloqueoOtroChoferAbierto,
+  buscarTurnoPrevioNoBloqueante,
+} from '@/utils/recoleccionRules';
 import { SearchableSelect } from '@/components/common/SearchableSelect';
 import { SemaforoToleranciaBadge } from '@/components/common/SemaforoToleranciaBadge';
+import { ExpedienteCamionModal } from '@/components/common/ExpedienteCamionModal';
+import { GuiaRapidaChoferPwaModal } from '@/modules/movil/GuiaRapidaChoferPwaModal';
+import { PoliticaGpsPrivacidadPwaModal } from '@/modules/movil/PoliticaGpsPrivacidadPwaModal';
 import {
   EvidenciasFincaSection,
   parseFotosEvidencia,
+  toggleEtiquetaEnObservacion,
   type FotoEvidenciaItem,
 } from '@/components/common/EvidenciasFincaSection';
 import type {
@@ -38,265 +56,38 @@ import type {
   CompaniaDto,
   CombustibleHistorialDto,
 } from '@/types';
-import { dbLocal } from '@/lib/dbLocal';
-import { syncEngine } from '@/lib/syncEngine';
-import { ticketsLocales } from '@/lib/ticketsLocales';
+import { operacionOfflineFacade } from '@/lib/operacionOfflineFacade';
+import type { DispositivoMovilData, CargaOffline } from '@/modules/movil/movilTypes';
+const dbLocal = operacionOfflineFacade.db;
+const syncEngine = operacionOfflineFacade.sync;
+const ticketsLocales = operacionOfflineFacade.tickets;
 import { getTimestampParada, formatFechaHoraParada, parseRawDateComponents } from '@/utils/timelapseUtils';
 import { CompaniaSelect } from '@/components/selectors/CompaniaSelect';
 import { ChoferSelect } from '@/components/selectors/ChoferSelect';
 import { viajeEstaEnviadoAReceptoria, esReceptoriaPrincipal, esTicketVisibleEnReceptoria } from '@/utils/procesoViaje';
 
-interface DispositivoMovilData {
-  token: string;
-  empresaCodigo: string;
-  empresaNombre: string;
-  empresaLogo?: string;
-  id: number;
-  username: string;
-  nombreCompleto: string;
-  rol: string;
-  permisoCrearViaje?: boolean;
-  camionId?: number;
-  placaCamion?: string;
-  capacidadTanqueLitros: number;
-  permisos: string[];
-  modulosHabilitados: string[];
-}
-
-interface CargaOffline {
-  localId: string;
-  dbLocalId?: number;
-  fecha: string;
-  hora: string;
-  fincaId: number;
-  fincaNombre: string;
-  litros: number;
-  tipoLeche: string;
-  esAcida: boolean;
-  esDiferido: boolean;
-  litrosDiferir?: number;
-  temperatura?: number;
-  observacion?: string;
-  fotoRecibo?: string;
-  synced: boolean;
-  syncedAt?: string;
-  serverTicketId?: number;
-}
-
-type TabMovil =
-  | 'principal'
-  | 'recoleccion'
-  | 'entregas'
-  | 'incidentes'
-  | 'combustible'
-  | 'reportes'
-  | 'perfil'
-  | 'admin_envivo'
-  | 'admin_logistica'
-  | 'taller_flota'
-  | 'taller_mantenimiento'
-  | 'receptoria_entrada'
-  | 'receptoria_salidas'
-  | 'receptoria_reporte';
-
-export type ModoMovil = 'CHOFER' | 'ADMIN' | 'TALLER' | 'RECEPTORIA';
-
-const REPORTES_CHOFER = [
-  { value: 'DIARIOS', label: '1. DIARIOS (Recolección Diaria)', icon: 'fa-calendar-days' },
-  { value: 'RECEPTORIAS', label: '2. RECEPTORÍAS (Entregas y Mermas)', icon: 'fa-warehouse' },
-  { value: 'FINCAS', label: '3. FINCAS (Detalle por Productor)', icon: 'fa-cow' },
-  { value: 'CHOFERES', label: '4. CHOFERES (Resumen Operativo)', icon: 'fa-user-tie' },
-  { value: 'RELACION_CHOFER', label: '7. RELACIÓN CHOFER (Liquidación de Viajes)', icon: 'fa-truck-arrow-right' },
-  { value: 'MANTENIMIENTO', label: '8. MANTENIMIENTO & TALLER (Flota e Incidentes)', icon: 'fa-wrench' },
-];
+// Tipos DispositivoMovilData y CargaOffline importados desde ./movilTypes
 
 import { APP_VERSION } from '@/config/version';
 export { APP_VERSION };
-
-// Helper para llamadas de red con tiempo límite estricto (3.5 segundos)
-// Evita que conexiones móviles lentas (2G/EDGE o falso online) congelen la interfaz
-function conTimeout<T>(promise: Promise<T>, ms = 3500): Promise<T> {
-  return Promise.race([
-    promise,
-    new Promise<T>((_, reject) => setTimeout(() => reject(new Error('TIMEOUT_RED_MOVIL')), ms)),
-  ]);
-}
-
-// ---------------------------------------------------------------------------
-// Caché offline por ticket: cada ticket guarda SUS paradas en el teléfono, para poder abrir
-// cualquiera de los tickets del chofer sin internet y NUNCA perder cargas hechas sin WiFi.
-// ---------------------------------------------------------------------------
-const leerCargasLocalRaw = (): any[] => {
-  try {
-    const raw = localStorage.getItem('movil_cargas_local');
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-};
-
-const unificarParadasConCargasLocales = (ticketId: number, paradasBase: any[] | null, cargasMemoria?: any[]): any[] => {
-  const tReal = ticketsLocales.resolverId(Number(ticketId || 0)) || Number(ticketId || 0);
-  const lista = Array.isArray(paradasBase) ? paradasBase.map((p) => ({ ...p })) : [];
-
-  // También rescatar cualquier parada con litros > 0 que ya estuviera guardada localmente en este ticket
-  // y que aún tenga respaldo en cargas locales o haya sido agregada como parada extra en el teléfono
-  try {
-    const rawPrev = localStorage.getItem(`movil_paradas_ticket_${ticketId}`) || localStorage.getItem(`movil_paradas_ticket_${tReal}`);
-    if (rawPrev) {
-      const prevParadas = JSON.parse(rawPrev);
-      if (Array.isArray(prevParadas)) {
-        for (const pPrev of prevParadas) {
-          const fIdPrev = Number(pPrev.fincaId || pPrev.FincaId || 0);
-          const ltsPrev = Number(pPrev.litros ?? pPrev.Litros ?? 0);
-          if (fIdPrev > 0 && ltsPrev > 0 && pPrev.origen === 'Teléfono') {
-            const tipoPrev = String(pPrev.tipoLeche || pPrev.TipoLeche || 'VACA').toUpperCase();
-            const idx = lista.findIndex((p) => {
-              if (Number(p.fincaId || p.FincaId || 0) !== fIdPrev) return false;
-              const pLts = Number(p.litros ?? p.Litros ?? 0);
-              const pTipo = String(p.tipoLeche || p.TipoLeche || 'VACA').toUpperCase();
-              return pLts === 0 || pTipo === tipoPrev;
-            });
-            if (idx >= 0 && Number(lista[idx].litros ?? lista[idx].Litros ?? 0) === 0) {
-              lista[idx] = { ...lista[idx], ...pPrev, litros: ltsPrev, Litros: ltsPrev };
-            } else if (idx < 0) {
-              lista.push({ ...pPrev });
-            }
-          }
-        }
-      }
-    }
-  } catch {}
-
-  const todasCargas = Array.isArray(cargasMemoria) && cargasMemoria.length > 0 ? cargasMemoria : leerCargasLocalRaw();
-  const cargasTicket = todasCargas.filter((c) => {
-    if (!c || Number(c.litros) <= 0) return false;
-    const cTicket = Number(c.serverTicketId || 0);
-    const cTicketReal = cTicket < 0 ? ticketsLocales.resolverId(cTicket) : cTicket;
-    return cTicket === Number(ticketId) || cTicketReal === tReal;
-  });
-
-  for (const c of cargasTicket) {
-    const fId = Number(c.fincaId || 0);
-    if (fId <= 0) continue;
-    const cTipo = String(c.tipoLeche || 'VACA').toUpperCase();
-    const idx = lista.findIndex((p) => {
-      if (Number(p.fincaId || p.FincaId || 0) !== fId) return false;
-      const pLts = Number(p.litros ?? p.Litros ?? 0);
-      const pTipo = String(p.tipoLeche || p.TipoLeche || 'VACA').toUpperCase();
-      return pLts === 0 || pTipo === cTipo;
-    });
-    if (idx >= 0) {
-      const ltsActual = Number(lista[idx].litros ?? lista[idx].Litros ?? 0);
-      if (!c.synced || ltsActual === 0) {
-        lista[idx] = {
-          ...lista[idx],
-          litros: Number(c.litros),
-          Litros: Number(c.litros),
-          tipoLeche: c.tipoLeche || lista[idx].tipoLeche || 'VACA',
-          esAcida: typeof c.esAcida === 'boolean' ? c.esAcida : lista[idx].esAcida,
-          esDiferido: typeof c.esDiferido === 'boolean' ? c.esDiferido : lista[idx].esDiferido,
-          litrosDiferir: c.litrosDiferir ?? lista[idx].litrosDiferir,
-        };
-      }
-    } else {
-      lista.push({
-        id: c.dbLocalId || Date.now() + fId,
-        fincaId: fId,
-        fincaNombre: c.fincaNombre || `Finca #${fId}`,
-        litros: Number(c.litros),
-        Litros: Number(c.litros),
-        tipoLeche: c.tipoLeche || 'VACA',
-        esAcida: Boolean(c.esAcida),
-        esDiferido: Boolean(c.esDiferido),
-        litrosDiferir: c.litrosDiferir,
-        hora: c.hora,
-        createdAt: c.fecha || new Date().toISOString(),
-        origen: 'Teléfono',
-      });
-    }
-  }
-
-  return lista;
-};
-
-const guardarParadasTicketLocal = (ticketId: number, paradas: any[], cargasMemoria?: any[]): any[] => {
-  if (!ticketId || !Array.isArray(paradas)) return Array.isArray(paradas) ? paradas : [];
-  const unificadas = unificarParadasConCargasLocales(ticketId, paradas, cargasMemoria);
-  try {
-    localStorage.setItem(`movil_paradas_ticket_${ticketId}`, JSON.stringify(unificadas));
-    localStorage.setItem(`movil_paradas_ticket_ts_${ticketId}`, String(Date.now()));
-  } catch {
-    /* cuota llena: tolerante */
-  }
-  return unificadas;
-};
-
-const paradasTicketFrescas = (ticketId: number, maxMs = 60000): boolean => {
-  try {
-    const ts = Number(localStorage.getItem(`movil_paradas_ticket_ts_${ticketId}`) || 0);
-    return ts > 0 && Date.now() - ts < maxMs && !!localStorage.getItem(`movil_paradas_ticket_${ticketId}`);
-  } catch {
-    return false;
-  }
-};
-
-const leerParadasTicketLocal = (ticketId: number, cargasMemoria?: any[]): any[] | null => {
-  if (!ticketId) return null;
-  try {
-    const raw = localStorage.getItem(`movil_paradas_ticket_${ticketId}`);
-    const base = raw ? JSON.parse(raw) : [];
-    const unificadas = unificarParadasConCargasLocales(ticketId, Array.isArray(base) ? base : [], cargasMemoria);
-    return unificadas.length > 0 || raw ? unificadas : null;
-  } catch {
-    return null;
-  }
-};
-
-// Helper estricto: determina si un ticket de ruta está ABIERTO en curso (fase de recolección en campo)
-export const esTicketAbiertoEnRuta = (x: ControlRutaDto | null | undefined): boolean => {
-  if (!x || !x.id) return false;
-  const est = String(x.estado || '').toUpperCase().trim();
-  if ([
-    'FINALIZADO',
-    'CERRADO',
-    'ENTREGADO',
-    'ENTREGADO_RECEPTORIA',
-    'EN_ESPERA_RECEPTORIA',
-    'EN ESPERA',
-    'EN RECEPTORIA',
-    'RECEPCIONADO',
-    'POR VERIFICACIÓN',
-    'POR VERIFICACION',
-    'EN_RECEPTORIA',
-    'EN SILOS',
-    'EN SILO',
-    'CAMINO A COMPAÑIA',
-    'CAMINO A COMPANIA'
-  ].includes(est)) {
-    return false;
-  }
-  if (x.procesoActualId != null && Number(x.procesoActualId) >= 2) {
-    return false;
-  }
-  if (
-    Number(x.totalLitrosReceptoria || 0) > 0 ||
-    Number(x.litrosEntregadosCompania || 0) > 0 ||
-    Number((x as any).litrosRecibidosReceptoria || 0) > 0
-  ) {
-    return false;
-  }
-  if (viajeEstaEnviadoAReceptoria(x)) {
-    return false;
-  }
-  return true;
-};
+import {
+  type TabMovil,
+  type ModoMovil,
+  REPORTES_CHOFER,
+  conTimeout,
+  leerCargasLocalRaw,
+  guardarParadasTicketLocal,
+  paradasTicketFrescas,
+  leerParadasTicketLocal,
+  esTicketAbiertoEnRuta,
+} from './appMovilOfflineHelpers';
+export { type ModoMovil, esTicketAbiertoEnRuta };
 
 export const AppMovilPage: React.FC = () => {
   // Navegación de Pestañas Móviles
   const [tabActiva, setTabActiva] = useState<TabMovil>('principal');
+  const [adminGestionSeccion, setAdminGestionSeccion] = useState<AdminGestionSeccion>(null);
+  const [semanaActivaAdminLabel, setSemanaActivaAdminLabel] = useState<string>('');
   const [auditLogs, setAuditLogs] = useState<MovilAuditLogEntry[]>(() => movilAuditLog.listar());
   const [auditLogFiltro, setAuditLogFiltro] = useState<'TODOS' | 'ERRORES' | 'ELIMINADOS' | 'CREADOS' | 'SYNC'>('TODOS');
 
@@ -737,7 +528,7 @@ export const AppMovilPage: React.FC = () => {
   // Despachos / Entregas Asignadas (Filtradas por Día y Chofer)
   const [entregas, setEntregas] = useState<DespachoCompaniaDto[]>([]);
   const [cargandoEntregas, setCargandoEntregas] = useState(false);
-  const [filtroFechaEntregas, setFiltroFechaEntregas] = useState<string>(() => new Date().toISOString().split('T')[0]);
+  const [filtroFechaEntregas, setFiltroFechaEntregas] = useState<string>(() => getHoyLocalYMD());
   const [subFiltroEntregasTab, setSubFiltroEntregasTab] = useState<'PENDIENTES' | 'TODOS' | 'FINALIZADAS'>('PENDIENTES');
 
   // Estado para animar/titilar finca cuando se ingresan litros
@@ -745,11 +536,11 @@ export const AppMovilPage: React.FC = () => {
 
   const cambiarDiaEntregas = (offset: number) => {
     try {
-      const baseStr = filtroFechaEntregas || new Date().toISOString().split('T')[0];
+      const baseStr = filtroFechaEntregas || getHoyLocalYMD();
       const [y, m, d] = baseStr.split('-').map(Number);
       const dt = new Date(y, m - 1, d);
       dt.setDate(dt.getDate() + offset);
-      const nuevaFecha = dt.toISOString().split('T')[0];
+      const nuevaFecha = formatFechaLocalYMD(dt);
       setFiltroFechaEntregas(nuevaFecha);
       cargarEntregasChofer(undefined, nuevaFecha);
     } catch {}
@@ -1238,6 +1029,68 @@ export const AppMovilPage: React.FC = () => {
       return;
     }
 
+    const fechaTicketAdmin = (modalAdminCargarLitros.ticket.fecha ? modalAdminCargarLitros.ticket.fecha.split('T')[0] : hoyStr).split('T')[0];
+    const esEdicionPreCheck =
+      modalAdminCargarLitros.paradaExistente?.id &&
+      Number(modalAdminCargarLitros.paradaExistente.id) > 0 &&
+      !modalAdminCargarLitros.paradaExistente.esPlanificada;
+    const fObjAdminVal = fincas.find((f) => Number(f.id) === fId);
+    const tiposAdminEnTicketVal = [
+      ...(paradasTimelapseMovil || []).filter(
+        (p: any) =>
+          Number(p.fincaId || p.FincaId) === fId &&
+          Number(p.litros || p.Litros || 0) > 0 &&
+          (!esEdicionPreCheck || Number(p.id || p.Id) !== Number(modalAdminCargarLitros.paradaExistente?.id || 0))
+      ),
+      ...(recoleccionesHoy || []).filter(
+        (r: any) =>
+          Number(r.controlRutaId || r.ControlRutaId || 0) === Number(ticketId) &&
+          Number(r.fincaId || r.FincaId) === fId &&
+          Number(r.litros || r.Litros || 0) > 0 &&
+          (!esEdicionPreCheck || Number(r.id || r.Id) !== Number(modalAdminCargarLitros.paradaExistente?.id || 0))
+      ),
+    ].map((x: any) => String(x.tipoLeche || x.TipoLeche || 'VACA'));
+    const estadoTlAdminVal = getEstadoTipoLecheEnTicket(fObjAdminVal, tiposAdminEnTicketVal, {
+      tieneModuloBufala,
+      tipoActualEdicion: esEdicionPreCheck
+        ? (String(modalAdminCargarLitros.paradaExistente?.tipoLeche || 'VACA').toUpperCase().includes('BUFAL') ? 'BUFALA' : 'VACA')
+        : null,
+    });
+    const tipoAdminNorm = String(formAdminLitros.tipoLeche || 'VACA').toUpperCase().includes('BUFAL') ? 'BUFALA' : 'VACA';
+    if (estadoTlAdminVal.ambosRegistrados) {
+      toast.error('Esta finca ya tiene registrados los tipos de leche permitidos en este ticket.');
+      return;
+    }
+    if ((tipoAdminNorm === 'VACA' && !estadoTlAdminVal.permiteVaca) || (tipoAdminNorm === 'BUFALA' && !estadoTlAdminVal.permiteBufala)) {
+      toast.error(
+        tipoAdminNorm === 'VACA'
+          ? estadoTlAdminVal.motivoBloqueoVaca || 'Tipo de leche Vaca no permitido para esta finca en este ticket.'
+          : estadoTlAdminVal.motivoBloqueoBufala || 'Tipo de leche Búfala no permitido para esta finca en este ticket.'
+      );
+      return;
+    }
+    const dupAdmin = buscarDuplicadoDiarioFincaLitros(
+      (recoleccionesHoy || []).map((r: any) => ({ ...r, fecha: fechaTicketAdmin })),
+      {
+        fincaId: fId,
+        fecha: fechaTicketAdmin,
+        litros: lts,
+        tipoLeche: formAdminLitros.tipoLeche,
+        esAcida: formAdminLitros.esAcida,
+        excluirRutaId: esEdicionPreCheck ? Number(modalAdminCargarLitros.paradaExistente.id) : undefined,
+        excluirControlRutaIdMismaFinca: !esEdicionPreCheck ? Number(ticketId) : undefined,
+      }
+    );
+    if (dupAdmin) {
+      Swal.fire({
+        icon: 'warning',
+        title: 'Duplicado bloqueado',
+        text: `Esta finca ya tiene un registro el ${fechaTicketAdmin} con exactamente ${lts.toLocaleString('es-VE')} L (${dupAdmin.tipoDesc}) en ${dupAdmin.ticketRef} (${dupAdmin.choferNombre}). Puede recolectarse en otro turno, pero nunca con los mismos litros exactos el mismo día.`,
+        confirmButtonColor: '#d97706',
+      });
+      return;
+    }
+
     setGuardandoLitrosAdmin(true);
     try {
       const esEdicionReal =
@@ -1563,8 +1416,180 @@ export const AppMovilPage: React.FC = () => {
     }
   };
 
+  const puedeEliminarTicketAbiertoPwa = (ticket: any): boolean => {
+    if (!ticket) return false;
+    const idNum = Number(ticket.id || 0);
+    const esLocal = ticketsLocales.esLocal(idNum) || idNum <= 0;
+    const estUpper = String(ticket.estado || '').trim().toUpperCase();
+    const procId = Number(ticket.procesoActualId ?? 1);
+    const devueltoRecep = Boolean(ticket.devueltoReceptoria);
+    const ltsRecep = Number(ticket.totalLitrosReceptoria || 0) + Number(ticket.litrosRecibidosReceptoria || 0);
+    const estadoBloqueado =
+      estUpper.includes('RECEPT') ||
+      estUpper.includes('FINAL') ||
+      estUpper.includes('CERRAD') ||
+      estUpper.includes('ENTREG') ||
+      estUpper.includes('COMPAN') ||
+      estUpper.includes('VERIFIC') ||
+      estUpper.includes('AUDIT') ||
+      estUpper.includes('CUADRAD');
+    const esAbiertoPuro = procId <= 1 && !estadoBloqueado && !devueltoRecep && ltsRecep <= 0 && !viajeEstaEnviadoAReceptoria(ticket);
+
+    if (!esAbiertoPuro) return false;
+    if (esAdminReal) return true;
+    if (!esChoferReal && !puedeEliminarOfflineOCeroLitros) return false;
+
+    // Chofer: SOLO si fue creado por el propio chofer (offline local o CreatedBy == UsuarioId). Asignados por Admin NO.
+    if (esLocal) return ticket.creadoPorChofer !== false;
+    if (ticket.creadoPorChofer === true) return true;
+    const myId = Number(dispositivo?.id || useAuthStore.getState().user?.id || choferEfectivoId || 0);
+    const createdBy = Number(ticket.createdBy || 0);
+    return myId > 0 && createdBy > 0 && createdBy === myId;
+  };
+
+  // Misma regla estricta para eliminar fincas cargadas en un ticket ABIERTO:
+  // Chofer SOLO en tickets creados por él mismo que sigan ABIERTOS (incluyendo devueltos a ABIERTO para corregir duplicados; nunca en Receptoría ni Finalizados).
+  const puedeEliminarFincaDeTicketPwa = (ticket: any): boolean => {
+    if (!ticket) return false;
+    const idNum = Number(ticket.id || 0);
+    const esLocal = ticketsLocales.esLocal(idNum) || idNum <= 0;
+    const estUpper = String(ticket.estado || '').trim().toUpperCase();
+    const procId = Number(ticket.procesoActualId ?? 1);
+    const ltsRecep = Number(ticket.totalLitrosReceptoria || 0) + Number(ticket.litrosRecibidosReceptoria || 0);
+    const estadoBloqueado =
+      estUpper.includes('RECEPT') ||
+      estUpper.includes('FINAL') ||
+      estUpper.includes('CERRAD') ||
+      estUpper.includes('ENTREG') ||
+      estUpper.includes('COMPAN') ||
+      estUpper.includes('VERIFIC') ||
+      estUpper.includes('AUDIT') ||
+      estUpper.includes('CUADRAD');
+    const esAbierto = procId <= 1 && !estadoBloqueado && ltsRecep <= 0 && !viajeEstaEnviadoAReceptoria(ticket);
+    if (!esAbierto) return false;
+
+    if (esAdminReal) return true;
+    if (!esChoferReal && !puedeEliminarOfflineOCeroLitros) return false;
+    if (esLocal) return ticket.creadoPorChofer !== false;
+    if (ticket.creadoPorChofer === true) return true;
+    const myId = Number(dispositivo?.id || useAuthStore.getState().user?.id || choferEfectivoId || 0);
+    const createdBy = Number(ticket.createdBy || 0);
+    return myId > 0 && createdBy > 0 && createdBy === myId;
+  };
+
+  const handleEliminarFincaDeTicketPwa = async (fincaItem: any) => {
+    if (!fincaItem || !viajeActivo) return;
+    if (!puedeEliminarFincaDeTicketPwa(viajeActivo)) {
+      toast.error('Solo puedes eliminar fincas en tickets ABIERTOS creados por ti. Tickets asignados por Administración, en Receptoría o Finalizados no permiten esta acción.');
+      return;
+    }
+
+    const paradaObj = fincaItem.parada || null;
+    const rawParadaId = Number(paradaObj?.id || fincaItem.serverRutaId || 0);
+    const esParadaServidor = Boolean(paradaObj?.origen !== 'Teléfono' && rawParadaId > 0 && rawParadaId < 1_000_000_000);
+    const ltsMostrar = Number(fincaItem.litrosRecolectados || paradaObj?.litros || 0);
+    const tipoMostrar = String(fincaItem.tipoLeche || paradaObj?.tipoLeche || 'VACA').toUpperCase();
+    const acidaTxt = Boolean(fincaItem.esAcida || paradaObj?.esAcida) ? ' · ÁCIDA' : '';
+
+    const conf = await Swal.fire({
+      icon: 'warning',
+      title: `¿Eliminar "${fincaItem.nombre}"?`,
+      html: `<div style="font-size:13px;color:#334155;line-height:1.5">Se eliminará el registro de <strong>${ltsMostrar.toLocaleString()} L</strong> (${tipoMostrar}${acidaTxt}) del ticket <strong>#${viajeActivo.codigoTicket || viajeActivo.id}</strong>.<br/><span style="color:#64748b;font-size:12px">Esta acción quedará registrada en bitácora.</span></div>`,
+      showCancelButton: true,
+      confirmButtonText: '🗑️ Sí, eliminar finca',
+      cancelButtonText: 'Cancelar',
+      confirmButtonColor: '#dc2626',
+    });
+    if (!conf.isConfirmed) return;
+
+    const rawTicketId = Number(viajeActivo.id || 0);
+    const ticketIdEfectivo = ticketsLocales.resolverId(rawTicketId) || rawTicketId;
+
+    if (esParadaServidor && ticketIdEfectivo > 0) {
+      if (!isOnline || !navigator.onLine) {
+        toast.error('Necesitas conexión a internet para eliminar una finca que ya fue sincronizada con la central.');
+        return;
+      }
+      try {
+        await operacionesApi.eliminarFincaMovil(
+          ticketIdEfectivo,
+          rawParadaId,
+          'Eliminada por el chofer desde App Móvil PWA'
+        );
+      } catch (err: any) {
+        toast.error(err?.response?.data?.message || 'No se pudo eliminar la finca en el servidor.');
+        return;
+      }
+    }
+
+    // Limpiar de estado local, cargas offline, IndexedDB y caché del ticket
+    const fincaIdNum = Number(fincaItem.id || paradaObj?.fincaId || 0);
+    const tipoUpper = tipoMostrar;
+
+    setParadasViajeActivo((prev) => {
+      const next = (Array.isArray(prev) ? prev : []).filter((p) => {
+        if (esParadaServidor && Number(p.id) === rawParadaId) return false;
+        if (!esParadaServidor && Number(p.fincaId || p.FincaId) === fincaIdNum && String(p.tipoLeche || p.TipoLeche || 'VACA').toUpperCase() === tipoUpper && p.origen === 'Teléfono') return false;
+        return true;
+      });
+      try {
+        guardarParadasTicketLocal(rawTicketId || ticketIdEfectivo, next, cargas);
+        localStorage.setItem('movil_paradas_activo', JSON.stringify(next));
+      } catch {}
+      const nuevoTotal = next.reduce((acc, p) => acc + Number(p.litros ?? p.Litros ?? 0), 0);
+      setViajesChofer((prevV) =>
+        prevV.map((v) =>
+          v.id === rawTicketId || v.id === ticketIdEfectivo
+            ? { ...v, totalLitrosFinca: nuevoTotal, totalFincas: next.filter((x) => Number(x.litros ?? x.Litros ?? 0) > 0).length }
+            : v
+        )
+      );
+      return next;
+    });
+
+    const cargasRestantes = cargas.filter((c) => {
+      const cT = ticketsLocales.resolverId(Number(c.serverTicketId || 0)) || Number(c.serverTicketId || 0);
+      const mismoTicket = !c.serverTicketId || cT === ticketIdEfectivo || Number(c.serverTicketId) === rawTicketId;
+      const mismaFinca = Number(c.fincaId) === fincaIdNum;
+      const mismoTipo = String(c.tipoLeche || 'VACA').toUpperCase() === tipoUpper;
+      if (mismoTicket && mismaFinca && mismoTipo && (paradaObj?.localId ? c.localId === paradaObj.localId || !esParadaServidor : true)) {
+        if (c.dbLocalId) {
+          dbLocal.eliminarRecoleccion(c.dbLocalId).catch(() => {});
+        }
+        return false;
+      }
+      return true;
+    });
+    setCargas(cargasRestantes);
+    guardarCargasLocalSeguro(cargasRestantes);
+
+    if (ticketIdEfectivo < 0) {
+      try {
+        ticketsLocales.removerFincaDePaquete(ticketIdEfectivo, fincaIdNum, tipoUpper);
+      } catch {}
+    }
+
+    setModalRegistro(false);
+    setFincaFijadaParaModal(null);
+    toast.success(`Finca "${fincaItem.nombre}" eliminada del ticket.`);
+    if (isOnline && navigator.onLine && ticketIdEfectivo > 0) {
+      cargarViajeActivo(ticketIdEfectivo).catch(() => {});
+    }
+  };
+
   const handleEliminarTicketCeroLitros = async (ticket: any) => {
-    if (!puedeEliminarOfflineOCeroLitros || !ticket) return;
+    if (!ticket) return;
+    if (!puedeEliminarTicketAbiertoPwa(ticket)) {
+      const estUpper = String(ticket.estado || '').trim().toUpperCase();
+      const procId = Number(ticket.procesoActualId ?? 1);
+      if (procId >= 2 || estUpper.includes('RECEPT') || estUpper.includes('FINAL') || estUpper.includes('CERRAD') || Boolean(ticket.devueltoReceptoria)) {
+        toast.error('Solo se pueden eliminar tickets en estado ABIERTO. Los tickets en Receptoría o Finalizados no se pueden eliminar.');
+      } else {
+        toast.error('Solo puedes eliminar tickets creados por ti. Los tickets asignados por Administración no pueden ser eliminados por el chofer.');
+      }
+      return;
+    }
+
     const idNum = Number(ticket.id);
     const esLocal = ticketsLocales.esLocal(idNum) || idNum <= 0;
     const litrosServidor = Number(ticket.totalLitrosFinca || ticket.totalLitrosRecogidos || ticket.litrosCargadosTotal || 0);
@@ -1574,18 +1599,17 @@ export const AppMovilPage: React.FC = () => {
       return Number(c.serverTicketId || 0) === idNum || cTicket === idNum;
     });
 
-    // Solo bloquear si ya tiene litros confirmados EN EL SERVIDOR (si solo tiene cargas offline locales, sí permitir descartar todo)
-    if (!esLocal && litrosServidor > 0) {
-      toast.error(`Solo se pueden eliminar tickets sin litros en la Web (0 L). Este ticket ya tiene ${litrosServidor.toLocaleString()} L sincronizados.`);
-      return;
-    }
-
     const tieneCargasOffline = cargasPendientesTicket.length > 0;
-    const res = await Swal.fire({
-      title: `¿Eliminar Ticket #${ticket.codigoTicket || ticket.id}${esLocal ? ' (Offline)' : ' (0 L)'}?`,
-      text: tieneCargasOffline
+    const detalleBorrado =
+      litrosServidor > 0
+        ? `Este ticket abierto tiene ${litrosServidor.toLocaleString()} L registrados${tieneCargasOffline ? ` y ${cargasPendientesTicket.length} carga(s) offline` : ''}. Se eliminará permanentemente junto con sus recolecciones.`
+        : tieneCargasOffline
         ? `Se eliminará este ticket y se descartarán ${cargasPendientesTicket.length} carga(s) offline pendientes en el teléfono.`
-        : 'Este ticket no tiene litros recolectados en la Web. Se eliminará permanentemente (si estás sin señal, se borrará en la Web al reconectar).',
+        : 'Este ticket abierto fue creado por ti y se eliminará permanentemente (si estás sin señal, se borrará en la Web al reconectar).';
+
+    const res = await Swal.fire({
+      title: `¿Eliminar Ticket #${ticket.codigoTicket || ticket.id}${esLocal ? ' (Offline)' : ''}?`,
+      text: detalleBorrado,
       icon: 'warning',
       showCancelButton: true,
       confirmButtonText: 'Sí, Eliminar Ticket',
@@ -1823,6 +1847,8 @@ export const AppMovilPage: React.FC = () => {
   // Usuario autenticado en la plataforma web global
   const authUser = useAuthStore((s) => s.user);
   const authToken = useAuthStore((s) => s.token);
+  const isAdminStore = useAuthStore((s) => s.isAdmin());
+  const canAccessTab = useAuthStore((s) => s.canAccessTab);
   const hasTenantModule = useAuthStore((s) => s.hasTenantModule);
   const syncModulosTenant = useAuthStore((s) => s.syncModulosTenant);
   const tieneModuloBufala = hasTenantModule('MOD_LECHE_BUFALA');
@@ -1830,36 +1856,15 @@ export const AppMovilPage: React.FC = () => {
   const gpsEntradaEnviadoRef = useRef<number | null>(null);
   const authEmpresa = authUser?.empresaNombre;
 
-  // Privacidad GPS: al entrar a la app, solo capturar ubicación si MOD_MAPA_RUTAS está activo Y el ticket está ABIERTO
-  useEffect(() => {
-    const ticketId = viajeActivo?.id;
-    if (
-      !tieneModuloMapaRutas ||
-      !ticketId ||
-      ticketId <= 0 ||
-      !esTicketAbiertoGps(viajeActivo) ||
-      gpsEntradaEnviadoRef.current === ticketId ||
-      typeof navigator === 'undefined' ||
-      !navigator.onLine
-    ) {
-      return;
-    }
-
-    gpsEntradaEnviadoRef.current = ticketId;
-    capturarGpsSilencioso(4000).then((gps) => {
-      if (!gps) return;
-      mapaRutasApi
-        .registrarPuntoGps({
-          controlRutaId: ticketId,
-          latitud: gps.latitud,
-          longitud: gps.longitud,
-          precisionMetros: gps.precisionMetros,
-          evento: 'ENTRADA_APP',
-          fechaHoraDispositivo: new Date().toISOString(),
-        })
-        .catch(() => {});
-    });
-  }, [tieneModuloMapaRutas, viajeActivo?.id, viajeActivo?.procesoActualId]);
+  // Política dinámica de GPS Obligatorio en Apps controlada desde SISTEMA ➔ Control GPS (Apps)
+  const [gpsObligatorioEmpresa, setGpsObligatorioEmpresa] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('trazalac_pwa_gps_obligatorio_apps');
+      if (saved === 'false') return false;
+      if (saved === 'true') return true;
+    } catch {}
+    return true;
+  });
 
   // Auto-sintetizar dispositivo si el usuario ya inició sesión en la plataforma
   useEffect(() => {
@@ -1880,9 +1885,11 @@ export const AppMovilPage: React.FC = () => {
         modulosHabilitados: (authUser as any).modulosHabilitados || [],
       };
       setDispositivo(dispData);
-      try {
-        localStorage.setItem('movil_device_info', JSON.stringify(dispData));
-      } catch {}
+      if (isMobileDevice()) {
+        try {
+          localStorage.setItem('movil_device_info', JSON.stringify(dispData));
+        } catch {}
+      }
     }
   }, [authUser, authToken, dispositivo, currentTenant]);
 
@@ -1894,17 +1901,23 @@ export const AppMovilPage: React.FC = () => {
     return `${d.getFullYear()}-${mm}-${dd}`;
   })();
 
-  // Detección Estricta de Rol y Modo Adaptativo (CHOFER | ADMIN | TALLER | RECEPTORIA)
-  // El rol del dispositivo vinculado manda de forma prioritaria; si no existe dispositivo, se usa el de authUser.
+  // Detección Dinámica de Rol y Modo Adaptativo (prioriza permisos RBAC de BD + rol del dispositivo vinculado)
   const rolEfectivo = (dispositivo ? dispositivo.rol : authUser?.rol || '').trim().toUpperCase();
   const esAdminReal =
+    (!dispositivo && isAdminStore) ||
     rolEfectivo === 'SUPERADMIN' ||
     rolEfectivo === 'ADMINISTRADOR' ||
     rolEfectivo === 'ADMIN' ||
     rolEfectivo === 'SUPERVISOR' ||
-    rolEfectivo.includes('ADMIN');
-  const esTallerReal = !esAdminReal && (rolEfectivo === 'TALLER' || rolEfectivo.includes('MECANICO'));
-  const esReceptoriaReal = !esAdminReal && (rolEfectivo === 'RECEPTORIA' || rolEfectivo === 'RECEPTOR' || rolEfectivo.includes('RECEPT'));
+    rolEfectivo.includes('ADMIN') ||
+    (!dispositivo && canAccessTab('viajes') && canAccessTab('receptoria') && canAccessTab('mantenimiento'));
+  const esTallerReal =
+    !esAdminReal &&
+    (rolEfectivo === 'TALLER' || rolEfectivo.includes('MECANICO') || (!dispositivo && canAccessTab('mantenimiento') && !canAccessTab('rutas')));
+  const esReceptoriaReal =
+    !esAdminReal &&
+    !esTallerReal &&
+    (rolEfectivo === 'RECEPTORIA' || rolEfectivo === 'RECEPTOR' || rolEfectivo.includes('RECEPT') || (!dispositivo && canAccessTab('receptoria') && !canAccessTab('rutas')));
   const esChoferReal = !esAdminReal && !esTallerReal && !esReceptoriaReal;
 
   const [modoActivo, setModoActivo] = useState<ModoMovil>(() => {
@@ -1919,6 +1932,49 @@ export const AppMovilPage: React.FC = () => {
     if (esReceptoriaReal) return 'RECEPTORIA';
     return 'CHOFER';
   });
+
+  // Cargar BCV y Semana Activa en modo ADMIN para las píldoras rápidas del header
+  const cargarIndicadoresHeaderAdmin = useCallback(async () => {
+    if (!esAdminReal || modoActivo !== 'ADMIN') return;
+    try {
+      const [bcvRes, cicRes] = await Promise.all([
+        bcvApi.getTasaHoy().catch(() => null),
+        finanzasApi.getCicloActivo().catch(() => null),
+      ]);
+      const t = Number(bcvRes?.tasaDolarBs ?? bcvRes?.tasa ?? 0);
+      if (t > 0) setTasaBcvReporte(t);
+      if (cicRes?.codigo) setSemanaActivaAdminLabel(String(cicRes.codigo));
+    } catch {}
+  }, [esAdminReal, modoActivo]);
+
+  useEffect(() => {
+    if (esAdminReal && modoActivo === 'ADMIN') {
+      cargarIndicadoresHeaderAdmin();
+    }
+  }, [esAdminReal, modoActivo, cargarIndicadoresHeaderAdmin]);
+
+  const tienePermisoGestionPwa = useCallback(
+    (...codigos: string[]): boolean => {
+      if (!esAdminReal) return false;
+      const rolUp = rolEfectivo;
+      if (
+        rolUp === 'ADMIN' ||
+        rolUp === 'SUPERADMIN' ||
+        rolUp === 'SUPER_ADMIN' ||
+        rolUp === 'ADMINISTRADOR' ||
+        (!dispositivo && isAdminStore)
+      ) {
+        return true;
+      }
+      const lista = (dispositivo?.permisos || (authUser as any)?.permisos || []).map((p: string) =>
+        String(p || '').toUpperCase()
+      );
+      if (lista.includes('ADMIN_TOTAL')) return true;
+      const set = new Set(lista);
+      return codigos.some((c) => set.has(c.toUpperCase()));
+    },
+    [esAdminReal, rolEfectivo, dispositivo, isAdminStore, authUser]
+  );
 
   // Asegurar que si el rol activo no es admin, jamás quede atrapado en vistas administrativas
   useEffect(() => {
@@ -1949,6 +2005,33 @@ export const AppMovilPage: React.FC = () => {
     else setTabActiva('principal');
   };
 
+  // Permiso dinámico para saltar desde Rutas hacia Receptoría con la fecha del ticket (nunca visible para Chofer puro)
+  const puedeIrAReceptoriaPwa = Boolean(
+    hasTenantModule('MOD_RECEPTORIA') &&
+    (esAdminReal || esReceptoriaReal || canAccessTab('receptoria'))
+  );
+
+  const extraerFechaTicketPwa = (ticket?: any): string => {
+    const raw = ticket?.fecha ? String(ticket.fecha).split('T')[0] : '';
+    return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : hoyStr;
+  };
+
+  const formatearFechaCortaPwa = (ymd: string): string => {
+    const [y, m, d] = ymd.split('-');
+    return y && m && d ? `${d}/${m}/${y}` : ymd;
+  };
+
+  const irAReceptoriaConFechaPwa = (ticket?: any) => {
+    if (!puedeIrAReceptoriaPwa) return;
+    const f = extraerFechaTicketPwa(ticket);
+    setFechaReceptoria(f);
+    setModoActivo('RECEPTORIA');
+    localStorage.setItem('movil_modo_activo', 'RECEPTORIA');
+    setTabActiva('receptoria_entrada');
+    setModalEntregaDirecta(false);
+    cargarDatosReceptoria(f);
+  };
+
   // Chofer efectivo: si es Admin, usa el chofer seleccionado para auditar/supervisar; si no, usa el propio dispositivo
   const choferEfectivoId = esAdminReal ? (choferSimuladoId || 0) : (dispositivo?.id || 0);
   const choferEfectivoNombre = useMemo(() => {
@@ -1960,21 +2043,62 @@ export const AppMovilPage: React.FC = () => {
   // Modo Híbrido: Los choferes pueden iniciar libremente sus turnos y rutas sin permiso temporal previo
   const tienePermisoCrearRuta = true;
 
-  // Regla: Chofer solo puede crear 1 ticket a la vez.
-  // Si ya tiene un ticket asignado/activo en ruta, el botón de crear se bloquea.
-  // Si el chofer envía el ticket a receptoría y está esperando confirmación, ALLÍ SÍ PUEDE CREAR OTRO TICKET.
-  // Solo el ADMIN puede crearle otro ticket ese mismo día teniendo ya uno activo.
-  const choferTieneTicketEnRutaActivo = useMemo(() => {
-    if (esAdminReal) return false;
-    const tieneEnLista = viajesChofer.some((v) => {
-      const enRecep = viajeEstaEnviadoAReceptoria(v);
-      const finalizado = v.estado === 'FINALIZADO' || v.estado === 'CERRADO' || Number(v.procesoActualId) === 4;
+  // Regla exacta (acordada):
+  // - Solo limita al Chofer (Admin/Supervisor sí puede crear múltiples tickets el mismo día sin tope).
+  // - Restricción estricta POR MISMO DÍA (Chofer + Fecha): máximo 2 tickets normales ABIERTOS simultáneos en el mismo día.
+  // - Excepción válida: tickets devueltos desde Receptoría para corrección (devueltoReceptoria = true) NO cuentan en este límite
+  //   (ej. si tiene 2 abiertos y Receptoría le devuelve 1, puede tener 3 abiertos sin bloqueo).
+  // - Al enviar un ticket a Receptoría/Planta se libera el cupo para crear N tickets adicionales en el mismo día.
+  const esTicketNormalAbiertoParaFecha = useCallback(
+    (v: any, fechaYmd: string): boolean => {
+      if (!v) return false;
+      const fTicket = v.fecha ? String(v.fecha).split('T')[0] : '';
+      if (fTicket && fechaYmd && fTicket !== fechaYmd) return false;
+      if (Boolean(v.devueltoReceptoria)) return false;
+      const enRecep = viajeEstaEnviadoAReceptoria(v) || (v.procesoActualId != null && Number(v.procesoActualId) >= 2);
+      const est = String(v.estado || '').toUpperCase().trim();
+      const finalizado = est === 'FINALIZADO' || est === 'CERRADO' || est === 'ANULADO' || est === 'ELIMINADO' || Number(v.procesoActualId) === 4;
       return !enRecep && !finalizado;
-    });
-    if (tieneEnLista) return true;
-    // Bloquear también si ya existe un ticket local pendiente de sincronizar para este chofer
-    return ticketsLocales.listarPendientes().some((t) => Number(t.ticket?.usuarioId) === Number(choferEfectivoId));
-  }, [esAdminReal, viajesChofer, choferEfectivoId]);
+    },
+    []
+  );
+
+  const contarTicketsNormalesAbiertosEnFecha = useCallback(
+    (fechaYmd: string): number => {
+      const targetFecha = (fechaYmd || hoyStr).split('T')[0];
+      const idsContados = new Set<string>();
+      const registrar = (v: any) => {
+        if (!esTicketNormalAbiertoParaFecha(v, targetFecha)) return;
+        const resolved = ticketsLocales.resolverId(Number(v.id || 0)) || Number(v.id || 0);
+        if (resolved !== 0) idsContados.add(String(resolved));
+      };
+      if (viajeActivo) registrar(viajeActivo);
+      viajesChofer.forEach((v) => registrar(v));
+      ticketsLocales.listarPendientes().forEach((t) => {
+        const uid = Number(t.ticket?.usuarioId || 0);
+        const fLoc = t.ticket?.fecha ? String(t.ticket.fecha).split('T')[0] : hoyStr;
+        if ((uid === 0 || uid === Number(choferEfectivoId)) && fLoc === targetFecha) {
+          const resolved = ticketsLocales.resolverId(Number(t.ticket?.id || 0)) || Number(t.ticket?.id || 0);
+          if (resolved !== 0) idsContados.add(String(resolved));
+        }
+      });
+      return idsContados.size;
+    },
+    [hoyStr, viajeActivo, viajesChofer, choferEfectivoId, esTicketNormalAbiertoParaFecha]
+  );
+
+  const choferTieneTicketAbiertoEnFecha = useCallback(
+    (fechaYmd: string): boolean => {
+      if (esAdminReal) return false;
+      return contarTicketsNormalesAbiertosEnFecha(fechaYmd) >= MAX_TICKETS_NORMALES_ABIERTOS_DIA;
+    },
+    [esAdminReal, contarTicketsNormalesAbiertosEnFecha]
+  );
+
+  const choferTieneTicketEnRutaActivo = useMemo(
+    () => choferTieneTicketAbiertoEnFecha(hoyStr),
+    [choferTieneTicketAbiertoEnFecha, hoyStr]
+  );
 
   // REGLA MAESTRA CHOFER / INICIO:
   // En menú Inicio solo se muestran turnos que están ABIERTOS O EN RUTA (proceso 1).
@@ -2007,17 +2131,17 @@ export const AppMovilPage: React.FC = () => {
   const [turnoSeleccionado, setTurnoSeleccionado] = useState<'MANANA' | 'TARDE' | 'OTRO'>('MANANA');
 
   const abrirModalCrearTicket = (fechaInicial?: string, turnoInicial?: 'MANANA' | 'TARDE') => {
-    if (choferTieneTicketEnRutaActivo && !esAdminReal) {
+    const fObjetivo = (fechaInicial || hoyStr).split('T')[0];
+    if (choferTieneTicketAbiertoEnFecha(fObjetivo) && !esAdminReal) {
       Swal.fire({
         icon: 'warning',
-        title: 'Ticket en Recolección Activo',
-        text: 'Ya tienes un ticket en curso. La regla de operación permite un solo ticket a la vez. Cuando finalices tu ruta y envíes este ticket a Receptoría podrás iniciar tu siguiente turno, o solicita a un Administrador que te asigne uno adicional.',
+        title: `Límite de ${MAX_TICKETS_NORMALES_ABIERTOS_DIA} Tickets Abiertos`,
+        text: `Ya tienes ${MAX_TICKETS_NORMALES_ABIERTOS_DIA} tickets normales abiertos para el ${fObjetivo}. Envía uno a Receptoría/Planta antes de iniciar otro en el mismo día (los tickets devueltos por Receptoría para corrección no cuentan en este límite).`,
         confirmButtonColor: '#0284c7',
       });
       return;
     }
-    const f = fechaInicial || (viajeActivo?.fecha ? viajeActivo.fecha.split('T')[0] : hoyStr);
-    setFechaNuevoViaje(f);
+    setFechaNuevoViaje(fObjetivo);
     setCamionNuevoViajeId(dispositivo?.camionId || viajeActivo?.camionId || (camionesLista.length > 0 ? camionesLista[0].id : null));
     setRutaNuevoViajeId(null);
     setObsNuevoViaje('');
@@ -2034,11 +2158,14 @@ export const AppMovilPage: React.FC = () => {
   });
 
   const abrirModalEditarTicket = () => {
-    if (!viajeActivo || !esTicketAbiertoEnRuta(viajeActivo)) return;
+    if (!viajeActivo || !puedeEliminarTicketAbiertoPwa(viajeActivo)) {
+      toast.error('Solo puedes editar la fecha o ruta de tickets en estado ABIERTO creados por ti.');
+      return;
+    }
     setEditTicketForm({
       fecha: viajeActivo.fecha ? String(viajeActivo.fecha).split('T')[0] : hoyStr,
       rutaLogisticaId: Number(viajeActivo.rutaLogisticaId || 0),
-      observacion: String(viajeActivo.observacion || '').replace(/\[LOCAL:[A-Za-z0-9\-]+\]\s*/g, '').trim(),
+      observacion: String(viajeActivo.observacion || '').replace(/\[LOCAL:[A-Za-z0-9\-]+\]\s*/g, '').replace(/\s*\[RUTAS:[^\]]*\]/g, '').trim(),
     });
     setModalEditarTicketChofer(true);
   };
@@ -2046,38 +2173,69 @@ export const AppMovilPage: React.FC = () => {
   const handleGuardarEditarTicket = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!viajeActivo || guardandoEditarTicket) return;
+    if (!puedeEliminarTicketAbiertoPwa(viajeActivo)) {
+      toast.error('Solo puedes editar tickets en estado ABIERTO creados por ti.');
+      setModalEditarTicketChofer(false);
+      return;
+    }
     setGuardandoEditarTicket(true);
     try {
-      const rutaObj = rutasLogisticas.find((r) => r.id === Number(editTicketForm.rutaLogisticaId));
+      const rutaIdNuevo = Number(editTicketForm.rutaLogisticaId || 0);
+      const rutaObj = rutasLogisticas.find((r) => r.id === rutaIdNuevo);
+      const nuevaFechaYmd = String(editTicketForm.fecha || '').split('T')[0];
       if (viajeActivo.id < 0) {
         ticketsLocales.actualizarPaquete(viajeActivo.id, {
           fecha: editTicketForm.fecha,
-          rutaLogisticaId: editTicketForm.rutaLogisticaId > 0 ? editTicketForm.rutaLogisticaId : null,
+          rutaLogisticaId: rutaIdNuevo > 0 ? rutaIdNuevo : null,
           rutaNombre: rutaObj?.nombre,
           observacion: editTicketForm.observacion,
         });
-        setViajeActivo((prev) =>
-          prev
-            ? {
-                ...prev,
-                fecha: editTicketForm.fecha,
-                rutaLogisticaId: editTicketForm.rutaLogisticaId > 0 ? editTicketForm.rutaLogisticaId : undefined,
-                rutaLogisticaNombre: rutaObj?.nombre,
-                observacion: editTicketForm.observacion,
-              }
-            : prev
-        );
+        const actualizadoLocal: ControlRutaDto = {
+          ...viajeActivo,
+          fecha: editTicketForm.fecha,
+          rutaLogisticaId: rutaIdNuevo > 0 ? rutaIdNuevo : undefined,
+          rutaLogisticaNombre: rutaObj?.nombre,
+          observacion: editTicketForm.observacion,
+        };
+        setViajeActivo(actualizadoLocal);
+        setViajesChofer((prev) => prev.map((v) => (v.id === viajeActivo.id ? actualizadoLocal : v)));
         toast.success('Ticket local actualizado');
         setModalEditarTicketChofer(false);
       } else {
         await operacionesApi.editarControl(viajeActivo.id, {
           fecha: editTicketForm.fecha,
-          rutaLogisticaId: Number(editTicketForm.rutaLogisticaId || 0),
+          rutaLogisticaId: rutaIdNuevo,
           observacion: editTicketForm.observacion,
         });
+        // Sincronizar también la ruta logística en [RUTAS:...] y planificación vinculada
+        await operacionesApi
+          .asignarRutasLogisticas(viajeActivo.id, {
+            rutaLogisticaId: rutaIdNuevo,
+            rutasLogisticasIds: rutaIdNuevo > 0 ? [rutaIdNuevo] : [],
+          })
+          .catch(() => {});
         toast.success(`Ticket #${viajeActivo.codigoTicket || viajeActivo.id} actualizado`);
         setModalEditarTicketChofer(false);
         await cargarViajeActivo(choferEfectivoId, viajeActivo.id);
+      }
+      // Recargar planificaciones y recolecciones para la NUEVA fecha del ticket
+      // para que las fincas y validaciones "ya recogida" correspondan a la fecha editada
+      if (nuevaFechaYmd && navigator.onLine) {
+        cargarRecoleccionesYSolicitudes(nuevaFechaYmd);
+        operacionesApi
+          .getPlanificacionesChoferes(nuevaFechaYmd)
+          .then((plansFecha) => {
+            if (Array.isArray(plansFecha) && plansFecha.length > 0) {
+              setPlanificaciones((prev) => {
+                const prevList = Array.isArray(prev) ? prev : [];
+                const sinMismaFecha = prevList.filter(
+                  (p) => (p.fecha || '').split('T')[0] !== nuevaFechaYmd
+                );
+                return [...plansFecha, ...sinMismaFecha];
+              });
+            }
+          })
+          .catch(() => {});
       }
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Error al modificar el ticket');
@@ -2122,7 +2280,9 @@ export const AppMovilPage: React.FC = () => {
     descripcion: '',
     urgencia: 'MEDIA',
     odometroKm: '',
+    fotoUrl: '',
   });
+  const [expedienteCamionId, setExpedienteCamionId] = useState<number | null>(null);
 
   // Estados para Módulo Taller
   const [camionesTaller, setCamionesTaller] = useState<CamionDto[]>([]);
@@ -2282,14 +2442,14 @@ export const AppMovilPage: React.FC = () => {
   const [busquedaFlota, setBusquedaFlota] = useState('');
   const [filtroIncidenteTaller, setFiltroIncidenteTaller] = useState<string>('TODOS');
   const [modalReparacion, setModalReparacion] = useState<{ open: boolean; incidenteId: number; titulo: string } | null>(null);
-  const [formReparacion, setFormReparacion] = useState({ solucion: '', costo: '' });
+  const [formReparacion, setFormReparacion] = useState({ solucion: '', costo: '', fotoSolucionUrl: '' });
 
   // ===================================================================
   // Estados para Módulo Chofer -> Combustible
   // ===================================================================
   const [formCombustible, setFormCombustible] = useState({
     litros: '' as number | string,
-    origen: 'BOMBA' as 'BOMBA' | 'MATERA',
+    origen: 'BOMBA' as 'BOMBA' | 'PATIO_INTERNO',
     odometroKm: '' as number | string,
     fotoComprobante: '',
     observaciones: '',
@@ -2472,6 +2632,13 @@ export const AppMovilPage: React.FC = () => {
   });
   const [busquedaFinca, setBusquedaFinca] = useState('');
   const [fotoReciboVerModal, setFotoReciboVerModal] = useState<string | null>(null);
+  const [analizandoReciboIa, setAnalizandoReciboIa] = useState<boolean>(false);
+  const [ocrReciboResultado, setOcrReciboResultado] = useState<{
+    estado?: 'COINCIDE' | 'DISCREPANCIA' | 'ILEGIBLE' | null;
+    litrosDetectados?: number | null;
+    mensaje?: string | null;
+    confirmadoManual?: boolean;
+  } | null>(null);
   const [rotacionFotoModal, setRotacionFotoModal] = useState<number>(0);
   const [abriendoTraspaso, setAbriendoTraspaso] = useState<boolean>(false);
   const [abriendoEntregaDirecta, setAbriendoEntregaDirecta] = useState<boolean>(false);
@@ -2511,7 +2678,96 @@ export const AppMovilPage: React.FC = () => {
       }
     }
     prevBufalaRef.current = tieneModuloBufala;
-  }, [tieneModuloBufala, formCarga.tipoLeche, formAdminLitros.tipoLeche]);
+    // Auto-fijar tipo de leche válido para Chofer (Solo Vaca / Solo Búfala / Dual con exclusión del tipo ya cargado en el mismo ticket)
+    if (formCarga.fincaId > 0) {
+      const fObj = fincas.find((f) => Number(f.id) === Number(formCarga.fincaId));
+      const rawTk = viajeActivo?.id || viajeSeleccionadoId || 0;
+      const tkResuelto = ticketsLocales.resolverId(rawTk) || rawTk;
+      const esEdicionModal = Boolean(fincaFijadaParaModal?.parada?.id || fincaFijadaParaModal?.soloLectura);
+      const tipoEditModal = esEdicionModal
+        ? (String(fincaFijadaParaModal?.parada?.tipoLeche || formCarga.tipoLeche || 'VACA').toUpperCase().includes('BUFAL') ? 'BUFALA' : 'VACA')
+        : null;
+      const tiposUsadosCarga: string[] = [];
+      (paradasViajeActivo || []).forEach((p: any) => {
+        if (Number(p.fincaId || p.FincaId) === Number(formCarga.fincaId) && Number(p.litros || p.Litros || 0) > 0) {
+          tiposUsadosCarga.push(String(p.tipoLeche || p.TipoLeche || 'VACA'));
+        }
+      });
+      (cargas || []).forEach((c) => {
+        const cTk = ticketsLocales.resolverId(Number(c.serverTicketId || 0)) || Number(c.serverTicketId || 0);
+        const mismoTicket = !tkResuelto || cTk === tkResuelto || Number(c.serverTicketId || 0) === Number(rawTk);
+        if (mismoTicket && Number(c.fincaId) === Number(formCarga.fincaId) && Number(c.litros || 0) > 0) {
+          tiposUsadosCarga.push(String(c.tipoLeche || 'VACA'));
+        }
+      });
+      const est = getEstadoTipoLecheEnTicket(fObj, tiposUsadosCarga, {
+        tieneModuloBufala,
+        tipoActualEdicion: tipoEditModal,
+      });
+      const currTipo = String(formCarga.tipoLeche || 'VACA').toUpperCase().includes('BUFAL') ? 'BUFALA' : 'VACA';
+      if ((currTipo === 'VACA' && !est.permiteVaca && est.permiteBufala) || (currTipo === 'BUFALA' && !est.permiteBufala && est.permiteVaca) || (!est.esDual && currTipo !== est.defaultTipo)) {
+        setFormCarga((prev) => ({ ...prev, tipoLeche: est.defaultTipo }));
+      }
+    }
+
+    // Auto-fijar tipo de leche válido para Admin móvil
+    if (modalAdminCargarLitros.open && formAdminLitros.fincaId > 0) {
+      const fObjAdm = fincas.find((f) => Number(f.id) === Number(formAdminLitros.fincaId));
+      const tkIdAdm = Number(modalAdminCargarLitros.ticket?.id || 0);
+      const esEdAdm = Boolean(
+        modalAdminCargarLitros.paradaExistente?.id &&
+          Number(modalAdminCargarLitros.paradaExistente.id) > 0 &&
+          !modalAdminCargarLitros.paradaExistente.esPlanificada
+      );
+      const tiposAdm: string[] = [];
+      (paradasTimelapseMovil || []).forEach((p: any) => {
+        if (
+          Number(p.fincaId || p.FincaId) === Number(formAdminLitros.fincaId) &&
+          Number(p.litros || p.Litros || 0) > 0 &&
+          (!esEdAdm || Number(p.id || p.Id) !== Number(modalAdminCargarLitros.paradaExistente?.id || 0))
+        ) {
+          tiposAdm.push(String(p.tipoLeche || p.TipoLeche || 'VACA'));
+        }
+      });
+      (recoleccionesHoy || []).forEach((r: any) => {
+        if (
+          Number(r.controlRutaId || r.ControlRutaId || 0) === tkIdAdm &&
+          Number(r.fincaId || r.FincaId) === Number(formAdminLitros.fincaId) &&
+          Number(r.litros || r.Litros || 0) > 0 &&
+          (!esEdAdm || Number(r.id || r.Id) !== Number(modalAdminCargarLitros.paradaExistente?.id || 0))
+        ) {
+          tiposAdm.push(String(r.tipoLeche || r.TipoLeche || 'VACA'));
+        }
+      });
+      const estAdm = getEstadoTipoLecheEnTicket(fObjAdm, tiposAdm, {
+        tieneModuloBufala,
+        tipoActualEdicion: esEdAdm
+          ? (String(modalAdminCargarLitros.paradaExistente?.tipoLeche || 'VACA').toUpperCase().includes('BUFAL') ? 'BUFALA' : 'VACA')
+          : null,
+      });
+      const currAdm = String(formAdminLitros.tipoLeche || 'VACA').toUpperCase().includes('BUFAL') ? 'BUFALA' : 'VACA';
+      if ((currAdm === 'VACA' && !estAdm.permiteVaca && estAdm.permiteBufala) || (currAdm === 'BUFALA' && !estAdm.permiteBufala && estAdm.permiteVaca) || (!estAdm.esDual && currAdm !== estAdm.defaultTipo)) {
+        setFormAdminLitros((prev) => ({ ...prev, tipoLeche: estAdm.defaultTipo }));
+      }
+    }
+  }, [
+    tieneModuloBufala,
+    formCarga.fincaId,
+    formCarga.tipoLeche,
+    formAdminLitros.fincaId,
+    formAdminLitros.tipoLeche,
+    modalAdminCargarLitros.open,
+    modalAdminCargarLitros.ticket?.id,
+    modalAdminCargarLitros.paradaExistente?.id,
+    fincas,
+    paradasViajeActivo,
+    paradasTimelapseMovil,
+    cargas,
+    recoleccionesHoy,
+    viajeActivo?.id,
+    viajeSeleccionadoId,
+    fincaFijadaParaModal,
+  ]);
 
   // =========================================================================
   // ESTADOS MODAL ENTREGA DIRECTA A COMPAÑÍAS / RECEPTORÍA (1:1 V2_3_11_26)
@@ -2613,7 +2869,121 @@ export const AppMovilPage: React.FC = () => {
     try {
       const base64 = await comprimirImagenMovil(file);
       setFormCarga((prev) => ({ ...prev, fotoRecibo: base64 }));
+      setOcrReciboResultado(null);
       toast.success('Foto del comprobante/recibo adjuntada');
+
+      // Si hay conexión, verificar litros con Gemini IA automáticamente (si no hay señal, guarda normal offline y el servidor valida al sincronizar)
+      if (typeof navigator !== 'undefined' && navigator.onLine) {
+        setAnalizandoReciboIa(true);
+        try {
+          const litrosAct = Number(formCarga.litros || 0);
+          const fObj = fincas.find((f) => Number(f.id) === Number(formCarga.fincaId));
+          const resOcr = await operacionesApi.ocrReciboFinca({
+            imagenBase64: base64,
+            fincaId: formCarga.fincaId > 0 ? Number(formCarga.fincaId) : undefined,
+            litrosIngresados: litrosAct > 0 ? litrosAct : undefined,
+            fincaNombre: fObj?.nombre,
+          });
+          if (!resOcr?.activo) {
+            setOcrReciboResultado(null);
+          } else if (resOcr.legible && resOcr.litrosDetectados && resOcr.litrosDetectados > 0) {
+            if (litrosAct <= 0) {
+              setFormCarga((prev) => ({ ...prev, litros: String(resOcr.litrosDetectados) }));
+              setOcrReciboResultado({
+                estado: 'COINCIDE',
+                litrosDetectados: resOcr.litrosDetectados,
+                mensaje: `Recibo leído con IA: ${resOcr.litrosDetectados} L`,
+                confirmadoManual: true,
+              });
+              toast.success(`🤖 Recibo leído: ${resOcr.litrosDetectados} L asignados automáticamente`);
+            } else if (Math.abs(resOcr.litrosDetectados - litrosAct) <= 0.5) {
+              setOcrReciboResultado({
+                estado: 'COINCIDE',
+                litrosDetectados: resOcr.litrosDetectados,
+                mensaje: resOcr.mensaje || `Recibo verificado: coincide con ${resOcr.litrosDetectados} L`,
+                confirmadoManual: true,
+              });
+              toast.success(`✅ Recibo verificado con IA (${resOcr.litrosDetectados} L)`);
+            } else {
+              const swalDiff = await Swal.fire({
+                icon: 'warning',
+                title: '⚠️ Litros y Recibo NO coinciden',
+                html: `<div style="text-align:left;font-size:13.5px;line-height:1.5;">
+                  <p>Los litros ingresados no coinciden con la lectura del recibo:</p>
+                  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0;">
+                    <div style="background:#f1f5f9;padding:8px;border-radius:8px;text-align:center;">
+                      <div style="font-size:11px;color:#64748b;font-weight:700;">INGRESADO</div>
+                      <div style="font-size:18px;font-weight:900;color:#0f172a;">${litrosAct.toLocaleString('es-VE')} L</div>
+                    </div>
+                    <div style="background:#fef2f2;padding:8px;border-radius:8px;border:1px solid #fca5a5;text-align:center;">
+                      <div style="font-size:11px;color:#b91c1c;font-weight:700;">RECIBO (IA)</div>
+                      <div style="font-size:18px;font-weight:900;color:#dc2626;">${Number(resOcr.litrosDetectados).toLocaleString('es-VE')} L</div>
+                    </div>
+                  </div>
+                  <p style="font-size:12px;color:#475569;">Por favor confirma los litros antes de guardar.</p>
+                </div>`,
+                showDenyButton: true,
+                showCancelButton: true,
+                confirmButtonText: `Usar ${resOcr.litrosDetectados} L del recibo`,
+                denyButtonText: `Confirmar ${litrosAct} L igual`,
+                cancelButtonText: '📸 Otra foto',
+                confirmButtonColor: '#059669',
+                denyButtonColor: '#d97706',
+                cancelButtonColor: '#64748b',
+              });
+              if (swalDiff.isConfirmed) {
+                setFormCarga((prev) => ({ ...prev, litros: String(resOcr.litrosDetectados) }));
+                setOcrReciboResultado({
+                  estado: 'COINCIDE',
+                  litrosDetectados: resOcr.litrosDetectados,
+                  mensaje: `Litros corregidos al valor del recibo (${resOcr.litrosDetectados} L).`,
+                  confirmadoManual: true,
+                });
+              } else if (swalDiff.isDenied) {
+                setOcrReciboResultado({
+                  estado: 'DISCREPANCIA',
+                  litrosDetectados: resOcr.litrosDetectados,
+                  mensaje: resOcr.mensaje || `Ingresado ${litrosAct} L vs Recibo IA ${resOcr.litrosDetectados} L (confirmado manual).`,
+                  confirmadoManual: true,
+                });
+              } else {
+                setFormCarga((prev) => ({ ...prev, fotoRecibo: '' }));
+                setOcrReciboResultado(null);
+              }
+            }
+          } else {
+            // No entendió la imagen: pedir confirmar los litros
+            const swalIleg = await Swal.fire({
+              icon: 'info',
+              title: '📷 No se pudo leer bien el recibo',
+              text:
+                (resOcr?.mensaje || 'La imagen del recibo no se entiende con claridad.') +
+                (litrosAct > 0 ? `\n\n¿Confirmas que los litros correctos son ${litrosAct.toLocaleString('es-VE')} L?` : ''),
+              showCancelButton: true,
+              confirmButtonText: litrosAct > 0 ? `✅ Sí, confirmo ${litrosAct} L` : 'Continuar',
+              cancelButtonText: '📸 Tomar otra foto',
+              confirmButtonColor: '#2563eb',
+              cancelButtonColor: '#64748b',
+            });
+            if (swalIleg.isConfirmed) {
+              setOcrReciboResultado({
+                estado: 'ILEGIBLE',
+                litrosDetectados: null,
+                mensaje: resOcr?.mensaje || 'Imagen poco legible; litros confirmados manualmente.',
+                confirmadoManual: true,
+              });
+            } else {
+              setFormCarga((prev) => ({ ...prev, fotoRecibo: '' }));
+              setOcrReciboResultado(null);
+            }
+          }
+        } catch {
+          // Si falla la red/timeout, nunca bloquear al chofer (el backend validará al sincronizar)
+          setOcrReciboResultado(null);
+        } finally {
+          setAnalizandoReciboIa(false);
+        }
+      }
     } catch (err) {
       toast.error('No se pudo procesar la foto');
     }
@@ -2628,6 +2998,12 @@ export const AppMovilPage: React.FC = () => {
     fotoReciboUrl: '',
   });
   const [guardandoConfirmacionDespacho, setGuardandoConfirmacionDespacho] = useState(false);
+  const [analizandoReciboDespacho, setAnalizandoReciboDespacho] = useState(false);
+  const [ocrReciboDespacho, setOcrReciboDespacho] = useState<{
+    estado?: 'COINCIDE' | 'DISCREPANCIA' | 'ILEGIBLE' | null;
+    litrosDetectados?: number | null;
+    mensaje?: string | null;
+  } | null>(null);
   const inputFotoReciboDespachoRef = useRef<HTMLInputElement | null>(null);
 
   const handleSubirFotoReciboDespacho = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -2636,7 +3012,31 @@ export const AppMovilPage: React.FC = () => {
     try {
       const base64 = await comprimirImagenMovil(file);
       setFormConfirmacionDespacho((prev) => ({ ...prev, fotoReciboUrl: base64 }));
+      setOcrReciboDespacho(null);
       toast.success('Foto del comprobante/recibo capturada');
+      if (navigator.onLine && isOnline && modalConfirmarDespachoChofer) {
+        setAnalizandoReciboDespacho(true);
+        const ltsAct = Number(formConfirmacionDespacho.litrosRecibidos || modalConfirmarDespachoChofer.litrosDespachados || 0);
+        operacionesApi
+          .ocrReciboCompania({
+            imagenBase64: base64,
+            companiaId: Number(modalConfirmarDespachoChofer.companiaId || 0) || undefined,
+            litrosIngresados: ltsAct > 0 ? ltsAct : undefined,
+            litrosDespachados: Number(modalConfirmarDespachoChofer.litrosDespachados || 0) || undefined,
+            companiaNombre: modalConfirmarDespachoChofer.nombreCompania || '',
+          })
+          .then((res) => {
+            if (res?.activo) {
+              setOcrReciboDespacho({
+                estado: res.estado ?? null,
+                litrosDetectados: res.litrosDetectados ?? null,
+                mensaje: res.mensaje ?? null,
+              });
+            }
+          })
+          .catch(() => {})
+          .finally(() => setAnalizandoReciboDespacho(false));
+      }
     } catch {
       toast.error('No se pudo procesar la foto del recibo');
     }
@@ -2646,11 +3046,98 @@ export const AppMovilPage: React.FC = () => {
   const handleConfirmarEntregaChofer = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!modalConfirmarDespachoChofer) return;
-    const litrosNum = Number(formConfirmacionDespacho.litrosRecibidos);
+    let litrosNum = Number(formConfirmacionDespacho.litrosRecibidos);
     if (!litrosNum || litrosNum <= 0) {
       toast.error('Por favor ingresa los litros reales recibidos en planta');
       return;
     }
+
+    let estadoOcrFinal: string | null = ocrReciboDespacho?.estado || null;
+    let litrosOcrFinal: number | null = ocrReciboDespacho?.litrosDetectados ?? null;
+    let msgOcrFinal: string | null = ocrReciboDespacho?.mensaje || null;
+
+    // Verificación IA (Gemini) si hay foto del recibo de compañía y hay internet
+    if (formConfirmacionDespacho.fotoReciboUrl && navigator.onLine && isOnline) {
+      let resOcr = ocrReciboDespacho;
+      if (!resOcr) {
+        setAnalizandoReciboDespacho(true);
+        try {
+          const r = await operacionesApi.ocrReciboCompania({
+            imagenBase64: formConfirmacionDespacho.fotoReciboUrl,
+            companiaId: Number(modalConfirmarDespachoChofer.companiaId || 0) || undefined,
+            litrosIngresados: litrosNum,
+            litrosDespachados: Number(modalConfirmarDespachoChofer.litrosDespachados || 0) || undefined,
+            companiaNombre: modalConfirmarDespachoChofer.nombreCompania || '',
+          });
+          if (r?.activo) {
+            resOcr = {
+              estado: r.estado ?? null,
+              litrosDetectados: r.litrosDetectados ?? null,
+              mensaje: r.mensaje ?? null,
+            };
+            setOcrReciboDespacho(resOcr);
+          }
+        } catch {
+          // Offline / timeout: el backend verificará en segundo plano
+        } finally {
+          setAnalizandoReciboDespacho(false);
+        }
+      }
+
+      if (resOcr?.litrosDetectados && resOcr.litrosDetectados > 0) {
+        const diffIa = Math.abs(resOcr.litrosDetectados - litrosNum);
+        if (diffIa > 0.5) {
+          const ltsRecibo = Math.round(resOcr.litrosDetectados);
+          const difMerma = ltsRecibo - litrosNum;
+          const compNom = modalConfirmarDespachoChofer.nombreCompania || 'la compañía';
+          const sw = await Swal.fire({
+            icon: 'warning',
+            title: '⚠️ Recibo No Coincide',
+            html: `<div style="text-align:left;font-size:13.5px;line-height:1.5">
+              <p style="margin:0 0 8px">El recibo de <strong>${compNom}</strong> indica <strong>${ltsRecibo.toLocaleString('es-VE')} L</strong>, pero ingresaste <strong>${litrosNum.toLocaleString('es-VE')} L</strong> (diferencia: <strong>${difMerma > 0 ? `+${difMerma}` : difMerma} L</strong>).</p>
+              <p style="margin:0;color:#475569;font-size:12.5px">¿Deseas usar los <strong>${ltsRecibo.toLocaleString('es-VE')} L</strong> del recibo?</p>
+            </div>`,
+            showDenyButton: true,
+            showCancelButton: true,
+            confirmButtonText: `✅ Usar ${ltsRecibo.toLocaleString('es-VE')} L del recibo`,
+            denyButtonText: `Mantener ${litrosNum.toLocaleString('es-VE')} L`,
+            cancelButtonText: 'Cancelar',
+            confirmButtonColor: '#059669',
+            denyButtonColor: '#d97706',
+          });
+          if (sw.isDismissed) return;
+          if (sw.isConfirmed) {
+            litrosNum = ltsRecibo;
+            setFormConfirmacionDespacho((prev) => ({ ...prev, litrosRecibidos: String(ltsRecibo) }));
+            estadoOcrFinal = 'COINCIDE';
+            litrosOcrFinal = ltsRecibo;
+            msgOcrFinal = `Litros corregidos según recibo IA (${ltsRecibo} L).`;
+          } else if (sw.isDenied) {
+            estadoOcrFinal = 'DISCREPANCIA';
+            litrosOcrFinal = resOcr.litrosDetectados;
+            msgOcrFinal = `Litros registrados (${litrosNum} L) y recibo (${ltsRecibo} L) no coinciden.`;
+          }
+        } else {
+          estadoOcrFinal = 'COINCIDE';
+          litrosOcrFinal = resOcr.litrosDetectados;
+          msgOcrFinal = resOcr.mensaje || `Recibo verificado con IA (${resOcr.litrosDetectados} L).`;
+        }
+      } else if (resOcr?.estado === 'ILEGIBLE') {
+        const swIleg = await Swal.fire({
+          icon: 'question',
+          title: '🔎 Confirmar Litros',
+          text: `${resOcr.mensaje || 'No se pudo leer con claridad el recibo.'}\n\n¿Confirmas que se entregaron exactamente ${litrosNum.toLocaleString('es-VE')} L?`,
+          showCancelButton: true,
+          confirmButtonText: `Sí, confirmar ${litrosNum.toLocaleString('es-VE')} L`,
+          cancelButtonText: 'Revisar',
+          confirmButtonColor: '#2563eb',
+        });
+        if (!swIleg.isConfirmed) return;
+        estadoOcrFinal = 'ILEGIBLE';
+        msgOcrFinal = resOcr.mensaje || 'Recibo poco legible; confirmado manualmente.';
+      }
+    }
+
     setGuardandoConfirmacionDespacho(true);
     try {
       const item = modalConfirmarDespachoChofer as any;
@@ -2668,10 +3155,14 @@ export const AppMovilPage: React.FC = () => {
           observacion: formConfirmacionDespacho.observacion || 'Confirmado por chofer desde App Móvil',
           observaciones: formConfirmacionDespacho.observacion || 'Confirmado por chofer desde App Móvil',
           fotoReciboUrl: formConfirmacionDespacho.fotoReciboUrl || undefined,
+          ocrReciboEstado: estadoOcrFinal,
+          ocrReciboLitrosDetectados: litrosOcrFinal,
+          ocrReciboMensaje: msgOcrFinal,
         });
       }
       toast.success(res?.message || '¡Entrega confirmada y recibo enviado exitosamente!');
       setModalConfirmarDespachoChofer(null);
+      setOcrReciboDespacho(null);
       setFormConfirmacionDespacho({ litrosRecibidos: '', observacion: '', fotoReciboUrl: '' });
       await cargarEntregasChofer();
       await cargarDespachoActivo();
@@ -2719,6 +3210,375 @@ export const AppMovilPage: React.FC = () => {
     confirmarPassword: '',
   });
   const [guardandoPerfil, setGuardandoPerfil] = useState(false);
+  const [gpsErrorBannerPwa, setGpsErrorBannerPwa] = useState<string | null>(null);
+  const [rutasIniciadasPwa, setRutasIniciadasPwa] = useState<Record<number, boolean>>(() => {
+    try {
+      const raw = localStorage.getItem('trazalac_pwa_rutas_iniciadas');
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+  const tieneCoordsValidasPwa = (lat?: number | null, lng?: number | null): boolean => {
+    if (lat == null || lng == null) return false;
+    const nLat = Number(lat);
+    const nLng = Number(lng);
+    if (isNaN(nLat) || isNaN(nLng)) return false;
+    return (Math.abs(nLat) > 0.0001 || Math.abs(nLng) > 0.0001) && Math.abs(nLat) <= 90 && Math.abs(nLng) <= 180;
+  };
+
+  const abrirGoogleMapsFincaPwa = (lat: number, lng: number) => {
+    const url = `https://www.google.com/maps/dir/?api=1&destination=${Number(lat).toFixed(6)},${Number(lng).toFixed(6)}&travelmode=driving`;
+    window.open(url, '_blank', 'noopener,noreferrer');
+  };
+
+  const fincaTieneCoordenadasPwa = (fincaObjOrId: any): boolean => {
+    if (!fincaObjOrId) return false;
+    const fObj =
+      typeof fincaObjOrId === 'object'
+        ? fincaObjOrId
+        : fincas.find((x) => Number(x.id) === Number(fincaObjOrId));
+    if (!fObj) return false;
+    const fromState = fincas.find((x) => Number(x.id) === Number(fObj.id));
+    const lat = fObj.latitud ?? fromState?.latitud ?? null;
+    const lng = fObj.longitud ?? fromState?.longitud ?? null;
+    return tieneCoordsValidasPwa(lat, lng);
+  };
+
+  const rutaOFincasTienenCoordsPwa = (rutaIds: number[], fincasPlanIds: number[] = []): boolean => {
+    if (fincasPlanIds.length > 0) {
+      const setPlan = new Set(fincasPlanIds.map((x) => Number(x)).filter((x) => x > 0));
+      if (fincas.some((f) => setPlan.has(Number(f.id)) && tieneCoordsValidasPwa(f.latitud, f.longitud))) {
+        return true;
+      }
+    }
+    if (rutaIds.length > 0) {
+      const setRutas = new Set(rutaIds.map((x) => Number(x)).filter((x) => x > 0));
+      return fincas.some(
+        (f) => setRutas.has(Number(f.rutaId || (f as any).rutaLogisticaId || 0)) && tieneCoordsValidasPwa(f.latitud, f.longitud)
+      );
+    }
+    return false;
+  };
+
+  // Regla estricta GPS: si la finca seleccionada (o las fincas de la ruta activa) NO tienen coordenadas válidas en BD local,
+  // NO se invoca el GPS del teléfono ni se muestran mensajes/banners de GPS.
+  const ticketActualUsaGpsPwa = useMemo(() => {
+    if (modalRegistro) {
+      const fModal = fincaFijadaParaModal || fincas.find((x) => Number(x.id) === Number(formCarga.fincaId));
+      if (fModal) return fincaTieneCoordenadasPwa(fModal);
+    }
+    if (!viajeActivo) return false;
+    const rIds: number[] = [];
+    const rPrim = Number(viajeActivo.rutaLogisticaId || (viajeActivo as any).rutaId || 0);
+    if (rPrim > 0) rIds.push(rPrim);
+    if (Array.isArray((viajeActivo as any).rutasLogisticasIds)) {
+      (viajeActivo as any).rutasLogisticasIds.forEach((x: any) => {
+        const n = Number(x);
+        if (n > 0 && !rIds.includes(n)) rIds.push(n);
+      });
+    }
+    const planRaw = (viajeActivo as any).fincasPlanificadasIds || (viajeActivo as any).listaFincasIds;
+    const planIds: number[] = Array.isArray(planRaw)
+      ? planRaw.map(Number).filter((n: number) => n > 0)
+      : typeof planRaw === 'string' && planRaw.trim()
+        ? planRaw.split(',').map((s: string) => Number(s.trim())).filter((n: number) => n > 0)
+        : [];
+    if (rIds.length === 0 && planIds.length === 0) return false;
+    return rutaOFincasTienenCoordsPwa(rIds, planIds);
+  }, [modalRegistro, fincaFijadaParaModal, formCarga.fincaId, viajeActivo, fincas]);
+
+  const [fijandoCoordsPwa, setFijandoCoordsPwa] = useState(false);
+  const handleFijarCoordenadasFincaPwa = (fincaObj: any) => {
+    const fId = Number(fincaObj?.id || formCarga.fincaId || 0);
+    if (!fId || fId <= 0) {
+      toast.warning('Primero selecciona una finca para fijar sus coordenadas.');
+      return;
+    }
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      toast.error('Tu navegador no tiene disponible el servicio de ubicación.');
+      return;
+    }
+    setFijandoCoordsPwa(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        const codEmpresa = dispositivo?.empresaCodigo || 'EMP';
+        try {
+          setFincas((prev) => {
+            const next = prev.map((f) => (Number(f.id) === fId ? { ...f, latitud: lat, longitud: lng } : f));
+            try { localStorage.setItem('movil_fincas_cache', JSON.stringify(next)); } catch {}
+            return next;
+          });
+          if (fincaFijadaParaModal && Number(fincaFijadaParaModal.id) === fId) {
+            setFincaFijadaParaModal((prev: any) => (prev ? { ...prev, latitud: lat, longitud: lng } : prev));
+          }
+          await dbLocal.actualizarCoordenadasFincaCache(codEmpresa, fId, lat, lng).catch(() => {});
+          if (navigator.onLine) {
+            await mapaRutasApi.actualizarCoordenadasFinca(fId, { latitud: lat, longitud: lng }).catch(() => {});
+          }
+          toast.success(`✅ Coordenadas fijadas para ${fincaObj?.nombre || 'Finca'} (${lat.toFixed(5)}, ${lng.toFixed(5)})`);
+        } catch {
+          toast.error('No se pudieron guardar las coordenadas de la finca.');
+        } finally {
+          setFijandoCoordsPwa(false);
+        }
+      },
+      () => {
+        setFijandoCoordsPwa(false);
+        toast.error('No se pudo obtener la ubicación del teléfono. Verifica que el GPS esté encendido.');
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 15000 }
+    );
+  };
+
+  const handleIniciarRutaAsignadaPwa = async () => {
+    if (!viajeActivo || Number(viajeActivo.id) <= 0) return;
+    const usarGpsInicio = Boolean(gpsObligatorioEmpresa && ticketActualUsaGpsPwa);
+    if (usarGpsInicio) {
+      const ok = await exigirGpsActivoChofer();
+      if (!ok) return;
+      const coords = await capturarGpsSilencioso(6000);
+      if (coords) {
+        mapaRutasApi
+          .registrarPuntoGps({
+            controlRutaId: Number(viajeActivo.id),
+            latitud: coords.latitud,
+            longitud: coords.longitud,
+            precisionMetros: coords.precisionMetros,
+            evento: 'INICIO_RUTA',
+            fechaHoraDispositivo: new Date().toISOString(),
+          })
+          .catch(() => {});
+      }
+    }
+    setRutasIniciadasPwa((prev) => {
+      const next = { ...prev, [Number(viajeActivo.id)]: true };
+      try {
+        localStorage.setItem('trazalac_pwa_rutas_iniciadas', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+    toast.success(usarGpsInicio ? '🛰️ Ruta iniciada y GPS activado en vivo' : '▶️ Ruta iniciada');
+  };
+  const [mostrarMapaEnVivoAdmin, setMostrarMapaEnVivoAdmin] = useState(true);
+  const ultimoEnvioGpsMsRef = useRef<number>(0);
+
+  // Seguimiento GPS al entrar a la app + continuo mientras el Chofer tenga un ticket abierto CON fincas que posean coordenadas
+  useEffect(() => {
+    const ticketId = viajeActivo?.id;
+    if (
+      !gpsObligatorioEmpresa ||
+      !ticketActualUsaGpsPwa ||
+      !esChoferReal ||
+      !tieneModuloMapaRutas ||
+      !ticketId ||
+      ticketId <= 0 ||
+      !esTicketAbiertoGps(viajeActivo) ||
+      gpsEntradaEnviadoRef.current === ticketId ||
+      typeof navigator === 'undefined' ||
+      !navigator.onLine
+    ) {
+      return;
+    }
+
+    gpsEntradaEnviadoRef.current = ticketId;
+    capturarGpsSilencioso(4000).then((gps) => {
+      if (!gps) return;
+      mapaRutasApi
+        .registrarPuntoGps({
+          controlRutaId: ticketId,
+          latitud: gps.latitud,
+          longitud: gps.longitud,
+          precisionMetros: gps.precisionMetros,
+          evento: 'ENTRADA_APP',
+          fechaHoraDispositivo: new Date().toISOString(),
+        })
+        .catch(() => {});
+    });
+  }, [gpsObligatorioEmpresa, ticketActualUsaGpsPwa, esChoferReal, tieneModuloMapaRutas, viajeActivo?.id, viajeActivo?.procesoActualId]);
+
+  useEffect(() => {
+    if (!dispositivo?.token) return;
+    let cancelado = false;
+    const cargarPoliticaGpsEmpresa = async () => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      try {
+        const res = await sistemaApi.getPoliticaGpsApps();
+        if (cancelado) return;
+        const activo = res?.gpsObligatorioApps !== false;
+        setGpsObligatorioEmpresa(activo);
+        try {
+          localStorage.setItem('trazalac_pwa_gps_obligatorio_apps', activo ? 'true' : 'false');
+        } catch {}
+      } catch {}
+    };
+    cargarPoliticaGpsEmpresa();
+    registrarAccesoApp('PWA_MOVIL', 'APERTURA_APP').catch(() => {});
+    const onFocus = () => {
+      cargarPoliticaGpsEmpresa();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        registrarAccesoApp('PWA_MOVIL', 'REANUDACION').catch(() => {});
+      }
+    };
+    const onOnlineAccesos = () => {
+      sincronizarAccesosPendientes().catch(() => {});
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('online', onOnlineAccesos);
+    return () => {
+      cancelado = true;
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('online', onOnlineAccesos);
+    };
+  }, [dispositivo?.token]);
+
+  // Seguimiento GPS continuo mientras el Chofer tenga un ticket abierto CON coordenadas (PWA)
+  useEffect(() => {
+    if (!gpsObligatorioEmpresa || !ticketActualUsaGpsPwa || !esChoferReal || !viajeActivo || !esTicketAbiertoGps(viajeActivo) || Number(viajeActivo.id) <= 0) {
+      setGpsErrorBannerPwa(null);
+      return;
+    }
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGpsErrorBannerPwa('Tu navegador no soporta GPS. Usa Chrome o Safari con ubicación activa.');
+      return;
+    }
+    const ticketIdActual = Number(viajeActivo.id);
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        setGpsErrorBannerPwa(null);
+        const now = Date.now();
+        if (now - ultimoEnvioGpsMsRef.current < 25000) return;
+        ultimoEnvioGpsMsRef.current = now;
+        mapaRutasApi
+          .registrarPuntoGps({
+            controlRutaId: ticketIdActual,
+            latitud: Number(pos.coords.latitude.toFixed(6)),
+            longitud: Number(pos.coords.longitude.toFixed(6)),
+            precisionMetros: pos.coords.accuracy ? Number(pos.coords.accuracy.toFixed(1)) : undefined,
+            evento: 'SEGUIMIENTO_GPS',
+            fechaHoraDispositivo: new Date().toISOString(),
+          })
+          .catch(() => {});
+      },
+      (err) => {
+        setGpsErrorBannerPwa(
+          err.code === 1
+            ? 'Ubicación GPS bloqueada. Activa el permiso de ubicación para poder registrar fincas.'
+            : 'GPS apagado o sin señal. Enciende la Ubicación de tu teléfono para continuar.'
+        );
+      },
+      { enableHighAccuracy: true, maximumAge: 15000, timeout: 15000 }
+    );
+    return () => {
+      try {
+        navigator.geolocation.clearWatch(watchId);
+      } catch {}
+    };
+  }, [gpsObligatorioEmpresa, ticketActualUsaGpsPwa, esChoferReal, viajeActivo?.id, viajeActivo?.procesoActualId, viajeActivo?.estado]);
+
+  const exigirGpsActivoChofer = async (): Promise<boolean> => {
+    if (!gpsObligatorioEmpresa || !esChoferReal) return true;
+    const res = await verificarGpsObligatorio(8000);
+    if (!res.ok) {
+      setGpsErrorBannerPwa(res.mensaje || 'Enciende el GPS del teléfono para continuar.');
+      const swalRes = await Swal.fire({
+        icon: 'warning',
+        title: '📍 Ubicación GPS Obligatoria',
+        html: construirGuiaPermisoGpsHtml(res.motivo, res.mensaje),
+        showCancelButton: true,
+        confirmButtonText: 'Ya lo activé, Reintentar',
+        cancelButtonText: 'Cerrar',
+        confirmButtonColor: '#059669',
+        cancelButtonColor: '#64748b',
+      });
+      if (swalRes.isConfirmed) {
+        const retry = await verificarGpsObligatorio(8000);
+        if (retry.ok) {
+          setGpsErrorBannerPwa(null);
+          return true;
+        }
+        setGpsErrorBannerPwa(retry.mensaje || 'Sigue bloqueado el GPS. Cierra y vuelve a abrir la app tras activar el permiso.');
+        toast.error('Aún no se detecta el permiso GPS. Si acabas de activarlo en Chrome, cierra y vuelve a abrir la app.');
+      }
+      return false;
+    }
+    setGpsErrorBannerPwa(null);
+    return true;
+  };
+
+  // Guía Rápida Animada de 5 pasos para Choferes (1:1 con App Expo — auto-apertura 1ra vez)
+  const [guiaRapidaVisible, setGuiaRapidaVisible] = useState(false);
+
+  // Política de Privacidad GPS para Teléfono Personal (BYOD) — 1ra vez + consultable siempre
+  const [politicaGpsVisible, setPoliticaGpsVisible] = useState(false);
+  const [politicaGpsRequiereAceptacion, setPoliticaGpsRequiereAceptacion] = useState(false);
+  const [politicaGpsAceptadaFecha, setPoliticaGpsAceptadaFecha] = useState<string | null>(null);
+  const rolRequiereGpsPwa = Boolean(gpsObligatorioEmpresa && (esChoferReal || esAdminReal));
+  const gpsActivoEnRutaPwa = Boolean(gpsObligatorioEmpresa && ticketActualUsaGpsPwa && esChoferReal && viajeActivo && esTicketAbiertoGps(viajeActivo));
+  const prevGpsActivoPwaRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (!dispositivo?.id) return;
+    if (!gpsObligatorioEmpresa) {
+      setPoliticaGpsRequiereAceptacion(false);
+      return;
+    }
+    try {
+      const key = `trazalac_pwa_politica_gps_v1_${dispositivo.id}`;
+      const saved = localStorage.getItem(key);
+      if (saved) {
+        setPoliticaGpsAceptadaFecha(saved);
+        setPoliticaGpsRequiereAceptacion(false);
+      } else if (esChoferReal) {
+        setPoliticaGpsRequiereAceptacion(true);
+        setPoliticaGpsVisible(true);
+      }
+    } catch {}
+  }, [dispositivo?.id, esChoferReal, gpsObligatorioEmpresa]);
+
+  useEffect(() => {
+    if (prevGpsActivoPwaRef.current && !gpsActivoEnRutaPwa && esChoferReal) {
+      toast.info('🛡️ Ruta finalizada · Rastreo GPS detenido automáticamente');
+    }
+    prevGpsActivoPwaRef.current = gpsActivoEnRutaPwa;
+  }, [gpsActivoEnRutaPwa, esChoferReal]);
+
+  const aceptarPoliticaGpsPwa = () => {
+    const fechaTxt = new Date().toLocaleDateString('es-VE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    if (dispositivo?.id) {
+      try {
+        localStorage.setItem(`trazalac_pwa_politica_gps_v1_${dispositivo.id}`, fechaTxt);
+      } catch {}
+    }
+    setPoliticaGpsAceptadaFecha(fechaTxt);
+    setPoliticaGpsRequiereAceptacion(false);
+    setPoliticaGpsVisible(false);
+  };
+  useEffect(() => {
+    if (!dispositivo?.id || !esChoferReal) return;
+    try {
+      const key = `trazalac_pwa_guia_rapida_v1_${dispositivo.id}`;
+      if (!localStorage.getItem(key)) {
+        const timer = window.setTimeout(() => setGuiaRapidaVisible(true), 600);
+        return () => window.clearTimeout(timer);
+      }
+    } catch {}
+  }, [dispositivo?.id, esChoferReal]);
+
+  const cerrarGuiaRapida = () => {
+    setGuiaRapidaVisible(false);
+    if (dispositivo?.id) {
+      try {
+        localStorage.setItem(`trazalac_pwa_guia_rapida_v1_${dispositivo.id}`, '1');
+      } catch {}
+    }
+  };
 
   // Detectar cambios de conectividad
   useEffect(() => {
@@ -3150,10 +4010,16 @@ export const AppMovilPage: React.FC = () => {
   const handleIniciarNuevoViajeChofer = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (iniciandoViajeChofer) return;
-    if (choferTieneTicketEnRutaActivo && !esAdminReal) {
-      toast.warning('Ya tienes un ticket abierto en ruta. Envíalo a Receptoría/Planta antes de iniciar uno nuevo.');
+    const fValidar = (fechaNuevoViaje || hoyStr).split('T')[0];
+    if (choferTieneTicketAbiertoEnFecha(fValidar) && !esAdminReal) {
+      toast.warning(`Ya tienes ${MAX_TICKETS_NORMALES_ABIERTOS_DIA} tickets normales abiertos para el ${fValidar}. Envía uno a Receptoría/Planta antes de iniciar otro ese mismo día.`);
       setModalNuevoViajeChofer(false);
       return;
+    }
+    const rutaCrearTieneCoords = Boolean(rutaNuevoViajeId && rutaOFincasTienenCoordsPwa([Number(rutaNuevoViajeId)]));
+    if (rutaCrearTieneCoords) {
+      const gpsOk = await exigirGpsActivoChofer();
+      if (!gpsOk) return;
     }
     if (!choferEfectivoId) {
       toast.error('No se ha detectado el conductor asignado');
@@ -3182,9 +4048,13 @@ export const AppMovilPage: React.FC = () => {
 
     // Crea el ticket SOLO en el teléfono (sin internet). Se subirá solo a la central al recuperar señal.
     const crearTicketLocal = async () => {
-      // Si ya existe un ticket local pendiente para este chofer, reutilizarlo y NO duplicar
+      // Si ya existe un ticket local pendiente para este chofer en esta MISMA fecha, reutilizarlo y NO duplicar
       const pendienteExistente = !esAdminReal
-        ? ticketsLocales.listarPendientes().find((t) => Number(t.ticket?.usuarioId) === Number(choferEfectivoId))
+        ? ticketsLocales.listarPendientes().find((t) => {
+            const uid = Number(t.ticket?.usuarioId || 0);
+            const fLoc = t.ticket?.fecha ? String(t.ticket.fecha).split('T')[0] : hoyStr;
+            return (uid === 0 || uid === Number(choferEfectivoId)) && fLoc === fFinal;
+          })
         : undefined;
       if (pendienteExistente) {
         const ticketExistente = pendienteExistente.ticket as ControlRutaDto;
@@ -3216,6 +4086,8 @@ export const AppMovilPage: React.FC = () => {
         totalFincas: 0,
         observacion: payloadViaje.observaciones,
         createdAt: new Date().toISOString(),
+        createdBy: Number(dispositivo?.id || useAuthStore.getState().user?.id || choferEfectivoId || 0) || undefined,
+        creadoPorChofer: !esAdminReal,
         _pendienteSync: true,
       };
       ticketsLocales.agregar({
@@ -3250,7 +4122,9 @@ export const AppMovilPage: React.FC = () => {
       setModalNuevoViajeChofer(false);
       setRutaNuevoViajeId(null);
       setObsNuevoViaje('');
-      toast.info(`${turnoNombre} iniciado en el teléfono (sin conexión). Se enviará a la central al tener señal.`);
+      // Flujo guiado 1-2-3: tras crear el ticket, siempre dirigir a Inicio de Chofer
+      setTabActiva('principal');
+      toast.info(`${turnoNombre} creado en el teléfono (sin conexión). Ahora puedes presionar "Agregar Fincas" en tu ticket.`);
     };
 
     try {
@@ -3261,19 +4135,20 @@ export const AppMovilPage: React.FC = () => {
 
       const res = await operacionesApi.iniciarViaje(payloadViaje);
 
+      setModalNuevoViajeChofer(false);
+      setRutaNuevoViajeId(null);
+      setObsNuevoViaje('');
+      setTabActiva('principal');
+      await cargarViajeActivo(choferEfectivoId, res.id);
+
       await Swal.fire({
         icon: 'success',
         title: `¡${turnoNombre} Creado!`,
-        text: `Se ha generado el Ticket #${res.id || ''} para la fecha ${fFinal}.`,
+        text: `Ticket #${res.id || ''} creado (${fFinal}). Ahora puedes presionar "Agregar Fincas" en tu ticket cuando estés listo.`,
         confirmButtonColor: '#059669',
         timer: 2500,
         showConfirmButton: false,
       });
-
-      setModalNuevoViajeChofer(false);
-      setRutaNuevoViajeId(null);
-      setObsNuevoViaje('');
-      await cargarViajeActivo(choferEfectivoId, res.id);
     } catch (err: any) {
       const status = err?.response?.status;
       const sinRespuestaDelServidor = !err?.response || status === 0 || status === 502 || status === 503 || status === 504;
@@ -3551,6 +4426,28 @@ export const AppMovilPage: React.FC = () => {
             localStorage.setItem('movil_device_info', JSON.stringify(updated));
             return updated;
           });
+        }
+
+        // Sincronizar recolecciones y planificaciones para la fecha real del ticket activo
+        const fTargetStr = targetV.fecha ? String(targetV.fecha).split('T')[0] : '';
+        if (fTargetStr && navigator.onLine) {
+          cargarRecoleccionesYSolicitudes(fTargetStr);
+          if (fTargetStr !== hoyStr) {
+            operacionesApi
+              .getPlanificacionesChoferes(fTargetStr)
+              .then((plansFecha) => {
+                if (Array.isArray(plansFecha) && plansFecha.length > 0) {
+                  setPlanificaciones((prev) => {
+                    const prevList = Array.isArray(prev) ? prev : [];
+                    const sinMismaFecha = prevList.filter(
+                      (p) => (p.fecha || '').split('T')[0] !== fTargetStr
+                    );
+                    return [...plansFecha, ...sinMismaFecha];
+                  });
+                }
+              })
+              .catch(() => {});
+          }
         }
 
         // Cargar paradas del viaje seleccionado con timeout de 3.5s
@@ -3927,6 +4824,7 @@ export const AppMovilPage: React.FC = () => {
         descripcion: formIncidente.descripcion.trim(),
         urgencia: formIncidente.urgencia,
         odometroKm: formIncidente.odometroKm ? Number(formIncidente.odometroKm) : undefined,
+        fotoUrl: formIncidente.fotoUrl || undefined,
       });
 
       // Persistir en IndexedDB local
@@ -3943,7 +4841,7 @@ export const AppMovilPage: React.FC = () => {
       }).catch(() => {});
 
       toast.success(res.message || 'Avería enviada al Taller correctamente.');
-      setFormIncidente({ titulo: '', descripcion: '', urgencia: 'MEDIA', odometroKm: '' });
+      setFormIncidente({ titulo: '', descripcion: '', urgencia: 'MEDIA', odometroKm: '', fotoUrl: '' });
       cargarMisIncidentesChofer();
     } catch (err: any) {
       // Guardar en IndexedDB offline para sincronización posterior
@@ -3960,7 +4858,7 @@ export const AppMovilPage: React.FC = () => {
       }).catch(() => {});
 
       toast.warning('Avería guardada en la base de datos local. Se enviará al taller al tener señal.');
-      setFormIncidente({ titulo: '', descripcion: '', urgencia: 'MEDIA', odometroKm: '' });
+      setFormIncidente({ titulo: '', descripcion: '', urgencia: 'MEDIA', odometroKm: '', fotoUrl: '' });
     }
   };
 
@@ -3993,12 +4891,13 @@ export const AppMovilPage: React.FC = () => {
     }
   };
 
-  const handleAtenderIncidenteTaller = async (incidenteId: number, nuevoEstado: string, solucion?: string, costo?: number) => {
+  const handleAtenderIncidenteTaller = async (incidenteId: number, nuevoEstado: string, solucion?: string, costo?: number, fotoSolucionUrl?: string) => {
     try {
       const res = await mantenimientoApi.actualizarEstadoIncidente(incidenteId, {
         estado: nuevoEstado,
         solucionAplicada: solucion,
         costoTotalUSD: costo,
+        fotoSolucionUrl: fotoSolucionUrl || undefined,
       });
       toast.success(res.message || 'Estado de incidente actualizado');
       cargarDatosTaller();
@@ -4070,7 +4969,7 @@ export const AppMovilPage: React.FC = () => {
   const cambiarFechaLogistica = (deltaDias: number) => {
     const d = new Date(fechaLogistica + 'T00:00:00');
     d.setDate(d.getDate() + deltaDias);
-    const nueva = d.toISOString().split('T')[0];
+    const nueva = formatFechaLocalYMD(d);
     setFechaLogistica(nueva);
     cargarDatosLogisticaAdmin(nueva);
   };
@@ -4286,7 +5185,7 @@ export const AppMovilPage: React.FC = () => {
     setCargandoCombustible(true);
     try {
       const camionIdParam = dispositivo?.camionId || undefined;
-      const hist = await combustibleApi.getHistorial('GASOIL', camionIdParam, 20);
+      const hist = await combustibleApi.getHistorial(undefined, camionIdParam, 30);
       setHistorialCombustible(Array.isArray(hist) ? hist : []);
     } catch {
       console.warn('No se pudo cargar historial de combustible.');
@@ -4310,16 +5209,20 @@ export const AppMovilPage: React.FC = () => {
       return;
     }
     setGuardandoCombustible(true);
-    const origenTexto = formCombustible.origen === 'MATERA' ? 'LA MATERA (Tanque Interno)' : 'BOMBA COMERCIAL';
+    const origenTexto = formCombustible.origen === 'PATIO_INTERNO' ? 'TANQUE INTERNO (Patio)' : 'BOMBA COMERCIAL';
     const tipoComb: 'GASOIL' | 'GASOLINA' = formCombustible.tipoCombustible === 'GASOLINA' ? 'GASOLINA' : 'GASOIL';
     try {
       const obsFinal = `[ORIGEN: ${origenTexto}] ${
         formCombustible.observaciones ? '- ' + formCombustible.observaciones.trim() : ''
       }${formCombustible.fotoComprobante ? ' [COMPROBANTE ADJUNTO]' : ''}`;
 
+      const origenApi = formCombustible.origen === 'PATIO_INTERNO' ? 'TANQUE_INTERNO' : 'BOMBA_EXTERNA';
       const res = await combustibleApi.registrarDespacho({
         camionId: camionIdFinal,
         tipoCombustible: tipoComb,
+        origenCombustible: origenApi,
+        estacion: origenApi === 'BOMBA_EXTERNA' ? origenTexto : undefined,
+        fotoUrl: formCombustible.fotoComprobante || undefined,
         litros: lts,
         odometroKm: formCombustible.odometroKm ? Number(formCombustible.odometroKm) : undefined,
         fecha: hoyStr,
@@ -4484,13 +5387,24 @@ export const AppMovilPage: React.FC = () => {
       toast.error('Selecciona la cisterna / camión para el despacho');
       return;
     }
-    const filasValidas = (modalNuevoDespachoSalida.filas || []).filter(
-      (f) => Number(f.litros) > 0 && Number(f.companiaId) > 0
-    );
-    if (filasValidas.length === 0) {
-      toast.error('Debes agregar al menos un destino con litros válidos');
+    const filas = modalNuevoDespachoSalida.filas || [];
+    if (filas.length === 0) {
+      toast.error('Debes agregar al menos un destino con compañía y litros válidos');
       return;
     }
+    for (let i = 0; i < filas.length; i++) {
+      const f = filas[i];
+      const compMatch = companiasReceptoria.find((c) => Number(c.id) === Number(f.companiaId) && Boolean(String(c.nombre || '').trim()));
+      if (!Number(f.companiaId) || Number(f.companiaId) <= 0 || (companiasReceptoria.length > 0 && !compMatch)) {
+        toast.error(`Destino #${i + 1}: no se puede agregar una salida sin seleccionar el nombre de la compañía.`);
+        return;
+      }
+      if (!Number(f.litros) || Number(f.litros) <= 0) {
+        toast.error(`Destino #${i + 1}: debes ingresar litros mayores a 0.`);
+        return;
+      }
+    }
+    const filasValidas = filas;
 
     try {
       for (const f of filasValidas) {
@@ -4686,6 +5600,7 @@ export const AppMovilPage: React.FC = () => {
     try {
       const res = await authApi.vincularDispositivo({
         codigo: clean,
+        deviceId: 'PWA Web Móvil',
         deviceInfo: `${navigator.userAgent} (${navigator.platform})`,
       });
 
@@ -4732,6 +5647,7 @@ export const AppMovilPage: React.FC = () => {
 
       setDispositivo(dispData);
       localStorage.setItem('movil_device_info', JSON.stringify(dispData));
+      registrarAccesoApp('PWA_MOVIL', 'LOGIN').catch(() => {});
 
       // Sincronizar Zustand auth store
       useAuthStore.setState({
@@ -4799,6 +5715,7 @@ export const AppMovilPage: React.FC = () => {
       const res = await authApi.login({
         username: loginUsername.trim(),
         password: loginPassword,
+        esMovil: true,
       });
 
       localStorage.setItem(AUTH_TOKEN_KEY, res.token);
@@ -4863,6 +5780,7 @@ export const AppMovilPage: React.FC = () => {
 
       setDispositivo(dispData);
       localStorage.setItem('movil_device_info', JSON.stringify(dispData));
+      registrarAccesoApp('PWA_MOVIL', 'LOGIN').catch(() => {});
 
       // Sincronizar Zustand auth store
       useAuthStore.setState({
@@ -5264,7 +6182,13 @@ export const AppMovilPage: React.FC = () => {
       })
       .forEach((c) => {
         const fId = Number(c.fincaId || 0);
-        const idxExist = lista.findIndex((p) => Number(p.fincaId) === fId);
+        const cTipo = String(c.tipoLeche || 'VACA').toUpperCase();
+        const idxExist = lista.findIndex((p) => {
+          if (Number(p.fincaId) !== fId) return false;
+          const pLts = Number(p.litros || 0);
+          const pTipo = String(p.tipoLeche || 'VACA').toUpperCase();
+          return pLts === 0 || pTipo === cTipo;
+        });
         if (idxExist >= 0) {
           if (!c.synced || Number(lista[idxExist].litros) === 0) {
             lista[idxExist] = {
@@ -5340,13 +6264,16 @@ export const AppMovilPage: React.FC = () => {
     }
 
     // Si aún no hay fincas asignadas, buscar en planificaciones del chofer guardadas offline
+    // Prioridad: 1) vinculada al ticket, 2) fecha exacta del ticket, 3) última planificación del chofer (evita que al cambiar fecha desaparezcan las fincas)
     if (fincasRuta.length === 0) {
       const fViajeStr = (viajeActivo.fecha || '').split('T')[0];
-      const plan = (planificaciones || []).find(
-        (p) =>
-          (p.controlRutaId && p.controlRutaId === viajeActivo.id) ||
-          (p.conductorId === viajeActivo.usuarioId && (p.fecha || '').split('T')[0] === fViajeStr)
-      );
+      const plansList = planificaciones || [];
+      const plan =
+        plansList.find((p) => p.controlRutaId && p.controlRutaId === viajeActivo.id) ||
+        plansList.find(
+          (p) => p.conductorId === viajeActivo.usuarioId && (p.fecha || '').split('T')[0] === fViajeStr
+        ) ||
+        plansList.find((p) => p.conductorId === viajeActivo.usuarioId);
       if (plan) {
         const idsPlan = getFincasIdsDePlan(plan);
         if (idsPlan.length > 0) {
@@ -5428,32 +6355,19 @@ export const AppMovilPage: React.FC = () => {
     }
 
     return fincasRuta
-      .map((f) => {
+      .flatMap((f) => {
         const paradasDeFinca = todasLasParadas.filter((p) =>
           (Number(p.fincaId) > 0 && Number(p.fincaId) === f.id) ||
           (p.fincaNombre && f.nombre && p.fincaNombre.trim().toLowerCase() === f.nombre.trim().toLowerCase())
         );
-        // Cargas locales que pertenezcan a este viaje (se usan siempre que estén pendientes o si la parada aún tiene 0 L)
-        const cargaLocal = cargas.find((c) => {
+        // Cargas locales que pertenezcan a este viaje (puede haber VACA y BUFALA para la misma finca)
+        const cargasDeFinca = cargas.filter((c) => {
           const cTicket = ticketsLocales.resolverId(Number(c.serverTicketId || 0)) || Number(c.serverTicketId || 0);
           return (
             Number(c.fincaId) === f.id &&
             (!c.serverTicketId || cTicket === idTicketActual || Number(c.serverTicketId) === Number(viajeActivo.id))
           );
         });
-
-        const ltsParadas = paradasDeFinca.reduce((acc, p) => Math.max(acc, Number(p.litros) || 0), 0);
-        let lts = 0;
-        if (cargaLocal && (!cargaLocal.synced || ltsParadas === 0) && Number(cargaLocal.litros) > 0) {
-          lts = Number(cargaLocal.litros);
-        } else if (ltsParadas > 0) {
-          lts = ltsParadas;
-        }
-
-        // Revisar recolecciones de hoy por OTRO camión o ticket
-        const recOtro = recoleccionesHoy.find(
-          (r: any) => Number(r.fincaId) === f.id && Number(r.controlRutaId) !== Number(viajeActivo.id)
-        );
 
         // Revisar solicitud de emergencia
         const solicAprobada = solicitudesExtraordinarias.find(
@@ -5463,60 +6377,143 @@ export const AppMovilPage: React.FC = () => {
           (s: any) => Number(s.fincaId) === f.id && s.estado === 'PENDIENTE'
         );
 
-        // REGLA UNIFICADA (Habituales y Alternas):
-        // Si ya la recogió otro chofer/ticket y NO hay solicitud de emergencia aprobada,
-        // siempre se muestra en la lista con el aviso "LA FINCA X YA FUE RECOGIDA POR EL CHOFER X" en solo lectura.
-        const recogidaPorOtro = Boolean(recOtro && Number(recOtro.litros || 0) > 0 && !solicAprobada && lts === 0);
-        const soloLectura = recogidaPorOtro;
+        // REGLA 3: Solo bloquea en modo "solo lectura" si OTRO chofer ya la recolectó hoy
+        // y el ticket de ese primer chofer AÚN SIGUE ABIERTO (al enviarlo/cerrarlo se libera automáticamente).
+        const recOtro = buscarBloqueoOtroChoferAbierto(recoleccionesHoy, {
+          fincaId: f.id,
+          choferEfectivoId: Number(choferEfectivoId || 0),
+          ticketActualId: Number(viajeActivo.id || 0),
+          solicitudAprobada: Boolean(solicAprobada),
+        });
+        const turnoPrevioInfo = !recOtro
+          ? buscarTurnoPrevioNoBloqueante(recoleccionesHoy, {
+              fincaId: f.id,
+              ticketActualId: Number(viajeActivo.id || 0),
+            })
+          : null;
 
-        const esRec = lts > 0 || (recogidaPorOtro && Number(recOtro.litros) > 0);
-        const ltsFinal = lts > 0 ? lts : (recogidaPorOtro ? Number(recOtro.litros) : 0);
+        const construirTarjeta = (
+          tipoClave: string | null,
+          paradasGrupo: any[],
+          cargaGrupo: any | undefined
+        ) => {
+          const ltsParadas = paradasGrupo.reduce((acc, p) => acc + (Number(p.litros) || 0), 0);
+          let lts = 0;
+          if (cargaGrupo && (!cargaGrupo.synced || ltsParadas === 0) && Number(cargaGrupo.litros) > 0) {
+            lts = Number(cargaGrupo.litros);
+          } else if (ltsParadas > 0) {
+            lts = ltsParadas;
+          }
 
-        const paradaConLitros = paradasDeFinca.filter((p) => (Number(p.litros) || 0) > 0);
-        const parada = paradaConLitros.length > 0 
-          ? paradaConLitros[paradaConLitros.length - 1] 
-          : (paradasDeFinca.length > 0 ? paradasDeFinca[paradasDeFinca.length - 1] : null);
+          const recogidaPorOtro = Boolean(recOtro && Number(recOtro.litros || 0) > 0 && !solicAprobada && lts === 0);
+          const soloLectura = recogidaPorOtro;
 
-        const esAcida = cargaLocal ? Boolean(cargaLocal.esAcida) : Boolean(parada?.esAcida || (parada as any)?.EsAcida || recOtro?.esAcida);
-        const esDiferido = cargaLocal 
-          ? Boolean((cargaLocal as any).esDiferido) 
-          : Boolean(parada?.esDiferido || (parada as any)?.EsDiferido);
-        const litrosDiferidos = cargaLocal 
-          ? Number((cargaLocal as any).litrosDiferidos || 0) 
-          : Number(parada?.litrosOriginales || (parada as any)?.LitrosOriginales || 0);
-        const tipoLeche = (cargaLocal?.tipoLeche || parada?.tipoLeche || (parada as any)?.TipoLeche || recOtro?.tipoLeche || (f as any).tipoLeche || 'VACA').toUpperCase();
-        const horaRecogida = cargaLocal?.hora || (parada ? (parada.hora || (parada as any).createdAt || (parada as any).CreatedAt) : (recOtro?.createdAt ? new Date(recOtro.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : null));
+          const esRec = lts > 0 || (recogidaPorOtro && Number(recOtro?.litros || 0) > 0);
+          const ltsFinal = lts > 0 ? lts : (recogidaPorOtro ? Number(recOtro?.litros || 0) : 0);
 
-        const fotoRecibo =
-          cargaLocal?.fotoRecibo ||
-          parada?.fotoRecibo ||
-          parada?.fotoComprobante ||
-          (parada as any)?.FotoComprobante ||
-          recOtro?.fotoComprobante ||
-          recOtro?.FotoComprobante ||
-          undefined;
+          const paradaConLitros = paradasGrupo.filter((p) => (Number(p.litros) || 0) > 0);
+          const parada = paradaConLitros.length > 0
+            ? paradaConLitros[paradaConLitros.length - 1]
+            : (paradasGrupo.length > 0 ? paradasGrupo[paradasGrupo.length - 1] : null);
 
-        return {
-          ...f,
-          recolectada: esRec,
-          parada: esRec && !recogidaPorOtro ? parada : null,
-          litrosRecolectados: ltsFinal,
-          fotoRecibo,
-          fotoComprobante: fotoRecibo,
-          esAcida,
-          esDiferido,
-          litrosDiferidos,
-          tipoLeche,
-          horaRecogida,
-          recogidaPorOtro,
-          soloLectura,
-          otroConductorNombre: recOtro?.conductorNombre,
-          otroCamionPlaca: recOtro?.camionPlaca,
-          otroTicketCodigo: recOtro?.ticketCodigo || recOtro?.controlRutaId,
-          solicAprobada: Boolean(solicAprobada),
-          solicPendiente: Boolean(solicPendiente),
-          recOtro,
+          const esAcida = cargaGrupo ? Boolean(cargaGrupo.esAcida) : Boolean(parada?.esAcida || (parada as any)?.EsAcida || recOtro?.esAcida);
+          const esDiferido = cargaGrupo
+            ? Boolean((cargaGrupo as any).esDiferido)
+            : Boolean(parada?.esDiferido || (parada as any)?.EsDiferido);
+          const litrosDiferidos = cargaGrupo
+            ? Number((cargaGrupo as any).litrosDiferidos || 0)
+            : Number(parada?.litrosOriginales || (parada as any)?.LitrosOriginales || 0);
+          const tipoLeche = (
+            tipoClave ||
+            cargaGrupo?.tipoLeche ||
+            parada?.tipoLeche ||
+            (parada as any)?.TipoLeche ||
+            recOtro?.tipoLeche ||
+            (f as any).tipoLeche ||
+            'VACA'
+          ).toUpperCase();
+          const horaRecogida = cargaGrupo?.hora || (parada ? (parada.hora || (parada as any).createdAt || (parada as any).CreatedAt) : (recOtro?.createdAt ? new Date(recOtro.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : null));
+
+          const fotoRecibo =
+            cargaGrupo?.fotoRecibo ||
+            parada?.fotoRecibo ||
+            parada?.fotoComprobante ||
+            (parada as any)?.FotoComprobante ||
+            (recOtro as any)?.fotoComprobante ||
+            (recOtro as any)?.FotoComprobante ||
+            undefined;
+
+          return {
+            ...f,
+            cardKey: tipoClave ? `${f.id}-${tipoClave}` : String(f.id),
+            recolectada: esRec,
+            parada: esRec && !recogidaPorOtro ? parada : null,
+            litrosRecolectados: ltsFinal,
+            fotoRecibo,
+            fotoComprobante: fotoRecibo,
+            esAcida,
+            esDiferido,
+            litrosDiferidos,
+            tipoLeche,
+            horaRecogida,
+            recogidaPorOtro,
+            soloLectura,
+            otroConductorNombre: recOtro?.conductorNombre,
+            otroCamionPlaca: recOtro?.camionPlaca,
+            otroTicketCodigo: recOtro?.ticketCodigo || recOtro?.controlRutaId,
+            solicAprobada: Boolean(solicAprobada),
+            solicPendiente: Boolean(solicPendiente),
+            recOtro,
+            turnoPrevioInfo,
+          };
         };
+
+        // Si esta finca tiene múltiples paradas con litros en el mismo ticket (ej. VACA + BUFALA o Normal + Ácida / duplicado),
+        // mostrar 1 tarjeta independiente por cada parada real para poder editar o eliminar exactamente la deseada.
+        const paradasConLitrosFinca = paradasDeFinca.filter((p) => (Number(p.litros) || 0) > 0);
+        if (paradasConLitrosFinca.length > 1) {
+          return paradasConLitrosFinca.map((pItem, pIdx) => {
+            const pTipo = String(pItem.tipoLeche || (pItem as any).TipoLeche || 'VACA').toUpperCase();
+            const cMatch = cargasDeFinca.find(
+              (c) =>
+                (pItem.localId && c.localId === pItem.localId) ||
+                (String(c.tipoLeche || 'VACA').toUpperCase() === pTipo && Boolean(c.esAcida) === Boolean(pItem.esAcida))
+            );
+            const card = construirTarjeta(pTipo, [pItem], cMatch);
+            return {
+              ...card,
+              cardKey: `${f.id}-p-${pItem.id || pItem.localId || pIdx}`,
+            };
+          });
+        }
+
+        // Detectar si esta finca tiene múltiples tipos de leche recolectados en el mismo ticket (ej. VACA + BUFALA)
+        const tiposConLitros = new Set<string>();
+        paradasDeFinca.forEach((p) => {
+          if ((Number(p.litros) || 0) > 0) {
+            tiposConLitros.add(String(p.tipoLeche || (p as any).TipoLeche || 'VACA').toUpperCase());
+          }
+        });
+        cargasDeFinca.forEach((c) => {
+          if ((Number(c.litros) || 0) > 0) {
+            tiposConLitros.add(String(c.tipoLeche || 'VACA').toUpperCase());
+          }
+        });
+
+        if (tiposConLitros.size > 1) {
+          return Array.from(tiposConLitros).map((tipoKey) => {
+            const pGrupo = paradasDeFinca.filter(
+              (p) => (Number(p.litros) || 0) > 0 && String(p.tipoLeche || (p as any).TipoLeche || 'VACA').toUpperCase() === tipoKey
+            );
+            const cGrupo = cargasDeFinca.find(
+              (c) => String(c.tipoLeche || 'VACA').toUpperCase() === tipoKey
+            );
+            return construirTarjeta(tipoKey, pGrupo, cGrupo);
+          });
+        }
+
+        const tipoUnico = tiposConLitros.size === 1 ? Array.from(tiposConLitros)[0] : null;
+        return [construirTarjeta(tipoUnico, paradasDeFinca, cargasDeFinca[0])];
       })
       .filter((x): x is NonNullable<typeof x> => x !== null)
       .sort((a, b) => {
@@ -5526,26 +6523,12 @@ export const AppMovilPage: React.FC = () => {
       if (recA && !recB) return -1;
       if (!recA && recB) return 1;
 
-      // 2. Entre las recolectadas: Ordenar por FECHA Y HORA DE REGISTRO DE LECHE (más reciente arriba)
+      // 2. Entre las recolectadas: Orden cronológico exacto en que se recogieron (1ra, 2da, 3ra...)
       if (recA && recB) {
-        const timeA = new Date(
-          (a.parada as any)?.modifiedAt ||
-          (a.parada as any)?.createdAt ||
-          (a.parada as any)?.CreatedAt ||
-          (a.parada as any)?.fecha ||
-          a.horaRecogida ||
-          0
-        ).getTime();
-        const timeB = new Date(
-          (b.parada as any)?.modifiedAt ||
-          (b.parada as any)?.createdAt ||
-          (b.parada as any)?.CreatedAt ||
-          (b.parada as any)?.fecha ||
-          b.horaRecogida ||
-          0
-        ).getTime();
-        if (timeA !== timeB) return timeB - timeA;
-        return (Number(b.parada?.id) || 0) - (Number(a.parada?.id) || 0);
+        const timeA = a.parada ? getTimestampParada(a.parada) : new Date(a.horaRecogida || 0).getTime();
+        const timeB = b.parada ? getTimestampParada(b.parada) : new Date(b.horaRecogida || 0).getTime();
+        if (timeA !== timeB) return timeA - timeB;
+        return (Number(a.parada?.id) || 0) - (Number(b.parada?.id) || 0);
       }
 
       // 3. Las pendientes por orden alfabético
@@ -5606,16 +6589,50 @@ export const AppMovilPage: React.FC = () => {
   }, [notificaciones]);
 
   const fincasFiltradas = useMemo(() => {
+    // Excluir fincas ya recolectadas EN ESTE TICKET ACTIVO (en otros tickets sí siguen disponibles)
+    const tiposPorFincaEnTicket = new Map<number, Set<string>>();
+    const ticketIdActivo = Number(viajeActivo?.id || 0);
+    if (ticketIdActivo !== 0) {
+      (paradasViajeActivo || []).forEach((p: any) => {
+        const fId = Number(p.fincaId ?? p.FincaId ?? 0);
+        const lts = Number(p.litros ?? p.Litros ?? 0);
+        if (fId > 0 && lts > 0) {
+          const tipo = String(p.tipoLeche || p.TipoLeche || 'VACA').toUpperCase().includes('BUFAL') ? 'BUFALA' : 'VACA';
+          if (!tiposPorFincaEnTicket.has(fId)) tiposPorFincaEnTicket.set(fId, new Set());
+          tiposPorFincaEnTicket.get(fId)!.add(tipo);
+        }
+      });
+      (cargas || []).forEach((c) => {
+        const cTicket = ticketsLocales.resolverId(Number(c.serverTicketId || 0)) || Number(c.serverTicketId || 0);
+        const fId = Number(c.fincaId || 0);
+        if (fId > 0 && Number(c.litros || 0) > 0 && cTicket === ticketIdActivo) {
+          const tipo = String(c.tipoLeche || 'VACA').toUpperCase().includes('BUFAL') ? 'BUFALA' : 'VACA';
+          if (!tiposPorFincaEnTicket.has(fId)) tiposPorFincaEnTicket.set(fId, new Set());
+          tiposPorFincaEnTicket.get(fId)!.add(tipo);
+        }
+      });
+    }
+
+    const fincaYaCompletaEnTicket = (f: FincaDto): boolean => {
+      const tipos = tiposPorFincaEnTicket.get(Number(f.id));
+      if (!tipos || tipos.size === 0) return false;
+      const esDual = tieneModuloBufala && (Boolean((f as any).tieneDosTiposLeche) || String(f.tipoLeche || '').toUpperCase() === 'AMBOS');
+      if (esDual) return tipos.has('VACA') && tipos.has('BUFALA');
+      return true;
+    };
+
     // Modo Híbrido: Si hay fincas asignadas en la ruta, se presentan ordenadas al inicio con prioridad,
     // pero el chofer mantiene acceso completo a todo el catálogo de fincas para poder agregar paradas extra.
     const idsRuta = new Set(fincasDeMiRuta.map((f) => f.id));
-    let base = [...fincas].sort((a, b) => {
-      const aEnRuta = idsRuta.has(a.id);
-      const bEnRuta = idsRuta.has(b.id);
-      if (aEnRuta && !bEnRuta) return -1;
-      if (!aEnRuta && bEnRuta) return 1;
-      return a.nombre.localeCompare(b.nombre);
-    });
+    let base = fincas
+      .filter((f) => !fincaYaCompletaEnTicket(f))
+      .sort((a, b) => {
+        const aEnRuta = idsRuta.has(a.id);
+        const bEnRuta = idsRuta.has(b.id);
+        if (aEnRuta && !bEnRuta) return -1;
+        if (!aEnRuta && bEnRuta) return 1;
+        return a.nombre.localeCompare(b.nombre);
+      });
 
     if (busquedaFinca.trim()) {
       const term = busquedaFinca.toLowerCase();
@@ -5627,7 +6644,7 @@ export const AppMovilPage: React.FC = () => {
     }
 
     return base;
-  }, [fincas, fincasDeMiRuta, busquedaFinca]);
+  }, [fincas, fincasDeMiRuta, busquedaFinca, viajeActivo?.id, paradasViajeActivo, cargas, tieneModuloBufala]);
 
   // Filtro de circuito en pestaña Recolección
   const [filtroCircuito, setFiltroCircuito] = useState<'todas' | 'pendientes' | 'recolectadas'>('todas');
@@ -5731,6 +6748,7 @@ export const AppMovilPage: React.FC = () => {
       return [
         { key: 'admin_envivo' as TabMovil, label: 'En Vivo', icon: 'fa-tower-broadcast', color: '#2563eb', bg: '#eff6ff' },
         { key: 'admin_logistica' as TabMovil, label: 'Logística', icon: 'fa-route', color: '#0284c7', bg: '#f0f9ff' },
+        { key: 'admin_gestion' as TabMovil, label: 'Gestión', icon: 'fa-briefcase', color: '#059669', bg: '#ecfdf5' },
         { key: 'reportes' as TabMovil, label: 'Reportes', icon: 'fa-chart-pie', color: '#7c3aed', bg: '#f5f3ff' },
         { key: 'perfil' as TabMovil, label: 'Perfil', icon: 'fa-user-gear', color: '#0f172a', bg: '#f1f5f9' },
       ];
@@ -5793,11 +6811,11 @@ export const AppMovilPage: React.FC = () => {
 
   // Abrir modal de carga preseleccionando una finca específica (o libre si es null)
   const abrirCargaParaFinca = (fincaItem: any) => {
-    setFincaFijadaParaModal(fincaItem || null);
     const fechaAUsar = viajeActivo?.fecha ? viajeActivo.fecha.split('T')[0] : hoyStr;
     const idTicketActual = ticketsLocales.resolverId(Number(viajeActivo?.id || 0)) || Number(viajeActivo?.id || 0);
 
     if (!fincaItem) {
+      setFincaFijadaParaModal(null);
       setFormCarga({
         fecha: fechaAUsar,
         fincaId: 0,
@@ -5815,17 +6833,36 @@ export const AppMovilPage: React.FC = () => {
       return;
     }
 
-    // 7.- Cargar los litros que ya se habían colocado en ESTE ticket (offline o servidor)
+    // 7.- Cargar los litros y metadatos de la parada exacta que se está modificando (sin mezclar con otras paradas de la misma finca)
+    const paradaExacta = fincaItem.parada || null;
+    const paradaServidor =
+      (paradaExacta && Number(paradaExacta.id || 0) > 0 && Number(paradaExacta.id || 0) < 1_000_000_000 && paradaExacta.origen !== 'Teléfono'
+        ? (paradasViajeActivo || []).find((p) => Number(p.id) === Number(paradaExacta.id)) || paradaExacta
+        : null) ||
+      (paradasViajeActivo || []).find((p) => Number(p.fincaId || p.FincaId) === Number(fincaItem.id) && Number(p.litros || p.Litros || 0) > 0);
+    const serverRutaIdDetectado =
+      paradaServidor && paradaServidor.origen !== 'Teléfono' && Number(paradaServidor.id || 0) > 0 && Number(paradaServidor.id || 0) < 1_000_000_000
+        ? Number(paradaServidor.id)
+        : 0;
+
+    setFincaFijadaParaModal({
+      ...fincaItem,
+      serverRutaId: serverRutaIdDetectado,
+      parada: paradaExacta || paradaServidor || fincaItem.parada || null,
+    });
+
     const cargaLocal = cargas.find((c) => {
       const cTicket = ticketsLocales.resolverId(Number(c.serverTicketId || 0)) || Number(c.serverTicketId || 0);
       return (
         Number(c.fincaId) === Number(fincaItem.id) &&
-        (!c.serverTicketId || cTicket === idTicketActual || Number(c.serverTicketId) === Number(viajeActivo?.id))
+        (!c.serverTicketId || cTicket === idTicketActual || Number(c.serverTicketId) === Number(viajeActivo?.id)) &&
+        (!paradaExacta?.tipoLeche || String(c.tipoLeche || 'VACA').toUpperCase() === String(paradaExacta.tipoLeche).toUpperCase())
       );
     });
-    const paradaServidor = (paradasViajeActivo || []).find((p) => Number(p.fincaId || p.FincaId) === Number(fincaItem.id));
     let ltsPrevios = '';
-    if (cargaLocal && Number(cargaLocal.litros) > 0) {
+    if (paradaExacta && Number(paradaExacta.litros || 0) > 0) {
+      ltsPrevios = String(paradaExacta.litros);
+    } else if (cargaLocal && Number(cargaLocal.litros) > 0) {
       ltsPrevios = String(cargaLocal.litros);
     } else if (fincaItem.litrosRecolectados && Number(fincaItem.litrosRecolectados) > 0) {
       ltsPrevios = String(fincaItem.litrosRecolectados);
@@ -5835,21 +6872,21 @@ export const AppMovilPage: React.FC = () => {
 
     const permisosTipo = getPermisosTipoLecheFinca(fincaItem);
     setFormCarga((prev) => {
-      const esDiferidoPrev = Boolean(cargaLocal?.esDiferido ?? fincaItem.parada?.esDiferido ?? prev.esDiferido);
+      const esDiferidoPrev = Boolean(paradaExacta?.esDiferido ?? cargaLocal?.esDiferido ?? prev.esDiferido);
       const ltsDiferirPrev = cargaLocal?.litrosDiferir ? String(cargaLocal.litrosDiferir) : (esDiferidoPrev ? ltsPrevios : '');
-      const tipoPrev = cargaLocal?.tipoLeche || fincaItem.parada?.tipoLeche || permisosTipo.defaultTipo;
+      const tipoPrev = paradaExacta?.tipoLeche || cargaLocal?.tipoLeche || permisosTipo.defaultTipo;
       return {
         ...prev,
         fecha: fechaAUsar,
         fincaId: Number(fincaItem.id),
         litros: ltsPrevios,
         tipoLeche: permisosTipo.esDual ? tipoPrev : permisosTipo.defaultTipo,
-        esAcida: Boolean(cargaLocal?.esAcida ?? fincaItem.parada?.esAcida ?? prev.esAcida),
+        esAcida: Boolean(paradaExacta ? paradaExacta.esAcida : (cargaLocal?.esAcida ?? fincaItem.esAcida ?? false)),
         esDiferido: esDiferidoPrev,
         litrosDiferir: ltsDiferirPrev,
-        temperatura: cargaLocal?.temperatura ? String(cargaLocal.temperatura) : '',
-        observacion: cargaLocal?.observacion || '',
-        fotoRecibo: cargaLocal?.fotoRecibo || paradaServidor?.fotoComprobante || (paradaServidor as any)?.FotoComprobante || fincaItem.fotoRecibo || fincaItem.fotoComprobante || '',
+        temperatura: paradaExacta?.temperatura ? String(paradaExacta.temperatura) : (cargaLocal?.temperatura ? String(cargaLocal.temperatura) : ''),
+        observacion: paradaServidor?.observacion || (paradaServidor as any)?.Observacion || cargaLocal?.observacion || '',
+        fotoRecibo: paradaExacta?.fotoRecibo || cargaLocal?.fotoRecibo || paradaServidor?.fotoComprobante || (paradaServidor as any)?.FotoComprobante || fincaItem.fotoRecibo || fincaItem.fotoComprobante || '',
         fotosEvidencia: (cargaLocal as any)?.fotosEvidencia || parseFotosEvidencia((paradaServidor as any)?.fotosEvidenciaJson || (paradaServidor as any)?.FotosEvidenciaJson),
       };
     });
@@ -5864,9 +6901,152 @@ export const AppMovilPage: React.FC = () => {
       toast.error('Selecciona una finca de la lista');
       return;
     }
+    const fincaGuardarObj = fincas.find((f) => f.id === Number(formCarga.fincaId)) || fincaFijadaParaModal;
+    const fincaGuardarTieneCoords = fincaTieneCoordenadasPwa(fincaGuardarObj);
+    if (fincaGuardarTieneCoords) {
+      const gpsOk = await exigirGpsActivoChofer();
+      if (!gpsOk) return;
+    }
     const litrosNum = Number(formCarga.litros);
     if (!litrosNum || litrosNum <= 0) {
       toast.error('Ingresa una cantidad válida de litros');
+      return;
+    }
+
+    // Si hay foto del recibo y el usuario cambió los litros después de la lectura IA, volver a confirmar discrepancia
+    let ocrFinalParaGuardar = ocrReciboResultado;
+    if (formCarga.fotoRecibo && ocrReciboResultado?.litrosDetectados && ocrReciboResultado.litrosDetectados > 0) {
+      const coincideAhora = Math.abs(ocrReciboResultado.litrosDetectados - litrosNum) <= 0.5;
+      if (coincideAhora) {
+        ocrFinalParaGuardar = {
+          ...ocrReciboResultado,
+          estado: 'COINCIDE',
+          confirmadoManual: true,
+        };
+      } else if (!ocrReciboResultado.confirmadoManual || ocrReciboResultado.estado === 'COINCIDE') {
+        const resConf = await Swal.fire({
+          icon: 'warning',
+          title: '⚠️ Confirma los litros vs el recibo',
+          text: `Escribiste ${litrosNum.toLocaleString('es-VE')} L pero el recibo leído indica ${Number(ocrReciboResultado.litrosDetectados).toLocaleString('es-VE')} L. ¿Cómo deseas continuar?`,
+          showDenyButton: true,
+          showCancelButton: true,
+          confirmButtonText: `Usar ${ocrReciboResultado.litrosDetectados} L`,
+          denyButtonText: `Confirmar ${litrosNum} L igual`,
+          cancelButtonText: 'Cancelar',
+          confirmButtonColor: '#059669',
+          denyButtonColor: '#d97706',
+        });
+        if (resConf.isConfirmed) {
+          setFormCarga((prev) => ({ ...prev, litros: String(ocrReciboResultado.litrosDetectados) }));
+          setOcrReciboResultado({ ...ocrReciboResultado, estado: 'COINCIDE', confirmadoManual: true });
+          toast.info(`Litros ajustados a ${ocrReciboResultado.litrosDetectados} L. Presiona Guardar para confirmar.`);
+          return;
+        }
+        if (resConf.isDenied) {
+          ocrFinalParaGuardar = {
+            ...ocrReciboResultado,
+            estado: 'DISCREPANCIA',
+            mensaje: `Ingresado ${litrosNum} L vs Recibo IA ${ocrReciboResultado.litrosDetectados} L.`,
+            confirmadoManual: true,
+          };
+          setOcrReciboResultado(ocrFinalParaGuardar);
+        } else {
+          return;
+        }
+      }
+    }
+
+    const fechaAUsarPre = (viajeActivo?.fecha ? viajeActivo.fecha.split('T')[0] : (formCarga.fecha || hoyStr)).split('T')[0];
+    const rawTicketPre = viajeActivo?.id || viajeSeleccionadoId || (viajesChofer.length > 0 ? viajesChofer[0].id : 0);
+    const ticketIdPre = ticketsLocales.resolverId(rawTicketPre) || rawTicketPre;
+
+    // Validación estricta de tipo de leche por finca y exclusión en finca Dual dentro del mismo ticket
+    const fObjGuardar = fincas.find((f) => Number(f.id) === Number(formCarga.fincaId));
+    const esEdicionCargaPre = Boolean(fincaFijadaParaModal?.parada?.id);
+    const tiposUsadosGuardar: string[] = [];
+    (paradasViajeActivo || []).forEach((p: any) => {
+      if (Number(p.fincaId || p.FincaId) === Number(formCarga.fincaId) && Number(p.litros || p.Litros || 0) > 0) {
+        tiposUsadosGuardar.push(String(p.tipoLeche || p.TipoLeche || 'VACA'));
+      }
+    });
+    (cargas || []).forEach((c) => {
+      const cTk = ticketsLocales.resolverId(Number(c.serverTicketId || 0)) || Number(c.serverTicketId || 0);
+      const mismoTicket = !ticketIdPre || cTk === ticketIdPre || Number(c.serverTicketId || 0) === Number(rawTicketPre);
+      if (mismoTicket && Number(c.fincaId) === Number(formCarga.fincaId) && Number(c.litros || 0) > 0) {
+        tiposUsadosGuardar.push(String(c.tipoLeche || 'VACA'));
+      }
+    });
+    const estadoTlGuardar = getEstadoTipoLecheEnTicket(fObjGuardar, tiposUsadosGuardar, {
+      tieneModuloBufala,
+      tipoActualEdicion: esEdicionCargaPre
+        ? (String(fincaFijadaParaModal?.parada?.tipoLeche || formCarga.tipoLeche || 'VACA').toUpperCase().includes('BUFAL') ? 'BUFALA' : 'VACA')
+        : null,
+    });
+    const tipoGuardarNorm = String(formCarga.tipoLeche || 'VACA').toUpperCase().includes('BUFAL') ? 'BUFALA' : 'VACA';
+    if (!esEdicionCargaPre && estadoTlGuardar.ambosRegistrados) {
+      toast.error('Esta finca ya completó los tipos de leche permitidos en este ticket.');
+      return;
+    }
+    if ((tipoGuardarNorm === 'VACA' && !estadoTlGuardar.permiteVaca) || (tipoGuardarNorm === 'BUFALA' && !estadoTlGuardar.permiteBufala)) {
+      toast.error(
+        tipoGuardarNorm === 'VACA'
+          ? estadoTlGuardar.motivoBloqueoVaca || 'Esta finca no permite leche de Vaca en este ticket.'
+          : estadoTlGuardar.motivoBloqueoBufala || 'Esta finca no permite leche de Búfala en este ticket.'
+      );
+      return;
+    }
+
+    // REGLA 3: Si otro chofer ya recolectó esta finca hoy y su ticket sigue ABIERTO, bloquear (salvo Admin o solicitud aprobada)
+    if (!esAdminReal) {
+      const solicAprPre = solicitudesExtraordinarias.some(
+        (s: any) => Number(s.fincaId) === Number(formCarga.fincaId) && s.estado === 'APROBADA'
+      );
+      const bloqOtro = buscarBloqueoOtroChoferAbierto(recoleccionesHoy, {
+        fincaId: Number(formCarga.fincaId),
+        choferEfectivoId: Number(choferEfectivoId || 0),
+        ticketActualId: ticketIdPre,
+        solicitudAprobada: solicAprPre,
+      });
+      if (bloqOtro) {
+        Swal.fire({
+          icon: 'warning',
+          title: 'Finca en recolección por otro chofer',
+          text: `La finca ${bloqOtro.fincaNombre || ''} ya fue recolectada hoy por ${bloqOtro.conductorNombre || 'otro chofer'} (Ticket #${bloqOtro.ticketCodigo || bloqOtro.controlRutaId} aún ABIERTO). Ese bloqueo se mantiene hasta que el primer chofer cierre/envíe su ticket o tengas autorización extraordinaria.`,
+          confirmButtonColor: '#d97706',
+        });
+        return;
+      }
+    }
+
+    // REGLA 2: Misma finca puede recolectarse en mañana/tarde, pero NUNCA con los mismos litros exactos + tipo + acidez el mismo día
+    const registrosComparablesPwa = [
+      ...(recoleccionesHoy || []).map((r: any) => ({ ...r, fecha: fechaAUsarPre })),
+      ...(cargas || []).map((c) => ({
+        localId: c.localId,
+        fincaId: Number(c.fincaId),
+        fecha: c.fecha ? String(c.fecha).split('T')[0] : fechaAUsarPre,
+        litros: Number(c.litros || 0),
+        tipoLeche: c.tipoLeche,
+        esAcida: c.esAcida,
+        serverTicketId: ticketsLocales.resolverId(Number(c.serverTicketId || 0)) || Number(c.serverTicketId || 0),
+        conductorNombre: 'tu registro local',
+      })),
+    ];
+    const dupPwa = buscarDuplicadoDiarioFincaLitros(registrosComparablesPwa, {
+      fincaId: Number(formCarga.fincaId),
+      fecha: fechaAUsarPre,
+      litros: litrosNum,
+      tipoLeche: formCarga.tipoLeche,
+      esAcida: formCarga.esAcida,
+      excluirControlRutaIdMismaFinca: ticketIdPre,
+    });
+    if (dupPwa) {
+      Swal.fire({
+        icon: 'warning',
+        title: 'Duplicado bloqueado',
+        text: `Esta finca ya tiene un registro el ${fechaAUsarPre} con exactamente ${litrosNum.toLocaleString('es-VE')} L (${dupPwa.tipoDesc}) en ${dupPwa.ticketRef} (${dupPwa.choferNombre}). Puedes recolectar la misma finca en otro turno (mañana/tarde), pero nunca con los mismos litros exactos el mismo día.`,
+        confirmButtonColor: '#d97706',
+      });
       return;
     }
 
@@ -5880,9 +7060,9 @@ export const AppMovilPage: React.FC = () => {
       const rawTicketId = viajeActivo?.id || viajeSeleccionadoId || (viajesChofer.length > 0 ? viajesChofer[0].id : 0);
       const ticketIdEfectivo = ticketsLocales.resolverId(rawTicketId) || rawTicketId;
 
-      // Privacidad GPS: solo capturar ubicación si el módulo está activo y el ticket está ABIERTO
+      // Privacidad GPS: solo capturar ubicación si la finca TIENE coordenadas válidas, GPS obligatorio está activo y ticket ABIERTO
       const gpsCaptura =
-        tieneModuloMapaRutas && esTicketAbiertoGps(viajeActivo)
+        fincaTieneCoordenadasPwa(fincaSel) && gpsObligatorioEmpresa && esChoferReal && tieneModuloMapaRutas && esTicketAbiertoGps(viajeActivo)
           ? await capturarGpsSilencioso(2000)
           : null;
 
@@ -6007,16 +7187,30 @@ export const AppMovilPage: React.FC = () => {
         console.warn('Error guardando en IndexedDB (tolerante):', errDb);
       }
 
+      const editandoRutaServidorId = Number(
+        fincaFijadaParaModal?.serverRutaId ||
+          (fincaFijadaParaModal?.parada?.origen !== 'Teléfono' &&
+          Number(fincaFijadaParaModal?.parada?.id || 0) > 0 &&
+          Number(fincaFijadaParaModal?.parada?.id || 0) < 1_000_000_000
+            ? fincaFijadaParaModal?.parada?.id
+            : 0)
+      );
+
       const actualizarParadasYResumen = (origenParada: 'Servidor' | 'Teléfono') => {
         const tipoUpper = (formCarga.tipoLeche || 'VACA').toUpperCase();
         setParadasViajeActivo((prev) => {
           const list = Array.isArray(prev) ? [...prev] : [];
-          const idxP = list.findIndex((p) => {
-            if (Number(p.fincaId || p.FincaId) !== Number(formCarga.fincaId)) return false;
-            const pLitros = Number(p.litros ?? p.Litros ?? 0);
-            const pTipo = String(p.tipoLeche || p.TipoLeche || 'VACA').toUpperCase();
-            return pLitros === 0 || pTipo === tipoUpper;
-          });
+          let idxP = editandoRutaServidorId > 0
+            ? list.findIndex((p) => Number(p.id) === editandoRutaServidorId)
+            : -1;
+          if (idxP < 0) {
+            idxP = list.findIndex((p) => {
+              if (Number(p.fincaId || p.FincaId) !== Number(formCarga.fincaId)) return false;
+              const pLitros = Number(p.litros ?? p.Litros ?? 0);
+              const pTipo = String(p.tipoLeche || p.TipoLeche || 'VACA').toUpperCase();
+              return pLitros === 0 || pTipo === tipoUpper;
+            });
+          }
           if (idxP >= 0) {
             list[idxP] = {
               ...list[idxP],
@@ -6094,23 +7288,43 @@ export const AppMovilPage: React.FC = () => {
         syncEngine.marcarEnvioDirectoActivo(ticketIdEfectivo, Number(formCarga.fincaId), formCarga.tipoLeche, true);
         try {
           const obsLimpia = (formCarga.observacion || '').trim();
-          await operacionesApi.agregarFincaViaje(ticketIdEfectivo, {
-            choferId: choferEfectivoId || undefined,
-            fincaId: Number(formCarga.fincaId),
-            litros: litrosNum,
-            esAcida: formCarga.esAcida,
-            esDiferido: formCarga.esDiferido,
-            fecha: fechaAUsar,
-            hora: horaStr,
-            tipoLeche: formCarga.tipoLeche,
-            observacion: obsLimpia || undefined,
-            temperatura: formCarga.temperatura ? Number(formCarga.temperatura) : undefined,
-            fotoComprobante: formCarga.fotoRecibo && formCarga.fotoRecibo !== '[EN_INDEXEDDB]' ? formCarga.fotoRecibo : undefined,
-            fotosEvidenciaJson: formCarga.fotosEvidencia && formCarga.fotosEvidencia.length > 0 ? JSON.stringify(formCarga.fotosEvidencia) : undefined,
-            latitud: gpsCaptura?.latitud,
-            longitud: gpsCaptura?.longitud,
-            precisionMetros: gpsCaptura?.precisionMetros,
-          } as any);
+          const fotoPayload = formCarga.fotoRecibo && formCarga.fotoRecibo !== '[EN_INDEXEDDB]' ? formCarga.fotoRecibo : undefined;
+          const evPayload = formCarga.fotosEvidencia && formCarga.fotosEvidencia.length > 0 ? JSON.stringify(formCarga.fotosEvidencia) : undefined;
+          if (editandoRutaServidorId > 0) {
+            // EDICIÓN REAL EN SITIO (PUT /editar-movil): actualiza la fila existente y NUNCA duplica la finca al cambiar EsAcida/litros
+            await operacionesApi.editarFincaMovil(ticketIdEfectivo, editandoRutaServidorId, {
+              litros: litrosNum,
+              esAcida: formCarga.esAcida,
+              tipoLeche: formCarga.tipoLeche,
+              observacion: obsLimpia,
+              fotoComprobante: fotoPayload && fotoPayload.startsWith('data:image') ? fotoPayload : undefined,
+              fotosEvidenciaJson: evPayload,
+              ocrReciboEstado: formCarga.fotoRecibo ? ocrFinalParaGuardar?.estado || undefined : undefined,
+              ocrReciboLitrosDetectados: formCarga.fotoRecibo ? ocrFinalParaGuardar?.litrosDetectados ?? undefined : undefined,
+              ocrReciboMensaje: formCarga.fotoRecibo ? ocrFinalParaGuardar?.mensaje || undefined : undefined,
+            });
+          } else {
+            await operacionesApi.agregarFincaViaje(ticketIdEfectivo, {
+              choferId: choferEfectivoId || undefined,
+              fincaId: Number(formCarga.fincaId),
+              litros: litrosNum,
+              esAcida: formCarga.esAcida,
+              esDiferido: formCarga.esDiferido,
+              fecha: fechaAUsar,
+              hora: horaStr,
+              tipoLeche: formCarga.tipoLeche,
+              observacion: obsLimpia || undefined,
+              temperatura: formCarga.temperatura ? Number(formCarga.temperatura) : undefined,
+              fotoComprobante: fotoPayload,
+              fotosEvidenciaJson: evPayload,
+              ocrReciboEstado: formCarga.fotoRecibo ? ocrFinalParaGuardar?.estado || undefined : undefined,
+              ocrReciboLitrosDetectados: formCarga.fotoRecibo ? ocrFinalParaGuardar?.litrosDetectados ?? undefined : undefined,
+              ocrReciboMensaje: formCarga.fotoRecibo ? ocrFinalParaGuardar?.mensaje || undefined : undefined,
+              latitud: gpsCaptura?.latitud,
+              longitud: gpsCaptura?.longitud,
+              precisionMetros: gpsCaptura?.precisionMetros,
+            } as any);
+          }
           sincronizadoOnline = true;
 
           // Marcar como sincronizado en localStorage, IndexedDB y UI
@@ -6133,8 +7347,40 @@ export const AppMovilPage: React.FC = () => {
             detalle: `Envío directo en línea OK (hora=${horaStr}, gps=${gpsCaptura ? `${gpsCaptura.latitud.toFixed(5)},${gpsCaptura.longitud.toFixed(5)}` : 'SIN_GPS'})`,
           });
         } catch (errApi: any) {
-          console.warn('Error al enviar carga directamente al servidor, ya quedó respaldada en local:', errApi);
+          const statusApi = Number(errApi?.response?.status || 0);
           const errMsg = errApi?.response?.data?.message || errApi?.message || 'Error de conexión con la central';
+
+          // Si el servidor rechazó por regla de negocio (400/403/409: duplicado de litros, finca bloqueada por otro chofer, etc.),
+          // revertir el guardado local-first y mostrar la alerta sin dejar basura en cola offline.
+          if (statusApi === 400 || statusApi === 403 || statusApi === 409) {
+            setCargas((prev) => {
+              const revertidas = prev.filter((c) => c.localId !== localIdRef);
+              guardarCargasLocalSeguro(revertidas);
+              return revertidas;
+            });
+            setParadasViajeActivo((prev) =>
+              (Array.isArray(prev) ? prev : []).filter(
+                (p) => !(Number(p.fincaId || p.FincaId) === Number(formCarga.fincaId) && p.origen === 'Teléfono' && Number(p.litros || p.Litros) === litrosNum)
+              )
+            );
+            movilAuditLog.registrar({
+              tipo: 'SYNC_ERROR',
+              ticketId: ticketIdEfectivo,
+              fincaId: Number(formCarga.fincaId),
+              fincaNombre: fincaSel ? fincaSel.nombre : `Finca #${formCarga.fincaId}`,
+              litros: litrosNum,
+              detalle: `Rechazado por regla de negocio (${statusApi}): ${errMsg}`,
+            });
+            Swal.fire({
+              icon: 'warning',
+              title: 'Registro bloqueado',
+              text: errMsg,
+              confirmButtonColor: '#d97706',
+            });
+            return;
+          }
+
+          console.warn('Error al enviar carga directamente al servidor, ya quedó respaldada en local:', errApi);
           movilAuditLog.registrar({
             tipo: 'SYNC_ERROR',
             ticketId: ticketIdEfectivo,
@@ -6294,26 +7540,43 @@ export const AppMovilPage: React.FC = () => {
         }
       }
 
-      const totalCamion = ((viajeActivo as any)._litrosRecogidos || viajeActivo.totalLitrosFinca || viajeActivo.totalLitrosRecogidos || 0) > 0
-        ? ((viajeActivo as any)._litrosRecogidos || viajeActivo.totalLitrosFinca || viajeActivo.totalLitrosRecogidos)
-        : (fincasT || []).reduce((a: number, f: any) => a + Number(f.litros || f.Litros || 0), 0);
+      const cargasTicketPend = (cargas || []).filter((c: any) => {
+        if (c.synced || Number(c.litros || 0) <= 0) return false;
+        const cTk = ticketsLocales.resolverId(Number(c.serverTicketId || 0)) || Number(c.serverTicketId || 0);
+        const curTk = ticketsLocales.resolverId(Number(viajeActivo.id || 0)) || Number(viajeActivo.id || 0);
+        return !c.serverTicketId || cTk === curTk;
+      });
+      const fincasConLitros = (fincasT || []).filter((f: any) => Number(f.litros || f.Litros || 0) > 0);
+      const totalLtsFincas =
+        fincasConLitros.reduce((a: number, f: any) => a + Number(f.litros || f.Litros || 0), 0) +
+        cargasTicketPend.reduce((a: number, c: any) => a + Number(c.litros || 0), 0);
+      const cantFincasConLitros = fincasConLitros.length + cargasTicketPend.length;
+
+      if (cantFincasConLitros <= 0 || totalLtsFincas <= 0) {
+        await Swal.fire({
+          icon: 'warning',
+          title: 'Ticket sin fincas ni litros',
+          text: 'No se puede enviar a Receptoría un ticket sin fincas ni litros asociados. Registra al menos una finca con litros antes de despachar.',
+          confirmButtonText: 'Entendido',
+          confirmButtonColor: '#d97706',
+        });
+        return;
+      }
+
+      const totalCamion = totalLtsFincas;
       const yaAsignado = (viajeActivo as any)._litrosEntregados || (viajeActivo as any).litrosEntregadosCompania || viajeActivo.totalLitrosEntregados || 0;
     const faltante = Math.max(0, totalCamion - yaAsignado);
 
-    // Identificar compañía receptoría y transporte por defecto (ej. COLONA, Campo Verde)
+    // Identificar compañía receptoría y transporte por defecto
     const compRecep = (comps || []).find((c) => {
       const nom = (c.nombre || '').toUpperCase();
       return nom.includes('RECEPTORIA') || nom.includes('RECEPTORÍA') || esReceptoriaPrincipal(c);
     });
 
     const compTranspDefault = (comps || []).find((c) => {
-      const nom = (c.nombre || '').toUpperCase();
       const ts = Number((c as any).tipoServicioId || 1);
-      return ts === 2 || nom.includes('COLONA');
-    }) || (comps || []).find((c) => {
-      const nom = (c.nombre || '').toUpperCase();
-      return !nom.includes('RECEPTORIA') && !nom.includes('RECEPTORÍA');
-    });
+      return ts === 2;
+    }) || (comps || []).find((c) => !esReceptoriaPrincipal(c));
 
     // Detectar si alguna finca del ticket tiene compañía asignada
     let compTicketTranspId: number | undefined = undefined;
@@ -6412,6 +7675,19 @@ export const AppMovilPage: React.FC = () => {
   const handleSubmitEntregaDirecta = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!viajeActivo) return;
+    if (ticketActualUsaGpsPwa) {
+      const gpsOk = await exigirGpsActivoChofer();
+      if (!gpsOk) return;
+    }
+
+    const totalLtsActual = totalLitrosCargados;
+    const tieneFincasConLitros =
+      (todasLasParadas || []).some((p: any) => Number(p.litros || p.Litros || 0) > 0) ||
+      (fincasDeMiRuta || []).some((f: any) => !f.recogidaPorOtro && Number(f.litrosRecolectados || 0) > 0);
+    if (!tieneFincasConLitros || totalLtsActual <= 0) {
+      toast.error('No se puede enviar a Receptoría un ticket sin fincas ni litros asociados.');
+      return;
+    }
 
     if (filasEntregaDirecta.length === 0) {
       toast.error('Agregue al menos un destino');
@@ -6546,22 +7822,42 @@ export const AppMovilPage: React.FC = () => {
             localStorage.removeItem('movil_paradas_activo');
           } catch {}
 
+          const fechaTicketDespachado = extraerFechaTicketPwa(viajeActivo);
+
           setViajeActivo(null);
           setViajeSeleccionadoId(null);
           setParadasViajeActivo([]);
 
-          await Swal.fire({
-            icon: 'success',
-            title: '¡Despacho Registrado Exitosamente!',
-            text: resp?.message || 'Los litros fueron enviados a su destino. Tu cisterna ha quedado libre para iniciar tu siguiente turno.',
-            confirmButtonColor: '#059669',
-            timer: 2800,
-            showConfirmButton: false,
-          });
-
           setModalEntregaDirecta(false);
           await cargarDespachoActivo();
           await cargarEntregasChofer();
+
+          if (puedeIrAReceptoriaPwa) {
+            const swalRes = await Swal.fire({
+              icon: 'success',
+              title: '¡Despacho Registrado Exitosamente!',
+              text: resp?.message || 'Los litros fueron enviados a su destino. Tu cisterna ha quedado libre para iniciar tu siguiente turno.',
+              showCancelButton: true,
+              confirmButtonText: `🏭 Ir a Receptoría (${formatearFechaCortaPwa(fechaTicketDespachado)})`,
+              cancelButtonText: 'Seguir en Rutas',
+              confirmButtonColor: '#2563eb',
+              cancelButtonColor: '#64748b',
+            });
+            if (swalRes.isConfirmed) {
+              irAReceptoriaConFechaPwa({ fecha: fechaTicketDespachado });
+              return;
+            }
+          } else {
+            await Swal.fire({
+              icon: 'success',
+              title: '¡Despacho Registrado Exitosamente!',
+              text: resp?.message || 'Los litros fueron enviados a su destino. Tu cisterna ha quedado libre para iniciar tu siguiente turno.',
+              confirmButtonColor: '#059669',
+              timer: 2800,
+              showConfirmButton: false,
+            });
+          }
+
           setTabActiva('principal');
           return;
         } catch (errApi: any) {
@@ -6774,8 +8070,10 @@ export const AppMovilPage: React.FC = () => {
       <div
         style={{
           minHeight: '100vh',
-          background: 'linear-gradient(180deg, #f8fafc 0%, #edf2f7 50%, #e2e8f0 100%)',
-          color: '#0f172a',
+          background: '#0b0f14',
+          backgroundImage:
+            'radial-gradient(circle at 18% 12%, rgba(16,185,129,0.16), transparent 45%), radial-gradient(circle at 86% 88%, rgba(245,158,11,0.12), transparent 42%)',
+          color: '#f8fafc',
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
@@ -6788,62 +8086,59 @@ export const AppMovilPage: React.FC = () => {
           style={{
             width: '100%',
             maxWidth: '430px',
-            background: '#ffffff',
-            borderRadius: '24px',
-            padding: '32px 24px',
-            border: '1px solid #e2e8f0',
-            boxShadow: '0 20px 45px -10px rgba(15, 23, 42, 0.1)',
+            background: '#141b24',
+            borderRadius: '26px',
+            overflow: 'hidden',
+            border: '1px solid #22303c',
+            boxShadow: '0 26px 60px -12px rgba(0, 0, 0, 0.7)',
             textAlign: 'center',
           }}
         >
-          {/* Logo / Cabecera Dinámica (Toma el logo de la empresa como icono del móvil) */}
-          {logoGuardado ? (
-            <div
+          {/* Barra superior de identidad Esmeralda ➔ Dorado */}
+          <div style={{ height: '3.5px', width: '100%', background: 'linear-gradient(90deg, #10b981 0%, #34d399 58%, #f59e0b 100%)' }} />
+          <div style={{ padding: '28px 22px' }}>
+          {/* Logo oficial TrazaLac 3C + badge dinámico de empresa */}
+          <div style={{ position: 'relative', width: '78px', height: '78px', margin: '0 auto 14px auto' }}>
+            <img
+              src="/icon-192.png"
+              alt="TrazaLac"
               style={{
                 width: '78px',
                 height: '78px',
-                borderRadius: '22px',
-                background: '#ffffff',
-                border: '2px solid #e2e8f0',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                margin: '0 auto 16px auto',
-                boxShadow: '0 10px 25px rgba(0, 0, 0, 0.08)',
-                padding: '8px',
+                borderRadius: '20px',
+                display: 'block',
+                boxShadow: '0 12px 28px rgba(16, 185, 129, 0.32)',
+                border: '1.5px solid rgba(16, 185, 129, 0.4)',
               }}
-            >
-              <img
-                src={logoGuardado}
-                alt="Logo Empresa"
-                style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
-              />
-            </div>
-          ) : (
-            <div
-              style={{
-                width: '74px',
-                height: '74px',
-                borderRadius: '22px',
-                background: 'linear-gradient(135deg, #0284c7, #2563eb)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                margin: '0 auto 16px auto',
-                fontSize: '32px',
-                color: '#ffffff',
-                boxShadow: '0 10px 25px rgba(2, 132, 199, 0.35)',
-              }}
-            >
-              <i className="fa-solid fa-truck-droplet"></i>
-            </div>
-          )}
+            />
+            {logoGuardado && (
+              <div
+                style={{
+                  position: 'absolute',
+                  bottom: '-6px',
+                  right: '-6px',
+                  width: '30px',
+                  height: '30px',
+                  borderRadius: '9px',
+                  background: '#ffffff',
+                  border: '1px solid #e2e8f0',
+                  padding: '3px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  boxShadow: '0 4px 10px rgba(0,0,0,0.28)',
+                }}
+              >
+                <img src={logoGuardado} alt="Logo Empresa" style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
+              </div>
+            )}
+          </div>
 
-          <h1 style={{ fontSize: '21px', fontWeight: 900, margin: '0 0 4px 0', letterSpacing: '-0.5px', color: '#0f172a' }}>
-            Rutas de Leche
+          <h1 style={{ fontSize: '25px', fontWeight: 900, margin: '0 0 4px 0', letterSpacing: '-0.5px', color: '#f8fafc' }}>
+            Traza<span style={{ color: '#10b981' }}>Lac</span>
           </h1>
-          <p style={{ fontSize: '13px', color: '#64748b', margin: '0 0 14px 0', fontWeight: 600 }}>
-            Terminal Móvil de Conductor {nombreEmpresaActual ? `• ${nombreEmpresaActual}` : ''}
+          <p style={{ fontSize: '12.5px', color: '#94a3b8', margin: '0 0 14px 0', fontWeight: 600 }}>
+            Terminal Móvil {nombreEmpresaActual ? `• ${nombreEmpresaActual}` : ''}
           </p>
 
           <div style={{ marginBottom: '18px' }}>
@@ -6852,9 +8147,9 @@ export const AppMovilPage: React.FC = () => {
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '6px',
-                background: '#e0f2fe',
-                color: '#0284c7',
-                border: '1px solid #bae6fd',
+                background: 'rgba(16, 185, 129, 0.14)',
+                color: '#6ee7b7',
+                border: '1px solid rgba(16, 185, 129, 0.35)',
                 padding: '3px 12px',
                 borderRadius: '16px',
                 fontSize: '11px',
@@ -6862,7 +8157,7 @@ export const AppMovilPage: React.FC = () => {
                 letterSpacing: '0.5px',
               }}
             >
-              <i className="fa-solid fa-code-branch"></i> Versión {APP_VERSION}
+              <i className="fa-solid fa-code-branch"></i> PWA {APP_VERSION}
             </span>
           </div>
 
@@ -6870,12 +8165,11 @@ export const AppMovilPage: React.FC = () => {
           <div
             style={{
               marginBottom: '18px',
-              background: 'linear-gradient(135deg, #f0f9ff 0%, #f0fdf4 100%)',
-              border: '1.5px solid #bae6fd',
+              background: '#0b0f14',
+              border: '1px solid #22303c',
               borderRadius: '18px',
               padding: '16px',
               textAlign: 'left',
-              boxShadow: '0 4px 15px rgba(2, 132, 199, 0.08)',
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px' }}>
@@ -6884,34 +8178,30 @@ export const AppMovilPage: React.FC = () => {
                   width: '36px',
                   height: '36px',
                   borderRadius: '10px',
-                  background: logoGuardado ? '#ffffff' : '#dbeafe',
-                  color: '#0284c7',
-                  border: logoGuardado ? '1px solid #e2e8f0' : 'none',
+                  background: 'rgba(16, 185, 129, 0.15)',
+                  color: '#34d399',
+                  border: '1px solid rgba(16, 185, 129, 0.35)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                   fontSize: '17px',
                   flexShrink: 0,
                   overflow: 'hidden',
-                  padding: logoGuardado ? '3px' : '0',
+                  padding: '2px',
                 }}
               >
-                {logoGuardado ? (
-                  <img src={logoGuardado} alt="Logo" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
-                ) : (
-                  <i className="fa-solid fa-mobile-screen-button"></i>
-                )}
+                <img src="/icon-192.png" alt="TrazaLac" style={{ width: '100%', height: '100%', borderRadius: '8px', objectFit: 'cover' }} />
               </div>
               <div style={{ flex: 1 }}>
-                <div style={{ fontSize: '10px', color: '#0284c7', textTransform: 'uppercase', fontWeight: 800, letterSpacing: '0.5px' }}>
+                <div style={{ fontSize: '10px', color: '#fbbf24', textTransform: 'uppercase', fontWeight: 800, letterSpacing: '0.6px' }}>
                   Paso 1: Instalación
                 </div>
-                <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#0f172a' }}>
-                  Descarga la App de Rutas de Leche
+                <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#f8fafc' }}>
+                  Instala TrazaLac en tu teléfono
                 </div>
               </div>
             </div>
-            <p style={{ fontSize: '12px', color: '#475569', margin: '0 0 12px 0', lineHeight: 1.4 }}>
+            <p style={{ fontSize: '12px', color: '#94a3b8', margin: '0 0 12px 0', lineHeight: 1.4 }}>
               Instala la aplicación en tu teléfono para recolectar leche sin internet y sincronizar con la central.
             </p>
             <button
@@ -6921,7 +8211,7 @@ export const AppMovilPage: React.FC = () => {
                 width: '100%',
                 padding: '11px 14px',
                 borderRadius: '12px',
-                background: 'linear-gradient(135deg, #0284c7, #2563eb)',
+                background: 'linear-gradient(135deg, #10b981, #059669)',
                 color: '#ffffff',
                 border: 'none',
                 fontWeight: 800,
@@ -6931,7 +8221,7 @@ export const AppMovilPage: React.FC = () => {
                 alignItems: 'center',
                 justifyContent: 'center',
                 gap: '8px',
-                boxShadow: '0 4px 15px rgba(2, 132, 199, 0.35)',
+                boxShadow: '0 6px 18px rgba(16, 185, 129, 0.35)',
               }}
             >
               <i className="fa-solid fa-download"></i>
@@ -6994,7 +8284,7 @@ export const AppMovilPage: React.FC = () => {
                   borderRadius: '10px',
                   border: 'none',
                   background: modoLogin === 'credenciales' ? '#ffffff' : 'transparent',
-                  color: modoLogin === 'credenciales' ? '#0284c7' : '#64748b',
+                  color: modoLogin === 'credenciales' ? '#059669' : '#64748b',
                   fontWeight: 800,
                   fontSize: '12px',
                   cursor: 'pointer',
@@ -7221,14 +8511,14 @@ export const AppMovilPage: React.FC = () => {
                     borderRadius: '12px',
                     background:
                       loginUsername.trim() && loginPassword.trim()
-                        ? 'linear-gradient(135deg, #0284c7, #2563eb)'
-                        : '#cbd5e1',
+                        ? 'linear-gradient(135deg, #10b981, #059669)'
+                        : '#334155',
                     color: '#ffffff',
                     border: 'none',
                     fontSize: '14.5px',
                     fontWeight: 800,
                     cursor: loginUsername.trim() && loginPassword.trim() ? 'pointer' : 'not-allowed',
-                    boxShadow: loginUsername.trim() && loginPassword.trim() ? '0 8px 20px rgba(37, 99, 235, 0.35)' : 'none',
+                    boxShadow: loginUsername.trim() && loginPassword.trim() ? '0 8px 20px rgba(16, 185, 129, 0.35)' : 'none',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
@@ -7340,7 +8630,7 @@ export const AppMovilPage: React.FC = () => {
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
-                  <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800 }}>
+                  <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#ffffff' }}>
                     📲 Instalar en iPhone / iPad
                   </h3>
                   <button
@@ -7371,7 +8661,7 @@ export const AppMovilPage: React.FC = () => {
                     width: '100%',
                     height: '42px',
                     borderRadius: '10px',
-                    background: '#0284c7',
+                    background: '#10b981',
                     border: 'none',
                     color: '#ffffff',
                     fontWeight: 800,
@@ -7384,6 +8674,7 @@ export const AppMovilPage: React.FC = () => {
               </div>
             </div>
           )}
+          </div>
         </div>
       </div>
     );
@@ -7540,9 +8831,9 @@ export const AppMovilPage: React.FC = () => {
     <div
       style={{
         minHeight: '100vh',
-        background: '#f8fafc',
+        background: '#f1f5f9',
         fontFamily: 'system-ui, -apple-system, sans-serif',
-        paddingBottom: '90px',
+        paddingBottom: '104px',
       }}
     >
       {/* Estilos para animación de Titilar al ingresar litros en fincas */}
@@ -7566,202 +8857,126 @@ export const AppMovilPage: React.FC = () => {
         }
       `}</style>
 
-      {/* Header Fijo Superior */}
+      {/* Header Fijo Superior — Diseño Oficial Carbono Fleet Pro (1:1 App Expo) */}
       <header
         style={{
-          background: '#ffffff',
-          color: '#0f172a',
-          padding: '10px 14px',
+          background: '#090d16',
+          color: '#f8fafc',
+          padding: 'max(12px, env(safe-area-inset-top, 12px)) 14px 12px 14px',
           position: 'sticky',
           top: 0,
           zIndex: 100,
-          boxShadow: '0 2px 10px rgba(0, 0, 0, 0.05)',
-          borderBottom: '1px solid #e2e8f0',
+          borderTop: '2.5px solid #38bdf8',
+          borderBottomLeftRadius: '24px',
+          borderBottomRightRadius: '24px',
+          boxShadow: '0 8px 24px rgba(9, 13, 22, 0.35)',
         }}
       >
-        {/* Fila 1: Conectividad, Nombre de Empresa y Versión */}
+        {/* Fila Principal Carbono Fleet Pro: Iniciales + Empresa/Usuario + Campana + Sync + Salir */}
         <div
           style={{
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            gap: '8px',
-            paddingBottom: '6px',
-            borderBottom: '1px solid #f1f5f9',
+            gap: '10px',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, flex: 1 }}>
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '4px',
-                background: isOnline ? '#ecfdf5' : '#fef3c7',
-                color: isOnline ? '#059669' : '#d97706',
-                padding: '2px 8px',
-                borderRadius: '999px',
-                fontSize: '10.5px',
-                fontWeight: 800,
-                border: isOnline ? '1px solid #a7f3d0' : '1px solid #fde68a',
-                whiteSpace: 'nowrap',
-                flexShrink: 0,
-              }}
-            >
-              <i className={`fa-solid ${isOnline ? 'fa-signal' : 'fa-plane'}`}></i>
-              {isOnline ? 'En Línea' : 'Offline'}
-            </span>
-            <span
-              style={{
-                fontSize: '11.5px',
-                color: '#475569',
-                fontWeight: 700,
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px',
-                minWidth: 0,
-              }}
-            >
-              {(dispositivo.empresaLogo || logoGuardado) && (
-                <img
-                  src={dispositivo.empresaLogo || logoGuardado}
-                  alt="Logo"
-                  style={{ width: '16px', height: '16px', objectFit: 'contain', borderRadius: '3px', flexShrink: 0 }}
-                />
-              )}
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {dispositivo.empresaNombre}
-              </span>
-            </span>
-          </div>
-
-          <span
+          {/* Avatar Iniciales (Estilo Expo Carbono) */}
+          <div
             style={{
-              background: '#e0f2fe',
-              color: '#0284c7',
-              padding: '2px 7px',
-              borderRadius: '6px',
-              fontSize: '10px',
-              fontWeight: 800,
-              border: '1px solid #bae6fd',
-              whiteSpace: 'nowrap',
+              width: '38px',
+              height: '38px',
+              borderRadius: '12px',
+              background: 'rgba(56, 189, 248, 0.16)',
+              border: '1px solid rgba(56, 189, 248, 0.35)',
+              color: '#38bdf8',
+              fontSize: '13px',
+              fontWeight: 900,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
               flexShrink: 0,
             }}
           >
-            {APP_VERSION}
-          </span>
-        </div>
+            {(dispositivo.nombreCompleto || 'U')
+              .trim()
+              .split(/\s+/)
+              .slice(0, 2)
+              .map((p) => p.charAt(0).toUpperCase())
+              .join('') || 'U'}
+          </div>
 
-        {/* Fila 2: Usuario, Sync, Notificaciones y Cerrar Sesión */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '8px',
-            paddingTop: '7px',
-          }}
-        >
-          <h2
-            style={{
-              fontSize: '15.5px',
-              fontWeight: 900,
-              margin: 0,
-              color: '#0f172a',
-              minWidth: 0,
-              flex: 1,
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {dispositivo.nombreCompleto}
-          </h2>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
-            {/* Botón Unificado Sync y Actualizar Versión */}
-            <button
-              type="button"
-              onClick={async () => {
-                await sincronizarCargas(true);
-                await handleForzarRecarga();
-              }}
-              disabled={sincronizando}
-              title="Sincronizar cargas y actualizar aplicación"
-              style={{
-                background: sincronizando ? '#fef3c7' : (pendientesTotalCount > 0 ? '#fff7ed' : '#ecfdf5'),
-                border: sincronizando ? '1.5px solid #fde68a' : (pendientesTotalCount > 0 ? '1.5px solid #fdba74' : '1.5px solid #a7f3d0'),
-                color: sincronizando ? '#b45309' : (pendientesTotalCount > 0 ? '#c2410c' : '#059669'),
-                height: '34px',
-                padding: '0 11px',
-                borderRadius: '9px',
-                fontSize: '11.5px',
-                fontWeight: 800,
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px',
-                whiteSpace: 'nowrap',
-                cursor: sincronizando ? 'wait' : 'pointer',
-                boxShadow: pendientesTotalCount > 0 ? '0 2px 8px rgba(234,88,12,0.2)' : '0 1px 4px rgba(16,185,129,0.12)',
-              }}
-            >
-              <i className={`fa-solid ${sincronizando ? 'fa-rotate fa-spin' : (pendientesTotalCount > 0 ? 'fa-cloud-arrow-up' : 'fa-arrows-rotate')}`}></i>
-              <span>{sincronizando ? 'Sync...' : 'Sync'}</span>
-              {pendientesTotalCount > 0 && (
-                <span
-                  style={{
-                    background: '#ef4444',
-                    color: '#ffffff',
-                    fontSize: '9.5px',
-                    fontWeight: 900,
-                    borderRadius: '999px',
-                    padding: '0 5px',
-                    minWidth: '16px',
-                    textAlign: 'center',
-                  }}
-                >
-                  {pendientesTotalCount}
-                </span>
-              )}
-            </button>
-
-            {pendientesTotalCount > 0 && puedeEliminarOfflineOCeroLitros && (
-              <button
-                type="button"
-                onClick={handleEliminarDataOfflineMovil}
-                title="Eliminar data no sincronizada del teléfono"
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <h2
                 style={{
-                  background: '#fef2f2',
-                  border: '1.5px solid #fca5a5',
-                  color: '#dc2626',
-                  height: '34px',
-                  width: '34px',
-                  padding: 0,
-                  borderRadius: '9px',
-                  fontSize: '12px',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  cursor: 'pointer',
+                  fontSize: '14.5px',
+                  fontWeight: 900,
+                  margin: 0,
+                  color: '#f8fafc',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {dispositivo.empresaNombre || 'TrazaLac'}
+              </h2>
+              <span
+                style={{
+                  background: 'rgba(56, 189, 248, 0.14)',
+                  color: '#38bdf8',
+                  padding: '1px 6px',
+                  borderRadius: '6px',
+                  fontSize: '9.5px',
+                  fontWeight: 800,
+                  border: '1px solid rgba(56, 189, 248, 0.3)',
+                  whiteSpace: 'nowrap',
                   flexShrink: 0,
                 }}
               >
-                <i className="fa-solid fa-trash-can"></i>
-              </button>
-            )}
+                {APP_VERSION}
+              </span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '2px' }}>
+              <span
+                style={{
+                  width: '7px',
+                  height: '7px',
+                  borderRadius: '999px',
+                  background: !isOnline ? '#f59e0b' : pendientesTotalCount > 0 ? '#f59e0b' : '#10b981',
+                  flexShrink: 0,
+                }}
+              />
+              <span
+                style={{
+                  fontSize: '11.5px',
+                  color: '#94a3b8',
+                  fontWeight: 700,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {dispositivo.nombreCompleto} • {isOnline ? 'En línea' : 'Offline'}
+              </span>
+            </div>
+          </div>
 
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
             {/* Botón de Notificaciones con Badge */}
             <button
               type="button"
               onClick={() => setModalNotificaciones(true)}
               title="Notificaciones de Rutas y Salidas"
+              aria-label="Notificaciones"
               style={{
                 position: 'relative',
-                background: noLeidasCount > 0 ? '#fee2e2' : '#f8fafc',
-                border: noLeidasCount > 0 ? '1px solid #fca5a5' : '1px solid #e2e8f0',
-                color: noLeidasCount > 0 ? '#ef4444' : '#64748b',
-                width: '34px',
-                height: '34px',
-                borderRadius: '9px',
+                background: noLeidasCount > 0 ? 'rgba(239, 68, 68, 0.2)' : 'rgba(56, 189, 248, 0.14)',
+                border: noLeidasCount > 0 ? '1px solid rgba(239, 68, 68, 0.5)' : '1px solid rgba(56, 189, 248, 0.35)',
+                color: noLeidasCount > 0 ? '#fca5a5' : '#38bdf8',
+                width: '36px',
+                height: '36px',
+                borderRadius: '12px',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -7774,21 +8989,20 @@ export const AppMovilPage: React.FC = () => {
                 <span
                   style={{
                     position: 'absolute',
-                    top: '-5px',
-                    right: '-5px',
+                    top: '-4px',
+                    right: '-4px',
                     background: '#ef4444',
                     color: '#ffffff',
                     fontSize: '9.5px',
                     fontWeight: 900,
                     minWidth: '17px',
                     height: '17px',
-                    borderRadius: '9px',
+                    borderRadius: '99px',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                     padding: '0 4px',
-                    border: '1.5px solid #ffffff',
-                    boxShadow: '0 2px 5px rgba(239,68,68,0.3)',
+                    border: '1.5px solid #090d16',
                   }}
                 >
                   {noLeidasCount > 9 ? '9+' : noLeidasCount}
@@ -7796,17 +9010,81 @@ export const AppMovilPage: React.FC = () => {
               )}
             </button>
 
+            {/* Botón Unificado Sync (Carbono Pill) */}
+            <button
+              type="button"
+              onClick={async () => {
+                await sincronizarCargas(true);
+                await handleForzarRecarga();
+              }}
+              disabled={sincronizando}
+              title="Sincronizar cargas y actualizar aplicación"
+              style={{
+                background: sincronizando
+                  ? 'rgba(245, 158, 11, 0.2)'
+                  : pendientesTotalCount > 0
+                  ? 'rgba(245, 158, 11, 0.2)'
+                  : 'rgba(56, 189, 248, 0.14)',
+                border: sincronizando
+                  ? '1px solid #f59e0b'
+                  : pendientesTotalCount > 0
+                  ? '1px solid #f59e0b'
+                  : '1px solid rgba(56, 189, 248, 0.35)',
+                color: sincronizando || pendientesTotalCount > 0 ? '#fcd34d' : '#38bdf8',
+                height: '36px',
+                padding: '0 11px',
+                borderRadius: '12px',
+                fontSize: '11px',
+                fontWeight: 800,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                whiteSpace: 'nowrap',
+                cursor: sincronizando ? 'wait' : 'pointer',
+              }}
+            >
+              <i className={`fa-solid ${sincronizando ? 'fa-rotate fa-spin' : pendientesTotalCount > 0 ? 'fa-cloud-arrow-up' : 'fa-arrows-rotate'}`}></i>
+              <span>{sincronizando ? 'Sync...' : pendientesTotalCount > 0 ? `${pendientesTotalCount}` : 'Sync'}</span>
+            </button>
+
+            {pendientesTotalCount > 0 && puedeEliminarOfflineOCeroLitros && (
+              <button
+                type="button"
+                onClick={handleEliminarDataOfflineMovil}
+                title="Eliminar data no sincronizada del teléfono"
+                aria-label="Eliminar datos locales pendientes"
+                style={{
+                  background: 'rgba(239, 68, 68, 0.18)',
+                  border: '1px solid rgba(239, 68, 68, 0.45)',
+                  color: '#fca5a5',
+                  height: '36px',
+                  width: '36px',
+                  padding: 0,
+                  borderRadius: '12px',
+                  fontSize: '12px',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                  flexShrink: 0,
+                }}
+              >
+                <i className="fa-solid fa-trash-can"></i>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={handleCerrarSesion}
               title="Cerrar Sesión (Mantener Empresa)"
+              aria-label="Cerrar sesión"
               style={{
-                background: '#fef3c7',
-                border: '1px solid #fde68a',
-                color: '#d97706',
-                width: '34px',
-                height: '34px',
-                borderRadius: '9px',
+                background: 'rgba(245, 158, 11, 0.16)',
+                border: '1px solid rgba(245, 158, 11, 0.38)',
+                color: '#fbbf24',
+                width: '36px',
+                height: '36px',
+                borderRadius: '12px',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -7824,8 +9102,8 @@ export const AppMovilPage: React.FC = () => {
           <div
             style={{
               marginTop: '10px',
-              background: 'linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%)',
-              border: '1.5px solid #93c5fd',
+              background: 'rgba(56, 189, 248, 0.12)',
+              border: '1px solid rgba(56, 189, 248, 0.3)',
               borderRadius: '12px',
               padding: '8px 12px',
               display: 'flex',
@@ -7835,8 +9113,8 @@ export const AppMovilPage: React.FC = () => {
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
-              <i className="fa-solid fa-bell text-blue-600" style={{ fontSize: '15px' }}></i>
-              <div style={{ fontSize: '11px', color: '#1e40af', fontWeight: 700, lineHeight: 1.2 }}>
+              <i className="fa-solid fa-bell" style={{ fontSize: '14px', color: '#38bdf8' }}></i>
+              <div style={{ fontSize: '11px', color: '#e0f2fe', fontWeight: 700, lineHeight: 1.2 }}>
                 Activar avisos en teléfono (sonido y pantalla bloqueada)
               </div>
             </div>
@@ -7844,16 +9122,15 @@ export const AppMovilPage: React.FC = () => {
               type="button"
               onClick={solicitarPermisoNotificaciones}
               style={{
-                background: '#2563eb',
-                color: '#ffffff',
+                background: '#38bdf8',
+                color: '#090d16',
                 border: 'none',
-                borderRadius: '7px',
+                borderRadius: '8px',
                 padding: '5px 10px',
                 fontSize: '11px',
-                fontWeight: 800,
+                fontWeight: 900,
                 cursor: 'pointer',
                 whiteSpace: 'nowrap',
-                boxShadow: '0 2px 6px rgba(37,99,235,0.25)',
               }}
             >
               Activar
@@ -7861,108 +9138,54 @@ export const AppMovilPage: React.FC = () => {
           </div>
         )}
 
-
-
-        {/* Barra de Cambio Rápido de Módulo (Chofer / Admin / Taller / Receptoría) - Exclusivo Administradores */}
+        {/* Segmented Pill Selector de Modos embebido en el Header Carbono (1:1 Expo — Exclusivo Administradores) */}
         {esAdminReal && (
           <div
             style={{
               marginTop: '10px',
-              paddingTop: '8px',
-              borderTop: '1px solid #f1f5f9',
+              background: 'rgba(56, 189, 248, 0.12)',
+              borderRadius: '12px',
+              padding: '3px',
               display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: '6px',
-              overflowX: 'auto',
+              gap: '3px',
             }}
           >
-            <div style={{ fontSize: '11px', color: '#64748b', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '5px' }}>
-              <i className="fa-solid fa-layer-group text-sky-600"></i>
-              <span>VISTA:</span>
-            </div>
-            <div style={{ display: 'flex', gap: '4px', background: '#f1f5f9', padding: '3px', borderRadius: '10px' }}>
-              <button
-                type="button"
-                onClick={() => cambiarModo('CHOFER')}
-                style={{
-                  background: modoActivo === 'CHOFER' ? '#10b981' : 'transparent',
-                  color: modoActivo === 'CHOFER' ? '#ffffff' : '#64748b',
-                  border: 'none',
-                  borderRadius: '7px',
-                  padding: '4px 10px',
-                  fontSize: '11px',
-                  fontWeight: 900,
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                  boxShadow: modoActivo === 'CHOFER' ? '0 2px 6px rgba(16, 185, 129, 0.3)' : 'none',
-                }}
-              >
-                <i className="fa-solid fa-truck"></i> Chofer
-              </button>
-              <button
-                type="button"
-                onClick={() => cambiarModo('ADMIN')}
-                style={{
-                  background: modoActivo === 'ADMIN' ? '#2563eb' : 'transparent',
-                  color: modoActivo === 'ADMIN' ? '#ffffff' : '#64748b',
-                  border: 'none',
-                  borderRadius: '7px',
-                  padding: '4px 10px',
-                  fontSize: '11px',
-                  fontWeight: 900,
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                  boxShadow: modoActivo === 'ADMIN' ? '0 2px 6px rgba(37, 99, 235, 0.3)' : 'none',
-                }}
-              >
-                <i className="fa-solid fa-tower-broadcast"></i> Admin
-              </button>
-              <button
-                type="button"
-                onClick={() => cambiarModo('TALLER')}
-                style={{
-                  background: modoActivo === 'TALLER' ? '#ea580c' : 'transparent',
-                  color: modoActivo === 'TALLER' ? '#ffffff' : '#64748b',
-                  border: 'none',
-                  borderRadius: '7px',
-                  padding: '4px 10px',
-                  fontSize: '11px',
-                  fontWeight: 900,
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                  boxShadow: modoActivo === 'TALLER' ? '0 2px 6px rgba(234, 88, 12, 0.3)' : 'none',
-                }}
-              >
-                <i className="fa-solid fa-wrench"></i> Taller
-              </button>
-              <button
-                type="button"
-                onClick={() => cambiarModo('RECEPTORIA')}
-                style={{
-                  background: modoActivo === 'RECEPTORIA' ? '#4f46e5' : 'transparent',
-                  color: modoActivo === 'RECEPTORIA' ? '#ffffff' : '#64748b',
-                  border: 'none',
-                  borderRadius: '7px',
-                  padding: '4px 10px',
-                  fontSize: '11px',
-                  fontWeight: 900,
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                  boxShadow: modoActivo === 'RECEPTORIA' ? '0 2px 6px rgba(79, 70, 229, 0.3)' : 'none',
-                }}
-              >
-                <i className="fa-solid fa-warehouse"></i> Recept
-              </button>
-            </div>
+            {(
+              [
+                { key: 'CHOFER' as ModoMovil, label: 'Chofer', icon: 'fa-truck' },
+                { key: 'RECEPTORIA' as ModoMovil, label: 'Recept.', icon: 'fa-warehouse' },
+                { key: 'TALLER' as ModoMovil, label: 'Taller', icon: 'fa-wrench' },
+                { key: 'ADMIN' as ModoMovil, label: 'Admin', icon: 'fa-tower-broadcast' },
+              ]
+            ).map((m) => {
+              const active = modoActivo === m.key;
+              return (
+                <button
+                  key={m.key}
+                  type="button"
+                  onClick={() => cambiarModo(m.key)}
+                  style={{
+                    flex: 1,
+                    background: active ? '#38bdf8' : 'transparent',
+                    color: active ? '#090d16' : '#cbd5e1',
+                    border: 'none',
+                    borderRadius: '9px',
+                    padding: '7px 4px',
+                    fontSize: '11px',
+                    fontWeight: 900,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '4px',
+                    transition: 'all 0.2s ease',
+                  }}
+                >
+                  <i className={`fa-solid ${m.icon}`}></i>
+                  <span>{m.label}</span>
+                </button>
+              );
+            })}
           </div>
         )}
       </header>
@@ -7971,6 +9194,78 @@ export const AppMovilPage: React.FC = () => {
 
       {/* CONTENIDO SEGÚN LA PESTAÑA ACTIVA */}
       <main style={{ padding: '16px', maxWidth: '600px', margin: '0 auto' }}>
+        {/* SEMÁFORO TRANSPARENTE DE PRIVACIDAD GPS: solo visible cuando el GPS está realmente activo en finca/ruta con coordenadas */}
+        {gpsObligatorioEmpresa && esChoferReal && !gpsErrorBannerPwa && gpsActivoEnRutaPwa && (
+          <button
+            type="button"
+            onClick={() => setPoliticaGpsVisible(true)}
+            style={{
+              width: '100%',
+              marginBottom: '10px',
+              background: gpsActivoEnRutaPwa ? '#ecfdf5' : '#f1f5f9',
+              border: `1px solid ${gpsActivoEnRutaPwa ? '#a7f3d0' : '#cbd5e1'}`,
+              borderRadius: '12px',
+              padding: '8px 12px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '8px',
+              cursor: 'pointer',
+              textAlign: 'left',
+            }}
+          >
+            <span style={{ fontSize: '11.5px', fontWeight: 800, color: gpsActivoEnRutaPwa ? '#065f46' : '#334155' }}>
+              {gpsActivoEnRutaPwa
+                ? `📍 GPS Activo · Solo Ticket #${viajeActivo?.id} (se apaga al finalizar)`
+                : '🛡️ GPS Inactivo · Sin rastreo fuera de ruta'}
+            </span>
+            <span style={{ fontSize: '11px', fontWeight: 900, color: gpsActivoEnRutaPwa ? '#047857' : '#0284c7', whiteSpace: 'nowrap' }}>
+              Política ›
+            </span>
+          </button>
+        )}
+
+        {/* BANNER ROJO BLOQUEANTE SI EL CHOFER APAGÓ EL GPS EN UNA FINCA/RUTA CON COORDENADAS */}
+        {gpsObligatorioEmpresa && esChoferReal && ticketActualUsaGpsPwa && gpsErrorBannerPwa && (
+          <div
+            style={{
+              marginBottom: '12px',
+              background: '#fef2f2',
+              border: '2px solid #ef4444',
+              borderRadius: '14px',
+              padding: '12px 14px',
+              color: '#991b1b',
+              fontSize: '12px',
+              fontWeight: 800,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '10px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: 1 }}>
+              <i className="fa-solid fa-location-crosshairs" style={{ fontSize: '18px', color: '#dc2626' }}></i>
+              <span>{gpsErrorBannerPwa}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => exigirGpsActivoChofer()}
+              style={{
+                background: '#dc2626',
+                color: '#ffffff',
+                border: 'none',
+                borderRadius: '8px',
+                padding: '6px 10px',
+                fontSize: '11px',
+                fontWeight: 900,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              Reintentar GPS
+            </button>
+          </div>
+        )}
         
         {/* ===================================================================
             PESTAÑA 1: PRINCIPAL / INICIO (DASHBOARD MÓVIL PREMIUM)
@@ -8297,8 +9592,8 @@ export const AppMovilPage: React.FC = () => {
                       )}
                     </div>
 
-                    {/* Banner Diferenciador de Ticket de Días Anteriores (Requisito 2) */}
-                    {viajeActivo && (viajeActivo.fecha || '').split('T')[0] !== hoyStr && (
+                    {/* Banner Diferenciador de Ticket de Días Anteriores (solo si sigue ABIERTO en recolección) */}
+                    {viajeActivo && esTicketAbiertoEnRuta(viajeActivo) && (viajeActivo.fecha || '').split('T')[0] !== hoyStr && (
                       <div
                         style={{
                           background: 'linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%)',
@@ -8346,70 +9641,7 @@ export const AppMovilPage: React.FC = () => {
                 );
               })()}
 
-              {/* BANNER COMPACTO: DESPACHOS ACTIVOS HACIA PLANTA / COMPAÑÍAS (Si aplica) */}
-              {listaDespachosDashboard.length > 0 && (
-                <div
-                  style={{
-                    background: 'linear-gradient(135deg, #f5f3ff 0%, #faf5ff 100%)',
-                    border: '1.5px solid #d8b4fe',
-                    borderRadius: '16px',
-                    padding: '12px 14px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '10px',
-                    boxShadow: '0 2px 8px rgba(147, 51, 234, 0.08)',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '9px', minWidth: 0 }}>
-                    <div
-                      style={{
-                        width: '34px',
-                        height: '34px',
-                        borderRadius: '9px',
-                        background: '#ede9fe',
-                        color: '#7e22ce',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        fontSize: '15px',
-                        flexShrink: 0,
-                      }}
-                    >
-                      <i className="fa-solid fa-truck-fast"></i>
-                    </div>
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: '12.5px', fontWeight: 900, color: '#6b21a8' }}>
-                        {listaDespachosDashboard.length} Despacho(s) en Curso
-                      </div>
-                      <div style={{ fontSize: '10.5px', color: '#7e22ce' }}>
-                        Pendiente de descarga en Receptoría / Planta
-                      </div>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setTabActiva('entregas')}
-                    style={{
-                      background: 'linear-gradient(135deg, #9333ea, #7e22ce)',
-                      color: '#ffffff',
-                      border: 'none',
-                      borderRadius: '8px',
-                      padding: '7px 12px',
-                      fontSize: '11.5px',
-                      fontWeight: 800,
-                      cursor: 'pointer',
-                      whiteSpace: 'nowrap',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '5px',
-                    }}
-                  >
-                    <span>Ver Entregas</span>
-                    <i className="fa-solid fa-arrow-right text-[10px]"></i>
-                  </button>
-                </div>
-              )}
+              {/* Los tickets ya enviados a Receptoría/Compañía NO se muestran en Inicio Chofer (se consultan en la pestaña Receptoría) */}
 
               {/* PANEL DE CONTROL UNIFICADO: TURNO, TICKET, CISTERNA & BOTÓN SINCRONIZAR */}
               {viajeActivo && esTicketAbiertoEnRuta(viajeActivo) ? (
@@ -8463,27 +9695,52 @@ export const AppMovilPage: React.FC = () => {
                     </div>
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
-                      <button
-                        type="button"
-                        onClick={abrirModalEditarTicket}
-                        style={{
-                          background: '#eff6ff',
-                          border: '1.5px solid #bfdbfe',
-                          color: '#1d4ed8',
-                          borderRadius: '8px',
-                          padding: '4px 9px',
-                          fontSize: '11px',
-                          fontWeight: 800,
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '4px',
-                        }}
-                        title="Modificar fecha, ruta o nota de este ticket"
-                      >
-                        <i className="fa-solid fa-pen-to-square"></i>
-                        <span>Editar</span>
-                      </button>
+                      {puedeEliminarTicketAbiertoPwa(viajeActivo) && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={abrirModalEditarTicket}
+                            style={{
+                              background: '#eff6ff',
+                              border: '1.5px solid #bfdbfe',
+                              color: '#1d4ed8',
+                              borderRadius: '8px',
+                              padding: '4px 9px',
+                              fontSize: '11px',
+                              fontWeight: 800,
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                            }}
+                            title="Modificar fecha, ruta o nota de este ticket abierto creado por ti"
+                          >
+                            <i className="fa-solid fa-pen-to-square"></i>
+                            <span>Editar</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleEliminarTicketCeroLitros(viajeActivo)}
+                            style={{
+                              background: '#fef2f2',
+                              border: '1.5px solid #fca5a5',
+                              color: '#dc2626',
+                              borderRadius: '8px',
+                              padding: '4px 9px',
+                              fontSize: '11px',
+                              fontWeight: 800,
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                            }}
+                            title="Eliminar ticket abierto creado por ti"
+                          >
+                            <i className="fa-solid fa-trash-can"></i>
+                            <span>Eliminar</span>
+                          </button>
+                        </>
+                      )}
                       {tienePermisoCrearRuta && (
                         <button
                           type="button"
@@ -8504,8 +9761,8 @@ export const AppMovilPage: React.FC = () => {
                           }}
                           title={
                             choferTieneTicketEnRutaActivo && !esAdminReal
-                              ? 'Ya tienes un ticket en curso. Envíalo a Receptoría para iniciar otro turno.'
-                              : 'Crear un nuevo turno o ticket'
+                              ? `Ya tienes ${MAX_TICKETS_NORMALES_ABIERTOS_DIA} tickets normales abiertos hoy. Envía uno a Receptoría para iniciar otro turno.`
+                              : 'Crear un nuevo turno o ticket (máx. 2 normales abiertos a la vez)'
                           }
                         >
                           <i className={`fa-solid ${choferTieneTicketEnRutaActivo && !esAdminReal ? 'fa-lock' : 'fa-plus text-emerald-600'}`}></i>
@@ -8602,7 +9859,7 @@ export const AppMovilPage: React.FC = () => {
                     {/* Datos complementarios en una sola línea */}
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: '#64748b', marginTop: '5px' }}>
                       <span>Disponible: <strong style={{ color: '#0284c7' }}>{litrosDisponibles.toLocaleString()} L</strong></span>
-                      <span>Ruta: <strong style={{ color: '#0f172a' }}>{viajeActivo.rutaLogisticaNombre || 'Modo Libre'}</strong></span>
+                      <span>Ruta: <strong style={{ color: '#0f172a' }}>{viajeActivo.rutasLogisticasNombres || viajeActivo.rutaLogisticaNombre || 'LIBRE'}</strong></span>
                       <span>Paradas: <strong style={{ color: '#059669' }}>{todasLasParadas.length}</strong></span>
                     </div>
                   </div>
@@ -8687,69 +9944,60 @@ export const AppMovilPage: React.FC = () => {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
                   <div
                     style={{
-                      background: '#ffffff',
+                      background: 'linear-gradient(135deg, #090d16 0%, #17253d 100%)',
                       borderRadius: '20px',
-                      padding: '24px 18px',
-                      border: '1.5px dashed #cbd5e1',
-                      textAlign: 'center',
-                      boxShadow: '0 2px 8px rgba(0,0,0,0.02)',
+                      padding: '18px 16px',
+                      border: '1px solid #1e293b',
+                      color: '#f8fafc',
+                      boxShadow: '0 10px 26px rgba(9, 13, 22, 0.25)',
                     }}
                   >
-                    <div
-                      style={{
-                        width: '48px',
-                        height: '48px',
-                        borderRadius: '14px',
-                        background: '#eff6ff',
-                        color: '#2563eb',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        fontSize: '22px',
-                        margin: '0 auto 10px auto',
-                      }}
-                    >
-                      <i className="fa-solid fa-truck-ramp-box"></i>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                      <span style={{ fontSize: '11px', fontWeight: 900, color: '#38bdf8', letterSpacing: '0.6px', textTransform: 'uppercase' }}>
+                        🚛 CISTERNA ASIGNADA{dispositivo.placaCamion ? ` • ${dispositivo.placaCamion}` : ''}
+                      </span>
+                      <span style={{ fontSize: '11px', fontWeight: 800, color: '#94a3b8' }}>📅 {hoyStr}</span>
                     </div>
-                    <div style={{ fontSize: '14.5px', fontWeight: 800, color: '#1e293b' }}>
-                      Sin Ticket de Ruta Activo
+                    <div style={{ fontSize: '14px', fontWeight: 800, color: '#f8fafc', marginBottom: '4px' }}>
+                      Sin turno de recolección abierto
                     </div>
-                    <p style={{ fontSize: '12px', color: '#64748b', margin: '4px 0 14px 0', lineHeight: '1.4' }}>
-                      Inicia un nuevo turno o recorrido para comenzar a recolectar leche.
+                    <p style={{ fontSize: '12px', color: '#94a3b8', margin: '0 0 14px 0', lineHeight: '1.4' }}>
+                      Inicia un nuevo viaje para comenzar a recolectar leche en las fincas.
                     </p>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxWidth: '320px', margin: '0 auto' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                       <button
                         type="button"
                         onClick={() => abrirModalCrearTicket()}
                         style={{
-                          background: 'linear-gradient(135deg, #059669, #10b981)',
+                          background: 'linear-gradient(135deg, #10b981, #059669)',
                           color: '#ffffff',
                           border: 'none',
                           borderRadius: '12px',
-                          padding: '11px 18px',
+                          padding: '12px 18px',
                           fontSize: '13.5px',
-                          fontWeight: 800,
+                          fontWeight: 900,
                           cursor: 'pointer',
                           display: 'inline-flex',
                           alignItems: 'center',
                           justifyContent: 'center',
                           gap: '8px',
-                          boxShadow: '0 4px 12px rgba(16,185,129,0.25)',
+                          boxShadow: '0 6px 16px rgba(16, 185, 129, 0.35)',
                         }}
                       >
-                        <i className="fa-solid fa-truck-fast"></i>
-                        <span>Inicio de Nuevo Turno</span>
+                        <i className="fa-solid fa-plus-circle"></i>
+                        <span>Iniciar Nuevo Viaje</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => cargarViajeActivo()}
                         style={{
-                          background: 'transparent',
-                          color: '#64748b',
-                          border: 'none',
-                          padding: '6px 12px',
+                          background: 'rgba(56, 189, 248, 0.1)',
+                          color: '#38bdf8',
+                          border: '1px solid rgba(56, 189, 248, 0.25)',
+                          borderRadius: '10px',
+                          padding: '7px 12px',
                           fontSize: '11.5px',
-                          fontWeight: 700,
+                          fontWeight: 800,
                           cursor: 'pointer',
                           display: 'inline-flex',
                           alignItems: 'center',
@@ -8760,10 +10008,103 @@ export const AppMovilPage: React.FC = () => {
                         <i className={`fa-solid fa-rotate ${cargandoViaje ? 'fa-spin' : ''}`}></i>
                         <span>Consultar asignaciones del Admin</span>
                       </button>
+                      {(ticketsEnReceptoriaChofer.length > 0 || listaDespachosDashboard.length > 0) && (
+                        <button
+                          type="button"
+                          onClick={() => setTabActiva('entregas')}
+                          style={{
+                            background: 'transparent',
+                            color: '#94a3b8',
+                            border: 'none',
+                            padding: '4px 6px',
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            textAlign: 'center',
+                          }}
+                        >
+                          Tickets ya enviados se consultan en <span style={{ color: '#38bdf8', textDecoration: 'underline' }}>Receptoría →</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
               )}
+
+              {/* BANNER: TICKET DEVUELTO POR RECEPTORÍA PARA CORRECCIÓN */}
+              {viajeActivo && Boolean((viajeActivo as any).devueltoReceptoria) && esTicketAbiertoEnRuta(viajeActivo) && (
+                <div
+                  style={{
+                    background: '#fff7ed',
+                    border: '2px solid #f97316',
+                    borderRadius: '16px',
+                    padding: '12px 14px',
+                    color: '#9a3412',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '4px',
+                  }}
+                >
+                  <div style={{ fontSize: '12px', fontWeight: 900, display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <span>↩️ DEVUELTO POR RECEPTORÍA PARA CORRECCIÓN</span>
+                  </div>
+                  <div style={{ fontSize: '11.5px', fontWeight: 600, color: '#7c2d12' }}>
+                    {(viajeActivo as any).motivoDevolucion
+                      ? `Motivo: ${(viajeActivo as any).motivoDevolucion}`
+                      : 'Revisa las fincas/litros de este ticket y vuelve a enviarlo a Receptoría.'}
+                  </div>
+                </div>
+              )}
+
+              {/* BANNER: RUTA ASIGNADA POR ADMINISTRACIÓN (ARRANCAR GPS EN VIVO AL SALIR DEL PATIO) */}
+              {esChoferReal &&
+                viajeActivo &&
+                esTicketAbiertoEnRuta(viajeActivo) &&
+                Number(viajeActivo.id) > 0 &&
+                totalLitrosCargados === 0 &&
+                !rutasIniciadasPwa[Number(viajeActivo.id)] && (
+                  <div
+                    style={{
+                      background: 'linear-gradient(135deg, #090d16 0%, #1e293b 100%)',
+                      border: '1.5px solid #38bdf8',
+                      borderRadius: '18px',
+                      padding: '14px 16px',
+                      color: '#f8fafc',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '10px',
+                      boxShadow: '0 8px 20px rgba(56, 189, 248, 0.16)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                      <span style={{ fontSize: '12px', fontWeight: 900, color: '#38bdf8', textTransform: 'uppercase' }}>
+                        📋 Ruta Asignada · Ticket #{viajeActivo.codigoTicket || viajeActivo.id}
+                      </span>
+                      <span style={{ fontSize: '10px', fontWeight: 900, background: 'rgba(99,102,241,0.25)', color: '#c7d2fe', padding: '2px 8px', borderRadius: '99px' }}>
+                        ⏳ POR INICIAR
+                      </span>
+                    </div>
+                    <div style={{ fontSize: '12.5px', color: '#e2e8f0', lineHeight: 1.4 }}>
+                      Ruta <strong>{viajeActivo.rutasLogisticasNombres || viajeActivo.rutaLogisticaNombre || 'LIBRE'}</strong> lista. Toca iniciar al salir para activar el GPS en vivo.
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleIniciarRutaAsignadaPwa}
+                      style={{
+                        background: 'linear-gradient(135deg, #10b981, #059669)',
+                        color: '#ffffff',
+                        border: 'none',
+                        borderRadius: '12px',
+                        padding: '11px 16px',
+                        fontSize: '13px',
+                        fontWeight: 900,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      ▶️ Iniciar Ruta (Activar GPS)
+                    </button>
+                  </div>
+                )}
 
               {/* SECCIÓN DIRECTA: FINCAS DE LA RUTA Y RECOLECCIÓN RÁPIDA (SOLO SI EL VIAJE ESTÁ ABIERTO EN RUTA) */}
               {viajeActivo && esTicketAbiertoEnRuta(viajeActivo) && (
@@ -8897,7 +10238,7 @@ export const AppMovilPage: React.FC = () => {
                     <div style={{ textAlign: 'center', padding: '24px 16px', background: '#f8fafc', borderRadius: '14px', border: '1.5px dashed #cbd5e1' }}>
                       <div style={{ fontSize: '28px', marginBottom: '8px' }}>🥛</div>
                       <div style={{ fontSize: '14.5px', fontWeight: 800, color: '#1e293b', marginBottom: '4px' }}>
-                        {viajeActivo.rutaLogisticaNombre ? `Ruta: ${viajeActivo.rutaLogisticaNombre}` : 'Modo Libre (Sin Ruta Fija)'}
+                        {viajeActivo.rutasLogisticasNombres || viajeActivo.rutaLogisticaNombre ? `Ruta: ${viajeActivo.rutasLogisticasNombres || viajeActivo.rutaLogisticaNombre}` : 'Ruta: LIBRE'}
                       </div>
                       <p style={{ fontSize: '12px', color: '#64748b', margin: '0 0 14px 0' }}>
                         Selecciona la finca donde estás recolectando leche para registrar los litros.
@@ -8937,7 +10278,7 @@ export const AppMovilPage: React.FC = () => {
                         const estaTitilando = fincaRecienActualizadaId === f.id;
                         return (
                         <div
-                          key={f.id}
+                          key={(f as any).cardKey || f.id}
                           style={{
                             background: f.recolectada ? 'linear-gradient(135deg, #f0fdf4 0%, #ffffff 100%)' : '#f8fafc',
                             borderRadius: '14px',
@@ -9099,26 +10440,49 @@ export const AppMovilPage: React.FC = () => {
                                       )}
                                     </div>
                                   ) : (
-                                    <button
-                                      type="button"
-                                      onClick={() => abrirCargaParaFinca(f)}
-                                      style={{
-                                        background: '#ffffff',
-                                        border: '1px solid #86efac',
-                                        color: '#16a34a',
-                                        borderRadius: '8px',
-                                        padding: '6px 10px',
-                                        fontSize: '11.5px',
-                                        fontWeight: 800,
-                                        cursor: 'pointer',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: '4px',
-                                      }}
-                                    >
-                                      <i className="fa-solid fa-pen"></i>
-                                      <span>Modificar</span>
-                                    </button>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                                      <button
+                                        type="button"
+                                        onClick={() => abrirCargaParaFinca(f)}
+                                        style={{
+                                          background: '#ffffff',
+                                          border: '1px solid #86efac',
+                                          color: '#16a34a',
+                                          borderRadius: '8px',
+                                          padding: '6px 10px',
+                                          fontSize: '11.5px',
+                                          fontWeight: 800,
+                                          cursor: 'pointer',
+                                          display: 'flex',
+                                          alignItems: 'center',
+                                          gap: '4px',
+                                        }}
+                                      >
+                                        <i className="fa-solid fa-pen"></i>
+                                        <span>Modificar</span>
+                                      </button>
+                                      {puedeEliminarFincaDeTicketPwa(viajeActivo) && (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleEliminarFincaDeTicketPwa(f)}
+                                          title="Eliminar finca de este ticket abierto"
+                                          style={{
+                                            background: '#fef2f2',
+                                            border: '1px solid #fca5a5',
+                                            color: '#dc2626',
+                                            borderRadius: '8px',
+                                            padding: '6px 8px',
+                                            fontSize: '11.5px',
+                                            fontWeight: 800,
+                                            cursor: 'pointer',
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                          }}
+                                        >
+                                          <i className="fa-solid fa-trash-can"></i>
+                                        </button>
+                                      )}
+                                    </div>
                                   )
                                 )}
                               </>
@@ -9127,27 +10491,54 @@ export const AppMovilPage: React.FC = () => {
                                 Sin recolectar
                               </span>
                             ) : (
-                              <button
-                                type="button"
-                                onClick={() => abrirCargaParaFinca(f)}
-                                style={{
-                                  background: 'linear-gradient(135deg, #10b981, #059669)',
-                                  color: '#ffffff',
-                                  border: 'none',
-                                  borderRadius: '10px',
-                                  padding: '8px 14px',
-                                  fontSize: '12.5px',
-                                  fontWeight: 900,
-                                  cursor: 'pointer',
-                                  boxShadow: '0 3px 10px rgba(16, 185, 129, 0.35)',
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  gap: '6px',
-                                }}
-                              >
-                                <i className="fa-solid fa-faucet-drip text-[12px]"></i>
-                                <span>Cargar Leche</span>
-                              </button>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                {tieneCoordsValidasPwa(f.latitud, f.longitud) && (
+                                  <button
+                                    type="button"
+                                    onClick={(ev) => {
+                                      ev.stopPropagation();
+                                      abrirGoogleMapsFincaPwa(Number(f.latitud), Number(f.longitud));
+                                    }}
+                                    title={`Guiar con Google Maps hacia ${f.nombre}`}
+                                    style={{
+                                      background: '#0284c7',
+                                      color: '#ffffff',
+                                      border: 'none',
+                                      borderRadius: '10px',
+                                      padding: '8px 10px',
+                                      fontSize: '12px',
+                                      fontWeight: 900,
+                                      cursor: 'pointer',
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '4px',
+                                    }}
+                                  >
+                                    <span>🗺️ Maps</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => abrirCargaParaFinca(f)}
+                                  style={{
+                                    background: 'linear-gradient(135deg, #10b981, #059669)',
+                                    color: '#ffffff',
+                                    border: 'none',
+                                    borderRadius: '10px',
+                                    padding: '8px 14px',
+                                    fontSize: '12.5px',
+                                    fontWeight: 900,
+                                    cursor: 'pointer',
+                                    boxShadow: '0 3px 10px rgba(16, 185, 129, 0.35)',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: '6px',
+                                  }}
+                                >
+                                  <i className="fa-solid fa-faucet-drip text-[12px]"></i>
+                                  <span>Cargar Leche</span>
+                                </button>
+                              </div>
                             )}
                           </div>
                         </div>
@@ -9264,29 +10655,6 @@ export const AppMovilPage: React.FC = () => {
                       );
                     }
 
-                    if (viajeActivo && (viajeBloqueadoPorReceptoria || (totalLitrosCargados > 0 && litrosRestantes <= 0))) {
-                      return (
-                        <div
-                          style={{
-                            marginTop: '16px',
-                            background: '#f8fafc',
-                            border: '1.5px solid #e2e8f0',
-                            borderRadius: '16px',
-                            padding: '14px 16px',
-                            textAlign: 'center',
-                          }}
-                        >
-                          <div style={{ fontSize: '13px', fontWeight: 800, color: '#334155', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
-                            <i className="fa-solid fa-circle-check text-emerald-600"></i>
-                            <span>Carga Despachada / En Receptoría</span>
-                          </div>
-                          <p style={{ margin: '4px 0 0 0', fontSize: '11.5px', color: '#64748b' }}>
-                            El volumen del camión ya fue entregado a Planta / Compañías. Opciones de despacho finalizadas.
-                          </p>
-                        </div>
-                      );
-                    }
-
                     return null;
                   })()}
                 </div>
@@ -9390,7 +10758,7 @@ export const AppMovilPage: React.FC = () => {
                   <div style={{ fontSize: '11.5px', color: '#166534', marginTop: '2px' }}>
                     <span>🚛 {viajeActivo.camionPlaca || dispositivo?.placaCamion || 'Cisterna'}</span>
                     <span style={{ margin: '0 4px', color: '#86efac' }}>•</span>
-                    <span>{viajeActivo.rutaLogisticaNombre ? `Ruta: ${viajeActivo.rutaLogisticaNombre}` : 'Modo Libre'}</span>
+                    <span>{viajeActivo.rutasLogisticasNombres || viajeActivo.rutaLogisticaNombre ? `Ruta: ${viajeActivo.rutasLogisticasNombres || viajeActivo.rutaLogisticaNombre}` : 'Ruta: LIBRE'}</span>
                   </div>
                 </div>
 
@@ -9401,13 +10769,33 @@ export const AppMovilPage: React.FC = () => {
                   <div style={{ fontSize: '11px', color: '#166534', fontWeight: 700 }}>
                     {todasLasParadas.length} parada(s)
                   </div>
-                  {puedeEliminarOfflineOCeroLitros &&
-                    Number(viajeActivo.totalLitrosFinca || 0) === 0 && (
+                  {puedeEliminarTicketAbiertoPwa(viajeActivo) && (
+                    <div style={{ display: 'flex', gap: '5px', marginTop: '2px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                      <button
+                        type="button"
+                        onClick={abrirModalEditarTicket}
+                        style={{
+                          background: '#eff6ff',
+                          color: '#1d4ed8',
+                          border: '1px solid #bfdbfe',
+                          borderRadius: '7px',
+                          padding: '3px 8px',
+                          fontSize: '10.5px',
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                        }}
+                        title="Editar fecha o ruta logística"
+                      >
+                        <i className="fa-solid fa-pen-to-square"></i>
+                        <span>Editar</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => handleEliminarTicketCeroLitros(viajeActivo)}
                         style={{
-                          marginTop: '2px',
                           background: '#fef2f2',
                           color: '#dc2626',
                           border: '1px solid #fca5a5',
@@ -9420,12 +10808,13 @@ export const AppMovilPage: React.FC = () => {
                           alignItems: 'center',
                           gap: '4px',
                         }}
-                        title="Eliminar ticket vacío (0 L)"
+                        title="Eliminar ticket abierto creado por ti"
                       >
                         <i className="fa-solid fa-trash-can"></i>
-                        <span>Eliminar (0 L)</span>
+                        <span>Eliminar</span>
                       </button>
-                    )}
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -9729,7 +11118,7 @@ export const AppMovilPage: React.FC = () => {
                         const estaTitilando = fincaRecienActualizadaId === f.id;
                         return (
                         <div
-                          key={f.id}
+                          key={(f as any).cardKey || f.id}
                           style={{
                             borderRadius: '14px',
                             padding: '11px 13px',
@@ -9921,23 +11310,44 @@ export const AppMovilPage: React.FC = () => {
                                       )}
                                     </div>
                                   ) : (
-                                    <button
-                                      type="button"
-                                      onClick={() => abrirCargaParaFinca(f)}
-                                      style={{
-                                        background: '#ffffff',
-                                        border: '1px solid #86efac',
-                                        color: '#16a34a',
-                                        borderRadius: '8px',
-                                        padding: '5px 8px',
-                                        fontSize: '11px',
-                                        fontWeight: 800,
-                                        cursor: 'pointer',
-                                      }}
-                                      title="Modificar litros"
-                                    >
-                                      <i className="fa-solid fa-pen"></i>
-                                    </button>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                                      <button
+                                        type="button"
+                                        onClick={() => abrirCargaParaFinca(f)}
+                                        style={{
+                                          background: '#ffffff',
+                                          border: '1px solid #86efac',
+                                          color: '#16a34a',
+                                          borderRadius: '8px',
+                                          padding: '5px 8px',
+                                          fontSize: '11px',
+                                          fontWeight: 800,
+                                          cursor: 'pointer',
+                                        }}
+                                        title="Modificar litros"
+                                      >
+                                        <i className="fa-solid fa-pen"></i>
+                                      </button>
+                                      {puedeEliminarFincaDeTicketPwa(viajeActivo) && (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleEliminarFincaDeTicketPwa(f)}
+                                          style={{
+                                            background: '#fef2f2',
+                                            border: '1px solid #fca5a5',
+                                            color: '#dc2626',
+                                            borderRadius: '8px',
+                                            padding: '5px 8px',
+                                            fontSize: '11px',
+                                            fontWeight: 800,
+                                            cursor: 'pointer',
+                                          }}
+                                          title="Eliminar finca de este ticket abierto"
+                                        >
+                                          <i className="fa-solid fa-trash-can"></i>
+                                        </button>
+                                      )}
+                                    </div>
                                   )
                                 )}
                               </div>
@@ -9946,27 +11356,54 @@ export const AppMovilPage: React.FC = () => {
                                 Sin recolectar
                               </span>
                             ) : (
-                              <button
-                                type="button"
-                                onClick={() => abrirCargaParaFinca(f)}
-                                style={{
-                                  background: 'linear-gradient(135deg, #10b981, #059669)',
-                                  color: '#ffffff',
-                                  border: 'none',
-                                  borderRadius: '10px',
-                                  padding: '8px 14px',
-                                  fontSize: '12.5px',
-                                  fontWeight: 900,
-                                  cursor: 'pointer',
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: '6px',
-                                  boxShadow: '0 3px 10px rgba(16, 185, 129, 0.35)',
-                                }}
-                              >
-                                <i className="fa-solid fa-faucet-drip text-[12px]"></i>
-                                <span>Cargar Leche</span>
-                              </button>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                {tieneCoordsValidasPwa(f.latitud, f.longitud) && (
+                                  <button
+                                    type="button"
+                                    onClick={(ev) => {
+                                      ev.stopPropagation();
+                                      abrirGoogleMapsFincaPwa(Number(f.latitud), Number(f.longitud));
+                                    }}
+                                    title={`Guiar con Google Maps hacia ${f.nombre}`}
+                                    style={{
+                                      background: '#0284c7',
+                                      color: '#ffffff',
+                                      border: 'none',
+                                      borderRadius: '10px',
+                                      padding: '8px 10px',
+                                      fontSize: '12px',
+                                      fontWeight: 900,
+                                      cursor: 'pointer',
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '4px',
+                                    }}
+                                  >
+                                    <span>🗺️ Maps</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => abrirCargaParaFinca(f)}
+                                  style={{
+                                    background: 'linear-gradient(135deg, #10b981, #059669)',
+                                    color: '#ffffff',
+                                    border: 'none',
+                                    borderRadius: '10px',
+                                    padding: '8px 14px',
+                                    fontSize: '12.5px',
+                                    fontWeight: 900,
+                                    cursor: 'pointer',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '6px',
+                                    boxShadow: '0 3px 10px rgba(16, 185, 129, 0.35)',
+                                  }}
+                                >
+                                  <i className="fa-solid fa-faucet-drip text-[12px]"></i>
+                                  <span>Cargar Leche</span>
+                                </button>
+                              </div>
                             )}
                           </div>
                         </div>
@@ -10432,7 +11869,7 @@ export const AppMovilPage: React.FC = () => {
                         const paradas = (t as any).paradas || [];
                         const totalParadas = paradas.length > 0 ? paradas.length : Number((t as any).totalFincas || t.totalFincasVisitadas || (t as any).totalParadas || 1);
                         const choferNom = t.nombreConductor || t.choferNombre || (t as any).conductorNombre || choferEfectivoNombre;
-                        const rutaNom = t.rutaLogisticaNombre || (t as any).rutaNombre || 'TODOS';
+                        const rutaNom = t.rutasLogisticasNombres || t.rutaLogisticaNombre || (t as any).rutaNombre || 'LIBRE';
                         const fStr = t.fecha ? String(t.fecha).split('T')[0] : hoyStr;
                         const horaSalida = t.horaSalida || (t.createdAt ? (parseRawDateComponents(t.createdAt)?.formatted || new Date(t.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })) : 'En ruta');
 
@@ -10524,7 +11961,7 @@ export const AppMovilPage: React.FC = () => {
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', fontWeight: 900, color: '#7e22ce' }}>
                       <i className="fa-solid fa-truck-fast"></i>
-                      <span>2. SALIDAS: DESPACHOS A OTRAS COMPAÑÍAS Y QUESERAS (CONTROL COMPAÑÍAS)</span>
+                      <span>2. SALIDAS: DESPACHOS A COMPAÑÍAS (CONTROL COMPAÑÍAS)</span>
                     </div>
                     <span style={{ fontSize: '11px', fontWeight: 800, color: '#7e22ce', background: '#f5f3ff', padding: '2px 8px', borderRadius: '6px' }}>
                       {listaSalidasOtrasCompanias.length} {listaSalidasOtrasCompanias.length === 1 ? 'Salida' : 'Salidas'}
@@ -10609,6 +12046,7 @@ export const AppMovilPage: React.FC = () => {
                                   type="button"
                                   onClick={() => {
                                     setModalConfirmarDespachoChofer(d);
+                                    setOcrReciboDespacho(null);
                                     setFormConfirmacionDespacho({
                                       litrosRecibidos: desp || '',
                                       observacion: '',
@@ -10678,6 +12116,28 @@ export const AppMovilPage: React.FC = () => {
                                     </button>
                                   )}
                                 </div>
+                                {(() => {
+                                  const ocrEst = String((d as any).ocrReciboEstado || '').toUpperCase();
+                                  if (ocrEst !== 'DISCREPANCIA' && ocrEst !== 'ILEGIBLE') return null;
+                                  const ltsDet = (d as any).ocrReciboLitrosDetectados;
+                                  return (
+                                    <div
+                                      style={{
+                                        background: ocrEst === 'DISCREPANCIA' ? '#fef2f2' : '#fffbeb',
+                                        border: `1.5px solid ${ocrEst === 'DISCREPANCIA' ? '#fca5a5' : '#fcd34d'}`,
+                                        borderRadius: '10px',
+                                        padding: '7px 10px',
+                                        fontSize: '11px',
+                                        fontWeight: 800,
+                                        color: ocrEst === 'DISCREPANCIA' ? '#b91c1c' : '#92400e',
+                                      }}
+                                    >
+                                      {ocrEst === 'DISCREPANCIA'
+                                        ? `⚠️ LITROS Y RECIBO DE COMPAÑÍA NO COINCIDEN${ltsDet ? ` (Recibo IA: ${Number(ltsDet).toLocaleString()} L)` : ''} — POR FAVOR VALIDAR`
+                                        : '⚠️ RECIBO POCO LEGIBLE — POR FAVOR VALIDAR'}
+                                    </div>
+                                  );
+                                })()}
                               </div>
                             )}
 
@@ -10926,6 +12386,67 @@ export const AppMovilPage: React.FC = () => {
                         />
 
                         {formConfirmacionDespacho.fotoReciboUrl ? (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                          {analizandoReciboDespacho && (
+                            <div style={{ fontSize: '12px', fontWeight: 700, color: '#1d4ed8', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '10px', padding: '8px 10px' }}>
+                              <i className="fa-solid fa-spinner fa-spin mr-1.5"></i> Gemini IA leyendo litros del recibo...
+                            </div>
+                          )}
+                          {!analizandoReciboDespacho && ocrReciboDespacho && (() => {
+                            const det = ocrReciboDespacho.litrosDetectados;
+                            const ltsAct = Number(formConfirmacionDespacho.litrosRecibidos || 0);
+                            const difIa = det && det > 0 ? Math.abs(det - ltsAct) : null;
+                            const coincideVivo = difIa !== null ? difIa <= 0.5 : ocrReciboDespacho.estado === 'COINCIDE';
+                            const esDisc = difIa !== null ? difIa > 0.5 : ocrReciboDespacho.estado === 'DISCREPANCIA';
+                            return (
+                              <div
+                                style={{
+                                  fontSize: '12px',
+                                  fontWeight: 800,
+                                  borderRadius: '10px',
+                                  padding: '9px 11px',
+                                  background: coincideVivo ? '#f0fdf4' : esDisc ? '#fef2f2' : '#fffbeb',
+                                  border: `1.5px solid ${coincideVivo ? '#86efac' : esDisc ? '#fca5a5' : '#fcd34d'}`,
+                                  color: coincideVivo ? '#166534' : esDisc ? '#b91c1c' : '#92400e',
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  gap: '6px',
+                                }}
+                              >
+                                <div>
+                                  {coincideVivo
+                                    ? `✅ Recibo verificado con IA: coincide con ${det ? Math.round(det).toLocaleString() : ltsAct.toLocaleString()} L.`
+                                    : esDisc && det
+                                      ? `⚠️ El recibo indica ${Math.round(det).toLocaleString()} L, pero ingresaste ${ltsAct.toLocaleString()} L (diferencia: ${Math.round(det) - ltsAct} L).`
+                                      : `🔎 ${ocrReciboDespacho.mensaje || 'Recibo poco legible. Por favor confirma los litros.'}`}
+                                </div>
+                                {esDisc && det && det > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setFormConfirmacionDespacho((prev) => ({
+                                        ...prev,
+                                        litrosRecibidos: String(Math.round(det)),
+                                      }))
+                                    }
+                                    style={{
+                                      alignSelf: 'flex-start',
+                                      background: '#059669',
+                                      color: '#ffffff',
+                                      border: 'none',
+                                      borderRadius: '8px',
+                                      padding: '6px 12px',
+                                      fontSize: '12px',
+                                      fontWeight: 900,
+                                      cursor: 'pointer',
+                                    }}
+                                  >
+                                    ✅ Usar {Math.round(det).toLocaleString()} L del recibo
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })()}
                           <div
                             style={{
                               border: '2px solid #86efac',
@@ -10998,7 +12519,10 @@ export const AppMovilPage: React.FC = () => {
                               </button>
                               <button
                                 type="button"
-                                onClick={() => setFormConfirmacionDespacho((prev) => ({ ...prev, fotoReciboUrl: '' }))}
+                                onClick={() => {
+                                  setFormConfirmacionDespacho((prev) => ({ ...prev, fotoReciboUrl: '' }));
+                                  setOcrReciboDespacho(null);
+                                }}
                                 style={{
                                   background: '#fee2e2',
                                   border: '1px solid #fca5a5',
@@ -11013,6 +12537,7 @@ export const AppMovilPage: React.FC = () => {
                                 Quitar
                               </button>
                             </div>
+                          </div>
                           </div>
                         ) : (
                           <button
@@ -11598,7 +13123,7 @@ export const AppMovilPage: React.FC = () => {
                                     {row.chofer || row.Chofer || 'Chofer'}
                                   </div>
                                   <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>
-                                    Ruta: <strong>{lRuta.toLocaleString()} L</strong> • Quesera: <strong>{lQuesera.toLocaleString()} L</strong>
+                                    Ruta: <strong>{lRuta.toLocaleString()} L</strong> • Compañía: <strong>{lQuesera.toLocaleString()} L</strong>
                                   </div>
                                 </div>
                                 <div style={{ textAlign: 'right' }}>
@@ -11673,7 +13198,7 @@ export const AppMovilPage: React.FC = () => {
                                           </span>
                                         </div>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '10.5px', color: '#64748b', marginTop: '3px' }}>
-                                          <span>Ruta: <strong>{dRuta.toLocaleString()} L</strong> • Quesera: <strong>{dQuesera.toLocaleString()} L</strong></span>
+                                          <span>Ruta: <strong>{dRuta.toLocaleString()} L</strong> • Compañía: <strong>{dQuesera.toLocaleString()} L</strong></span>
                                           <span>{dd.destino || dd.Destino || 'Receptoría'}</span>
                                         </div>
                                         {(dd.observacion || dd.Observacion) && (
@@ -11755,7 +13280,7 @@ export const AppMovilPage: React.FC = () => {
                           const soloNombreFinca = nomOriginal.split(' - ')[0].split(' (')[0].trim().toUpperCase();
                           const precioBuena = Number(row.precioLitroUSD ?? row.PrecioLitroUSD ?? 0);
                           const tienePrecioAcida = Number(row.precioLitroAcidaUSD || row.PrecioLitroAcidaUSD || 0) > 0;
-                          const precioMala = tienePrecioAcida ? Number(row.precioLitroAcidaUSD || row.PrecioLitroAcidaUSD) : 0.65;
+                          const precioMala = tienePrecioAcida ? Number(row.precioLitroAcidaUSD || row.PrecioLitroAcidaUSD) : 0;
                           const tasaFinca = Number(row.tasaBcv || row.TasaBcv || tasaBcvReporte || 0);
 
                           const usdBuena = totalLitrosBuena * precioBuena;
@@ -11885,7 +13410,7 @@ export const AppMovilPage: React.FC = () => {
                                           {formatearNumeroReporte(totalLitrosMala)}
                                         </td>
                                         <td style={{ fontWeight: 800, color: '#fef08a', textAlign: 'center', padding: '7px 8px', border: '1px solid #000000' }}>
-                                          {tienePrecioAcida ? `$ ${formatearNumeroReporte(precioMala, 2)} / Lt` : 'Sin precio'}
+                                          $ {formatearNumeroReporte(tienePrecioAcida ? precioMala : 0, 2)} / Lt
                                         </td>
                                       </tr>
                                     )}
@@ -12015,15 +13540,15 @@ export const AppMovilPage: React.FC = () => {
            =================================================================== */}
         {tabActiva === 'perfil' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            {/* Tarjeta de Identidad */}
+            {/* Tarjeta de Identidad — Carbono Fleet Pro (1:1 Expo) */}
             <div
               style={{
-                background: 'linear-gradient(135deg, #ffffff 0%, #f0f9ff 100%)',
+                background: 'linear-gradient(135deg, #090d16 0%, #17253d 100%)',
                 borderRadius: '18px',
                 padding: '20px',
-                color: '#0f172a',
-                boxShadow: '0 4px 16px rgba(2, 132, 199, 0.08)',
-                border: '1.5px solid #bae6fd',
+                color: '#f8fafc',
+                boxShadow: '0 8px 22px rgba(9, 13, 22, 0.22)',
+                border: '1px solid #1e293b',
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
@@ -12032,31 +13557,129 @@ export const AppMovilPage: React.FC = () => {
                     width: '52px',
                     height: '52px',
                     borderRadius: '14px',
-                    background: 'linear-gradient(135deg, #0284c7, #2563eb)',
-                    color: '#ffffff',
+                    background: 'rgba(56, 189, 248, 0.16)',
+                    border: '1.5px solid rgba(56, 189, 248, 0.4)',
+                    color: '#38bdf8',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    fontSize: '22px',
+                    fontSize: '20px',
                     fontWeight: 900,
                   }}
                 >
                   {dispositivo.nombreCompleto.charAt(0).toUpperCase()}
                 </div>
                 <div>
-                  <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>
+                  <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 900, color: '#f8fafc' }}>
                     {dispositivo.nombreCompleto}
                   </h3>
-                  <div style={{ fontSize: '12px', color: '#0284c7', marginTop: '2px', fontWeight: 700 }}>
+                  <div style={{ fontSize: '12px', color: '#38bdf8', marginTop: '2px', fontWeight: 700 }}>
                     @{dispositivo.username} • <span style={{ textTransform: 'uppercase' }}>{dispositivo.rol}</span>
                   </div>
                   {dispositivo.placaCamion && (
-                    <div style={{ fontSize: '12px', color: '#059669', marginTop: '2px', fontWeight: 700 }}>
+                    <div style={{ fontSize: '12px', color: '#34d399', marginTop: '2px', fontWeight: 700 }}>
                       <i className="fa-solid fa-truck mr-1"></i> Cisterna: {dispositivo.placaCamion} ({capacidad.toLocaleString()} L)
                     </div>
                   )}
                 </div>
               </div>
+            </div>
+
+            {/* Tarjeta Privacidad y Seguridad GPS (Teléfono Personal) */}
+            <div
+              style={{
+                background: '#f8fafc',
+                borderRadius: '18px',
+                padding: '16px',
+                border: `1.5px solid ${gpsActivoEnRutaPwa ? '#6ee7b7' : '#cbd5e1'}`,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '12px',
+              }}
+            >
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: '10.5px', color: gpsActivoEnRutaPwa ? '#047857' : '#475569', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                  {!gpsObligatorioEmpresa
+                    ? 'GPS Deshabilitado por Administración'
+                    : !rolRequiereGpsPwa
+                      ? 'GPS No Obligatorio para tu Rol'
+                      : `Teléfono Personal · ${gpsActivoEnRutaPwa ? 'GPS Activo en Ruta' : 'GPS Apagado'}`}
+                </div>
+                <div style={{ fontSize: '14.5px', fontWeight: 900, color: '#0f172a', marginTop: '2px' }}>
+                  🛡️ Privacidad y Uso de GPS
+                </div>
+                <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '2px', lineHeight: 1.35 }}>
+                  {!gpsObligatorioEmpresa
+                    ? 'El administrador desactivó el requisito de GPS en el sistema. No es obligatorio ni se solicita ubicación.'
+                    : !rolRequiereGpsPwa
+                      ? 'El GPS solo se activa para Choferes en ruta y Administradores. Tu rol opera sin rastreo GPS.'
+                      : `Solo se activa durante una ruta abierta y se detiene al finalizar. Cero rastreo fuera del trabajo.${politicaGpsAceptadaFecha ? ` (Aceptada: ${politicaGpsAceptadaFecha})` : ''}`}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPoliticaGpsVisible(true)}
+                style={{
+                  background: '#0f172a',
+                  color: '#ffffff',
+                  border: 'none',
+                  borderRadius: '11px',
+                  padding: '10px 13px',
+                  fontSize: '12px',
+                  fontWeight: 900,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0,
+                }}
+              >
+                Ver Política
+              </button>
+            </div>
+
+            {/* Tarjeta Guía Rápida Interactiva del Chofer (1:1 con App Expo) */}
+            <div
+              style={{
+                background: '#ecfdf5',
+                borderRadius: '18px',
+                padding: '16px',
+                border: '1.5px solid #6ee7b7',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '12px',
+              }}
+            >
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: '10.5px', color: '#047857', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                  Ayuda Interactiva
+                </div>
+                <div style={{ fontSize: '14.5px', fontWeight: 900, color: '#0f172a', marginTop: '2px' }}>
+                  📖 Guía Rápida del Chofer
+                </div>
+                <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '2px', lineHeight: 1.35 }}>
+                  Cómo crear tickets, elegir ruta, enviar a receptoría/compañías y ver tus viajes asignados.
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setGuiaRapidaVisible(true)}
+                style={{
+                  background: '#059669',
+                  color: '#ffffff',
+                  border: 'none',
+                  borderRadius: '11px',
+                  padding: '10px 14px',
+                  fontSize: '12px',
+                  fontWeight: 900,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0,
+                  boxShadow: '0 4px 12px rgba(5, 150, 105, 0.25)',
+                }}
+              >
+                Ver Guía
+              </button>
             </div>
 
             {/* SELECTOR DE MODOS OPERATIVOS (SOLO ADMIN / SUPERADMIN) */}
@@ -12492,7 +14115,9 @@ export const AppMovilPage: React.FC = () => {
               </button>
             </div>
 
-            {/* Logs de Auditoría Móvil */}
+            {/* Logs de Auditoría Móvil (Solo SuperAdmin / Soporte Técnico) */}
+            {(authUser?.esSuperAdmin === true ||
+              String(authUser?.rol || dispositivo?.rol || '').toUpperCase() === 'SUPERADMIN') && (
             <div
               style={{
                 background: '#ffffff',
@@ -12657,6 +14282,7 @@ export const AppMovilPage: React.FC = () => {
                 })()}
               </div>
             </div>
+            )}
 
             {/* Acciones de Sesión y Dispositivo */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '14px' }}>
@@ -12889,6 +14515,37 @@ export const AppMovilPage: React.FC = () => {
                   />
                 </div>
 
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
+                    Foto de la Avería (Opcional)
+                  </label>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (!f) return;
+                      const reader = new FileReader();
+                      reader.onload = () => setFormIncidente((prev) => ({ ...prev, fotoUrl: String(reader.result || '') }));
+                      reader.readAsDataURL(f);
+                    }}
+                    style={{ fontSize: '12px', width: '100%' }}
+                  />
+                  {formIncidente.fotoUrl && (
+                    <div style={{ marginTop: '8px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <img src={formIncidente.fotoUrl} alt="Avería" style={{ height: '64px', width: '96px', objectFit: 'cover', borderRadius: '8px', border: '1px solid #cbd5e1' }} />
+                      <button
+                        type="button"
+                        onClick={() => setFormIncidente((prev) => ({ ...prev, fotoUrl: '' }))}
+                        style={{ background: '#fef2f2', color: '#dc2626', border: '1px solid #fecaca', borderRadius: '8px', padding: '4px 8px', fontSize: '11px', fontWeight: 800, cursor: 'pointer' }}
+                      >
+                        Quitar foto
+                      </button>
+                    </div>
+                  )}
+                </div>
+
                 <button
                   type="submit"
                   style={{
@@ -13057,7 +14714,7 @@ export const AppMovilPage: React.FC = () => {
                 Registro de Combustible ({formCombustible.tipoCombustible === 'GASOLINA' ? 'Gasolina' : 'Gasoil'})
               </h2>
               <p style={{ margin: 0, fontSize: '12px', color: '#ffe4e6' }}>
-                Registra la recarga de tu camión desde Bomba comercial o patio interno La Matera.
+                Registra la recarga de tu camión desde Bomba comercial o tanque interno de patio.
               </p>
             </div>
 
@@ -13161,13 +14818,13 @@ export const AppMovilPage: React.FC = () => {
 
                   <button
                     type="button"
-                    onClick={() => setFormCombustible((prev) => ({ ...prev, origen: 'MATERA' }))}
+                    onClick={() => setFormCombustible((prev) => ({ ...prev, origen: 'PATIO_INTERNO' }))}
                     style={{
                       padding: '12px 10px',
                       borderRadius: '12px',
-                      border: formCombustible.origen === 'MATERA' ? '2px solid #2563eb' : '1px solid #cbd5e1',
-                      background: formCombustible.origen === 'MATERA' ? '#eff6ff' : '#f8fafc',
-                      color: formCombustible.origen === 'MATERA' ? '#1d4ed8' : '#475569',
+                      border: formCombustible.origen === 'PATIO_INTERNO' ? '2px solid #2563eb' : '1px solid #cbd5e1',
+                      background: formCombustible.origen === 'PATIO_INTERNO' ? '#eff6ff' : '#f8fafc',
+                      color: formCombustible.origen === 'PATIO_INTERNO' ? '#1d4ed8' : '#475569',
                       fontWeight: 800,
                       fontSize: '12.5px',
                       cursor: 'pointer',
@@ -13178,7 +14835,7 @@ export const AppMovilPage: React.FC = () => {
                     }}
                   >
                     <i className="fa-solid fa-warehouse text-base"></i>
-                    <span>La Matera (Patio)</span>
+                    <span>Tanque Interno (Patio)</span>
                   </button>
                 </div>
               </div>
@@ -13473,7 +15130,7 @@ export const AppMovilPage: React.FC = () => {
                           color: '#475569',
                         }}
                       >
-                        {(h.observaciones || '').includes('MATERA') ? 'LA MATERA' : 'BOMBA'}
+                        {((h.observaciones || '').toUpperCase().includes('TANQUE INTERNO') || (h.observaciones || '').toUpperCase().includes('PATIO') || (h.observaciones || '').toUpperCase().includes('MATERA')) ? 'TANQUE INTERNO' : 'BOMBA'}
                       </span>
                     </div>
                   ))}
@@ -13641,7 +15298,10 @@ export const AppMovilPage: React.FC = () => {
               return (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                   {ticketsFiltrados.map((t) => {
-                    const ltsChofer = Number((t as any).totalLitrosFinca || (t as any).litrosCargadosTotal || 0);
+                    const ltsBrutoTicket = Number((t as any).totalLitrosFinca || (t as any).litrosCargadosTotal || 0);
+                    const despachosExternosTicket = (despachosSalidaReceptoria || []).filter((d: any) => Number(d.controlRutaId) === Number(t.id));
+                    const totalDespachadoExterno = despachosExternosTicket.reduce((acc: number, d: any) => acc + Number(d.litrosDespachados || 0), 0);
+                    const ltsChofer = totalDespachadoExterno > 0 ? Math.max(0, ltsBrutoTicket - totalDespachadoExterno) : ltsBrutoTicket;
                     const ltsRecibidos = Number(t.totalLitrosReceptoria || t.litrosEntregadosCompania || 0);
                     const merma = ltsRecibidos > 0 ? ltsRecibidos - ltsChofer : 0;
                     const paradas = (t as any).paradas || [];
@@ -13701,9 +15361,21 @@ export const AppMovilPage: React.FC = () => {
                             <div style={{ fontSize: '16px', fontWeight: 900, color: '#2563eb' }}>
                               {ltsChofer.toLocaleString()} L
                             </div>
-                            <div style={{ fontSize: '10.5px', color: '#64748b' }}>Campo Chofer</div>
+                            <div style={{ fontSize: '10.5px', color: '#64748b' }}>{totalDespachadoExterno > 0 ? 'Para Receptoría' : 'Campo Chofer'}</div>
                           </div>
                         </div>
+                        {despachosExternosTicket.length > 0 && (
+                          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '8px' }}>
+                            <span style={{ fontSize: '10.5px', fontWeight: 800, padding: '2px 7px', borderRadius: '6px', background: '#dbeafe', color: '#1d4ed8', border: '1px solid #bfdbfe' }}>
+                              🏢 Receptoría: {ltsChofer.toLocaleString()} L
+                            </span>
+                            {despachosExternosTicket.map((d: any, dIdx: number) => (
+                              <span key={`ext_${t.id}_${d.id || dIdx}`} style={{ fontSize: '10.5px', fontWeight: 800, padding: '2px 7px', borderRadius: '6px', background: '#f3e8ff', color: '#7e22ce', border: '1px solid #d8b4fe' }}>
+                                🚛 {d.companiaNombre || d.nombreCompania || d.nombreCompaniaDestino || 'Compañía'}: {Number(d.litrosDespachados || 0).toLocaleString()} L
+                              </span>
+                            ))}
+                          </div>
+                        )}
 
                         {/* Circuito y Paradas */}
                         <div
@@ -13717,7 +15389,7 @@ export const AppMovilPage: React.FC = () => {
                           }}
                         >
                           <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
-                            <span>Ruta: {t.rutaLogisticaNombre || 'Modo Libre'}</span>
+                            <span>Ruta: {t.rutasLogisticasNombres || t.rutaLogisticaNombre || 'LIBRE'}</span>
                             <span>
                               {(() => {
                                 const paradasConLitros = paradas.filter((p: any) => Number(p.litros || p.litrosLeche || p.litrosCargados || 0) > 0).length;
@@ -13963,7 +15635,7 @@ export const AppMovilPage: React.FC = () => {
                 Tickets de Salida (Receptoría ➔ Plantas)
               </h2>
               <p style={{ margin: 0, fontSize: '12px', color: '#d1fae5' }}>
-                Emisión de tickets de despacho a queseras con chofer, camión, litros y guía SADA.
+                Emisión de tickets de despacho a compañías con chofer, camión, litros y guía SADA.
               </p>
             </div>
 
@@ -14101,14 +15773,59 @@ export const AppMovilPage: React.FC = () => {
                                 fontWeight: 800,
                                 padding: '2px 6px',
                                 borderRadius: '5px',
-                                background: d.estado === 'RECIBIDO' ? '#dcfce7' : '#eff6ff',
-                                color: d.estado === 'RECIBIDO' ? '#15803d' : '#1d4ed8',
+                                background: d.estado === 'RECIBIDO' || d.estado === 'FINALIZADO' ? '#dcfce7' : '#eff6ff',
+                                color: d.estado === 'RECIBIDO' || d.estado === 'FINALIZADO' ? '#15803d' : '#1d4ed8',
                               }}
                             >
                               {d.estado || 'DESPACHADO'}
                             </span>
                           </div>
                         </div>
+                        {(() => {
+                          const ocrEst = String((d as any).ocrReciboEstado || '').toUpperCase();
+                          if (ocrEst !== 'DISCREPANCIA' && ocrEst !== 'ILEGIBLE') return null;
+                          const ltsDet = (d as any).ocrReciboLitrosDetectados;
+                          const fotoRec = (d as any).fotoReciboCompania || (d as any).fotoReciboUrl;
+                          return (
+                            <div
+                              style={{
+                                marginTop: '10px',
+                                background: ocrEst === 'DISCREPANCIA' ? '#fef2f2' : '#fffbeb',
+                                border: `1.5px solid ${ocrEst === 'DISCREPANCIA' ? '#fca5a5' : '#fcd34d'}`,
+                                borderRadius: '10px',
+                                padding: '8px 10px',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '6px',
+                              }}
+                            >
+                              <div style={{ fontSize: '11.5px', fontWeight: 900, color: ocrEst === 'DISCREPANCIA' ? '#b91c1c' : '#92400e' }}>
+                                {ocrEst === 'DISCREPANCIA'
+                                  ? `⚠️ LITROS Y RECIBO DE COMPAÑÍA NO COINCIDEN${ltsDet ? ` (Recibo IA: ${Number(ltsDet).toLocaleString()} L vs Reg: ${Number(d.litrosRecibidosCompania || d.litrosDespachados || 0).toLocaleString()} L)` : ''} — POR FAVOR VALIDAR`
+                                  : '⚠️ RECIBO DE COMPAÑÍA POCO LEGIBLE — POR FAVOR VALIDAR'}
+                              </div>
+                              {fotoRec && (
+                                <button
+                                  type="button"
+                                  onClick={() => setFotoReciboVerModal(fotoRec)}
+                                  style={{
+                                    alignSelf: 'flex-start',
+                                    background: '#ffffff',
+                                    color: '#b91c1c',
+                                    border: '1px solid #fca5a5',
+                                    borderRadius: '8px',
+                                    padding: '4px 10px',
+                                    fontSize: '11px',
+                                    fontWeight: 800,
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  <i className="fa-solid fa-camera mr-1"></i> Ver Recibo
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     );
                   })}
@@ -14259,6 +15976,59 @@ export const AppMovilPage: React.FC = () => {
 
           return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+            {/* Accesos Rápidos Header Admin (BCV + Semana Operativa + Hub Gestión) */}
+            {esAdminReal && (
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAdminGestionSeccion('BCV');
+                    setTabActiva('admin_gestion');
+                  }}
+                  style={{
+                    flex: 1,
+                    minWidth: '130px',
+                    background: '#ecfdf5',
+                    border: '1px solid #a7f3d0',
+                    borderRadius: '12px',
+                    padding: '8px 11px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <span style={{ fontSize: '11px', fontWeight: 800, color: '#065f46' }}>💵 BCV</span>
+                  <span style={{ fontSize: '12.5px', fontWeight: 900, color: '#047857' }}>
+                    {tasaBcvReporte > 0 ? `Bs. ${tasaBcvReporte.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : 'Ver →'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAdminGestionSeccion('SEMANAS');
+                    setTabActiva('admin_gestion');
+                  }}
+                  style={{
+                    flex: 1,
+                    minWidth: '130px',
+                    background: '#eff6ff',
+                    border: '1px solid #bfdbfe',
+                    borderRadius: '12px',
+                    padding: '8px 11px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <span style={{ fontSize: '11px', fontWeight: 800, color: '#1e40af' }}>📅 Semana</span>
+                  <span style={{ fontSize: '12px', fontWeight: 900, color: '#1d4ed8', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '110px' }}>
+                    {semanaActivaAdminLabel || 'Activa →'}
+                  </span>
+                </button>
+              </div>
+            )}
             {/* Header En Vivo con Distinción Clara de Fechas */}
             <div
               style={{
@@ -14459,6 +16229,34 @@ export const AppMovilPage: React.FC = () => {
                 </div>
               </div>
             )}
+
+            {/* Mapa Interactivo Flota en Vivo (Colores por Camión / Ruta) */}
+            <div style={{ marginBottom: '14px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px', gap: '8px' }}>
+                <span style={{ fontSize: '13px', fontWeight: 900, color: '#0f172a' }}>
+                  🛰️ Mapa GPS en Vivo (Recorrido por Color)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setMostrarMapaEnVivoAdmin((v) => !v)}
+                  style={{
+                    background: mostrarMapaEnVivoAdmin ? '#090d16' : '#e0f2fe',
+                    color: mostrarMapaEnVivoAdmin ? '#38bdf8' : '#0369a1',
+                    border: '1px solid #cbd5e1',
+                    borderRadius: '8px',
+                    padding: '4px 10px',
+                    fontSize: '11px',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {mostrarMapaEnVivoAdmin ? 'Ocultar Mapa' : '🗺️ Mostrar Mapa'}
+                </button>
+              </div>
+              {mostrarMapaEnVivoAdmin && (
+                <FlotaEnVivoMapPanel compacto alturaMapa="320px" />
+              )}
+            </div>
 
             {/* Lista de Camiones Cisterna En Ruta */}
             <div>
@@ -14797,6 +16595,29 @@ export const AppMovilPage: React.FC = () => {
           </div>
           );
         })()}
+
+        {/* ===================================================================
+            PESTAÑA: ADMIN GESTIÓN (BCV, SEMANAS, FINCAS, PROPIETARIOS, ADELANTOS, ABONOS)
+           =================================================================== */}
+        {tabActiva === 'admin_gestion' && esAdminReal && (
+          <React.Suspense
+            fallback={
+              <div style={{ textAlign: 'center', padding: '32px', color: '#64748b', fontWeight: 800 }}>
+                Cargando Centro de Gestión...
+              </div>
+            }
+          >
+            <AdminGestionHubLazy
+              seccionActiva={adminGestionSeccion}
+              onCambiarSeccion={setAdminGestionSeccion}
+              tasaBcvHoy={tasaBcvReporte}
+              semanaActivaCodigo={semanaActivaAdminLabel}
+              tieneBufala={tieneModuloBufala}
+              tienePermiso={tienePermisoGestionPwa}
+              onRefrescarHeader={cargarIndicadoresHeaderAdmin}
+            />
+          </React.Suspense>
+        )}
 
         {/* ===================================================================
             PESTAÑA: ADMIN LOGÍSTICA (GESTIÓN Y PLANIFICACIÓN DE RUTAS EN MÓVIL)
@@ -15806,6 +17627,24 @@ export const AppMovilPage: React.FC = () => {
                             ⛔ Inactivo
                           </button>
                         </div>
+                        <button
+                          type="button"
+                          onClick={() => setExpedienteCamionId(camion.id)}
+                          style={{
+                            marginTop: '8px',
+                            width: '100%',
+                            background: '#eff6ff',
+                            color: '#1d4ed8',
+                            border: '1px solid #bfdbfe',
+                            borderRadius: '8px',
+                            padding: '7px',
+                            fontSize: '11.5px',
+                            fontWeight: 800,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          📋 Ver Historial Completo (Taller, Combustible y Fotos)
+                        </button>
                       </div>
                     </div>
                   );
@@ -15943,6 +17782,29 @@ export const AppMovilPage: React.FC = () => {
                         </div>
                       )}
 
+                      {(inc.fotoUrl || inc.fotoSolucionUrl) && (
+                        <div style={{ display: 'flex', gap: '8px', marginTop: '8px', flexWrap: 'wrap' }}>
+                          {inc.fotoUrl && (
+                            <button
+                              type="button"
+                              onClick={() => setFotoReciboVerModal(inc.fotoUrl!)}
+                              style={{ background: '#fffbeb', color: '#b45309', border: '1px solid #fde68a', borderRadius: '8px', padding: '5px 10px', fontSize: '11px', fontWeight: 800, cursor: 'pointer' }}
+                            >
+                              📷 Ver Foto Avería
+                            </button>
+                          )}
+                          {inc.fotoSolucionUrl && (
+                            <button
+                              type="button"
+                              onClick={() => setFotoReciboVerModal(inc.fotoSolucionUrl!)}
+                              style={{ background: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0', borderRadius: '8px', padding: '5px 10px', fontSize: '11px', fontWeight: 800, cursor: 'pointer' }}
+                            >
+                              🔧 Ver Foto Reparación
+                            </button>
+                          )}
+                        </div>
+                      )}
+
                       {/* Acciones del Mecánico */}
                       {!esRep && (
                         <div style={{ display: 'flex', gap: '8px', marginTop: '12px', paddingTop: '10px', borderTop: '1px solid #f1f5f9' }}>
@@ -15969,7 +17831,7 @@ export const AppMovilPage: React.FC = () => {
                             type="button"
                             onClick={() => {
                               setModalReparacion({ open: true, incidenteId: inc.id, titulo: inc.titulo });
-                              setFormReparacion({ solucion: '', costo: '' });
+                              setFormReparacion({ solucion: '', costo: '', fotoSolucionUrl: '' });
                             }}
                             style={{
                               flex: 1,
@@ -15995,24 +17857,26 @@ export const AppMovilPage: React.FC = () => {
         )}
       </main>
 
-      {/* BARRA DE NAVEGACIÓN INFERIOR MÓVIL ESTILO NATIVO DINÁMICA SEGÚN MODO */}
+      {/* BARRA DE NAVEGACIÓN INFERIOR FLOTANTE CARBONO FLEET PRO (1:1 APP EXPO) */}
       <nav
+        aria-label="Navegación principal móvil"
         style={{
           position: 'fixed',
-          bottom: 0,
-          left: 0,
-          right: 0,
-          height: '68px',
-          background: 'rgba(255, 255, 255, 0.94)',
-          backdropFilter: 'blur(20px)',
-          WebkitBackdropFilter: 'blur(20px)',
-          borderTop: '1px solid rgba(226, 232, 240, 0.8)',
+          bottom: 'max(10px, env(safe-area-inset-bottom, 10px))',
+          left: '10px',
+          right: '10px',
+          maxWidth: '580px',
+          margin: '0 auto',
+          background: '#090d16',
+          borderRadius: '20px',
+          border: '1px solid #1e293b',
           display: 'grid',
           gridTemplateColumns: `repeat(${tabsNavegacion.length}, 1fr)`,
           alignItems: 'center',
           zIndex: 1000,
-          boxShadow: '0 -4px 20px rgba(15, 23, 42, 0.06)',
-          padding: '0 8px env(safe-area-inset-bottom, 0px) 8px',
+          boxShadow: '0 10px 28px rgba(9, 13, 22, 0.45)',
+          padding: '6px 6px',
+          gap: '2px',
         }}
       >
         {tabsNavegacion.map((item) => {
@@ -16021,22 +17885,22 @@ export const AppMovilPage: React.FC = () => {
             <button
               key={item.key}
               type="button"
+              aria-current={isActiva ? 'page' : undefined}
               onClick={() => setTabActiva(item.key)}
               style={{
-                background: isActiva ? item.bg : 'transparent',
-                border: 'none',
-                borderRadius: '12px',
+                background: isActiva ? 'rgba(56, 189, 248, 0.16)' : 'transparent',
+                border: isActiva ? '1px solid rgba(56, 189, 248, 0.3)' : '1px solid transparent',
+                borderRadius: '14px',
                 display: 'flex',
                 flexDirection: 'column',
                 alignItems: 'center',
                 justifyContent: 'center',
                 gap: '3px',
-                color: isActiva ? item.color : '#64748b',
+                color: isActiva ? '#38bdf8' : '#94a3b8',
                 cursor: 'pointer',
-                padding: '6px 2px',
+                padding: '7px 2px',
                 position: 'relative',
                 transition: 'all 0.2s cubic-bezier(0.4, 0, 0.2, 1)',
-                transform: isActiva ? 'scale(1.05)' : 'scale(1)',
               }}
             >
               {item.key === 'entregas' && (tieneTicketReceptoriaHoy || tieneDespachoOtraCompaniaHoy) ? (
@@ -16090,7 +17954,7 @@ export const AppMovilPage: React.FC = () => {
                     height: '8px',
                     borderRadius: '50%',
                     background: item.key === 'recoleccion' ? '#f59e0b' : '#ef4444',
-                    boxShadow: '0 0 0 2px #ffffff',
+                    boxShadow: '0 0 0 2px #090d16',
                   }}
                 ></span>
               ) : null}
@@ -16145,9 +18009,10 @@ export const AppMovilPage: React.FC = () => {
                 e.preventDefault();
                 handleAtenderIncidenteTaller(
                   modalReparacion.incidenteId,
-                  'REPARADO',
+                  'RESUELTO',
                   formReparacion.solucion,
-                  formReparacion.costo ? Number(formReparacion.costo) : undefined
+                  formReparacion.costo ? Number(formReparacion.costo) : undefined,
+                  formReparacion.fotoSolucionUrl || undefined
                 );
                 setModalReparacion(null);
               }}
@@ -16193,6 +18058,28 @@ export const AppMovilPage: React.FC = () => {
                     outline: 'none',
                   }}
                 />
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
+                  Foto de Reparación / Evidencia (Opcional)
+                </label>
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (!f) return;
+                    const reader = new FileReader();
+                    reader.onload = () => setFormReparacion((prev) => ({ ...prev, fotoSolucionUrl: String(reader.result || '') }));
+                    reader.readAsDataURL(f);
+                  }}
+                  style={{ fontSize: '12px', width: '100%' }}
+                />
+                {formReparacion.fotoSolucionUrl && (
+                  <img src={formReparacion.fotoSolucionUrl} alt="Reparación" style={{ marginTop: '6px', height: '64px', width: '96px', objectFit: 'cover', borderRadius: '8px', border: '1px solid #cbd5e1' }} />
+                )}
               </div>
 
               <div style={{ display: 'flex', gap: '8px', marginTop: '8px' }}>
@@ -16386,7 +18273,31 @@ export const AppMovilPage: React.FC = () => {
                       <span>Finca ya recolectada por {fincaFijadaParaModal.otroCamionPlaca || fincaFijadaParaModal.otroConductorNombre || 'otro camión'}</span>
                     </div>
                     <p style={{ margin: '6px 0 0 0', fontSize: '11.5px', lineHeight: 1.4 }}>
-                      Esta finca pertenece a la ruta y ya fue recolectada hoy en su recorrido ({formCarga.litros || 0} Lts). La información se muestra en <strong>modo solo lectura</strong>. Si necesitas hacer una segunda recolección extraordinaria (corte eléctrico, emergencia), solicita autorización con el botón inferior.
+                      Esta finca ya fue recolectada hoy ({formCarga.litros || 0} Lts) y el ticket de ese primer chofer aún sigue <strong>ABIERTO</strong>. El bloqueo se levanta automáticamente en cuanto el primer chofer envíe/cierre su ticket, o puedes solicitar autorización extraordinaria con el botón inferior.
+                    </p>
+                  </div>
+                )}
+                {!fincaFijadaParaModal?.soloLectura && fincaFijadaParaModal?.turnoPrevioInfo && (
+                  <div
+                    style={{
+                      background: '#eff6ff',
+                      border: '1.5px solid #93c5fd',
+                      borderRadius: '12px',
+                      padding: '10px 14px',
+                      marginBottom: '16px',
+                      fontSize: '12px',
+                      color: '#1e40af',
+                    }}
+                  >
+                    <div style={{ fontWeight: 800, display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <i className="fa-solid fa-clock-rotate-left text-blue-600"></i>
+                      <span>
+                        Turno previo hoy: {Number(fincaFijadaParaModal.turnoPrevioInfo.litros || 0).toLocaleString('es-VE')} L
+                        {fincaFijadaParaModal.turnoPrevioInfo.ticketCodigo ? ` (Ticket #${fincaFijadaParaModal.turnoPrevioInfo.ticketCodigo})` : ''}
+                      </span>
+                    </div>
+                    <p style={{ margin: '4px 0 0 0', fontSize: '11.5px', lineHeight: 1.35 }}>
+                      Puedes registrar esta misma finca en otro turno (mañana/tarde), siempre que los litros sean distintos a los ya registrados hoy para el mismo tipo de leche.
                     </p>
                   </div>
                 )}
@@ -16441,6 +18352,68 @@ export const AppMovilPage: React.FC = () => {
                   </select>
                 </div>
               )}
+
+              {/* Opciones de Maps y Fijar Coordenadas de la Finca (1:1 con App Expo) */}
+              {(() => {
+                const fincaModalActiva =
+                  fincaFijadaParaModal || fincas.find((x) => Number(x.id) === Number(formCarga.fincaId)) || null;
+                if (!fincaModalActiva) return null;
+                const fincaCatalogoMatch = fincas.find((x) => Number(x.id) === Number(fincaModalActiva.id));
+                const latM = fincaModalActiva.latitud ?? fincaCatalogoMatch?.latitud ?? null;
+                const lngM = fincaModalActiva.longitud ?? fincaCatalogoMatch?.longitud ?? null;
+                const tieneCoordsM = tieneCoordsValidasPwa(latM, lngM);
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '14px' }}>
+                    {tieneCoordsM && (
+                      <button
+                        type="button"
+                        onClick={() => abrirGoogleMapsFincaPwa(Number(latM), Number(lngM))}
+                        style={{
+                          width: '100%',
+                          padding: '10px 12px',
+                          borderRadius: '10px',
+                          border: 'none',
+                          background: '#0284c7',
+                          color: '#ffffff',
+                          fontSize: '12.5px',
+                          fontWeight: 900,
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: '6px',
+                        }}
+                      >
+                        <span>🗺️ Abrir en Google Maps ({fincaModalActiva.nombre})</span>
+                      </button>
+                    )}
+                    {!fincaFijadaParaModal?.soloLectura && (
+                      <button
+                        type="button"
+                        disabled={fijandoCoordsPwa}
+                        onClick={() => handleFijarCoordenadasFincaPwa(fincaModalActiva)}
+                        style={{
+                          width: '100%',
+                          padding: '9px 12px',
+                          borderRadius: '10px',
+                          border: tieneCoordsM ? '1.5px solid #86efac' : '1.5px solid #cbd5e1',
+                          background: tieneCoordsM ? '#ecfdf5' : '#f8fafc',
+                          color: tieneCoordsM ? '#065f46' : '#334155',
+                          fontSize: '12px',
+                          fontWeight: 800,
+                          cursor: fijandoCoordsPwa ? 'wait' : 'pointer',
+                        }}
+                      >
+                        {fijandoCoordsPwa
+                          ? '⏳ Obteniendo ubicación...'
+                          : tieneCoordsM
+                            ? `✅ Coordenadas de Finca (${Number(latM).toFixed(4)}, ${Number(lngM).toFixed(4)})`
+                            : '📍 Fijar Coordenadas de la Finca'}
+                      </button>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Fecha de Recolección: si hay un ticket activo asignado, se toma automáticamente su fecha y no se muestra el selector manual */}
               {viajeActivo ? (
@@ -16582,54 +18555,122 @@ export const AppMovilPage: React.FC = () => {
               {/* Tipo de Leche */}
               {(() => {
                 const fincaActual = fincas.find((f) => Number(f.id) === Number(formCarga.fincaId));
-                const permisosTipo = getPermisosTipoLecheFinca(fincaActual);
+                const rawTkUi = viajeActivo?.id || viajeSeleccionadoId || 0;
+                const tkResUi = ticketsLocales.resolverId(rawTkUi) || rawTkUi;
+                const esEdUi = Boolean(fincaFijadaParaModal?.parada?.id || fincaFijadaParaModal?.soloLectura);
+                const tiposUsadosUi: string[] = [];
+                (paradasViajeActivo || []).forEach((p: any) => {
+                  if (Number(p.fincaId || p.FincaId) === Number(formCarga.fincaId) && Number(p.litros || p.Litros || 0) > 0) {
+                    tiposUsadosUi.push(String(p.tipoLeche || p.TipoLeche || 'VACA'));
+                  }
+                });
+                (cargas || []).forEach((c) => {
+                  const cTk = ticketsLocales.resolverId(Number(c.serverTicketId || 0)) || Number(c.serverTicketId || 0);
+                  const mismoTk = !tkResUi || cTk === tkResUi || Number(c.serverTicketId || 0) === Number(rawTkUi);
+                  if (mismoTk && Number(c.fincaId) === Number(formCarga.fincaId) && Number(c.litros || 0) > 0) {
+                    tiposUsadosUi.push(String(c.tipoLeche || 'VACA'));
+                  }
+                });
+                const permisosTipo = getEstadoTipoLecheEnTicket(fincaActual, tiposUsadosUi, {
+                  tieneModuloBufala,
+                  tipoActualEdicion: esEdUi
+                    ? (String(fincaFijadaParaModal?.parada?.tipoLeche || formCarga.tipoLeche || 'VACA').toUpperCase().includes('BUFAL') ? 'BUFALA' : 'VACA')
+                    : null,
+                });
                 return (
               <div style={{ marginBottom: '16px' }}>
-                <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 800, color: '#1e293b', marginBottom: '6px' }}>
-                  Tipo de Leche {!permisosTipo.esDual && formCarga.fincaId > 0 && (
-                    <span style={{ fontSize: '10px', fontWeight: 700, color: '#64748b', marginLeft: '6px' }}>(Automático por Finca)</span>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '6px', flexWrap: 'wrap' }}>
+                  <label style={{ fontSize: '12.5px', fontWeight: 800, color: '#1e293b' }}>
+                    Tipo de Leche
+                  </label>
+                  {formCarga.fincaId > 0 && (
+                    <span
+                      style={{
+                        fontSize: '10.5px',
+                        fontWeight: 800,
+                        padding: '2px 8px',
+                        borderRadius: '999px',
+                        background: permisosTipo.ambosRegistrados
+                          ? '#fee2e2'
+                          : permisosTipo.yaTieneVaca || permisosTipo.yaTieneBufala
+                            ? '#fef3c7'
+                            : '#f1f5f9',
+                        color: permisosTipo.ambosRegistrados
+                          ? '#b91c1c'
+                          : permisosTipo.yaTieneVaca || permisosTipo.yaTieneBufala
+                            ? '#92400e'
+                            : '#475569',
+                      }}
+                    >
+                      {permisosTipo.etiquetaEstado}
+                    </span>
                   )}
-                </label>
-                <div style={{ display: 'grid', gridTemplateColumns: tieneModuloBufala ? '1fr 1fr' : '1fr', gap: '8px' }}>
-                  <button
-                    type="button"
-                    disabled={!permisosTipo.permiteVaca}
-                    onClick={() => permisosTipo.permiteVaca && setFormCarga({ ...formCarga, tipoLeche: 'VACA' })}
-                    style={{
-                      height: '42px',
-                      borderRadius: '10px',
-                      border: !permisosTipo.permiteVaca ? '1px solid #e2e8f0' : (formCarga.tipoLeche === 'VACA' ? '2px solid #2563eb' : '1px solid #cbd5e1'),
-                      background: !permisosTipo.permiteVaca ? '#f1f5f9' : (formCarga.tipoLeche === 'VACA' ? '#eff6ff' : '#ffffff'),
-                      color: !permisosTipo.permiteVaca ? '#cbd5e1' : (formCarga.tipoLeche === 'VACA' ? '#1d4ed8' : '#64748b'),
-                      fontSize: '13px',
-                      fontWeight: 800,
-                      cursor: !permisosTipo.permiteVaca ? 'not-allowed' : 'pointer',
-                      opacity: !permisosTipo.permiteVaca ? 0.55 : 1,
-                    }}
-                  >
-                    🥛 Vaca (Estándar)
-                  </button>
-                  {tieneModuloBufala && (
+                </div>
+                {permisosTipo.esDual && tieneModuloBufala ? (
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                    <button
+                      type="button"
+                      disabled={!permisosTipo.permiteVaca}
+                      title={permisosTipo.motivoBloqueoVaca}
+                      onClick={() => permisosTipo.permiteVaca && setFormCarga({ ...formCarga, tipoLeche: 'VACA' })}
+                      style={{
+                        height: '42px',
+                        borderRadius: '10px',
+                        border: !permisosTipo.permiteVaca ? '1px solid #e2e8f0' : (formCarga.tipoLeche === 'VACA' ? '2px solid #2563eb' : '1px solid #cbd5e1'),
+                        background: !permisosTipo.permiteVaca ? '#f1f5f9' : (formCarga.tipoLeche === 'VACA' ? '#eff6ff' : '#ffffff'),
+                        color: !permisosTipo.permiteVaca ? '#94a3b8' : (formCarga.tipoLeche === 'VACA' ? '#1d4ed8' : '#64748b'),
+                        fontSize: '13px',
+                        fontWeight: 800,
+                        cursor: !permisosTipo.permiteVaca ? 'not-allowed' : 'pointer',
+                        opacity: !permisosTipo.permiteVaca ? 0.5 : 1,
+                      }}
+                    >
+                      🥛 Vaca {!permisosTipo.permiteVaca && permisosTipo.yaTieneVaca ? '(Ya reg.)' : ''}
+                    </button>
                     <button
                       type="button"
                       disabled={!permisosTipo.permiteBufala}
+                      title={permisosTipo.motivoBloqueoBufala}
                       onClick={() => permisosTipo.permiteBufala && setFormCarga({ ...formCarga, tipoLeche: 'BUFALA' })}
                       style={{
                         height: '42px',
                         borderRadius: '10px',
                         border: !permisosTipo.permiteBufala ? '1px solid #e2e8f0' : (formCarga.tipoLeche === 'BUFALA' ? '2px solid #ea580c' : '1px solid #cbd5e1'),
                         background: !permisosTipo.permiteBufala ? '#f1f5f9' : (formCarga.tipoLeche === 'BUFALA' ? '#fff7ed' : '#ffffff'),
-                        color: !permisosTipo.permiteBufala ? '#cbd5e1' : (formCarga.tipoLeche === 'BUFALA' ? '#c2410c' : '#64748b'),
+                        color: !permisosTipo.permiteBufala ? '#94a3b8' : (formCarga.tipoLeche === 'BUFALA' ? '#c2410c' : '#64748b'),
                         fontSize: '13px',
                         fontWeight: 800,
                         cursor: !permisosTipo.permiteBufala ? 'not-allowed' : 'pointer',
-                        opacity: !permisosTipo.permiteBufala ? 0.55 : 1,
+                        opacity: !permisosTipo.permiteBufala ? 0.5 : 1,
                       }}
                     >
-                      🐃 Búfala
+                      🐃 Búfala {!permisosTipo.permiteBufala && permisosTipo.yaTieneBufala ? '(Ya reg.)' : ''}
                     </button>
-                  )}
-                </div>
+                  </div>
+                ) : (
+                  <div
+                    style={{
+                      height: '42px',
+                      borderRadius: '10px',
+                      border: permisosTipo.defaultTipo === 'BUFALA' ? '1.5px solid #fdba74' : '1.5px solid #bfdbfe',
+                      background: permisosTipo.defaultTipo === 'BUFALA' ? '#fff7ed' : '#eff6ff',
+                      color: permisosTipo.defaultTipo === 'BUFALA' ? '#c2410c' : '#1d4ed8',
+                      fontSize: '13px',
+                      fontWeight: 800,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '6px',
+                    }}
+                  >
+                    <span>{permisosTipo.defaultTipo === 'BUFALA' ? '🐃' : '🥛'}</span>
+                    <span>
+                      {permisosTipo.defaultTipo === 'BUFALA'
+                        ? 'Leche de Búfala (Fijo por finca)'
+                        : 'Leche de Vaca (Fijo por finca)'}
+                    </span>
+                  </div>
+                )}
               </div>
                 );
               })()}
@@ -16676,143 +18717,6 @@ export const AppMovilPage: React.FC = () => {
                     </span>
                   </label>
                 </div>
-              </div>
-
-              {/* OPCIÓN DIFERIR LITROS (Siguiente Ciclo Operativo) */}
-              <div
-                style={{
-                  marginBottom: '16px',
-                  borderRadius: '12px',
-                  border: formCarga.esDiferido ? '1.5px solid #fdba74' : '1.5px solid #e2e8f0',
-                  background: formCarga.esDiferido ? 'linear-gradient(135deg, #fff7ed 0%, #ffedd5 100%)' : '#f8fafc',
-                  padding: '12px 14px',
-                  transition: 'all 0.2s ease',
-                }}
-              >
-                <label
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    cursor: 'pointer',
-                    userSelect: 'none',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <i
-                      className="fa-solid fa-clock-rotate-left"
-                      style={{
-                        color: formCarga.esDiferido ? '#ea580c' : '#64748b',
-                        fontSize: '15px',
-                      }}
-                    ></i>
-                    <div>
-                      <span
-                        style={{
-                          display: 'block',
-                          fontSize: '13px',
-                          fontWeight: 800,
-                          color: formCarga.esDiferido ? '#9a3412' : '#1e293b',
-                        }}
-                      >
-                        Diferir Litros (Próxima Semana)
-                      </span>
-                      <span style={{ fontSize: '11px', color: formCarga.esDiferido ? '#c2410c' : '#64748b' }}>
-                        Suma al tanque hoy, se liquida la siguiente semana
-                      </span>
-                    </div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={formCarga.esDiferido}
-                    onChange={(e) => {
-                      const checked = e.target.checked;
-                      setFormCarga((prev) => ({
-                        ...prev,
-                        esDiferido: checked,
-                        litrosDiferir: checked ? (prev.litrosDiferir || prev.litros) : '',
-                      }));
-                    }}
-                    style={{
-                      width: '20px',
-                      height: '20px',
-                      accentColor: '#ea580c',
-                      cursor: 'pointer',
-                    }}
-                  />
-                </label>
-
-                {formCarga.esDiferido && (
-                  <div style={{ marginTop: '12px', paddingTop: '10px', borderTop: '1px dashed #fed7aa' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                      <label style={{ fontSize: '12px', fontWeight: 800, color: '#9a3412' }}>
-                        Litros a Diferir para Próxima Semana:
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => setFormCarga((prev) => ({ ...prev, litrosDiferir: prev.litros }))}
-                        style={{
-                          fontSize: '11px',
-                          fontWeight: 800,
-                          color: '#c2410c',
-                          background: '#ffffff',
-                          border: '1px solid #fdba74',
-                          borderRadius: '6px',
-                          padding: '2px 8px',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        Diferir Todo ({formCarga.litros || 0} L)
-                      </button>
-                    </div>
-
-                    <input
-                      type="number"
-                      min="1"
-                      max={formCarga.litros || undefined}
-                      placeholder={`Ej. ${formCarga.litros || 100}`}
-                      value={formCarga.litrosDiferir}
-                      onChange={(e) => setFormCarga((prev) => ({ ...prev, litrosDiferir: e.target.value }))}
-                      style={{
-                        width: '100%',
-                        height: '42px',
-                        borderRadius: '8px',
-                        border: '2px solid #fdba74',
-                        background: '#ffffff',
-                        color: '#ea580c',
-                        fontWeight: 900,
-                        fontSize: '16px',
-                        textAlign: 'center',
-                        boxSizing: 'border-box',
-                      }}
-                    />
-
-                    <div
-                      style={{
-                        marginTop: '8px',
-                        background: 'rgba(255, 255, 255, 0.7)',
-                        borderRadius: '8px',
-                        padding: '6px 10px',
-                        fontSize: '11.5px',
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                      }}
-                    >
-                      <span style={{ color: '#475569' }}>
-                        Esta semana:{' '}
-                        <strong style={{ color: '#16a34a' }}>
-                          {Math.max(0, Number(formCarga.litros || 0) - Number(formCarga.litrosDiferir || 0))} L
-                        </strong>
-                      </span>
-                      <span style={{ color: '#475569' }}>
-                        Próxima semana:{' '}
-                        <strong style={{ color: '#ea580c' }}>
-                          {Number(formCarga.litrosDiferir || 0)} L
-                        </strong>
-                      </span>
-                    </div>
-                  </div>
-                )}
               </div>
 
               {/* Observación / Comentarios en Finca (Opcional) */}
@@ -16872,6 +18776,7 @@ export const AppMovilPage: React.FC = () => {
                 />
 
                 {formCarga.fotoRecibo ? (
+                  <div>
                   <div style={{ position: 'relative', borderRadius: '12px', overflow: 'hidden', border: '1.5px solid #93c5fd', background: '#000' }}>
                     <img
                       src={formCarga.fotoRecibo}
@@ -16880,7 +18785,10 @@ export const AppMovilPage: React.FC = () => {
                     />
                     <button
                       type="button"
-                      onClick={() => setFormCarga((prev) => ({ ...prev, fotoRecibo: '' }))}
+                      onClick={() => {
+                        setFormCarga((prev) => ({ ...prev, fotoRecibo: '' }));
+                        setOcrReciboResultado(null);
+                      }}
                       style={{
                         position: 'absolute',
                         top: '8px',
@@ -16901,6 +18809,33 @@ export const AppMovilPage: React.FC = () => {
                     >
                       <i className="fa-solid fa-xmark"></i>
                     </button>
+                  </div>
+                  {analizandoReciboIa && (
+                    <div style={{ marginTop: '6px', padding: '7px 10px', borderRadius: '8px', background: '#eff6ff', border: '1px solid #93c5fd', fontSize: '11.5px', fontWeight: 800, color: '#1d4ed8', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <i className="fa-solid fa-spinner fa-spin"></i>
+                      <span>Analizando litros del recibo con Gemini IA...</span>
+                    </div>
+                  )}
+                  {!analizandoReciboIa && ocrReciboResultado?.estado && (
+                    <div
+                      style={{
+                        marginTop: '6px',
+                        padding: '7px 10px',
+                        borderRadius: '8px',
+                        fontSize: '11.5px',
+                        fontWeight: 800,
+                        background: ocrReciboResultado.estado === 'COINCIDE' ? '#f0fdf4' : ocrReciboResultado.estado === 'DISCREPANCIA' ? '#fef2f2' : '#fffbeb',
+                        border: ocrReciboResultado.estado === 'COINCIDE' ? '1px solid #86efac' : ocrReciboResultado.estado === 'DISCREPANCIA' ? '1.5px solid #ef4444' : '1px solid #fcd34d',
+                        color: ocrReciboResultado.estado === 'COINCIDE' ? '#15803d' : ocrReciboResultado.estado === 'DISCREPANCIA' ? '#b91c1c' : '#92400e',
+                      }}
+                    >
+                      {ocrReciboResultado.estado === 'COINCIDE'
+                        ? `✅ Recibo IA verificado (${ocrReciboResultado.litrosDetectados ?? formCarga.litros} L)`
+                        : ocrReciboResultado.estado === 'DISCREPANCIA'
+                          ? `⚠️ Recibo IA: ${ocrReciboResultado.litrosDetectados ?? '?'} L no coincide con lo ingresado`
+                          : '📷 Recibo poco legible — litros confirmados manualmente'}
+                    </div>
+                  )}
                   </div>
                 ) : (
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
@@ -16958,6 +18893,13 @@ export const AppMovilPage: React.FC = () => {
                   fotos={formCarga.fotosEvidencia}
                   onChange={(next) => setFormCarga((prev) => ({ ...prev, fotosEvidencia: next }))}
                   onPreview={(img) => setFotoReciboVerModal(img)}
+                  observacionActual={formCarga.observacion}
+                  onToggleEtiquetaObservacion={(tag) =>
+                    setFormCarga((prev) => ({
+                      ...prev,
+                      observacion: toggleEtiquetaEnObservacion(prev.observacion, tag),
+                    }))
+                  }
                 />
               </div>
 
@@ -17006,17 +18948,14 @@ export const AppMovilPage: React.FC = () => {
                   Cancelar
                 </button>
                 {fincaFijadaParaModal &&
-                  puedeEliminarOfflineOCeroLitros &&
-                  cargas.some((c) => {
-                    const idT = ticketsLocales.resolverId(Number(viajeActivo?.id || 0)) || Number(viajeActivo?.id || 0);
-                    const cT = ticketsLocales.resolverId(Number(c.serverTicketId || 0)) || Number(c.serverTicketId || 0);
-                    return (!c.synced || ticketsLocales.esLocal(viajeActivo?.id)) && Number(c.fincaId) === Number(fincaFijadaParaModal.id) && (!c.serverTicketId || cT === idT || Number(c.serverTicketId) === Number(viajeActivo?.id));
-                  }) && (
+                  !fincaFijadaParaModal.soloLectura &&
+                  fincaFijadaParaModal.recolectada &&
+                  puedeEliminarFincaDeTicketPwa(viajeActivo) && (
                     <button
                       type="button"
                       disabled={guardandoCarga}
-                      onClick={() => handleEliminarRegistroOffline(Number(fincaFijadaParaModal.id), formCarga.tipoLeche)}
-                      title="Eliminar este registro offline del teléfono"
+                      onClick={() => handleEliminarFincaDeTicketPwa(fincaFijadaParaModal)}
+                      title="Eliminar esta finca del ticket abierto"
                       style={{
                         height: '48px',
                         padding: '0 12px',
@@ -19116,12 +21055,34 @@ export const AppMovilPage: React.FC = () => {
                     </div>
                   ) : (
                     <div style={{ maxHeight: '220px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      {fincasVerificarMovil.some((f: any) => String(f.ocrReciboEstado || f.OcrReciboEstado || '').toUpperCase() === 'DISCREPANCIA') && (
+                        <div
+                          style={{
+                            background: '#fef2f2',
+                            border: '1.5px solid #ef4444',
+                            borderRadius: '8px',
+                            padding: '7px 9px',
+                            fontSize: '11px',
+                            fontWeight: 900,
+                            color: '#b91c1c',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                          }}
+                        >
+                          <i className="fa-solid fa-triangle-exclamation"></i>
+                          <span>Hay fincas donde litros y recibo NO coinciden. Por favor validar.</span>
+                        </div>
+                      )}
                       {fincasVerificarMovil.map((f, idx) => {
                         const fid = Number(f.id || f.fincaId || idx);
                         const verificado = fincasVerificadasMovilIds.has(fid);
                         const foto = f.fotoComprobante || f.fotoReciboUrl || f.fotoRecibo || f.fotoTicket || (f as any).foto;
                         const lts = Number(f.litros || f.litrosLeche || 0);
                         const nomFinca = f.fincaNombre || f.nombre || `Finca #${f.fincaId || fid}`;
+                        const ocrEst = String(f.ocrReciboEstado || f.OcrReciboEstado || '').toUpperCase();
+                        const ocrLts = f.ocrReciboLitrosDetectados ?? f.OcrReciboLitrosDetectados;
+                        const esDiscOcr = ocrEst === 'DISCREPANCIA';
 
                         return (
                           <div
@@ -19135,8 +21096,8 @@ export const AppMovilPage: React.FC = () => {
                               });
                             }}
                             style={{
-                              background: verificado ? '#f0fdf4' : '#ffffff',
-                              border: verificado ? '1.5px solid #86efac' : '1px solid #e2e8f0',
+                              background: esDiscOcr ? '#fef2f2' : verificado ? '#f0fdf4' : '#ffffff',
+                              border: esDiscOcr ? '2px solid #ef4444' : verificado ? '1.5px solid #86efac' : '1px solid #e2e8f0',
                               borderRadius: '10px',
                               padding: '8px 10px',
                               display: 'flex',
@@ -19162,12 +21123,17 @@ export const AppMovilPage: React.FC = () => {
                                 onClick={(e) => e.stopPropagation()}
                               />
                               <div style={{ minWidth: 0, flex: 1 }}>
-                                <div style={{ fontSize: '12px', fontWeight: 800, color: '#1e293b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                <div style={{ fontSize: '12px', fontWeight: 800, color: esDiscOcr ? '#991b1b' : '#1e293b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                                   {nomFinca}
                                 </div>
                                 <div style={{ fontSize: '10.5px', color: '#64748b' }}>
                                   {f.propietarioNombre || f.propietario || ''}
                                 </div>
+                                {esDiscOcr && (
+                                  <div style={{ marginTop: '3px', fontSize: '10px', fontWeight: 900, color: '#dc2626', background: '#fee2e2', border: '1px solid #fca5a5', borderRadius: '6px', padding: '2px 6px', display: 'inline-block' }}>
+                                    ⚠️ LITROS Y RECIBO NO COINCIDEN — POR FAVOR VALIDAR{ocrLts != null ? ` (Recibo IA: ${Number(ocrLts).toLocaleString()} L)` : ''}
+                                  </div>
+                                )}
                               </div>
                             </div>
 
@@ -19615,7 +21581,7 @@ export const AppMovilPage: React.FC = () => {
                   🚀 Nuevo Ticket de Salida (Despacho a Planta)
                 </h3>
                 <div style={{ fontSize: '11.5px', color: '#a7f3d0', marginTop: '2px' }}>
-                  Emisión de ticket de despacho a quesera o empresa compradora
+                  Emisión de ticket de despacho a compañía o empresa compradora
                 </div>
               </div>
               <button
@@ -19706,6 +21672,11 @@ export const AppMovilPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => {
+                      const idxSinComp = (modalNuevoDespachoSalida.filas || []).findIndex((f) => !Number(f.companiaId) || Number(f.companiaId) <= 0);
+                      if (idxSinComp !== -1) {
+                        toast.warning(`Primero selecciona el nombre de la compañía en el Destino #${idxSinComp + 1}.`);
+                        return;
+                      }
                       setModalNuevoDespachoSalida((prev) => {
                         if (!prev) return null;
                         return {
@@ -19714,7 +21685,7 @@ export const AppMovilPage: React.FC = () => {
                             ...prev.filas,
                             {
                               idTemp: String(Date.now() + Math.random()),
-                              companiaId: companiasReceptoria.length > 0 ? companiasReceptoria[0].id : 0,
+                              companiaId: 0,
                               tipoLeche: 'VACA',
                               litros: '',
                               numeroGuiaSADA: '',
@@ -20367,7 +22338,7 @@ export const AppMovilPage: React.FC = () => {
                         Entrega Directa / Receptoría
                       </h2>
                       <p style={{ margin: '1px 0 0 0', fontSize: '11.5px', color: '#d1fae5', fontWeight: 500 }}>
-                        Despacho a queseras o receptoría
+                        Despacho a compañías o receptoría
                       </p>
                     </div>
                   </div>
@@ -20559,7 +22530,7 @@ export const AppMovilPage: React.FC = () => {
                         {/* Campo Compañía (Ancho Completo) */}
                         <div style={{ marginBottom: '8px' }}>
                           <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 800, color: '#475569', marginBottom: '3px' }}>
-                            Quesera / Receptoría Destino *
+                            Compañía / Receptoría Destino *
                           </label>
                           <CompaniaSelect
                             value={fila.companiaId}
@@ -20675,9 +22646,9 @@ export const AppMovilPage: React.FC = () => {
                 {/* Footer flotante para móvil */}
                 <div
                   style={{
-                    display: 'grid',
-                    gridTemplateColumns: '1fr 2fr',
-                    gap: '10px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '8px',
                     padding: '12px 16px',
                     background: '#ffffff',
                     borderTop: '1px solid #e2e8f0',
@@ -20685,6 +22656,7 @@ export const AppMovilPage: React.FC = () => {
                     boxShadow: '0 -4px 12px rgba(0,0,0,0.04)',
                   }}
                 >
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '10px' }}>
                   <button
                     type="button"
                     onClick={() => setModalEntregaDirecta(false)}
@@ -20723,6 +22695,7 @@ export const AppMovilPage: React.FC = () => {
                     <i className="fa-solid fa-check-circle"></i>
                     {guardandoEntregaDirecta ? 'Registrando...' : 'Registrar Entrega'}
                   </button>
+                  </div>
                 </div>
               </form>
             </div>
@@ -21297,7 +23270,7 @@ export const AppMovilPage: React.FC = () => {
                           onClick={() => {
                             const d = new Date();
                             d.setDate(d.getDate() - 1);
-                            setFechaNuevoViaje(d.toISOString().split('T')[0]);
+                            setFechaNuevoViaje(formatFechaLocalYMD(d));
                           }}
                           style={{
                             background: fechaNuevoViaje !== hoyStr ? '#10b981' : '#ffffff',
@@ -21602,18 +23575,19 @@ export const AppMovilPage: React.FC = () => {
                 <label style={{ display: 'block', fontSize: '12px', fontWeight: 800, color: '#334155', marginBottom: '6px' }}>
                   Ruta / Modo de Recolección
                 </label>
-                <select
+                <SearchableSelect
+                  options={[
+                    { value: 0, label: '🥛 Modo Libre (Sin Ruta Fija)' },
+                    ...rutasLogisticas.map((r) => ({
+                      value: r.id,
+                      label: `📍 ${r.nombre}`,
+                    })),
+                  ]}
                   value={editTicketForm.rutaLogisticaId}
-                  onChange={(e) => setEditTicketForm((f) => ({ ...f, rutaLogisticaId: Number(e.target.value) }))}
-                  style={{ width: '100%', height: '42px', borderRadius: '12px', border: '1.5px solid #cbd5e1', padding: '0 12px', fontSize: '13px', fontWeight: 700, color: '#0f172a', background: '#ffffff' }}
-                >
-                  <option value={0}>🥛 Modo Libre (Sin Ruta Fija)</option>
-                  {rutasLogisticas.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      📍 {r.nombre}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => setEditTicketForm((f) => ({ ...f, rutaLogisticaId: Number(val) || 0 }))}
+                  placeholder="Seleccionar ruta..."
+                  searchPlaceholder="Buscar ruta logística..."
+                />
               </div>
               <div>
                 <label style={{ display: 'block', fontSize: '12px', fontWeight: 800, color: '#334155', marginBottom: '6px' }}>
@@ -22022,7 +23996,7 @@ export const AppMovilPage: React.FC = () => {
                     🚛 {v.camionPlaca || 'S/P'} • Conductor: {v.nombreConductor || 'Chofer'}
                   </div>
                   <div style={{ fontSize: '11px', color: '#bae6fd', marginTop: '1px', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                    <span>Ruta: {v.rutaLogisticaNombre || 'Modo Libre'} • Fecha: {(v.fecha || '').split('T')[0]}</span>
+                    <span>Ruta: {v.rutasLogisticasNombres || v.rutaLogisticaNombre || 'LIBRE'} • Fecha: {(v.fecha || '').split('T')[0]}</span>
                     {(() => {
                       const sem = verificarSemanaOperativa(v.fecha);
                       return (
@@ -22263,6 +24237,65 @@ export const AppMovilPage: React.FC = () => {
                                 <i className="fa-solid fa-eraser text-xs"></i>
                               </button>
                             )}
+
+                            {(esAdminReal || puedeEliminarFincaDeTicketPwa(v)) && !p.esPlanificada && Number(p.id || 0) > 0 && (
+                              <button
+                                type="button"
+                                onClick={async (e) => {
+                                  e.stopPropagation();
+                                  const fNombre = fNom;
+                                  const tipoLabel = esBufala ? 'BÚFALA' : 'VACA';
+                                  const acidaLabel = esAcida ? ' · ÁCIDA' : '';
+                                  const conf = await Swal.fire({
+                                    icon: 'warning',
+                                    title: `¿Eliminar "${fNombre}"?`,
+                                    html: `<div style="font-size:13px;color:#334155;line-height:1.5">Se eliminará el registro de <strong>${ltsParada.toLocaleString()} L</strong> (${tipoLabel}${acidaLabel}) del ticket <strong>#${v.codigoTicket || v.id}</strong>.<br/><span style="color:#64748b;font-size:12px">Esta acción quedará registrada en bitácora.</span></div>`,
+                                    showCancelButton: true,
+                                    confirmButtonText: '🗑️ Sí, eliminar finca',
+                                    cancelButtonText: 'Cancelar',
+                                    confirmButtonColor: '#dc2626',
+                                  });
+                                  if (!conf.isConfirmed) return;
+                                  try {
+                                    await operacionesApi.eliminarFincaMovil(
+                                      Number(v.id),
+                                      Number(p.id),
+                                      esAdminReal
+                                        ? 'Eliminada por Administración desde Timelapse PWA'
+                                        : 'Eliminada por el chofer desde Timelapse PWA'
+                                    );
+                                    setParadasTimelapseMovil((prev) =>
+                                      prev.filter((item) => Number(item.id || 0) !== Number(p.id))
+                                    );
+                                    toast.success(`Finca "${fNombre}" eliminada del ticket.`);
+                                    cargarDatosAdminEnVivo();
+                                    if (viajeActivo && Number(viajeActivo.id) === Number(v.id)) {
+                                      setParadasViajeActivo((prev) =>
+                                        prev.filter((item) => Number(item.id || 0) !== Number(p.id))
+                                      );
+                                      cargarViajeActivo(Number(v.id));
+                                    }
+                                  } catch (err: any) {
+                                    toast.error(err?.response?.data?.message || 'No se pudo eliminar la finca del ticket.');
+                                  }
+                                }}
+                                style={{
+                                  background: '#fef2f2',
+                                  color: '#dc2626',
+                                  border: '1px solid #fca5a5',
+                                  borderRadius: '8px',
+                                  width: '32px',
+                                  height: '32px',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  cursor: 'pointer',
+                                }}
+                                title="Eliminar finca de este ticket"
+                              >
+                                <i className="fa-solid fa-trash-can text-xs"></i>
+                              </button>
+                            )}
                           </div>
                         </div>
                       );
@@ -22324,7 +24357,27 @@ export const AppMovilPage: React.FC = () => {
           : null;
         const esFincaBloqueada = Boolean(modalAdminCargarLitros.paradaExistente && fincaFijada);
 
+        const tiposRecolectadosAdmin = new Map<number, Set<string>>();
+        if (!esFincaBloqueada && viajeTimelapseMovil && Number(viajeTimelapseMovil.id) === Number(ticket.id)) {
+          (paradasTimelapseMovil || []).forEach((p: any) => {
+            const pFincaId = Number(p.fincaId ?? p.FincaId ?? 0);
+            const pLitros = Number(p.litros ?? p.Litros ?? 0);
+            if (pFincaId > 0 && pLitros > 0) {
+              const pTipo = String(p.tipoLeche || p.TipoLeche || 'VACA').toUpperCase().includes('BUFAL') ? 'BUFALA' : 'VACA';
+              if (!tiposRecolectadosAdmin.has(pFincaId)) tiposRecolectadosAdmin.set(pFincaId, new Set());
+              tiposRecolectadosAdmin.get(pFincaId)!.add(pTipo);
+            }
+          });
+        }
+
         const fincasFiltradas = fincas.filter((f) => {
+          if (!esFincaBloqueada) {
+            const tipos = tiposRecolectadosAdmin.get(Number(f.id));
+            if (tipos && tipos.size > 0) {
+              const esDual = tieneModuloBufala && (Boolean((f as any).tieneDosTiposLeche) || String(f.tipoLeche || '').toUpperCase() === 'AMBOS');
+              if (!esDual || (tipos.has('VACA') && tipos.has('BUFALA'))) return false;
+            }
+          }
           if (!busquedaFincaAdmin.trim()) return true;
           const q = busquedaFincaAdmin.toLowerCase();
           return (
@@ -22561,57 +24614,131 @@ export const AppMovilPage: React.FC = () => {
                 {/* Tipo de Leche (Vaca vs Búfala) */}
                 {(() => {
                   const fAdminSel = fincas.find((f) => Number(f.id) === Number(formAdminLitros.fincaId));
-                  const permisosAdminTl = getPermisosTipoLecheFinca(fAdminSel);
+                  const tkIdAdmUi = Number(modalAdminCargarLitros.ticket?.id || 0);
+                  const esEdAdmUi = Boolean(
+                    modalAdminCargarLitros.paradaExistente?.id &&
+                      Number(modalAdminCargarLitros.paradaExistente.id) > 0 &&
+                      !modalAdminCargarLitros.paradaExistente.esPlanificada
+                  );
+                  const tiposAdmUi: string[] = [];
+                  (paradasTimelapseMovil || []).forEach((p: any) => {
+                    if (
+                      Number(p.fincaId || p.FincaId) === Number(formAdminLitros.fincaId) &&
+                      Number(p.litros || p.Litros || 0) > 0 &&
+                      (!esEdAdmUi || Number(p.id || p.Id) !== Number(modalAdminCargarLitros.paradaExistente?.id || 0))
+                    ) {
+                      tiposAdmUi.push(String(p.tipoLeche || p.TipoLeche || 'VACA'));
+                    }
+                  });
+                  (recoleccionesHoy || []).forEach((r: any) => {
+                    if (
+                      Number(r.controlRutaId || r.ControlRutaId || 0) === tkIdAdmUi &&
+                      Number(r.fincaId || r.FincaId) === Number(formAdminLitros.fincaId) &&
+                      Number(r.litros || r.Litros || 0) > 0 &&
+                      (!esEdAdmUi || Number(r.id || r.Id) !== Number(modalAdminCargarLitros.paradaExistente?.id || 0))
+                    ) {
+                      tiposAdmUi.push(String(r.tipoLeche || r.TipoLeche || 'VACA'));
+                    }
+                  });
+                  const permisosAdminTl = getEstadoTipoLecheEnTicket(fAdminSel, tiposAdmUi, {
+                    tieneModuloBufala,
+                    tipoActualEdicion: esEdAdmUi
+                      ? (String(modalAdminCargarLitros.paradaExistente?.tipoLeche || 'VACA').toUpperCase().includes('BUFAL') ? 'BUFALA' : 'VACA')
+                      : null,
+                  });
                   return (
                 <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 800, color: '#334155', marginBottom: '4px' }}>
-                    Tipo de Leche
-                  </label>
-                  <div style={{ display: 'grid', gridTemplateColumns: tieneModuloBufala ? '1fr 1fr' : '1fr', gap: '8px' }}>
-                    <button
-                      type="button"
-                      disabled={!permisosAdminTl.permiteVaca}
-                      onClick={() => permisosAdminTl.permiteVaca && setFormAdminLitros((prev) => ({ ...prev, tipoLeche: 'VACA' }))}
-                      style={{
-                        padding: '9px',
-                        borderRadius: '10px',
-                        border: !permisosAdminTl.permiteVaca ? '1px solid #e2e8f0' : (formAdminLitros.tipoLeche === 'VACA' ? '2px solid #0284c7' : '1.5px solid #cbd5e1'),
-                        background: !permisosAdminTl.permiteVaca ? '#f1f5f9' : (formAdminLitros.tipoLeche === 'VACA' ? '#f0f9ff' : '#ffffff'),
-                        color: !permisosAdminTl.permiteVaca ? '#cbd5e1' : (formAdminLitros.tipoLeche === 'VACA' ? '#0369a1' : '#64748b'),
-                        fontWeight: 800,
-                        fontSize: '12.5px',
-                        cursor: !permisosAdminTl.permiteVaca ? 'not-allowed' : 'pointer',
-                        opacity: !permisosAdminTl.permiteVaca ? 0.55 : 1,
-                      }}
-                    >
-                      🥛 Leche de Vaca
-                    </button>
-                    {tieneModuloBufala && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '4px', flexWrap: 'wrap' }}>
+                    <label style={{ fontSize: '12px', fontWeight: 800, color: '#334155' }}>
+                      Tipo de Leche
+                    </label>
+                    {formAdminLitros.fincaId > 0 && (
+                      <span
+                        style={{
+                          fontSize: '10px',
+                          fontWeight: 800,
+                          padding: '2px 7px',
+                          borderRadius: '999px',
+                          background: permisosAdminTl.ambosRegistrados
+                            ? '#fee2e2'
+                            : permisosAdminTl.yaTieneVaca || permisosAdminTl.yaTieneBufala
+                              ? '#fef3c7'
+                              : '#f1f5f9',
+                          color: permisosAdminTl.ambosRegistrados
+                            ? '#b91c1c'
+                            : permisosAdminTl.yaTieneVaca || permisosAdminTl.yaTieneBufala
+                              ? '#92400e'
+                              : '#475569',
+                        }}
+                      >
+                        {permisosAdminTl.etiquetaEstado}
+                      </span>
+                    )}
+                  </div>
+                  {permisosAdminTl.esDual && tieneModuloBufala ? (
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                      <button
+                        type="button"
+                        disabled={!permisosAdminTl.permiteVaca}
+                        title={permisosAdminTl.motivoBloqueoVaca}
+                        onClick={() => permisosAdminTl.permiteVaca && setFormAdminLitros((prev) => ({ ...prev, tipoLeche: 'VACA' }))}
+                        style={{
+                          padding: '9px',
+                          borderRadius: '10px',
+                          border: !permisosAdminTl.permiteVaca ? '1px solid #e2e8f0' : (formAdminLitros.tipoLeche === 'VACA' ? '2px solid #0284c7' : '1.5px solid #cbd5e1'),
+                          background: !permisosAdminTl.permiteVaca ? '#f1f5f9' : (formAdminLitros.tipoLeche === 'VACA' ? '#f0f9ff' : '#ffffff'),
+                          color: !permisosAdminTl.permiteVaca ? '#94a3b8' : (formAdminLitros.tipoLeche === 'VACA' ? '#0369a1' : '#64748b'),
+                          fontWeight: 800,
+                          fontSize: '12.5px',
+                          cursor: !permisosAdminTl.permiteVaca ? 'not-allowed' : 'pointer',
+                          opacity: !permisosAdminTl.permiteVaca ? 0.5 : 1,
+                        }}
+                      >
+                        🥛 Vaca {!permisosAdminTl.permiteVaca && permisosAdminTl.yaTieneVaca ? '(Ya reg.)' : ''}
+                      </button>
                       <button
                         type="button"
                         disabled={!permisosAdminTl.permiteBufala}
+                        title={permisosAdminTl.motivoBloqueoBufala}
                         onClick={() => permisosAdminTl.permiteBufala && setFormAdminLitros((prev) => ({ ...prev, tipoLeche: 'BUFALA' }))}
                         style={{
                           padding: '9px',
                           borderRadius: '10px',
                           border: !permisosAdminTl.permiteBufala ? '1px solid #e2e8f0' : (formAdminLitros.tipoLeche === 'BUFALA' ? '2px solid #ea580c' : '1.5px solid #cbd5e1'),
                           background: !permisosAdminTl.permiteBufala ? '#f1f5f9' : (formAdminLitros.tipoLeche === 'BUFALA' ? '#fff7ed' : '#ffffff'),
-                          color: !permisosAdminTl.permiteBufala ? '#cbd5e1' : (formAdminLitros.tipoLeche === 'BUFALA' ? '#c2410c' : '#64748b'),
+                          color: !permisosAdminTl.permiteBufala ? '#94a3b8' : (formAdminLitros.tipoLeche === 'BUFALA' ? '#c2410c' : '#64748b'),
                           fontWeight: 800,
                           fontSize: '12.5px',
                           cursor: !permisosAdminTl.permiteBufala ? 'not-allowed' : 'pointer',
-                          opacity: !permisosAdminTl.permiteBufala ? 0.55 : 1,
+                          opacity: !permisosAdminTl.permiteBufala ? 0.5 : 1,
                         }}
                       >
-                        🐃 Leche de Búfala
+                        🐃 Búfala {!permisosAdminTl.permiteBufala && permisosAdminTl.yaTieneBufala ? '(Ya reg.)' : ''}
                       </button>
-                    )}
-                  </div>
+                    </div>
+                  ) : (
+                    <div
+                      style={{
+                        padding: '9px 12px',
+                        borderRadius: '10px',
+                        border: permisosAdminTl.defaultTipo === 'BUFALA' ? '1.5px solid #fdba74' : '1.5px solid #bae6fd',
+                        background: permisosAdminTl.defaultTipo === 'BUFALA' ? '#fff7ed' : '#f0f9ff',
+                        color: permisosAdminTl.defaultTipo === 'BUFALA' ? '#c2410c' : '#0369a1',
+                        fontWeight: 800,
+                        fontSize: '12.5px',
+                        textAlign: 'center',
+                      }}
+                    >
+                      {permisosAdminTl.defaultTipo === 'BUFALA'
+                        ? '🐃 Leche de Búfala (Fijo por finca)'
+                        : '🥛 Leche de Vaca (Fijo por finca)'}
+                    </div>
+                  )}
                 </div>
                   );
                 })()}
 
-                {/* Checkboxes: Leche Ácida y Diferir */}
+                {/* Checkbox: Leche Ácida (Diferir Litros removido de captura en ruta) */}
                 <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
                   <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, color: '#b91c1c', cursor: 'pointer' }}>
                     <input
@@ -22620,15 +24747,6 @@ export const AppMovilPage: React.FC = () => {
                       onChange={(e) => setFormAdminLitros((prev) => ({ ...prev, esAcida: e.target.checked }))}
                     />
                     <span>⚠️ Leche Ácida</span>
-                  </label>
-
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, color: '#b45309', cursor: 'pointer' }}>
-                    <input
-                      type="checkbox"
-                      checked={formAdminLitros.esDiferido}
-                      onChange={(e) => setFormAdminLitros((prev) => ({ ...prev, esDiferido: e.target.checked }))}
-                    />
-                    <span>⏳ Diferir Litros</span>
                   </label>
                 </div>
 
@@ -22825,6 +24943,34 @@ export const AppMovilPage: React.FC = () => {
           </div>
         );
       })()}
+
+      <ExpedienteCamionModal
+        camionId={expedienteCamionId}
+        onClose={() => setExpedienteCamionId(null)}
+      />
+
+      <GuiaRapidaChoferPwaModal
+        visible={guiaRapidaVisible}
+        empresaNombre={dispositivo?.empresaNombre || 'TrazaLac'}
+        receptoriaNombre={
+          companiasReceptoria.find((c) => esReceptoriaPrincipal(c))?.nombre ||
+          companiasReceptoria[0]?.nombre ||
+          null
+        }
+        tieneBufala={tieneModuloBufala}
+        onClose={cerrarGuiaRapida}
+      />
+
+      <PoliticaGpsPrivacidadPwaModal
+        open={politicaGpsVisible}
+        gpsActivoEnRuta={gpsActivoEnRutaPwa}
+        rolRequiereGps={rolRequiereGpsPwa}
+        ticketActivoId={viajeActivo?.id || null}
+        fechaAceptacion={politicaGpsAceptadaFecha}
+        requiereAceptacion={politicaGpsRequiereAceptacion}
+        onAceptar={aceptarPoliticaGpsPwa}
+        onClose={() => setPoliticaGpsVisible(false)}
+      />
     </div>
   );
 };

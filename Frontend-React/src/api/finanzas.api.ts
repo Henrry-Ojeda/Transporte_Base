@@ -1,7 +1,14 @@
+import { getHoyLocalYMD } from '@/utils/fechaLocal';
 import apiClient from './client';
 import type {
   CicloSemanalDto,
   PreliquidacionFincaDto,
+  DetalleDiarioLiquidacionDto,
+  TabuladorUsuarioNominaDto,
+  GuardarTabuladorUsuarioDto,
+  TarifasViajesNominaConfigDto,
+  GuardarTarifasViajesNominaDto,
+  DetalleViajesSemanaChoferDto,
   AdelantoDto,
   AbonoCompaniaDto,
   PagoPersonalDto,
@@ -30,6 +37,10 @@ export const finanzasApi = {
   },
   editarCiclo: async (id: number, dto: { codigo: string; fechaInicio: string; fechaFin: string; observaciones?: string }): Promise<{ success: boolean; message: string }> => {
     const res = await apiClient.put(`/ciclos/${id}`, dto);
+    return res.data;
+  },
+  eliminarCiclo: async (id: number): Promise<{ message: string; semanas?: CicloSemanalDto[] }> => {
+    const res = await apiClient.delete(`/ciclos/${id}`);
     return res.data;
   },
   generar52Semanas: async (dto: { anio: number; diaInicio: number; diaFin: number; fechaPrimerInicio?: string }): Promise<{ message: string; creadas?: number; totalCreadas?: number }> => {
@@ -110,7 +121,19 @@ export const finanzasApi = {
         pagoMovil: p.pagoMovil || p.PagoMovil || '',
         cedulaRif: p.cedulaRIF || p.cedulaRif || p.CedulaRIF || '',
         totalLitros,
+        totalLitrosVaca: Number(p.totalLitrosVaca ?? p.TotalLitrosVaca ?? 0),
+        totalLitrosBufala: Number(p.totalLitrosBufala ?? p.TotalLitrosBufala ?? 0),
+        totalLitrosAcidos: Number(p.totalLitrosAcidos ?? p.TotalLitrosAcidos ?? 0),
+        tieneDosTiposLeche: Boolean(p.tieneDosTiposLeche ?? p.TieneDosTiposLeche),
+        trabajaAmbosServicios: Boolean(p.trabajaAmbosServicios ?? p.TrabajaAmbosServicios),
         precioLitroUSD: precioLitro,
+        precioLitroBufalaUSD: Number(p.precioLitroBufalaUSD ?? p.PrecioLitroBufalaUSD ?? p.precioBufalaLitroUSD ?? 0),
+        precioLitroAcidaUSD: Number(p.precioLitroAcidaUSD ?? p.PrecioLitroAcidaUSD ?? 0),
+        precioTransporteLitroUSD: Number(p.precioTransporteLitroUSD ?? p.PrecioTransporteLitroUSD ?? 0),
+        totalTransporteUSD: Number(p.totalTransporteUSD ?? p.TotalTransporteUSD ?? 0),
+        totalTransporteBs: Number(p.totalTransporteBs ?? p.TotalTransporteBs ?? 0),
+        totalVacaUSD: Number(p.totalVacaUSD ?? p.TotalVacaUSD ?? 0),
+        totalBufalaUSD: Number(p.totalBufalaUSD ?? p.TotalBufalaUSD ?? 0),
         totalUSD: brutoUSD,
         totalBrutoUSD: brutoUSD,
         totalBrutoBs: brutoBs,
@@ -121,21 +144,42 @@ export const finanzasApi = {
         tasaBcv: tasa,
         tasaBCV: tasa,
         pagado: Boolean(p.pagado ?? p.esPagado ?? p.EsPagado),
+        esPagadoVaca: Boolean(p.esPagadoVaca ?? p.EsPagadoVaca),
+        esPagadoBufala: Boolean(p.esPagadoBufala ?? p.EsPagadoBufala),
+        esPagadoParcial: Boolean(p.esPagadoParcial ?? p.EsPagadoParcial),
         fechaPago: p.fechaPago || p.FechaPago,
+        fechaPagoVaca: p.fechaPagoVaca || p.FechaPagoVaca,
+        fechaPagoBufala: p.fechaPagoBufala || p.FechaPagoBufala,
         referenciaPago: p.referenciaPago || p.ReferenciaPago,
       };
     });
   },
-  pagarPreliquidacion: async (dto: { fincaId: number; cicloId: number; referenciaPago: string; montoUSD: number; montoBs: number; tasaBCV: number }): Promise<{ success: boolean; message: string }> => {
-    const res = await apiClient.post('/catalogos/pre-liquidacion/pagar', { ...dto, pagado: true });
+  getDetalleDiarioPreliquidacion: async (
+    fincaId: number,
+    cicloId?: number
+  ): Promise<DetalleDiarioLiquidacionDto[]> => {
+    const params: Record<string, any> = { fincaId };
+    if (cicloId) params.cicloId = cicloId;
+    const res = await apiClient.get<DetalleDiarioLiquidacionDto[]>('/catalogos/pre-liquidacion/detalle-diario', {
+      params,
+    });
+    return Array.isArray(res.data) ? res.data : [];
+  },
+  pagarPreliquidacion: async (dto: { fincaId: number; cicloId: number; referenciaPago: string; montoUSD: number; montoBs: number; tasaBCV: number; tipoLeche?: string }): Promise<{ success: boolean; message: string }> => {
+    const res = await apiClient.post('/catalogos/pre-liquidacion/pagar', {
+      ...dto,
+      observacion: dto.referenciaPago || undefined,
+      pagado: true,
+    });
     return res.data;
   },
-  revertirPagoPreliquidacion: async (dto: { fincaId: number; cicloId: number; observacion?: string }): Promise<{ success?: boolean; mensaje?: string; message?: string }> => {
+  revertirPagoPreliquidacion: async (dto: { fincaId: number; cicloId: number; observacion?: string; tipoLeche?: string }): Promise<{ success?: boolean; mensaje?: string; message?: string }> => {
     const res = await apiClient.post('/catalogos/pre-liquidacion/pagar', {
       fincaId: dto.fincaId,
       cicloId: dto.cicloId,
       pagado: false,
       observacion: dto.observacion,
+      tipoLeche: dto.tipoLeche,
     });
     return res.data;
   },
@@ -288,8 +332,75 @@ export const finanzasApi = {
     const res = await apiClient.get<PagoPersonalDto[]>('/pagos-usuarios', { params });
     return Array.isArray(res.data) ? res.data : [];
   },
-  crearPagoPersonal: async (dto: { usuarioId: number; fecha: string; montoUSD: number; tipoPago: string; descripcion?: string; referenciaBancaria?: string }): Promise<{ id: number; message: string }> => {
-    const res = await apiClient.post('/pagos-usuarios', dto);
+  crearPagoPersonal: async (dto: {
+    usuarioId: number;
+    cicloId?: number;
+    fecha?: string;
+    fechaPago?: string;
+    montoUSD?: number;
+    totalBrutoUSD?: number;
+    totalAdelantosUSD?: number;
+    totalNetoUSD?: number;
+    tipoPago?: string;
+    tipoBeneficiario?: string;
+    descripcion?: string;
+    observaciones?: string;
+    referenciaBancaria?: string;
+    numeroReferencia?: string;
+    cuotasAdelantoIds?: number[];
+  }): Promise<{ id: number; message: string }> => {
+    const bruto = dto.totalBrutoUSD ?? dto.montoUSD ?? 0;
+    const adelantos = dto.totalAdelantosUSD ?? 0;
+    const neto = dto.totalNetoUSD ?? Math.max(0, Number((bruto - adelantos).toFixed(2)));
+    const payload = {
+      usuarioId: dto.usuarioId,
+      cicloId: dto.cicloId ?? undefined,
+      tipoBeneficiario: dto.tipoBeneficiario || 'CHOFER',
+      fechaPago: dto.fechaPago || dto.fecha || getHoyLocalYMD(),
+      montoFijoUSD: bruto,
+      totalBrutoUSD: bruto,
+      totalAdelantosUSD: adelantos,
+      totalNetoUSD: neto,
+      estadoPago: 'PAGADO',
+      metodoPago: 'TRANSFERENCIA',
+      numeroReferencia: dto.numeroReferencia ?? dto.referenciaBancaria ?? '',
+      observaciones: dto.observaciones ?? dto.descripcion ?? '',
+      cuotasAdelantoIds: dto.cuotasAdelantoIds ?? [],
+    };
+    const res = await apiClient.post('/pagos-usuarios', payload);
+    return res.data;
+  },
+  getTabuladorNomina: async (desde?: string, hasta?: string): Promise<TabuladorUsuarioNominaDto[]> => {
+    const params: Record<string, any> = {};
+    if (desde) params.desde = desde;
+    if (hasta) params.hasta = hasta;
+    const res = await apiClient.get<TabuladorUsuarioNominaDto[]>('/pagos-usuarios/tabulador', { params });
+    return Array.isArray(res.data) ? res.data : [];
+  },
+  guardarTabuladorUsuario: async (
+    usuarioId: number,
+    dto: GuardarTabuladorUsuarioDto
+  ): Promise<{ success: boolean; message: string }> => {
+    const res = await apiClient.put(`/pagos-usuarios/tabulador/${usuarioId}`, dto);
+    return res.data;
+  },
+  getTarifasViajesDefecto: async (): Promise<TarifasViajesNominaConfigDto> => {
+    const res = await apiClient.get<TarifasViajesNominaConfigDto>('/pagos-usuarios/tarifas-viajes');
+    return res.data;
+  },
+  guardarTarifasViajesDefecto: async (
+    dto: GuardarTarifasViajesNominaDto
+  ): Promise<{ success: boolean; message: string }> => {
+    const res = await apiClient.put('/pagos-usuarios/tarifas-viajes', dto);
+    return res.data;
+  },
+  getDetalleViajesSemanaChofer: async (
+    usuarioId: number,
+    cicloId?: number
+  ): Promise<DetalleViajesSemanaChoferDto> => {
+    const params: Record<string, any> = { usuarioId };
+    if (cicloId) params.cicloId = cicloId;
+    const res = await apiClient.get<DetalleViajesSemanaChoferDto>('/pagos-usuarios/viajes-semana', { params });
     return res.data;
   },
 };

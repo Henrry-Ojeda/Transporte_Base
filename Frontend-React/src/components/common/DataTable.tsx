@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { exportToExcel } from '@/utils/excelExport';
+import { TrazaLacLoader } from './TrazaLacLoader';
 
 export interface ColumnDef<T> {
   header: React.ReactNode;
@@ -25,6 +26,7 @@ interface DataTableProps<T> {
   isRowExpanded?: (row: T) => boolean;
   renderSubRow?: (row: T) => React.ReactNode;
   footerContent?: (filteredData: T[]) => React.ReactNode;
+  fixedLayout?: boolean;
 }
 
 export function DataTable<T extends Record<string, any>>({
@@ -40,6 +42,7 @@ export function DataTable<T extends Record<string, any>>({
   isRowExpanded,
   renderSubRow,
   footerContent,
+  fixedLayout = false,
 }: DataTableProps<T>) {
   const [searchTerm, setSearchTerm] = useState('');
   const [sortKey, setSortKey] = useState<string | null>(null);
@@ -137,10 +140,41 @@ export function DataTable<T extends Record<string, any>>({
             style={{
               width: '100%',
               paddingLeft: '36px',
+              paddingRight: searchTerm ? '32px' : '12px',
               height: '38px',
               fontSize: '13px',
             }}
           />
+          {searchTerm && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchTerm('');
+                setCurrentPage(1);
+              }}
+              aria-label="Limpiar filtro de búsqueda"
+              title="Limpiar filtro"
+              style={{
+                position: 'absolute',
+                right: '8px',
+                top: '50%',
+                transform: 'translateY(-50%)',
+                width: '22px',
+                height: '22px',
+                borderRadius: '6px',
+                border: 'none',
+                background: 'rgba(148, 163, 184, 0.18)',
+                color: '#64748b',
+                fontSize: '11px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+              }}
+            >
+              ✕
+            </button>
+          )}
         </div>
 
         <div className="datatable-actions-box" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
@@ -172,21 +206,60 @@ export function DataTable<T extends Record<string, any>>({
       {/* Contenedor Tabla Responsive */}
       <div className="table-responsive" style={{ overflowX: 'auto' }}>
         {isLoading ? (
-          <div style={{ padding: '48px 0', textAlign: 'center', color: '#64748b' }}>
-            <i className="fa-solid fa-spinner fa-spin" style={{ fontSize: '24px', color: '#4f46e5', marginBottom: '8px' }}></i>
-            <p style={{ margin: 0, fontSize: '13.5px' }}>Cargando información...</p>
-          </div>
+          <TrazaLacLoader size="sm" label="Cargando información..." />
         ) : paginatedData.length === 0 ? (
-          <div style={{ padding: '48px 0', textAlign: 'center', color: '#94a3b8' }}>
+          <div style={{ padding: '48px 16px', textAlign: 'center', color: '#94a3b8' }}>
             <i className="fa-regular fa-folder-open" style={{ fontSize: '32px', marginBottom: '8px', display: 'block', opacity: 0.5 }}></i>
-            <p style={{ margin: 0, fontWeight: 600, color: '#475569', fontSize: '14px' }}>{emptyMessage}</p>
-            <p style={{ margin: '4px 0 0 0', fontSize: '12px' }}>No hay datos que coincidan con los criterios de búsqueda.</p>
+            <p style={{ margin: 0, fontWeight: 600, color: 'var(--t-text, #475569)', fontSize: '14px' }}>
+              {searchTerm.trim() ? `Sin resultados para "${searchTerm.trim()}"` : emptyMessage}
+            </p>
+            <p style={{ margin: '4px 0 0 0', fontSize: '12px' }}>
+              {searchTerm.trim()
+                ? 'Prueba con otro término o limpia el filtro activo para ver todos los registros.'
+                : 'No hay datos que coincidan con los criterios actuales.'}
+            </p>
+            {searchTerm.trim() && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchTerm('');
+                  setCurrentPage(1);
+                }}
+                className="btn btn-outline"
+                style={{
+                  marginTop: '14px',
+                  height: '34px',
+                  padding: '0 14px',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                <i className="fa-solid fa-rotate-left" style={{ marginRight: '6px' }}></i>
+                Limpiar búsqueda
+              </button>
+            )}
           </div>
         ) : (
-          <table className="dataTable modern-table data-table" style={{ width: '100%', minWidth: '850px', borderCollapse: 'collapse' }}>
+          <table
+            className="dataTable modern-table data-table"
+            style={{
+              width: '100%',
+              minWidth: fixedLayout ? '680px' : '850px',
+              tableLayout: fixedLayout ? 'fixed' : undefined,
+              borderCollapse: 'collapse',
+            }}
+          >
             <thead>
               <tr>
-                {columns.map((col, idx) => (
+                {columns.map((col, idx) => {
+                  const thJustify =
+                    col.style?.textAlign === 'right' || col.className?.includes('text-right')
+                      ? 'flex-end'
+                      : col.style?.textAlign === 'center' || col.className?.includes('text-center')
+                      ? 'center'
+                      : 'flex-start';
+                  return (
                   <th
                     key={idx}
                     onClick={() => col.sortable && handleSort(col.accessorKey as string)}
@@ -208,7 +281,7 @@ export function DataTable<T extends Record<string, any>>({
                       ...col.style,
                     }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: thJustify, gap: '8px' }}>
                       <span>{col.header}</span>
                       {col.sortable && (
                         <i
@@ -224,7 +297,8 @@ export function DataTable<T extends Record<string, any>>({
                       )}
                     </div>
                   </th>
-                ))}
+                  );
+                })}
               </tr>
             </thead>
             <tbody>

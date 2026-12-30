@@ -6,6 +6,7 @@ import { finanzasApi } from '@/api/finanzas.api';
 import { catalogosApi } from '@/api/catalogos.api';
 import { bcvApi } from '@/api/bcv.api';
 import { DataTable, type ColumnDef } from '@/components/common/DataTable';
+import { SearchableSelect } from '@/components/common/SearchableSelect';
 import {
   ModalCrearAdelanto,
   ModalActualizarValorDolar,
@@ -34,7 +35,7 @@ export const AdelantosFincasPage: React.FC = () => {
 
   // Filtros de barra superior
   const [filtroSemana, setFiltroSemana] = useState<string>('');
-  const [filtroEstado, setFiltroEstado] = useState<string>('');
+  const [filtroEstado, setFiltroEstado] = useState<string>('ACTIVO');
   const [expandedRows, setExpandedRows] = useState<Record<number, boolean>>({});
 
   // 1. Data de Adelantos a Fincas
@@ -60,7 +61,7 @@ export const AdelantosFincasPage: React.FC = () => {
     queryKey: ['bcv-rate'],
     queryFn: () => bcvApi.getTasaHoy(),
   });
-  const tasaBcv = bcv?.tasa || 36.5;
+  const tasaBcv = bcv?.tasa || 0;
 
   const cicloActivo = useMemo(() => {
     return semanas.find((s) => String(s.estado || '').toUpperCase() === 'ABIERTO') || semanas[0];
@@ -455,29 +456,29 @@ export const AdelantosFincasPage: React.FC = () => {
             Adelantos &amp; Préstamos a Fincas
           </h1>
           <p className="view-subtitle">
-            Gestión de anticipos fijados en USD, pagaderos en cuotas por ciclo operativo con cálculo dinámico editable en Bs (Tasa BCV)
+            Anticipos en USD con cuotas semanales descontables en liquidación.
           </p>
         </div>
-        <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
           <button
             type="button"
             onClick={() => setModalTasaOpen(true)}
-            className="btn"
+            className="btn btn-outline"
             style={{
               display: 'flex',
               alignItems: 'center',
-              gap: '8px',
-              fontWeight: 800,
-              padding: '9px 16px',
-              background: 'linear-gradient(135deg, #0284c7, #0369a1)',
-              border: 'none',
-              boxShadow: '0 4px 12px rgba(2, 132, 199, 0.35)',
-              color: '#ffffff',
+              gap: '6px',
+              fontWeight: 700,
+              padding: '8px 14px',
+              background: '#ffffff',
+              border: '1.5px solid #cbd5e1',
+              color: '#0f172a',
               borderRadius: '8px',
               cursor: 'pointer',
+              fontSize: '12.5px',
             }}
           >
-            <i className="fa-solid fa-dollar-sign"></i> Actualizar Valor Dólar (Solo Activos)
+            <i className="fa-solid fa-dollar-sign" style={{ color: '#0284c7' }}></i> Actualizar BCV Activos
           </button>
           <button
             type="button"
@@ -486,22 +487,32 @@ export const AdelantosFincasPage: React.FC = () => {
             style={{
               display: 'flex',
               alignItems: 'center',
-              gap: '8px',
+              gap: '6px',
               fontWeight: 700,
-              padding: '9px 16px',
-              background: 'linear-gradient(135deg, #10b981, #059669)',
+              padding: '8px 16px',
+              background: '#059669',
               border: 'none',
-              boxShadow: '0 4px 12px rgba(16, 185, 129, 0.35)',
+              color: '#ffffff',
+              borderRadius: '8px',
+              cursor: 'pointer',
+              fontSize: '12.5px',
             }}
           >
-            <i className="fa-solid fa-plus-circle"></i> + Nuevo Adelanto a Finca
+            <i className="fa-solid fa-plus"></i> Nuevo Adelanto a Finca
           </button>
         </div>
       </div>
 
-      {/* 4 TARJETAS KPI ADELANTOS FINCAS (1:1 V2_3_11_26) */}
-      <div className="kpi-grid" style={{ marginBottom: '24px' }}>
-        <div className="kpi-card glass-blue">
+      {/* 4 TARJETAS KPI ADELANTOS FINCAS (CLICABLES) */}
+      <div className="kpi-grid" style={{ marginBottom: '20px' }}>
+        <div
+          className="kpi-card glass-blue"
+          role="button"
+          tabIndex={0}
+          onClick={() => setFiltroEstado('')}
+          style={{ cursor: 'pointer', outline: filtroEstado === '' ? '2px solid #2563eb' : 'none' }}
+          title="Mostrar todos los adelantos"
+        >
           <div className="kpi-icon-wrap"><i className="fa-solid fa-hand-holding-dollar"></i></div>
           <div className="kpi-content">
             <span className="kpi-title">Total Adelantado Fincas</span>
@@ -512,7 +523,14 @@ export const AdelantosFincasPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="kpi-card glass-emerald">
+        <div
+          className="kpi-card glass-emerald"
+          role="button"
+          tabIndex={0}
+          onClick={() => setFiltroEstado((p) => (p === 'PAGADO' ? 'ACTIVO' : 'PAGADO'))}
+          style={{ cursor: 'pointer', outline: filtroEstado === 'PAGADO' ? '2px solid #059669' : 'none' }}
+          title="Filtrar adelantos pagados"
+        >
           <div className="kpi-icon-wrap"><i className="fa-solid fa-circle-check"></i></div>
           <div className="kpi-content">
             <span className="kpi-title">Total Cobrado (Abonado)</span>
@@ -523,7 +541,14 @@ export const AdelantosFincasPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="kpi-card glass-amber">
+        <div
+          className="kpi-card glass-amber"
+          role="button"
+          tabIndex={0}
+          onClick={() => setFiltroEstado('ACTIVO')}
+          style={{ cursor: 'pointer', outline: filtroEstado === 'ACTIVO' ? '2px solid #d97706' : 'none' }}
+          title="Filtrar adelantos activos/pendientes"
+        >
           <div className="kpi-icon-wrap"><i className="fa-solid fa-clock-rotate-left"></i></div>
           <div className="kpi-content">
             <span className="kpi-title">Monto Pendiente por Cobrar</span>
@@ -534,7 +559,14 @@ export const AdelantosFincasPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="kpi-card glass-purple">
+        <div
+          className="kpi-card glass-purple"
+          role="button"
+          tabIndex={0}
+          onClick={() => setFiltroEstado((p) => (p === 'POSPUESTO' ? 'ACTIVO' : 'POSPUESTO'))}
+          style={{ cursor: 'pointer', outline: filtroEstado === 'POSPUESTO' ? '2px solid #7c3aed' : 'none' }}
+          title="Filtrar adelantos con cuotas pospuestas"
+        >
           <div className="kpi-icon-wrap"><i className="fa-solid fa-calendar-minus"></i></div>
           <div className="kpi-content">
             <span className="kpi-title">Cuotas Pospuestas</span>
@@ -560,53 +592,48 @@ export const AdelantosFincasPage: React.FC = () => {
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-            <div>
-              <select
+            <div style={{ minWidth: '230px' }}>
+              <SearchableSelect
                 value={filtroSemana}
-                onChange={(e) => setFiltroSemana(e.target.value)}
-                className="form-input"
-                style={{
-                  height: '38px',
-                  fontSize: '13px',
-                  fontWeight: 700,
-                  background: '#ffffff',
-                  color: '#0f172a',
-                  border: '1.5px solid #cbd5e1',
-                  borderRadius: '8px',
-                  padding: '0 12px',
-                }}
-              >
-                <option value="">TODOS LOS CICLOS / SEMANAS</option>
-                {semanas.map((s) => (
-                  <option key={s.id} value={String(s.id)}>
-                    {s.codigo || `Semana #${s.id}`} {String(s.estado || '').toUpperCase() === 'ABIERTO' ? '★ (ACTIVA)' : ''}
-                  </option>
-                ))}
-              </select>
+                onChange={(val) => setFiltroSemana(String(val ?? ''))}
+                options={[
+                  { value: '', label: 'TODOS LOS CICLOS / SEMANAS' },
+                  ...semanas.map((s) => ({
+                    value: String(s.id),
+                    label: `${s.codigo || `Semana #${s.id}`} ${String(s.estado || '').toUpperCase() === 'ABIERTO' ? '★ (ACTIVA)' : ''}`,
+                  })),
+                ]}
+                placeholder="TODOS LOS CICLOS / SEMANAS"
+              />
             </div>
 
-            <div>
-              <select
+            <div style={{ minWidth: '210px' }}>
+              <SearchableSelect
                 value={filtroEstado}
-                onChange={(e) => setFiltroEstado(e.target.value)}
-                className="form-input"
-                style={{
-                  height: '38px',
-                  fontSize: '13px',
-                  fontWeight: 700,
-                  background: '#ffffff',
-                  color: '#0f172a',
-                  border: '1.5px solid #cbd5e1',
-                  borderRadius: '8px',
-                  padding: '0 12px',
-                }}
-              >
-                <option value="">TODOS LOS ESTADOS</option>
-                <option value="ACTIVO">SOLO ACTIVOS (PENDIENTES)</option>
-                <option value="PAGADO">SOLO PAGADOS (LIQUIDADOS)</option>
-                <option value="POSPUESTO">CON CUOTAS POSPUESTAS</option>
-              </select>
+                onChange={(val) => setFiltroEstado(String(val ?? ''))}
+                options={[
+                  { value: '', label: 'TODOS LOS ESTADOS' },
+                  { value: 'ACTIVO', label: 'SOLO ACTIVOS (PENDIENTES)' },
+                  { value: 'PAGADO', label: 'SOLO PAGADOS (LIQUIDADOS)' },
+                  { value: 'POSPUESTO', label: 'CON CUOTAS POSPUESTAS' },
+                ]}
+                placeholder="TODOS LOS ESTADOS"
+              />
             </div>
+
+            {(filtroSemana || filtroEstado !== 'ACTIVO') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFiltroSemana('');
+                  setFiltroEstado('ACTIVO');
+                }}
+                className="btn btn-outline"
+                style={{ fontWeight: 700, height: '38px', padding: '0 12px', background: '#f8fafc', border: '1px solid #cbd5e1', color: '#475569' }}
+              >
+                Limpiar
+              </button>
+            )}
           </div>
 
           <button

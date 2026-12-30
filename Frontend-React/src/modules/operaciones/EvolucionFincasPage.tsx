@@ -1,3 +1,4 @@
+import { getHoyLocalYMD, formatFechaLocalYMD } from '@/utils/fechaLocal';
 import React, { useState, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import * as XLSX from 'xlsx';
@@ -6,29 +7,32 @@ import {
   TrendingDown,
   Calendar,
   Truck,
-  Fuel,
   AlertTriangle,
   CheckCircle2,
   Layers,
   Sparkles,
-  ShieldCheck,
   Wrench,
-  Gauge,
   Landmark,
   FileSpreadsheet,
+  FlaskConical,
+  BarChart3,
 } from 'lucide-react';
-import { apiClient } from '@/api/client';
 import { catalogosApi } from '@/api/catalogos.api';
 import { operacionesApi } from '@/api/operaciones.api';
 import { finanzasApi } from '@/api/finanzas.api';
 import { mantenimientoApi } from '@/api/mantenimiento.api';
+import { examenesLecheApi, type ExamenLecheDto } from '@/api/examenesLeche.api';
+import { useAuth } from '@/hooks/useAuth';
 import { DataTable, type ColumnDef } from '@/components/common/DataTable';
 import { SearchableSelect } from '@/components/common/SearchableSelect';
-import { useAuthStore } from '@/stores/authStore';
-import type { FincaDto, CamionDto, RutaLogisticaDto, MantenimientoCamionDto, ControlRutaDto, CicloSemanalDto } from '@/types';
+import {
+  TendenciaFincaModal,
+  type FincaCalidadResumen,
+  type DiaRecoleccionItem,
+} from './TendenciaFincaModal';
+import type { FincaDto, CamionDto, RutaLogisticaDto, MantenimientoCamionDto, CicloSemanalDto } from '@/types';
 
 type ModoEvaluacion = 'SEMANA_OPERATIVA' | 'MES_QUINCENAS' | 'PERSONALIZADO_15';
-type TemporadaTipo = 'LLUVIAS' | 'SEQUIA';
 
 interface FincaEvolucionRow {
   fincaId: number;
@@ -45,15 +49,17 @@ interface FincaEvolucionRow {
   tendencia: 'SUBE' | 'BAJA' | 'ESTABLE';
   diagnostico: string;
   alertas: string[];
+  calidad?: FincaCalidadResumen;
 }
 
 export const EvolucionFincasPage: React.FC = () => {
-  const canAccessTab = useAuthStore((s) => s.canAccessTab);
-  const tienePermiso = canAccessTab('evolucion-fincas');
+  const { hasTenantModule } = useAuth();
+  const hasCalidad = hasTenantModule('MOD_CALIDAD_LECHE');
 
   // Modo de evaluación de 15 días: Desde Semana Operativa Activa (hacia atrás), Mes en Quincenas o Rango Personalizado
   const [modo, setModo] = useState<ModoEvaluacion>('SEMANA_OPERATIVA');
   const [semanaSeleccionadaId, setSemanaSeleccionadaId] = useState<string>('');
+  const [fincaDetalleModal, setFincaDetalleModal] = useState<FincaEvolucionRow | null>(null);
   
   // Semanas Operativas
   const { data: semanas = [] } = useQuery<CicloSemanalDto[]>({
@@ -61,35 +67,23 @@ export const EvolucionFincasPage: React.FC = () => {
     queryFn: () => finanzasApi.getCiclos(),
   });
 
-  // Query Ciclo Activo oficial (la misma consulta unificada del Header)
-  const { data: cicloActivo } = useQuery<any>({
+  // Query Ciclo Activo oficial
+  const { data: cicloActivo } = useQuery<CicloSemanalDto>({
     queryKey: ['ciclo-activo'],
-    queryFn: async () => {
-      try {
-        const res = await apiClient.get('/ciclos/activo');
-        return res.data;
-      } catch {
-        const fallback = await apiClient.get('/catalogos/ciclo-activo');
-        return fallback.data;
-      }
-    },
+    queryFn: () => finanzasApi.getCicloActivo(),
     staleTime: 1000 * 60 * 30,
   });
 
-  // Mes seleccionado en formato YYYY-MM (por defecto el mes actual: 2026-11)
-  const hoyStr = new Date().toISOString().split('T')[0];
+  // Mes seleccionado en formato YYYY-MM
+  const hoyStr = getHoyLocalYMD();
   const [mesSeleccionado, setMesSeleccionado] = useState<string>(() => hoyStr.substring(0, 7));
 
   // Fechas para rango personalizado de 15 días
   const [fechaFinCustom, setFechaFinCustom] = useState<string>(hoyStr);
   const [diasPersonalizado, setDiasPersonalizado] = useState<number>(15);
 
-  const [temporadaManual, setTemporadaManual] = useState<TemporadaTipo>(() => {
-    const mesActual = new Date().getMonth();
-    return mesActual >= 4 && mesActual <= 10 ? 'LLUVIAS' : 'SEQUIA';
-  });
-
   const [rutaFiltroId, setRutaFiltroId] = useState<string>('');
+  const [filtroTendencia, setFiltroTendencia] = useState<'TODOS' | 'BAJA' | 'SUBE' | 'ALERTA_CALIDAD'>('TODOS');
 
   // Cálculo de los dos rangos de 15 días para la comparativa
   const rangosEvaluacion = useMemo(() => {
@@ -98,8 +92,6 @@ export const EvolucionFincasPage: React.FC = () => {
       let refDate = new Date();
       if (semanaTarget?.fechaFin) {
         refDate = new Date(semanaTarget.fechaFin.split('T')[0] + 'T23:59:59');
-      } else {
-        refDate = new Date('2026-11-02T23:59:59');
       }
 
       // 2da Quincena (Semana Operativa Activa 44 hacia atrás: 14 días)
@@ -113,10 +105,10 @@ export const EvolucionFincasPage: React.FC = () => {
       const p1IniDate = new Date(p1FinDate);
       p1IniDate.setDate(p1FinDate.getDate() - 13);
 
-      const p2Fin = p2FinDate.toISOString().split('T')[0];
-      const p2Inicio = p2IniDate.toISOString().split('T')[0];
-      const p1Fin = p1FinDate.toISOString().split('T')[0];
-      const p1Inicio = p1IniDate.toISOString().split('T')[0];
+      const p2Fin = formatFechaLocalYMD(p2FinDate);
+      const p2Inicio = formatFechaLocalYMD(p2IniDate);
+      const p1Fin = formatFechaLocalYMD(p1FinDate);
+      const p1Inicio = formatFechaLocalYMD(p1IniDate);
 
       const fmtD = (s: string) => {
         const parts = s.split('-');
@@ -135,8 +127,9 @@ export const EvolucionFincasPage: React.FC = () => {
       };
     } else if (modo === 'MES_QUINCENAS') {
       const [yearStr, monthStr] = mesSeleccionado.split('-');
-      const year = parseInt(yearStr, 10) || 2026;
-      const month = parseInt(monthStr, 10) || 11;
+      const now = new Date();
+      const year = parseInt(yearStr, 10) || now.getFullYear();
+      const month = parseInt(monthStr, 10) || (now.getMonth() + 1);
       
       const ultimoDiaMes = new Date(year, month, 0).getDate();
 
@@ -166,10 +159,10 @@ export const EvolucionFincasPage: React.FC = () => {
       const prevIniDate = new Date(prevFinDate);
       prevIniDate.setDate(prevFinDate.getDate() - (diasPersonalizado - 1));
 
-      const p2Fin = finDate.toISOString().split('T')[0];
-      const p2Inicio = iniDate.toISOString().split('T')[0];
-      const p1Fin = prevFinDate.toISOString().split('T')[0];
-      const p1Inicio = prevIniDate.toISOString().split('T')[0];
+      const p2Fin = formatFechaLocalYMD(finDate);
+      const p2Inicio = formatFechaLocalYMD(iniDate);
+      const p1Fin = formatFechaLocalYMD(prevFinDate);
+      const p1Inicio = formatFechaLocalYMD(prevIniDate);
 
       return {
         etiquetaP1: `15 Días Previos (${p1Inicio} al ${p1Fin})`,
@@ -182,7 +175,7 @@ export const EvolucionFincasPage: React.FC = () => {
         diasP2: diasPersonalizado,
       };
     }
-  }, [modo, cicloActivo, mesSeleccionado, fechaFinCustom, diasPersonalizado]);
+  }, [modo, semanas, semanaSeleccionadaId, cicloActivo, mesSeleccionado, fechaFinCustom, diasPersonalizado]);
 
   // Queries de datos
   const { data: fincas = [], isLoading: loadingFincas } = useQuery<FincaDto[]>({
@@ -190,9 +183,10 @@ export const EvolucionFincasPage: React.FC = () => {
     queryFn: () => catalogosApi.getFincas(true),
   });
 
-  const { data: camiones = [], isLoading: loadingCamiones } = useQuery<CamionDto[]>({
+  const { data: camiones = [] } = useQuery<CamionDto[]>({
     queryKey: ['camiones-evolucion'],
     queryFn: () => catalogosApi.getCamiones(false),
+    enabled: Boolean(rutaFiltroId),
   });
 
   const { data: rutas = [] } = useQuery<RutaLogisticaDto[]>({
@@ -203,6 +197,7 @@ export const EvolucionFincasPage: React.FC = () => {
   const { data: mantenimientos = [] } = useQuery<MantenimientoCamionDto[]>({
     queryKey: ['mantenimientos-flota'],
     queryFn: () => mantenimientoApi.getMantenimientos(),
+    enabled: Boolean(rutaFiltroId),
   });
 
   // Query recolecciones reales de fincas en el rango evaluado (TB_RUTAS_RECOLECCION)
@@ -210,6 +205,48 @@ export const EvolucionFincasPage: React.FC = () => {
     queryKey: ['recolecciones-evolucion', rangosEvaluacion.p1Inicio, rangosEvaluacion.p2Fin],
     queryFn: () => operacionesApi.getRutasHoy(undefined, rangosEvaluacion.p1Inicio, rangosEvaluacion.p2Fin),
   });
+
+  // Query exámenes Lactoscan reales en el rango evaluado (solo si MOD_CALIDAD_LECHE está activo)
+  const { data: examenesCalidad = [], isLoading: loadingExamenes } = useQuery<ExamenLecheDto[]>({
+    queryKey: ['examenes-calidad-evolucion', rangosEvaluacion.p1Inicio, rangosEvaluacion.p2Fin],
+    queryFn: () =>
+      examenesLecheApi.getExamenes({
+        fechaInicio: rangosEvaluacion.p1Inicio,
+        fechaFin: rangosEvaluacion.p2Fin,
+      }),
+    enabled: hasCalidad,
+  });
+
+  // Índice de recolecciones diarias por finca (para el modal de tendencia)
+  const recoleccionesPorFincaMap = useMemo(() => {
+    const map = new Map<number, Map<string, number>>();
+    recolecciones.forEach((r) => {
+      const rawDate = r.fecha || r.Fecha;
+      const fecha = rawDate ? String(rawDate).split('T')[0] : '';
+      const fId = Number(r.fincaId || r.FincaId || (r as any).finca_id);
+      const litros = Number(r.litros || r.Litros || 0);
+      if (!fecha || !fId || litros <= 0) return;
+      if (fecha < rangosEvaluacion.p1Inicio || fecha > rangosEvaluacion.p2Fin) return;
+      const byDay = map.get(fId) || new Map<string, number>();
+      byDay.set(fecha, (byDay.get(fecha) || 0) + litros);
+      map.set(fId, byDay);
+    });
+    return map;
+  }, [recolecciones, rangosEvaluacion.p1Inicio, rangosEvaluacion.p2Fin]);
+
+  // Índice de exámenes Lactoscan por finca
+  const examenesPorFincaMap = useMemo(() => {
+    const map = new Map<number, ExamenLecheDto[]>();
+    if (!hasCalidad) return map;
+    examenesCalidad.forEach((ex) => {
+      const fId = Number(ex.fincaId || 0);
+      if (!fId) return;
+      const list = map.get(fId) || [];
+      list.push(ex);
+      map.set(fId, list);
+    });
+    return map;
+  }, [examenesCalidad, hasCalidad]);
 
   // Mapeo de opciones para SearchableSelect de Rutas
   const rutasOptions = useMemo(() => {
@@ -291,10 +328,8 @@ export const EvolucionFincasPage: React.FC = () => {
         promedioQ2 = Math.round(dataQ2.total / dataQ2.dias.size);
       } else if (totalLitrosQ2 > 0) {
         promedioQ2 = Math.round(totalLitrosQ2 / rangosEvaluacion.diasP2);
-      } else if (promedioQ1 > 0) {
-        promedioQ2 = f.ultimoLitros && f.ultimoLitros !== promedioQ1
-          ? f.ultimoLitros
-          : Math.round(promedioQ1 * (temporadaManual === 'LLUVIAS' ? 1.05 : 0.95));
+      } else {
+        promedioQ2 = 0;
       }
 
       const variacionLitros = promedioQ2 - promedioQ1;
@@ -321,6 +356,42 @@ export const EvolucionFincasPage: React.FC = () => {
         alertas.push('Volumen crítico menor a 100 Lts');
       }
 
+      // Resumen de calidad Lactoscan por finca (solo si MOD_CALIDAD_LECHE está activo)
+      let calidad: FincaCalidadResumen | undefined;
+      if (hasCalidad) {
+        const exList = examenesPorFincaMap.get(f.id) || [];
+        const avgOf = (vals: Array<number | null | undefined>) => {
+          const valid = vals.filter((v): v is number => v != null && !Number.isNaN(Number(v))).map(Number);
+          if (valid.length === 0) return null;
+          return Number((valid.reduce((s, v) => s + v, 0) / valid.length).toFixed(2));
+        };
+        const fueraDeRangoCount = exList.filter((e) => e.fueraDeRango).length;
+        const conAguaCount = exList.filter((e) => (e.aguaAdicionadaPct ?? 0) > 0).length;
+        const aguaProm = avgOf(exList.map((e) => e.aguaAdicionadaPct));
+
+        calidad = {
+          totalPruebas: exList.length,
+          fueraDeRangoCount,
+          conAguaCount,
+          grasaProm: avgOf(exList.map((e) => e.grasaPct)),
+          proteinaProm: avgOf(exList.map((e) => e.proteinaPct)),
+          densidadProm: avgOf(exList.map((e) => e.densidad)),
+          aguaProm,
+        };
+
+        if (conAguaCount > 0 && tendencia === 'SUBE') {
+          alertas.push(`Subió volumen + Agua añadida (${aguaProm ?? 0}%)`);
+        } else if (conAguaCount > 0) {
+          alertas.push(`Agua añadida detectada (${aguaProm ?? 0}%)`);
+        }
+
+        if (fueraDeRangoCount > 0 && tendencia === 'BAJA') {
+          alertas.push(`Caída de litros + ${fueraDeRangoCount} prueba(s) fuera de rango`);
+        } else if (fueraDeRangoCount > 0) {
+          alertas.push(`${fueraDeRangoCount} prueba(s) Lactoscan fuera de rango`);
+        }
+      }
+
       return {
         fincaId: f.id,
         fincaNombre: f.nombre,
@@ -336,9 +407,20 @@ export const EvolucionFincasPage: React.FC = () => {
         tendencia,
         diagnostico,
         alertas,
+        calidad,
       };
     });
-  }, [fincasFiltradasPorRuta, recolecciones, rangosEvaluacion, temporadaManual]);
+  }, [fincasFiltradasPorRuta, recolecciones, rangosEvaluacion, hasCalidad, examenesPorFincaMap]);
+
+  const tablaFiltrada = useMemo(() => {
+    if (filtroTendencia === 'TODOS') return tablaEvolucion;
+    if (filtroTendencia === 'ALERTA_CALIDAD') {
+      return tablaEvolucion.filter(
+        (r) => (r.calidad?.fueraDeRangoCount ?? 0) > 0 || (r.calidad?.conAguaCount ?? 0) > 0
+      );
+    }
+    return tablaEvolucion.filter((r) => r.tendencia === filtroTendencia);
+  }, [tablaEvolucion, filtroTendencia]);
 
   // Totales y KPIs de la comparativa de 15 días
   const resumenGeneral = useMemo(() => {
@@ -350,10 +432,9 @@ export const EvolucionFincasPage: React.FC = () => {
     const cantSube = tablaEvolucion.filter((r) => r.tendencia === 'SUBE').length;
     const cantBaja = tablaEvolucion.filter((r) => r.tendencia === 'BAJA').length;
     const cantEstable = tablaEvolucion.filter((r) => r.tendencia === 'ESTABLE').length;
-
-    // Rendimiento estimado de combustible gasoil
-    const estimacionGasoilLitros = 48;
-    const rendimientoLitrosPorGasoil = estimacionGasoilLitros > 0 ? (totalPromedioQ2 / estimacionGasoilLitros).toFixed(1) : '0';
+    const cantAlertasCalidad = tablaEvolucion.filter(
+      (r) => (r.calidad?.fueraDeRangoCount ?? 0) > 0 || (r.calidad?.conAguaCount ?? 0) > 0
+    ).length;
 
     return {
       totalPromedioQ1,
@@ -363,15 +444,15 @@ export const EvolucionFincasPage: React.FC = () => {
       cantSube,
       cantBaja,
       cantEstable,
-      estimacionGasoilLitros,
-      rendimientoLitrosPorGasoil,
+      cantAlertasCalidad,
     };
   }, [tablaEvolucion]);
 
   // =========================================================================
-  // RECOMENDADOR INTELIGENTE DE CAMIÓN
+  // RECOMENDADOR INTELIGENTE DE CAMIÓN (SOLO CUANDO SE FILTRA UNA RUTA)
   // =========================================================================
   const recomendacionFlota = useMemo(() => {
+    if (!rutaFiltroId) return null;
     const litrosRequeridos = resumenGeneral.totalPromedioQ2;
     if (litrosRequeridos === 0 || camiones.length === 0) return null;
 
@@ -418,22 +499,33 @@ export const EvolucionFincasPage: React.FC = () => {
       disponiblesCount: disponibles.length,
       descartadosPorTaller,
     };
-  }, [resumenGeneral.totalPromedioQ2, camiones, mantenimientos]);
+  }, [rutaFiltroId, resumenGeneral.totalPromedioQ2, camiones, mantenimientos]);
 
   // Exportar a Excel
   const exportarAExcel = () => {
-    const datos = tablaEvolucion.map((r) => ({
-      'Finca': r.fincaNombre,
-      'Propietario': r.propietario,
-      'Ruta Logística': r.rutaNombre,
-      'Promedio 1ra Quincena (Lts/d)': r.promedioQ1,
-      'Promedio 2da Quincena (Lts/d)': r.promedioQ2,
-      'Variación Diaria (Litros)': r.variacionLitros,
-      'Variación Quincenal (%)': `${r.variacionPorcentaje}%`,
-      'Tendencia': r.tendencia,
-      'Diagnóstico': r.diagnostico,
-      'Alertas': r.alertas.join('; ') || 'Normal',
-    }));
+    const datos = tablaFiltrada.map((r) => {
+      const base: Record<string, any> = {
+        'Finca': r.fincaNombre,
+        'Propietario': r.propietario,
+        'Ruta Logística': r.rutaNombre,
+        'Promedio 1ra Quincena (Lts/d)': r.promedioQ1,
+        'Promedio 2da Quincena (Lts/d)': r.promedioQ2,
+        'Variación Diaria (Litros)': r.variacionLitros,
+        'Variación Quincenal (%)': `${r.variacionPorcentaje}%`,
+        'Tendencia': r.tendencia,
+      };
+      if (hasCalidad) {
+        base['Pruebas Lactoscan'] = r.calidad?.totalPruebas ?? 0;
+        base['Fuera de Rango'] = r.calidad?.fueraDeRangoCount ?? 0;
+        base['Grasa Prom. (%)'] = r.calidad?.grasaProm ?? '—';
+        base['Proteína Prom. (%)'] = r.calidad?.proteinaProm ?? '—';
+        base['Densidad Prom.'] = r.calidad?.densidadProm ?? '—';
+        base['Agua Añadida Prom. (%)'] = r.calidad?.aguaProm ?? '—';
+      }
+      base['Diagnóstico'] = r.diagnostico;
+      base['Alertas'] = r.alertas.join('; ') || 'Normal';
+      return base;
+    });
 
     const ws = XLSX.utils.json_to_sheet(datos);
     const wb = XLSX.utils.book_new();
@@ -538,6 +630,50 @@ export const EvolucionFincasPage: React.FC = () => {
         );
       },
     },
+    ...(hasCalidad
+      ? [
+          {
+            header: 'Calidad (Lactoscan)',
+            accessorKey: 'calidad' as keyof FincaEvolucionRow,
+            cell: (row: FincaEvolucionRow) => {
+              const c = row.calidad;
+              if (!c || c.totalPruebas === 0) {
+                return <span className="text-[11px] text-slate-400 font-medium">Sin pruebas</span>;
+              }
+              const tieneAlerta = c.fueraDeRangoCount > 0 || c.conAguaCount > 0;
+              return (
+                <div className="space-y-1">
+                  <div className="flex items-center gap-1 flex-wrap">
+                    <span
+                      className={`inline-flex items-center gap-1 text-[10.5px] font-extrabold px-2 py-0.5 rounded-full border ${
+                        tieneAlerta
+                          ? 'bg-rose-50 text-rose-700 border-rose-200'
+                          : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      }`}
+                    >
+                      {tieneAlerta ? (
+                        <>
+                          <AlertTriangle className="w-3 h-3" />
+                          {c.conAguaCount > 0
+                            ? `Agua ${c.aguaProm ?? 0}%`
+                            : `${c.fueraDeRangoCount} fuera rango`}
+                        </>
+                      ) : (
+                        <>
+                          <CheckCircle2 className="w-3 h-3" /> En rango ({c.totalPruebas})
+                        </>
+                      )}
+                    </span>
+                  </div>
+                  <div className="text-[10.5px] text-slate-500 font-mono whitespace-nowrap">
+                    G:{c.grasaProm != null ? `${c.grasaProm}%` : '—'} · P:{c.proteinaProm != null ? `${c.proteinaProm}%` : '—'} · {c.totalPruebas} prb
+                  </div>
+                </div>
+              );
+            },
+          },
+        ]
+      : []),
     {
       header: 'Diagnóstico Quincenal',
       accessorKey: 'diagnostico',
@@ -558,6 +694,7 @@ export const EvolucionFincasPage: React.FC = () => {
                     padding: '1px 6px',
                     borderRadius: '4px',
                     marginRight: '4px',
+                    marginTop: '2px',
                     border: '1px solid #fecaca',
                   }}
                 >
@@ -570,163 +707,88 @@ export const EvolucionFincasPage: React.FC = () => {
         </div>
       ),
     },
+    {
+      header: 'Tendencia',
+      accessorKey: 'fincaId',
+      cell: (row) => (
+        <button
+          type="button"
+          onClick={() => setFincaDetalleModal(row)}
+          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 hover:border-blue-300 transition cursor-pointer whitespace-nowrap"
+          title="Ver evolución diaria de litros y calidad Lactoscan"
+        >
+          <BarChart3 className="w-3.5 h-3.5" />
+          Ver
+        </button>
+      ),
+    },
   ];
 
   return (
-    <div className="space-y-6">
-      {/* HEADER DE LA VISTA */}
-      <div className="view-header">
+    <div className="space-y-4">
+      {/* HEADER COMPACTO */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-            <span
-              className="badge"
-              style={{
-                background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
-                color: '#ffffff',
-                fontSize: '11px',
-                fontWeight: 800,
-                padding: '4px 10px',
-                borderRadius: '20px',
-                letterSpacing: '0.05em',
-                textTransform: 'uppercase',
-              }}
-            >
-              <Sparkles className="w-3.5 h-3.5 inline mr-1" />
-              Auditoría Quincenal de Producción
-            </span>
-            <span
-              className="badge"
-              style={{
-                background: resumenGeneral.varTotalLts >= 0 ? '#ecfdf5' : '#fef2f2',
-                color: resumenGeneral.varTotalLts >= 0 ? '#047857' : '#dc2626',
-                border: `1px solid ${resumenGeneral.varTotalLts >= 0 ? '#a7f3d0' : '#fecaca'}`,
-                fontWeight: 800,
-                fontSize: '11px',
-                padding: '4px 10px',
-                borderRadius: '20px',
-              }}
-            >
-              {resumenGeneral.varTotalLts >= 0 ? '🟢 Balance en Alza' : '🔻 Balance en Descenso'}
-            </span>
-          </div>
-
-          <h1 className="view-title">
-            <TrendingUp className="inline-block text-blue-600 mr-2 w-6 h-6" />
-            Evolución y Rendimiento de Fincas Ganaderas
+          <h1 className="text-lg font-extrabold text-slate-900 flex items-center gap-2 m-0">
+            <TrendingUp className="w-5 h-5 text-blue-600" />
+            Evolución y Rendimiento de Fincas
           </h1>
-          <p className="view-subtitle">
-            Comparativa de promedio diario (15 días personalizado) separando 1ra Quincena vs 2da Quincena del mes para detectar alzas o descensos de producción.
+          <p className="text-xs text-slate-500 mt-0.5 mb-0">
+            Comparativa quincenal de promedio diario para detectar alzas o caídas de producción por finca y ruta.
           </p>
         </div>
 
-        <div className="view-actions">
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={exportarAExcel}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '8px',
-              fontWeight: 700,
-              borderRadius: '10px',
-              padding: '9px 16px',
-              background: 'linear-gradient(135deg, #10b981, #059669)',
-              border: 'none',
-              color: '#ffffff',
-              boxShadow: '0 4px 12px rgba(16, 185, 129, 0.25)',
-              cursor: 'pointer',
-            }}
-          >
-            <FileSpreadsheet className="w-4 h-4" /> Exportar a Excel
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={exportarAExcel}
+          className="h-9 px-3.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs inline-flex items-center gap-1.5 cursor-pointer"
+        >
+          <FileSpreadsheet className="w-4 h-4" /> Exportar Excel
+        </button>
       </div>
 
-      {/* BARRA DE FILTROS: MODO DE 15 DÍAS Y SELECTOR QUINCENAL */}
-      <div
-        className="content-card"
-        style={{
-          borderRadius: '16px',
-          background: '#ffffff',
-          padding: '16px 20px',
-          boxShadow: '0 2px 8px rgba(0,0,0,0.04)',
-          border: '1.5px solid #e2e8f0',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '16px' }}>
+      {/* BARRA COMPACTA DE FILTROS */}
+      <div className="bg-white rounded-xl border border-slate-200 p-3.5 shadow-xs">
+        <div className="flex flex-wrap items-end gap-3">
           {/* Selector de Modo */}
           <div>
-            <label style={{ fontSize: '11px', fontWeight: 800, color: '#475569', display: 'block', marginBottom: '6px', textTransform: 'uppercase' }}>
-              <Calendar className="w-3.5 h-3.5 inline text-blue-600 mr-1" /> Modo de Evaluación (15 Días):
+            <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
+              <Calendar className="w-3.5 h-3.5 inline text-blue-600 mr-1" /> Modo
             </label>
-            <div style={{ display: 'inline-flex', background: '#f1f5f9', borderRadius: '8px', padding: '3px', flexWrap: 'wrap', gap: '2px' }}>
-              <button
-                type="button"
-                onClick={() => setModo('SEMANA_OPERATIVA')}
-                style={{
-                  padding: '6px 14px',
-                  fontSize: '12px',
-                  fontWeight: modo === 'SEMANA_OPERATIVA' ? 800 : 600,
-                  background: modo === 'SEMANA_OPERATIVA' ? '#ffffff' : 'transparent',
-                  color: modo === 'SEMANA_OPERATIVA' ? '#2563eb' : '#64748b',
-                  borderRadius: '6px',
-                  border: 'none',
-                  cursor: 'pointer',
-                  boxShadow: modo === 'SEMANA_OPERATIVA' ? '0 2px 4px rgba(0,0,0,0.08)' : 'none',
-                }}
-              >
-                📅 Desde Semana Operativa (Recomendado)
-              </button>
-              <button
-                type="button"
-                onClick={() => setModo('MES_QUINCENAS')}
-                style={{
-                  padding: '6px 14px',
-                  fontSize: '12px',
-                  fontWeight: modo === 'MES_QUINCENAS' ? 800 : 600,
-                  background: modo === 'MES_QUINCENAS' ? '#ffffff' : 'transparent',
-                  color: modo === 'MES_QUINCENAS' ? '#2563eb' : '#64748b',
-                  borderRadius: '6px',
-                  border: 'none',
-                  cursor: 'pointer',
-                  boxShadow: modo === 'MES_QUINCENAS' ? '0 2px 4px rgba(0,0,0,0.08)' : 'none',
-                }}
-              >
-                📆 Mes Calendario
-              </button>
-              <button
-                type="button"
-                onClick={() => setModo('PERSONALIZADO_15')}
-                style={{
-                  padding: '6px 14px',
-                  fontSize: '12px',
-                  fontWeight: modo === 'PERSONALIZADO_15' ? 800 : 600,
-                  background: modo === 'PERSONALIZADO_15' ? '#ffffff' : 'transparent',
-                  color: modo === 'PERSONALIZADO_15' ? '#2563eb' : '#64748b',
-                  borderRadius: '6px',
-                  border: 'none',
-                  cursor: 'pointer',
-                  boxShadow: modo === 'PERSONALIZADO_15' ? '0 2px 4px rgba(0,0,0,0.08)' : 'none',
-                }}
-              >
-                ⏱️ Rango Libre
-              </button>
+            <div className="inline-flex bg-slate-100 rounded-lg p-0.5 gap-0.5">
+              {([
+                { id: 'SEMANA_OPERATIVA', label: 'Semana Operativa' },
+                { id: 'MES_QUINCENAS', label: 'Mes Calendario' },
+                { id: 'PERSONALIZADO_15', label: 'Rango Libre' },
+              ] as const).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setModo(item.id)}
+                  className={`px-3 py-1.5 text-xs rounded-md transition cursor-pointer ${
+                    modo === item.id
+                      ? 'bg-white text-blue-700 font-extrabold shadow-xs'
+                      : 'text-slate-600 font-semibold hover:text-slate-900'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
             </div>
           </div>
 
           {/* Selector dependiente del modo */}
           {modo === 'SEMANA_OPERATIVA' ? (
-            <div style={{ minWidth: '320px' }}>
-              <label style={{ fontSize: '11px', fontWeight: 800, color: '#475569', display: 'block', marginBottom: '6px', textTransform: 'uppercase' }}>
-                📆 Semana Operativa Evaluada:
+            <div className="flex-1 min-w-[260px]">
+              <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
+                Semana Evaluada
               </label>
               <SearchableSelect
                 options={semanas.map((s) => {
                   const sId = String(s.id || (s as any).Id);
                   const isAct = String(s.estado || (s as any).Estado || '').toUpperCase() === 'ABIERTO';
                   const cod = s.codigo || (s as any).Codigo || `Semana #${sId}`;
-                  return { value: sId, label: `${cod} ${isAct ? '⭐ (Activa)' : ''}` };
+                  return { value: sId, label: `${cod} ${isAct ? '★ Activa' : ''}` };
                 })}
                 value={semanaSeleccionadaId || (cicloActivo?.id ? String(cicloActivo.id) : '')}
                 onChange={(val) => setSemanaSeleccionadaId(val || '')}
@@ -735,257 +797,223 @@ export const EvolucionFincasPage: React.FC = () => {
               />
             </div>
           ) : modo === 'MES_QUINCENAS' ? (
-            <div>
-              <label style={{ fontSize: '11px', fontWeight: 800, color: '#475569', display: 'block', marginBottom: '6px', textTransform: 'uppercase' }}>
-                📆 Mes a Evaluar:
-              </label>
+            <div className="w-[170px]">
+              <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Mes</label>
               <input
                 type="month"
                 value={mesSeleccionado}
                 onChange={(e) => setMesSeleccionado(e.target.value)}
-                className="form-input"
-                style={{ height: '36px', fontWeight: 800, color: '#0f172a', padding: '0 12px' }}
+                className="w-full h-[38px] px-2.5 rounded-lg border border-slate-300 text-xs font-bold text-slate-800 bg-white"
               />
             </div>
           ) : (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <div>
-                <label style={{ fontSize: '11px', fontWeight: 800, color: '#475569', display: 'block', marginBottom: '6px', textTransform: 'uppercase' }}>
-                  Fecha Fin Período Actual:
-                </label>
+            <div className="flex items-end gap-2">
+              <div className="w-[145px]">
+                <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Fecha Fin</label>
                 <input
                   type="date"
                   value={fechaFinCustom}
                   onChange={(e) => setFechaFinCustom(e.target.value)}
-                  className="form-input"
-                  style={{ height: '36px', fontWeight: 700, padding: '0 10px' }}
+                  className="w-full h-[38px] px-2.5 rounded-lg border border-slate-300 text-xs font-bold text-slate-800 bg-white"
                 />
               </div>
-              <div>
-                <label style={{ fontSize: '11px', fontWeight: 800, color: '#475569', display: 'block', marginBottom: '6px', textTransform: 'uppercase' }}>
-                  Días por Bloque:
-                </label>
-                <div style={{ minWidth: '170px' }}>
-                  <SearchableSelect
-                    options={[
-                      { value: '15', label: '15 Días (Quincenal)' },
-                      { value: '7', label: '7 Días (Semanal)' },
-                      { value: '30', label: '30 Días (Mensual)' },
-                    ]}
-                    value={String(diasPersonalizado)}
-                    onChange={(val) => setDiasPersonalizado(Number(val || 15))}
-                    placeholder="15 Días (Quincenal)"
-                    searchPlaceholder="Buscar..."
-                  />
-                </div>
+              <div className="w-[165px]">
+                <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Bloque</label>
+                <SearchableSelect
+                  options={[
+                    { value: '15', label: '15 Días (Quincenal)' },
+                    { value: '7', label: '7 Días (Semanal)' },
+                    { value: '30', label: '30 Días (Mensual)' },
+                  ]}
+                  value={String(diasPersonalizado)}
+                  onChange={(val) => setDiasPersonalizado(Number(val || 15))}
+                  placeholder="15 Días"
+                  searchPlaceholder="Buscar..."
+                />
               </div>
             </div>
           )}
 
           {/* Filtrar por Ruta Logística */}
-          <div style={{ minWidth: '260px' }}>
-            <label style={{ fontSize: '11px', fontWeight: 800, color: '#475569', display: 'block', marginBottom: '4px', textTransform: 'uppercase' }}>
-              <Layers className="w-3.5 h-3.5 inline text-blue-600 mr-1" /> Circuito Logístico:
+          <div className="flex-1 min-w-[240px]">
+            <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
+              <Layers className="w-3.5 h-3.5 inline text-blue-600 mr-1" /> Ruta Logística
             </label>
             <SearchableSelect
               options={rutasOptions}
               value={rutaFiltroId}
-              onChange={(val) => setRutaFiltroId(String(val))}
+              onChange={(val) => setRutaFiltroId(String(val || ''))}
               placeholder="Todas las rutas..."
               style={{ width: '100%' }}
             />
           </div>
-
-          {/* Indicador de Fincas Activas */}
-          <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }}>
-            <div
-              style={{
-                height: '36px',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                background: '#ecfdf5',
-                border: '1.5px solid #a7f3d0',
-                borderRadius: '8px',
-                padding: '0 12px',
-                color: '#065f46',
-                fontWeight: 800,
-                fontSize: '12px',
-              }}
-              title="El sistema filtra y analiza exclusivamente las fincas en estado ACTIVO"
-            >
-              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-              <span>Solo Fincas Activas ({fincasActivas.length})</span>
-            </div>
-          </div>
         </div>
       </div>
 
-      {/* TARJETAS KPI DE LA EVALUACIÓN QUINCENAL */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px' }}>
-        {/* KPI 1: Promedio 1ra Quincena */}
-        <div className="content-card" style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '18px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-            <span style={{ fontSize: '11px', fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>
-              {rangosEvaluacion.etiquetaP1}
-            </span>
-            <div style={{ width: '36px', height: '36px', borderRadius: '10px', background: '#f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#475569' }}>
-              <Calendar className="w-4 h-4" />
-            </div>
+      {/* KPIs COMPACTOS (ALZA, DESCENSO Y CALIDAD CLICABLES PARA FILTRAR) */}
+      <div className={`grid grid-cols-2 ${hasCalidad ? 'lg:grid-cols-5' : 'lg:grid-cols-4'} gap-3`}>
+        <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 shadow-xs">
+          <div className="text-[11px] font-bold text-slate-500 uppercase truncate" title={rangosEvaluacion.etiquetaP1}>
+            {rangosEvaluacion.etiquetaP1}
           </div>
-          <div style={{ fontSize: '26px', fontWeight: 900, color: '#0f172a', fontFamily: 'monospace' }}>
-            {resumenGeneral.totalPromedioQ1.toLocaleString()} <span style={{ fontSize: '13px', fontWeight: 700, color: '#64748b' }}>Lts/d</span>
+          <div className="text-xl font-black text-slate-900 font-mono mt-0.5">
+            {resumenGeneral.totalPromedioQ1.toLocaleString()} <span className="text-xs font-bold text-slate-500">L/d</span>
           </div>
-          <div style={{ fontSize: '12px', color: '#64748b', marginTop: '4px' }}>
-            Promedio diario del 1er bloque de 15 días
+          <div className="text-[11px] text-slate-500 mt-0.5">Promedio bloque anterior</div>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 shadow-xs">
+          <div className="text-[11px] font-bold text-sky-700 uppercase truncate" title={rangosEvaluacion.etiquetaP2}>
+            {rangosEvaluacion.etiquetaP2}
+          </div>
+          <div className="text-xl font-black text-sky-700 font-mono mt-0.5">
+            {resumenGeneral.totalPromedioQ2.toLocaleString()} <span className="text-xs font-bold text-slate-500">L/d</span>
+          </div>
+          <div className={`text-[11px] font-bold mt-0.5 ${resumenGeneral.varTotalLts >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+            {resumenGeneral.varTotalLts >= 0 ? '▲ Subió' : '▼ Bajó'} {Math.abs(resumenGeneral.varTotalPct)}% ({resumenGeneral.varTotalLts > 0 ? '+' : ''}{resumenGeneral.varTotalLts.toLocaleString()} L/d)
           </div>
         </div>
 
-        {/* KPI 2: Promedio 2da Quincena */}
-        <div className="content-card" style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '18px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-            <span style={{ fontSize: '11px', fontWeight: 800, color: '#0284c7', textTransform: 'uppercase' }}>
-              {rangosEvaluacion.etiquetaP2}
-            </span>
-            <div style={{ width: '36px', height: '36px', borderRadius: '10px', background: 'rgba(2, 132, 199, 0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#0284c7' }}>
-              <TrendingUp className="w-4 h-4" />
-            </div>
-          </div>
-          <div style={{ fontSize: '26px', fontWeight: 900, color: '#0284c7', fontFamily: 'monospace' }}>
-            {resumenGeneral.totalPromedioQ2.toLocaleString()} <span style={{ fontSize: '13px', fontWeight: 700, color: '#64748b' }}>Lts/d</span>
-          </div>
-          <div style={{ fontSize: '12px', color: resumenGeneral.varTotalLts >= 0 ? '#059669' : '#dc2626', fontWeight: 700, marginTop: '4px' }}>
-            {resumenGeneral.varTotalLts >= 0 ? '🟢 Subió' : '🔻 Bajó'} {Math.abs(resumenGeneral.varTotalPct)}% ({resumenGeneral.varTotalLts > 0 ? '+' : ''}{resumenGeneral.varTotalLts.toLocaleString()} Lts/d)
-          </div>
-        </div>
-
-        {/* KPI 3: Fincas en Descenso */}
-        <div className="content-card" style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '18px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-            <span style={{ fontSize: '11px', fontWeight: 800, color: '#dc2626', textTransform: 'uppercase' }}>
-              Fincas en Descenso (🔻)
-            </span>
-            <div style={{ width: '36px', height: '36px', borderRadius: '10px', background: 'rgba(220, 38, 38, 0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#dc2626' }}>
-              <TrendingDown className="w-4 h-4" />
-            </div>
-          </div>
-          <div style={{ fontSize: '26px', fontWeight: 900, color: '#dc2626', fontFamily: 'monospace' }}>
-            {resumenGeneral.cantBaja} <span style={{ fontSize: '13px', fontWeight: 700, color: '#64748b' }}>de {tablaEvolucion.length}</span>
-          </div>
-          <div style={{ fontSize: '12px', color: '#64748b', marginTop: '4px' }}>
-            Fincas que redujeron su promedio quincenal
-          </div>
-        </div>
-
-        {/* KPI 4: Fincas en Alza */}
-        <div className="content-card" style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '18px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-            <span style={{ fontSize: '11px', fontWeight: 800, color: '#059669', textTransform: 'uppercase' }}>
-              Fincas en Alza (🟢)
-            </span>
-            <div style={{ width: '36px', height: '36px', borderRadius: '10px', background: 'rgba(5, 150, 105, 0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#059669' }}>
-              <CheckCircle2 className="w-4 h-4" />
-            </div>
-          </div>
-          <div style={{ fontSize: '26px', fontWeight: 900, color: '#059669', fontFamily: 'monospace' }}>
-            {resumenGeneral.cantSube} <span style={{ fontSize: '13px', fontWeight: 700, color: '#64748b' }}>de {tablaEvolucion.length}</span>
-          </div>
-          <div style={{ fontSize: '12px', color: '#64748b', marginTop: '4px' }}>
-            Fincas que incrementaron su promedio
-          </div>
-        </div>
-      </div>
-
-      {/* RECOMENDADOR INTELIGENTE DE CISTERNA */}
-      {recomendacionFlota && (
-        <div
-          className="content-card"
-          style={{
-            background: 'linear-gradient(135deg, #f0fdf4 0%, #ecfdf5 100%)',
-            border: '1.5px solid #a7f3d0',
-            borderRadius: '16px',
-            padding: '20px',
-          }}
+        <button
+          type="button"
+          onClick={() => setFiltroTendencia((prev) => (prev === 'BAJA' ? 'TODOS' : 'BAJA'))}
+          title="Clic para filtrar solo fincas en descenso"
+          className={`text-left rounded-xl px-4 py-3 border shadow-xs transition cursor-pointer ${
+            filtroTendencia === 'BAJA'
+              ? 'bg-rose-50 border-rose-400 ring-2 ring-rose-200'
+              : 'bg-white border-slate-200 hover:border-rose-300'
+          }`}
         >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <Sparkles className="w-5 h-5 text-emerald-600" />
-              <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#065f46' }}>
-                Recomendador Inteligente de Unidad Cisterna
-              </h3>
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-rose-700 uppercase">Fincas en Descenso</span>
+            <TrendingDown className="w-4 h-4 text-rose-600" />
+          </div>
+          <div className="text-xl font-black text-rose-700 font-mono mt-0.5">
+            {resumenGeneral.cantBaja} <span className="text-xs font-bold text-slate-500">de {tablaEvolucion.length}</span>
+          </div>
+          <div className="text-[11px] text-slate-500 mt-0.5">
+            {filtroTendencia === 'BAJA' ? 'Filtro activo · clic para quitar' : 'Clic para filtrar caídas'}
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setFiltroTendencia((prev) => (prev === 'SUBE' ? 'TODOS' : 'SUBE'))}
+          title="Clic para filtrar solo fincas en alza"
+          className={`text-left rounded-xl px-4 py-3 border shadow-xs transition cursor-pointer ${
+            filtroTendencia === 'SUBE'
+              ? 'bg-emerald-50 border-emerald-400 ring-2 ring-emerald-200'
+              : 'bg-white border-slate-200 hover:border-emerald-300'
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-emerald-700 uppercase">Fincas en Alza</span>
+            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+          </div>
+          <div className="text-xl font-black text-emerald-700 font-mono mt-0.5">
+            {resumenGeneral.cantSube} <span className="text-xs font-bold text-slate-500">de {tablaEvolucion.length}</span>
+          </div>
+          <div className="text-[11px] text-slate-500 mt-0.5">
+            {filtroTendencia === 'SUBE' ? 'Filtro activo · clic para quitar' : 'Clic para filtrar alzas'}
+          </div>
+        </button>
+
+        {hasCalidad && (
+          <button
+            type="button"
+            onClick={() => setFiltroTendencia((prev) => (prev === 'ALERTA_CALIDAD' ? 'TODOS' : 'ALERTA_CALIDAD'))}
+            title="Clic para filtrar fincas con alertas de calidad Lactoscan"
+            className={`text-left rounded-xl px-4 py-3 border shadow-xs transition cursor-pointer ${
+              filtroTendencia === 'ALERTA_CALIDAD'
+                ? 'bg-indigo-50 border-indigo-400 ring-2 ring-indigo-200'
+                : 'bg-white border-slate-200 hover:border-indigo-300'
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold text-indigo-700 uppercase">Alertas Calidad</span>
+              <FlaskConical className="w-4 h-4 text-indigo-600" />
             </div>
-            <span
-              style={{
-                fontSize: '11px',
-                fontWeight: 800,
-                padding: '3px 10px',
-                borderRadius: '20px',
-                background: '#10b981',
-                color: '#ffffff',
-              }}
-            >
-              Cisterna Óptima Calculada
-            </span>
+            <div className="text-xl font-black text-indigo-700 font-mono mt-0.5">
+              {resumenGeneral.cantAlertasCalidad}{' '}
+              <span className="text-xs font-bold text-slate-500">finca(s)</span>
+            </div>
+            <div className="text-[11px] text-slate-500 mt-0.5">
+              {filtroTendencia === 'ALERTA_CALIDAD'
+                ? 'Filtro activo · clic para quitar'
+                : 'Fuera de rango o agua'}
+            </div>
+          </button>
+        )}
+      </div>
+
+      {/* RECOMENDADOR COMPACTO DE CISTERNA (SOLO CON RUTA SELECCIONADA) */}
+      {recomendacionFlota && (
+        <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+              <Truck className="w-4 h-4" />
+            </div>
+            <div className="text-xs">
+              <div className="font-extrabold text-slate-900 flex items-center gap-1.5 flex-wrap">
+                <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Cisterna recomendada para esta ruta:</span>
+                <span className="text-emerald-800">
+                  {((recomendacionFlota.mejorCamion as any)?.marcaModelo || recomendacionFlota.mejorCamion?.marca || 'Unidad Cisterna')} · {recomendacionFlota.mejorCamion?.placa || 'N/A'}
+                </span>
+              </div>
+              <div className="text-[11px] text-slate-600 mt-0.5">
+                Capacidad: <strong>{(recomendacionFlota.mejorCamion?.capacidadLitros || 0).toLocaleString()} L</strong> · Ocupación estimada:{' '}
+                <strong className={recomendacionFlota.esSobrecarga ? 'text-rose-700' : 'text-emerald-700'}>
+                  {recomendacionFlota.aprovechamiento}%
+                </strong>
+                {recomendacionFlota.esSobrecarga && (
+                  <span className="ml-2 text-rose-700 font-bold">
+                    ⚠️ Excede la capacidad de la cisterna ({resumenGeneral.totalPromedioQ2.toLocaleString()} L/d)
+                  </span>
+                )}
+              </div>
+            </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '16px' }}>
-            <div style={{ background: '#ffffff', padding: '16px', borderRadius: '12px', border: '1px solid #d1fae5' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
-                <span style={{ fontWeight: 800, color: '#0f172a', fontSize: '13.5px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <Truck className="w-4 h-4 text-emerald-600" />
-                  {recomendacionFlota.mejorCamion?.placa || 'Sin unidad asignable'} ({recomendacionFlota.mejorCamion?.marca || 'Cisterna'})
-                </span>
-                <span style={{ fontSize: '10.5px', fontWeight: 800, color: '#059669', background: '#ecfdf5', padding: '2px 8px', borderRadius: '6px', border: '1px solid #a7f3d0' }}>
-                  RECOMENDADO
-                </span>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11.5px', color: '#64748b', marginTop: '6px' }}>
-                <span>Capacidad Cisterna: <strong>{(recomendacionFlota.mejorCamion?.capacidadLitros || 0).toLocaleString()} Lts</strong></span>
-                <span>Aprovechamiento: <strong style={{ color: recomendacionFlota.esSobrecarga ? '#dc2626' : '#059669' }}>{recomendacionFlota.aprovechamiento}% de carga</strong></span>
-              </div>
-              {recomendacionFlota.esSobrecarga && (
-                <div style={{ marginTop: '6px', fontSize: '11px', color: '#dc2626', fontWeight: 700 }}>
-                  ⚠️ Sobrecarga: el volumen diario ({resumenGeneral.totalPromedioQ2.toLocaleString()} Lts) excede la cisterna.
-                </div>
-              )}
+          {recomendacionFlota.descartadosPorTaller.length > 0 && (
+            <div className="text-[11px] bg-amber-50 border border-amber-200 text-amber-900 px-2.5 py-1 rounded-lg font-semibold flex items-center gap-1.5">
+              <Wrench className="w-3.5 h-3.5 text-amber-700" />
+              En taller: {recomendacionFlota.descartadosPorTaller.map((c) => c.placa).join(', ')}
             </div>
-
-            {recomendacionFlota.descartadosPorTaller.length > 0 && (
-              <div style={{ background: '#fffbeb', padding: '14px', borderRadius: '12px', border: '1px solid #fde68a' }}>
-                <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#b45309', display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '6px' }}>
-                  <Wrench className="w-4 h-4" /> Unidades en Taller / Mantenimiento:
-                </span>
-                <div style={{ fontSize: '11px', color: '#78350f' }}>
-                  {recomendacionFlota.descartadosPorTaller.map((c) => (
-                    <span key={c.id} style={{ display: 'inline-block', marginRight: '8px' }}>
-                      • {c.placa} ({c.capacidadLitros?.toLocaleString()} Lts)
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
+          )}
         </div>
       )}
 
       {/* TABLA DE DETALLE EVOLUTIVO */}
-      <div className="space-y-3">
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <div>
-            <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '6px' }}>
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <h3 className="m-0 text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
               <Landmark className="w-4 h-4 text-blue-600" />
-              Detalle Evolutivo por Finca Ganadera
+              Detalle Evolutivo por Finca ({tablaFiltrada.length} de {fincasActivas.length} activas)
             </h3>
-            <span style={{ fontSize: '12px', color: '#64748b' }}>
-              Mostrando {tablaEvolucion.length} fincas ACTIVAS en el circuito evaluado
-            </span>
+            {filtroTendencia !== 'TODOS' && (
+              <button
+                type="button"
+                onClick={() => setFiltroTendencia('TODOS')}
+                className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+              >
+                Filtro:{' '}
+                {filtroTendencia === 'BAJA'
+                  ? 'En Descenso'
+                  : filtroTendencia === 'SUBE'
+                    ? 'En Alza'
+                    : 'Alertas de Calidad'}{' '}
+                ×
+              </button>
+            )}
           </div>
         </div>
 
         <DataTable
-          data={tablaEvolucion}
+          data={tablaFiltrada}
           columns={columns}
-          isLoading={loadingFincas || loadingRecolecciones}
+          isLoading={loadingFincas || loadingRecolecciones || (hasCalidad && loadingExamenes)}
           searchPlaceholder="Buscar finca, propietario o ruta..."
           exportFileName={`evolucion_fincas_${mesSeleccionado}`}
           searchFilter={(row, term) =>
@@ -997,6 +1025,23 @@ export const EvolucionFincasPage: React.FC = () => {
           }
         />
       </div>
+
+      {/* MODAL DE TENDENCIA DIARIA + CALIDAD LACTOSCAN POR FINCA */}
+      {fincaDetalleModal && (
+        <TendenciaFincaModal
+          finca={fincaDetalleModal}
+          fechaInicio={rangosEvaluacion.p1Inicio}
+          fechaFin={rangosEvaluacion.p2Fin}
+          etiquetaP1={rangosEvaluacion.etiquetaP1}
+          etiquetaP2={rangosEvaluacion.etiquetaP2}
+          hasCalidad={hasCalidad}
+          recoleccionesDiarias={Array.from(
+            recoleccionesPorFincaMap.get(fincaDetalleModal.fincaId)?.entries() || []
+          ).map(([fecha, litros]): DiaRecoleccionItem => ({ fecha, litros }))}
+          examenes={examenesPorFincaMap.get(fincaDetalleModal.fincaId) || []}
+          onClose={() => setFincaDetalleModal(null)}
+        />
+      )}
     </div>
   );
 };

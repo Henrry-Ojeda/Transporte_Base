@@ -1,3 +1,4 @@
+import { getHoyLocalYMD } from '@/utils/fechaLocal';
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -7,10 +8,12 @@ import { catalogosApi } from '@/api/catalogos.api';
 import { DataTable, type ColumnDef } from '@/components/common/DataTable';
 import { SearchableSelect } from '@/components/common/SearchableSelect';
 import { ChoferSelect } from '@/components/selectors';
+import { useModulePermissions } from '@/hooks/useModulePermissions';
 import type { PagoPersonalDto, ChoferDto } from '@/types';
 
 export const PagosPersonalPage: React.FC = () => {
   const queryClient = useQueryClient();
+  const { canCreate } = useModulePermissions('PAGOS_PERSONAL');
 
   const [modalNuevo, setModalNuevo] = useState(false);
   const [filtroTipo, setFiltroTipo] = useState<string>('');
@@ -18,7 +21,7 @@ export const PagosPersonalPage: React.FC = () => {
 
   const initialForm = {
     usuarioId: 0,
-    fecha: new Date().toISOString().split('T')[0],
+    fecha: getHoyLocalYMD(),
     montoUSD: 0,
     tipoPago: 'COMISION_LITROS',
     descripcion: '',
@@ -63,7 +66,7 @@ export const PagosPersonalPage: React.FC = () => {
     const ws = XLSX.utils.json_to_sheet(pagosFiltrados);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'PagosPersonal');
-    XLSX.writeFile(wb, `Nomina_Personal_${new Date().toISOString().split('T')[0]}.xlsx`);
+    XLSX.writeFile(wb, `Nomina_Personal_${getHoyLocalYMD()}.xlsx`);
   };
 
   const columns: ColumnDef<PagoPersonalDto>[] = [
@@ -84,7 +87,7 @@ export const PagosPersonalPage: React.FC = () => {
     },
     {
       header: 'Trabajador / Beneficiario',
-      accessorKey: 'nombreUsuario',
+      accessorKey: 'usuarioNombre',
       sortable: true,
       cell: (row) => (
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -184,28 +187,42 @@ export const PagosPersonalPage: React.FC = () => {
           >
             <i className="fa-solid fa-file-excel"></i> Exportar Nómina
           </button>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => setModalNuevo(true)}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              fontWeight: 800,
-              background: 'linear-gradient(135deg, #0284c7, #2563eb)',
-              border: 'none',
-              boxShadow: '0 4px 12px rgba(37,99,235,0.3)',
-            }}
-          >
-            <i className="fa-solid fa-plus"></i> + Registrar Pago
-          </button>
+          {canCreate && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setModalNuevo(true)}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                fontWeight: 800,
+                background: 'linear-gradient(135deg, #0284c7, #2563eb)',
+                border: 'none',
+                boxShadow: '0 4px 12px rgba(37,99,235,0.3)',
+              }}
+            >
+              <i className="fa-solid fa-plus"></i> Registrar Pago
+            </button>
+          )}
         </div>
       </div>
 
-      {/* TARJETAS KPIS */}
+      {/* TARJETAS KPIS (CLICABLES) */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px', marginBottom: '22px' }}>
-        <div className="content-card" style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '18px' }}>
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => setFiltroTipo('')}
+          className="content-card"
+          style={{
+            background: '#ffffff',
+            border: filtroTipo === '' ? '2px solid #059669' : '1px solid #e2e8f0',
+            borderRadius: '14px',
+            padding: '18px',
+            cursor: 'pointer',
+          }}
+        >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
             <div>
               <span style={{ fontSize: '11px', fontWeight: 800, color: '#059669', textTransform: 'uppercase' }}>
@@ -221,7 +238,19 @@ export const PagosPersonalPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="content-card" style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '18px' }}>
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => setFiltroTipo((prev) => (prev === 'COMISION_LITROS' ? '' : 'COMISION_LITROS'))}
+          className="content-card"
+          style={{
+            background: '#ffffff',
+            border: filtroTipo === 'COMISION_LITROS' ? '2px solid #0284c7' : '1px solid #e2e8f0',
+            borderRadius: '14px',
+            padding: '18px',
+            cursor: 'pointer',
+          }}
+        >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
             <div>
               <span style={{ fontSize: '11px', fontWeight: 800, color: '#0284c7', textTransform: 'uppercase' }}>
@@ -237,7 +266,19 @@ export const PagosPersonalPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="content-card" style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '18px' }}>
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => setFiltroTipo((prev) => (prev === 'SUELDO_FIJO' ? '' : 'SUELDO_FIJO'))}
+          className="content-card"
+          style={{
+            background: '#ffffff',
+            border: filtroTipo === 'SUELDO_FIJO' ? '2px solid #7c3aed' : '1px solid #e2e8f0',
+            borderRadius: '14px',
+            padding: '18px',
+            cursor: 'pointer',
+          }}
+        >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
             <div>
               <span style={{ fontSize: '11px', fontWeight: 800, color: '#7c3aed', textTransform: 'uppercase' }}>
@@ -293,10 +334,20 @@ export const PagosPersonalPage: React.FC = () => {
               allowClear
             />
           </div>
+          {(filtroTipo || filtroChofer) && (
+            <button
+              type="button"
+              onClick={() => {
+                setFiltroTipo('');
+                setFiltroChofer('');
+              }}
+              className="h-9 px-3 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-600 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer self-end"
+            >
+              <i className="fa-solid fa-filter-circle-xmark"></i> Limpiar
+            </button>
+          )}
         </div>
       </div>
-
-      {/* Tabla Principal */}
       <DataTable
         data={pagosFiltrados}
         columns={columns}
@@ -323,18 +374,32 @@ export const PagosPersonalPage: React.FC = () => {
             alignItems: 'center',
             justifyContent: 'center',
             padding: '16px',
-            backgroundColor: 'rgba(15, 23, 42, 0.6)',
+            backgroundColor: 'rgba(15, 23, 42, 0.65)',
             backdropFilter: 'blur(4px)',
           }}
         >
-          <div className="content-card" style={{ width: '100%', maxWidth: '480px', padding: '0', overflow: 'hidden', borderRadius: '16px' }}>
-            <div style={{ padding: '16px 20px', background: '#f8fafc', borderBottom: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700, color: '#0f172a' }}>
-                <i className="fa-solid fa-money-check-dollar" style={{ color: '#0284c7', marginRight: '8px' }}></i>
-                Registrar Pago a Trabajador
-              </h3>
-              <button type="button" onClick={() => setModalNuevo(false)} style={{ background: 'transparent', border: 'none', color: '#64748b', cursor: 'pointer', fontSize: '18px' }}>
-                &times;
+          <div className="w-full max-w-[500px] bg-white rounded-2xl shadow-2xl border border-slate-200 max-h-[90vh] flex flex-col">
+            <div className="bg-gradient-to-r from-slate-900 to-slate-800 px-5 py-4 text-white flex items-center justify-between rounded-t-2xl shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-sky-500/20 border border-sky-400/40 text-sky-300 flex items-center justify-center text-base shrink-0">
+                  <i className="fa-solid fa-money-check-dollar"></i>
+                </div>
+                <div>
+                  <h3 className="m-0 text-base font-extrabold text-white">
+                    Registrar Pago a Trabajador
+                  </h3>
+                  <p className="m-0 text-xs text-slate-300">
+                    Comisiones por litros, sueldos fijos, bonos o jornales
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalNuevo(false)}
+                className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white border-0 flex items-center justify-center text-base cursor-pointer"
+                aria-label="Cerrar"
+              >
+                <i className="fa-solid fa-xmark"></i>
               </button>
             </div>
 
@@ -351,8 +416,9 @@ export const PagosPersonalPage: React.FC = () => {
                 }
                 crearMutation.mutate(form);
               }}
-              style={{ padding: '20px' }}
+              className="flex flex-col flex-1 min-h-0"
             >
+              <div className="p-5 overflow-y-auto space-y-3.5">
               <div style={{ marginBottom: '14px' }}>
                 <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
                   Trabajador / Chofer *
@@ -431,7 +497,7 @@ export const PagosPersonalPage: React.FC = () => {
                 </div>
               </div>
 
-              <div style={{ marginBottom: '16px' }}>
+              <div style={{ marginBottom: '4px' }}>
                 <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
                   Descripción / Observaciones
                 </label>
@@ -444,17 +510,22 @@ export const PagosPersonalPage: React.FC = () => {
                   style={{ width: '100%', height: '38px', borderRadius: '8px' }}
                 />
               </div>
+              </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
-                <button type="button" onClick={() => setModalNuevo(false)} className="btn btn-outline" style={{ height: '38px', padding: '0 16px', borderRadius: '8px' }}>
+              <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 rounded-b-2xl flex justify-end gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setModalNuevo(false)}
+                  className="h-9 px-4 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer"
+                >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={crearMutation.isPending}
-                  className="btn btn-primary"
-                  style={{ height: '38px', padding: '0 20px', borderRadius: '8px', background: '#0284c7', border: 'none', fontWeight: 700 }}
+                  className="h-9 px-5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 border-0 cursor-pointer disabled:opacity-60"
                 >
+                  <i className="fa-solid fa-check"></i>
                   {crearMutation.isPending ? 'Registrando...' : 'Registrar Pago'}
                 </button>
               </div>

@@ -33,50 +33,31 @@ export const LogisticaRutasPage: React.FC = () => {
   };
 
   return (
-    <div>
-      <div
-        style={{
-          display: 'flex',
-          gap: '8px',
-          flexWrap: 'wrap',
-          marginBottom: '16px',
-          background: '#ffffff',
-          padding: '10px 14px',
-          borderRadius: '12px',
-          border: '1px solid #e2e8f0',
-        }}
-      >
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-2.5">
         <button
           type="button"
           onClick={() => handleTab('circuitos')}
-          className="btn btn-sm"
-          style={{
-            borderRadius: '10px',
-            fontWeight: 800,
-            padding: '7px 14px',
-            background: activeTab === 'circuitos' ? '#2563eb' : '#f8fafc',
-            color: activeTab === 'circuitos' ? '#ffffff' : '#475569',
-            border: activeTab === 'circuitos' ? '1.5px solid #2563eb' : '1px solid #cbd5e1',
-          }}
+          className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
+            activeTab === 'circuitos'
+              ? 'bg-blue-600 text-white shadow-sm'
+              : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
+          }`}
         >
-          <i className="fa-solid fa-route" style={{ marginRight: '6px' }}></i>
+          <i className="fa-solid fa-route"></i>
           1. Circuitos y Rutas Base
         </button>
 
         <button
           type="button"
           onClick={() => handleTab('planificacion')}
-          className="btn btn-sm"
-          style={{
-            borderRadius: '10px',
-            fontWeight: 800,
-            padding: '7px 14px',
-            background: activeTab === 'planificacion' ? '#059669' : '#f8fafc',
-            color: activeTab === 'planificacion' ? '#ffffff' : '#475569',
-            border: activeTab === 'planificacion' ? '1.5px solid #059669' : '1px solid #cbd5e1',
-          }}
+          className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
+            activeTab === 'planificacion'
+              ? 'bg-emerald-600 text-white shadow-sm'
+              : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
+          }`}
         >
-          <i className="fa-solid fa-calendar-check" style={{ marginRight: '6px' }}></i>
+          <i className="fa-solid fa-calendar-check"></i>
           2. Planificación Rutas-Choferes
         </button>
 
@@ -84,24 +65,20 @@ export const LogisticaRutasPage: React.FC = () => {
           <button
             type="button"
             onClick={() => handleTab('mapa')}
-            className="btn btn-sm"
-            style={{
-              borderRadius: '10px',
-              fontWeight: 800,
-              padding: '7px 14px',
-              background: activeTab === 'mapa' ? '#0d9488' : '#f8fafc',
-              color: activeTab === 'mapa' ? '#ffffff' : '#475569',
-              border: activeTab === 'mapa' ? '1.5px solid #0d9488' : '1px solid #cbd5e1',
-            }}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
+              activeTab === 'mapa'
+                ? 'bg-teal-600 text-white shadow-sm'
+                : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
+            }`}
           >
-            <i className="fa-solid fa-map-location-dot" style={{ marginRight: '6px' }}></i>
-            3. Mapa de Rutas & GPS
+            <i className="fa-solid fa-map-location-dot"></i>
+            3. Mapa de Rutas &amp; GPS
           </button>
         )}
       </div>
 
       {activeTab === 'circuitos' && <RutasLogisticaPage />}
-      {activeTab === 'planificacion' && <PlanificacionRutasChoferesPage />}
+      {activeTab === 'planificacion' && <PlanificacionRutasChoferesPage esIntegrado={true} />}
       {activeTab === 'mapa' && hasMapa && <MapaRutasPage />}
     </div>
   );

@@ -13,6 +13,7 @@ export const parseRawDateComponents = (raw: any): {
   day: number;
   hours: number;
   minutes: number;
+  seconds: number;
   ampm: string;
   horaStr: string;
   minutoStr: string;
@@ -21,12 +22,13 @@ export const parseRawDateComponents = (raw: any): {
   if (!raw) return null;
 
   if (typeof raw === 'string') {
-    // Si viene solo hora: "14:30" o "02:30 PM"
-    const timeMatch = raw.match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?$/i);
+    // Si viene solo hora: "14:30" o "14:30:15" o "02:30 PM"
+    const timeMatch = raw.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?$/i);
     if (timeMatch) {
       let h = parseInt(timeMatch[1], 10);
       const m = parseInt(timeMatch[2], 10);
-      const ap = timeMatch[3] ? timeMatch[3].toUpperCase() : (h >= 12 ? 'PM' : 'AM');
+      const s = timeMatch[3] ? parseInt(timeMatch[3], 10) : 0;
+      const ap = timeMatch[4] ? timeMatch[4].toUpperCase() : (h >= 12 ? 'PM' : 'AM');
       h = h % 12;
       h = h ? h : 12;
       const hStr = String(h).padStart(2, '0');
@@ -37,6 +39,7 @@ export const parseRawDateComponents = (raw: any): {
         day: 0,
         hours: h,
         minutes: m,
+        seconds: s,
         ampm: ap,
         horaStr: hStr,
         minutoStr: mStr,
@@ -52,6 +55,7 @@ export const parseRawDateComponents = (raw: any): {
       const day = parseInt(isoMatch[3], 10);
       let hours = parseInt(isoMatch[4], 10);
       const minutes = parseInt(isoMatch[5], 10);
+      const seconds = isoMatch[6] ? parseInt(isoMatch[6], 10) : 0;
       const ampm = hours >= 12 ? 'PM' : 'AM';
       hours = hours % 12;
       hours = hours ? hours : 12;
@@ -65,6 +69,7 @@ export const parseRawDateComponents = (raw: any): {
         day,
         hours,
         minutes,
+        seconds,
         ampm,
         horaStr: hStr,
         minutoStr: mStr,
@@ -81,6 +86,7 @@ export const parseRawDateComponents = (raw: any): {
   const anio = d.getFullYear();
   let horas = d.getHours();
   const minutos = d.getMinutes();
+  const segundos = d.getSeconds();
   const ampm = horas >= 12 ? 'PM' : 'AM';
   horas = horas % 12;
   horas = horas ? horas : 12;
@@ -95,6 +101,7 @@ export const parseRawDateComponents = (raw: any): {
     day: dia,
     hours: horas,
     minutes: minutos,
+    seconds: segundos,
     ampm,
     horaStr: hStr,
     minutoStr: mStr,
@@ -104,53 +111,45 @@ export const parseRawDateComponents = (raw: any): {
 
 /**
  * Obtiene el timestamp numérico representativo de una parada de ticket para orden cronológico.
- * Da prioridad a la fecha de modificación (cuando se registraron los litros por primera vez),
- * luego a la fecha de creación (cuando se agregó la finca al ticket), y finalmente a la fecha base o id.
+ * SIEMPRE prioriza la fecha/hora original de recolección (CreatedAt, incluyendo segundos)
+ * para que adjuntar fotos o editar notas/litros después NUNCA altere el orden real del recorrido.
  */
 export const getTimestampParada = (p: any): number => {
   if (!p) return 0;
-  const lts = Number(p.litros ?? p.Litros ?? p.litrosLeche ?? p.litrosCargados ?? 0);
 
-  // 1. Si ya tiene litros registrados (> 0): la fecha en que se registraron los litros
-  if (lts > 0 && !p.esPlanificada) {
-    const rawMod = p.modifiedAt || p.ModifiedAt;
-    if (rawMod) {
-      const parsed = parseRawDateComponents(rawMod);
-      if (parsed && parsed.year > 2000) {
-        return new Date(parsed.year, parsed.month - 1, parsed.day, (parsed.ampm === 'PM' && parsed.hours !== 12 ? parsed.hours + 12 : (parsed.ampm === 'AM' && parsed.hours === 12 ? 0 : parsed.hours)), parsed.minutes).getTime();
-      }
-      const t = new Date(rawMod).getTime();
-      if (!isNaN(t) && t > 0) return t;
-    }
-  }
-
-  // 2. Fecha de creación de la parada en el ticket (cuando se agregó libre o asignada por admin)
-  const rawCre = p.createdAt || p.CreatedAt;
-  if (rawCre) {
-    const parsed = parseRawDateComponents(rawCre);
+  const toMs = (raw: any): number => {
+    if (!raw) return 0;
+    const parsed = parseRawDateComponents(raw);
     if (parsed && parsed.year > 2000) {
-      return new Date(parsed.year, parsed.month - 1, parsed.day, (parsed.ampm === 'PM' && parsed.hours !== 12 ? parsed.hours + 12 : (parsed.ampm === 'AM' && parsed.hours === 12 ? 0 : parsed.hours)), parsed.minutes).getTime();
+      const h24 =
+        parsed.ampm === 'PM' && parsed.hours !== 12
+          ? parsed.hours + 12
+          : parsed.ampm === 'AM' && parsed.hours === 12
+          ? 0
+          : parsed.hours;
+      return new Date(parsed.year, parsed.month - 1, parsed.day, h24, parsed.minutes, parsed.seconds).getTime();
     }
-    const t = new Date(rawCre).getTime();
-    if (!isNaN(t) && t > 0) return t;
-  }
+    const t = new Date(raw).getTime();
+    return !isNaN(t) && t > 0 ? t : 0;
+  };
+
+  // 1. Fecha/hora original de creación/recolección de la parada (fuente canónica del orden)
+  const tsCre = toMs(p.createdAt || p.CreatedAt || p.fecha_hora);
+  if (tsCre > 0) return tsCre;
+
+  // 2. Fallback a modifiedAt solo si no existe createdAt
+  const tsMod = toMs(p.modifiedAt || p.ModifiedAt);
+  if (tsMod > 0) return tsMod;
 
   // 3. Fallback a fecha general del registro
-  const rawF = p.fecha || p.Fecha;
-  if (rawF) {
-    const parsed = parseRawDateComponents(rawF);
-    if (parsed && parsed.year > 2000) {
-      return new Date(parsed.year, parsed.month - 1, parsed.day, (parsed.ampm === 'PM' && parsed.hours !== 12 ? parsed.hours + 12 : (parsed.ampm === 'AM' && parsed.hours === 12 ? 0 : parsed.hours)), parsed.minutes).getTime();
-    }
-    const t = new Date(rawF).getTime();
-    if (!isNaN(t) && t > 0) return t;
-  }
+  const tsF = toMs(p.fecha || p.Fecha);
+  if (tsF > 0) return tsF;
 
   return Number(p.id || p.Id || 0);
 };
 
 /**
- * Formatea la fecha y hora de creación o primera recolección de litros de la parada:
+ * Formatea la fecha y hora original de recolección de la parada:
  * Formato: "10/11/2026 07:08 PM" o "10/11 07:08 PM"
  */
 export const formatFechaHoraParada = (p: any, incluirAnio = false): string => {
@@ -162,8 +161,8 @@ export const formatFechaHoraParada = (p: any, incluirAnio = false): string => {
     if (parsed) return parsed.formatted;
   }
 
-  // 2. Probar raw modifiedAt o createdAt
-  const rawDate = p.modifiedAt || p.ModifiedAt || p.createdAt || p.CreatedAt || p.fecha || p.Fecha;
+  // 2. Priorizar createdAt (hora real de recolección) antes de modifiedAt
+  const rawDate = p.createdAt || p.CreatedAt || p.fecha_hora || p.modifiedAt || p.ModifiedAt || p.fecha || p.Fecha;
   if (rawDate) {
     const parsed = parseRawDateComponents(rawDate);
     if (parsed && parsed.year > 2000) {

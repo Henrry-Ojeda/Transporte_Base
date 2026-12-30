@@ -1,3 +1,4 @@
+import { getHoyLocalYMD } from '@/utils/fechaLocal';
 import React, { useState, useMemo, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -8,10 +9,12 @@ import { sistemaApi } from '@/api/sistema.api';
 import { ControlTanquesPage } from './ControlTanquesPage';
 import { DataTable, type ColumnDef } from '@/components/common/DataTable';
 import { SearchableSelect } from '@/components/common/SearchableSelect';
+import { useModulePermissions } from '@/hooks/useModulePermissions';
 import type { CicloSemanalDto, MovimientoLecheDto, BalanceVolumetricoDto } from '@/types';
 
 export const BalanceLechePage: React.FC = () => {
   const queryClient = useQueryClient();
+  const { canEdit } = useModulePermissions('BALANCE');
 
   // Tab activo: por defecto el Análisis Volumétrico y Balance 1:1
   const [activeTab, setActiveTab] = useState<'auditoria' | 'silos'>('auditoria');
@@ -19,7 +22,6 @@ export const BalanceLechePage: React.FC = () => {
   // Filtros
   const [cicloIdSeleccionado, setCicloIdSeleccionado] = useState<number | undefined>(undefined);
   const [procesoFiltro, setProcesoFiltro] = useState<number>(0);
-  const [searchTerm, setSearchTerm] = useState<string>('');
   const [incluirDiferidos, setIncluirDiferidos] = useState<boolean>(false);
 
   // Configuración persistida de litros diferidos en Balance
@@ -36,6 +38,7 @@ export const BalanceLechePage: React.FC = () => {
   }, [configParametros]);
 
   const toggleIncluirDiferidos = async () => {
+    if (!canEdit) return;
     const next = !incluirDiferidos;
     setIncluirDiferidos(next);
     try {
@@ -51,22 +54,20 @@ export const BalanceLechePage: React.FC = () => {
   const [modalStockInicial, setModalStockInicial] = useState(false);
   const [nuevoStockInicialInput, setNuevoStockInicialInput] = useState<string>('0');
 
+  // Modal Ajuste Final / Merma en Silo
+  const [modalAjusteFinal, setModalAjusteFinal] = useState(false);
+  const [stockFisicoFinalInput, setStockFisicoFinalInput] = useState<string>('0');
+  const [motivoAjusteFinalInput, setMotivoAjusteFinalInput] = useState<string>('');
+
   // 1. Cargar lista de ciclos operativos
   const { data: ciclos = [] } = useQuery<CicloSemanalDto[]>({
     queryKey: ['ciclos-semanales'],
     queryFn: () => finanzasApi.getCiclos(),
   });
 
-  // Ciclos ordenados descendente (excluyendo semana 46 en adelante y fechas futuras)
+  // Ciclos ordenados descendente (dinámico sin filtros de fechas/semanas fijas)
   const ciclosOrdenados = useMemo(() => {
-    return [...ciclos]
-      .filter((c) => {
-        const num = Number(c.numeroSemana || c.id || 0);
-        if (num >= 46) return false;
-        if (c.fechaInicio && new Date(c.fechaInicio) > new Date('2026-11-09T23:59:59')) return false;
-        return true;
-      })
-      .sort((a, b) => (b.id || 0) - (a.id || 0));
+    return [...ciclos].sort((a, b) => (b.id || 0) - (a.id || 0));
   }, [ciclos]);
 
   // Ciclo activo por defecto
@@ -138,16 +139,46 @@ export const BalanceLechePage: React.FC = () => {
     },
   });
 
+  // Mutación para guardar ajuste final / merma en silo
+  const mutationAjusteFinalSilo = useMutation({
+    mutationFn: async ({ ajusteLitros, motivo }: { ajusteLitros: number; motivo: string }) => {
+      const targetCicloId = cicloIdSeleccionado || cicloActivo?.id;
+      if (!targetCicloId) throw new Error('No hay un ciclo operativo seleccionado.');
+      return operacionesApi.updateAjusteFinalSilo(targetCicloId, ajusteLitros, motivo);
+    },
+    onSuccess: (_data, vars) => {
+      toast.success(
+        vars.ajusteLitros === 0
+          ? 'Ajuste final de silo restablecido a 0 Lts.'
+          : `Ajuste final de silo guardado (${vars.ajusteLitros > 0 ? '+' : ''}${vars.ajusteLitros} Lts).`
+      );
+      setModalAjusteFinal(false);
+      queryClient.invalidateQueries({ queryKey: ['balance-volumetrico-api'] });
+      refetch();
+    },
+    onError: (err: any) => {
+      toast.error(err?.response?.data?.message || err?.message || 'Error al guardar ajuste final de silo');
+    },
+  });
+
   // Helper formato numérico
   const fmtNum = (n: number | undefined | null) => (Number(n || 0)).toLocaleString('es-VE', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 
   // Valores maestros de balance
   const stockActual = balance?.stockActualTanque ?? 0;
   const stockInicial = balance?.stockInicialTanque ?? 0;
+  const ajusteFinalSilo = balance?.ajusteFinalSiloLitros ?? 0;
+  const stockTeoricoSinAjuste = stockActual - ajusteFinalSilo;
   const totalEntradas = balance?.totalEntradasTanque ?? 0;
   const totalSalidas = balance?.totalSalidasTanque ?? 0;
   const totalRecolectado = balance?.totalRecolectadoFincas ?? 0;
   const totalMermaRuta = balance?.totalMermaRuta ?? 0;
+  const totalMermaQueseras = balance?.totalMermaQueseras ?? 0;
+  const totalMermaSilo = balance?.totalMermaSilo ?? (ajusteFinalSilo < 0 ? Math.abs(ajusteFinalSilo) : 0);
+  const totalMermaConsolidada = balance?.totalMermaConsolidada ?? (totalMermaRuta + totalMermaQueseras + totalMermaSilo);
+  const pctMermaConsolidada =
+    balance?.porcentajeMermaConsolidada ??
+    (totalRecolectado > 0 ? Math.round((totalMermaConsolidada / totalRecolectado) * 10000) / 100 : 0);
   const totalComercializado = balance?.totalComercializadoCompanias ?? 0;
   const totalDirectas = balance?.totalEntregasDirectas ?? 0;
   const descuadre = balance?.diferenciaDescuadre ?? 0;
@@ -179,6 +210,7 @@ export const BalanceLechePage: React.FC = () => {
 
     const getPrioridadMovimiento = (m: MovimientoLecheDto) => {
       if (m.tipoProceso === 0) return 0; // Stock Inicial
+      if (m.tipoProceso === 5) return 99; // Ajuste Final / Merma en Silo siempre al final
       if ((m.litrosEntradaTanque || 0) > 0) return 1; // Entradas (+) primero
       if ((m.litrosSalidaTanque || 0) > 0) return 3; // Salidas (-) después
       return 2; // Directas / informativos en el medio
@@ -189,6 +221,8 @@ export const BalanceLechePage: React.FC = () => {
       const prioB = getPrioridadMovimiento(b);
       if (prioA === 0 && prioB !== 0) return -1;
       if (prioB === 0 && prioA !== 0) return 1;
+      if (prioA === 99 && prioB !== 99) return 1;
+      if (prioB === 99 && prioA !== 99) return -1;
 
       const fechaA = String(a.fecha || '').split('T')[0];
       const fechaB = String(b.fecha || '').split('T')[0];
@@ -235,25 +269,12 @@ export const BalanceLechePage: React.FC = () => {
 
   const movimientosFiltrados = useMemo(() => {
     return movimientosOrdenadosConSaldo.filter((m) => {
-      // Filtro por proceso (0 = todos)
       if (procesoFiltro !== 0 && m.tipoProceso !== procesoFiltro) {
         return false;
       }
-      // Filtro por texto en vivo
-      if (searchTerm.trim() !== '') {
-        const term = searchTerm.toLowerCase();
-        const matchTicket = (m.ticketReferencia || '').toLowerCase().includes(term);
-        const matchChofer = (m.conductor || '').toLowerCase().includes(term);
-        const matchPlaca = (m.camionPlaca || '').toLowerCase().includes(term);
-        const matchOrigen = (m.origen || '').toLowerCase().includes(term);
-        const matchDestino = (m.destino || '').toLowerCase().includes(term);
-        const matchProceso = (m.tipoProcesoNombre || '').toLowerCase().includes(term);
-        const matchObs = (m.observacion || '').toLowerCase().includes(term);
-        return matchTicket || matchChofer || matchPlaca || matchOrigen || matchDestino || matchProceso || matchObs;
-      }
       return true;
     });
-  }, [movimientosOrdenadosConSaldo, procesoFiltro, searchTerm]);
+  }, [movimientosOrdenadosConSaldo, procesoFiltro]);
 
   // Click en tarjeta de proceso para filtrar
   const handleToggleProceso = (tipo: number) => {
@@ -288,7 +309,7 @@ export const BalanceLechePage: React.FC = () => {
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'BalanceVolumetrico');
     const codigoCiclo = balance?.codigoCiclo ? balance.codigoCiclo.replace(/\s+/g, '_') : 'Ciclo';
-    XLSX.writeFile(wb, `Balance_Volumetrico_Receptoria_${codigoCiclo}_${new Date().toISOString().split('T')[0]}.xlsx`);
+    XLSX.writeFile(wb, `Balance_Volumetrico_Receptoria_${codigoCiclo}_${getHoyLocalYMD()}.xlsx`);
     toast.success('¡Auditoría volumétrica exportada exitosamente!');
   };
 
@@ -550,235 +571,64 @@ export const BalanceLechePage: React.FC = () => {
             gap: '8px',
           }}
         >
-          <i className="fa-solid fa-clipboard-list"></i> Formulario Silos-01 (Control Diario Receptoría)
+          <i className="fa-solid fa-clipboard-list"></i> Control Físico de Tanques
         </button>
       </div>
 
       {activeTab === 'silos' ? (
-        <ControlTanquesPage />
+        <ControlTanquesPage onVerBalance={() => setActiveTab('auditoria')} />
       ) : (
         <>
-          {/* ========================================================================= */}
-          {/* VISTA 1:1 REPLICADA DE C:\Users\Usuario\Downloads\Transporte_V2_3_11_26   */}
-          {/* ========================================================================= */}
-
-          {/* HEADER 1:1 */}
-          <div
-            className="view-header"
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'flex-start',
-              flexWrap: 'wrap',
-              gap: '16px',
-              marginBottom: '24px',
-            }}
-          >
+          {/* HEADER COMPACTO + SELECTOR DE SEMANA INTEGRADO */}
+          <div className="flex flex-wrap items-end justify-between gap-3 mb-4">
             <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '6px' }}>
-                <span
-                  className="badge"
-                  style={{
-                    background: 'linear-gradient(135deg, #0284c7, #0369a1)',
-                    color: '#fff',
-                    fontSize: '11px',
-                    fontWeight: 800,
-                    padding: '4px 10px',
-                    borderRadius: '20px',
-                    letterSpacing: '0.05em',
-                    textTransform: 'uppercase',
-                  }}
-                >
-                  <i className="fa-solid fa-scale-balanced" style={{ marginRight: '4px' }}></i> Conciliación y Custodia 100%
-                </span>
-                <span
-                  id="badgeCuadraturaGlobal"
-                  className="badge"
-                  style={{
-                    background: esCuadradoExacto ? '#10b981' : '#ef4444',
-                    color: '#fff',
-                    fontSize: '11px',
-                    fontWeight: 800,
-                    padding: '4px 10px',
-                    borderRadius: '20px',
-                  }}
-                >
-                  <i className={esCuadradoExacto ? 'fa-solid fa-check-double' : 'fa-solid fa-triangle-exclamation'} style={{ marginRight: '4px' }}></i>
-                  {esCuadradoExacto
-                    ? 'CUADRATURA EXACTA: 0 LTS FALTANTES'
-                    : `DESCUADRE DETECTADO: ${fmtNum(descuadre)} LTS`}
-                </span>
-              </div>
-              <h1
-                className="view-title"
-                style={{
-                  fontSize: '26px',
-                  fontWeight: 900,
-                  color: '#0f172a',
-                  margin: 0,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '10px',
-                }}
-              >
-                <i className="fa-solid fa-chart-line" style={{ color: '#0284c7' }}></i>
+              <h1 className="text-lg font-extrabold text-slate-900 flex items-center gap-2 m-0">
+                <i className="fa-solid fa-chart-line text-sky-600"></i>
                 Análisis Volumétrico y Balance de Tanques
               </h1>
-              <p className="view-subtitle" style={{ color: '#64748b', fontSize: '14px', marginTop: '4px' }}>
-                Control litro a litro de entradas, salidas, transferencias y stock físico permanente en receptoría según los 4 procesos operativos.
+              <p className="text-xs text-slate-500 mt-0.5 mb-0">
+                Conciliación semanal litro a litro de entradas, salidas, mermas y cuadratura en planta.
               </p>
             </div>
 
-            {/* ACCIONES RÁPIDAS SUPERIORES */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="min-w-[270px]">
+                <SearchableSelect
+                  options={ciclosOrdenados.map((c) => {
+                    const esActivo =
+                      c.id === cicloActivo?.id ||
+                      c.estado?.toUpperCase() === 'ABIERTO' ||
+                      c.estado?.toUpperCase() === 'ACTIVO' ||
+                      (c as any).Estado === 'ABIERTO' ||
+                      (c as any).Estado === 'ACTIVO';
+                    const fIni = c.fechaInicio ? new Date(c.fechaInicio).toLocaleDateString('es-VE') : '';
+                    const fFin = c.fechaFin ? new Date(c.fechaFin).toLocaleDateString('es-VE') : '';
+                    return {
+                      value: String(c.id),
+                      label: `Semana #${c.numeroSemana || c.id} (${fIni} al ${fFin}) ${esActivo ? '★ ACTIVO' : ''}`,
+                    };
+                  })}
+                  value={cicloIdSeleccionado ? String(cicloIdSeleccionado) : ''}
+                  onChange={(val) => setCicloIdSeleccionado(val ? Number(val) : undefined)}
+                  placeholder="Seleccionar semana..."
+                  searchPlaceholder="Buscar semana..."
+                />
+              </div>
               <button
                 type="button"
-                className="btn btn-outline"
-                onClick={() => refetch()}
-                style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 700, borderRadius: '10px', padding: '9px 16px' }}
-              >
-                <i className="fa-solid fa-rotate"></i> Actualizar Balance
-              </button>
-              <button
-                type="button"
-                className="btn btn-success"
                 onClick={exportarAuditoriaExcel}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '8px',
-                  fontWeight: 700,
-                  borderRadius: '10px',
-                  padding: '9px 16px',
-                  background: 'linear-gradient(135deg, #10b981, #059669)',
-                  border: 'none',
-                  color: '#fff',
-                  boxShadow: '0 4px 12px rgba(16, 185, 129, 0.25)',
-                }}
+                className="h-9 px-3.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs flex items-center gap-1.5"
               >
-                <i className="fa-solid fa-file-excel"></i> Exportar Auditoría
+                <i className="fa-solid fa-file-excel"></i> Exportar
               </button>
-            </div>
-          </div>
-
-          {/* BARRA DE FILTROS SUPERIOR */}
-          <div
-            className="content-card"
-            style={{
-              marginBottom: '24px',
-              padding: '16px 20px',
-              borderRadius: '14px',
-              background: '#ffffff',
-              border: '1px solid #e2e8f0',
-              boxShadow: '0 4px 14px rgba(0,0,0,0.03)',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '16px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '16px', flexWrap: 'wrap' }}>
-                {/* Selector de Ciclo */}
-                <div style={{ minWidth: '280px' }}>
-                  <label
-                    style={{
-                      fontSize: '12px',
-                      fontWeight: 800,
-                      color: '#475569',
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.04em',
-                      display: 'block',
-                      marginBottom: '4px',
-                    }}
-                  >
-                    <i className="fa-regular fa-calendar-check" style={{ color: '#0284c7', marginRight: '4px' }}></i> Ciclo Operativo / Semana:
-                  </label>
-                  <SearchableSelect
-                    options={ciclosOrdenados.map((c) => {
-                      const esActivo =
-                        c.id === cicloActivo?.id ||
-                        c.estado?.toUpperCase() === 'ABIERTO' ||
-                        c.estado?.toUpperCase() === 'ACTIVO' ||
-                        (c as any).Estado === 'ABIERTO' ||
-                        (c as any).Estado === 'ACTIVO';
-                      const fIni = c.fechaInicio ? new Date(c.fechaInicio).toLocaleDateString('es-VE') : '';
-                      const fFin = c.fechaFin ? new Date(c.fechaFin).toLocaleDateString('es-VE') : '';
-                      return {
-                        value: String(c.id),
-                        label: `Semana #${c.numeroSemana || c.id} (${fIni} al ${fFin}) ${esActivo ? '★ ACTIVO' : ''}`,
-                      };
-                    })}
-                    value={cicloIdSeleccionado ? String(cicloIdSeleccionado) : ''}
-                    onChange={(val) => setCicloIdSeleccionado(val ? Number(val) : undefined)}
-                    placeholder="Seleccionar semana..."
-                    searchPlaceholder="Buscar semana..."
-                  />
-                </div>
-
-                {/* Filtro de Proceso Rápido */}
-                <div style={{ minWidth: '270px' }}>
-                  <label
-                    style={{
-                      fontSize: '12px',
-                      fontWeight: 800,
-                      color: '#475569',
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.04em',
-                      display: 'block',
-                      marginBottom: '4px',
-                    }}
-                  >
-                    <i className="fa-solid fa-diagram-project" style={{ color: '#8b5cf6', marginRight: '4px' }}></i> Filtrar por Proceso:
-                  </label>
-                  <SearchableSelect
-                    options={[
-                      { value: '0', label: '⚡ Todos los Procesos (4)' },
-                      { value: '1', label: '📥 1. Finca ➔ Receptoría (Descarga Tanque)' },
-                      { value: '2', label: '🔄 2. Finca ➔ Receptoría ➔ Compañía (Tránsito)' },
-                      { value: '3', label: '🚛 3. Finca ➔ Compañía (Entrega Directa)' },
-                      { value: '4', label: '📤 4. Receptoría ➔ Compañía (Despacho Tanque)' },
-                    ]}
-                    value={String(procesoFiltro)}
-                    onChange={(val) => setProcesoFiltro(Number(val || 0))}
-                    placeholder="Todos los procesos"
-                    searchPlaceholder="Filtrar proceso..."
-                  />
-                </div>
-              </div>
-
-              {/* Buscador en Vivo */}
-              <div style={{ flex: 1, minWidth: '260px', maxWidth: '400px' }}>
-                <label
-                  style={{
-                    fontSize: '12px',
-                    fontWeight: 800,
-                    color: '#475569',
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.04em',
-                    display: 'block',
-                    marginBottom: '4px',
-                  }}
-                >
-                  <i className="fa-solid fa-magnifying-glass" style={{ color: '#64748b', marginRight: '4px' }}></i> Búsqueda en Vivo:
-                </label>
-                <div style={{ position: 'relative' }}>
-                  <input
-                    type="text"
-                    value={searchTerm}
-                    onChange={(e) => setSearchTerm(e.target.value)}
-                    placeholder="Buscar por ticket, chofer, finca o compañía..."
-                    className="form-input"
-                    style={{
-                      height: '40px',
-                      width: '100%',
-                      borderRadius: '8px',
-                      border: '1.5px solid #cbd5e1',
-                      paddingLeft: '36px',
-                    }}
-                  />
-                  <i
-                    className="fa-solid fa-search"
-                    style={{ position: 'absolute', left: '12px', top: '13px', color: '#94a3b8' }}
-                  ></i>
-                </div>
-              </div>
+              <button
+                type="button"
+                onClick={() => refetch()}
+                className="h-9 px-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold flex items-center justify-center"
+                title="Actualizar Balance"
+              >
+                <i className={`fa-solid fa-rotate ${isLoading ? 'fa-spin' : ''}`}></i>
+              </button>
             </div>
           </div>
 
@@ -888,29 +738,61 @@ export const BalanceLechePage: React.FC = () => {
                   color: '#94a3b8',
                 }}
               >
-                <span>
-                  Stock Inicial: <strong style={{ color: '#38bdf8' }}>{fmtNum(stockInicial)} Lts</strong>
-                </span>
-                <button
-                  className="btn btn-xs"
-                  type="button"
-                  onClick={() => {
-                    setNuevoStockInicialInput(String(stockInicial ?? 0));
-                    setModalStockInicial(true);
-                  }}
-                  style={{
-                    padding: '2px 8px',
-                    fontSize: '10px',
-                    fontWeight: 800,
-                    borderRadius: '6px',
-                    background: 'rgba(56, 189, 248, 0.2)',
-                    color: '#38bdf8',
-                    border: '1px solid rgba(56, 189, 248, 0.4)',
-                    cursor: 'pointer',
-                  }}
-                >
-                  <i className="fa-solid fa-pen-to-square"></i> Ajustar Inicial
-                </button>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                  <span>
+                    Stock Inicial: <strong style={{ color: '#38bdf8' }}>{fmtNum(stockInicial)} Lts</strong>
+                  </span>
+                  {ajusteFinalSilo !== 0 && (
+                    <span title={balance?.motivoAjusteFinalSilo || 'Ajuste final físico en silo'}>
+                      Ajuste Final: <strong style={{ color: ajusteFinalSilo < 0 ? '#fbbf24' : '#34d399' }}>{ajusteFinalSilo > 0 ? '+' : ''}{fmtNum(ajusteFinalSilo)} Lts</strong>
+                    </span>
+                  )}
+                </div>
+                {canEdit && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                    <button
+                      className="btn btn-xs"
+                      type="button"
+                      onClick={() => {
+                        setNuevoStockInicialInput(String(stockInicial ?? 0));
+                        setModalStockInicial(true);
+                      }}
+                      style={{
+                        padding: '2px 8px',
+                        fontSize: '10px',
+                        fontWeight: 800,
+                        borderRadius: '6px',
+                        background: 'rgba(56, 189, 248, 0.2)',
+                        color: '#38bdf8',
+                        border: '1px solid rgba(56, 189, 248, 0.4)',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <i className="fa-solid fa-pen-to-square"></i> Ajustar Inicial
+                    </button>
+                    <button
+                      className="btn btn-xs"
+                      type="button"
+                      onClick={() => {
+                        setStockFisicoFinalInput(String(ajusteFinalSilo !== 0 ? Math.max(0, stockActual) : 0));
+                        setMotivoAjusteFinalInput(balance?.motivoAjusteFinalSilo || 'Cierre físico de silo — merma operativa no contabilizada');
+                        setModalAjusteFinal(true);
+                      }}
+                      style={{
+                        padding: '2px 8px',
+                        fontSize: '10px',
+                        fontWeight: 800,
+                        borderRadius: '6px',
+                        background: 'rgba(245, 158, 11, 0.2)',
+                        color: '#fbbf24',
+                        border: '1px solid rgba(245, 158, 11, 0.45)',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <i className="fa-solid fa-scale-balanced"></i> Ajustar Final / Merma
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -967,7 +849,15 @@ export const BalanceLechePage: React.FC = () => {
                 <span style={{ fontSize: '14px', fontWeight: 700, color: '#64748b' }}>Lts brutos</span>
               </div>
               <div style={{ fontSize: '12px', color: '#64748b' }}>
-                Merma en Ruta de Choferes: <strong style={{ color: totalMermaRuta > 0 ? '#ef4444' : '#10b981' }}>{fmtNum(totalMermaRuta)} Lts</strong>
+                Merma Consolidada:{' '}
+                <strong style={{ color: totalMermaConsolidada > 0 ? '#ef4444' : '#10b981' }}>
+                  {totalMermaConsolidada > 0 ? `-${fmtNum(totalMermaConsolidada)}` : '0'} Lts ({pctMermaConsolidada.toFixed(2)}%)
+                </strong>
+                {(totalMermaQueseras > 0 || totalMermaSilo > 0) && (
+                  <span style={{ display: 'block', fontSize: '10.5px', color: '#94a3b8', marginTop: '2px' }}>
+                    Ruta: {fmtNum(totalMermaRuta)} L · Compañías: {fmtNum(totalMermaQueseras)} L · Silo: {fmtNum(totalMermaSilo)} L
+                  </span>
+                )}
               </div>
             </div>
 
@@ -1107,332 +997,104 @@ export const BalanceLechePage: React.FC = () => {
             </div>
           </div>
 
-          {/* PANEL DE LOS 4 PROCESOS OPERATIVOS */}
-          <div style={{ marginBottom: '24px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
-              <h3
-                style={{
-                  fontSize: '16.5px',
-                  fontWeight: 900,
-                  color: '#0f172a',
-                  margin: 0,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '8px',
-                }}
-              >
-                <i className="fa-solid fa-network-wired" style={{ color: '#0284c7' }}></i>
-                Los 4 Procesos de Manejo y Transporte de Leche
-              </h3>
-              <span style={{ fontSize: '12px', color: '#64748b' }}>
-                Haz clic en cualquier proceso para filtrar la tabla de movimientos
+          {/* PANEL COMPACTO DE LOS 4 PROCESOS OPERATIVOS (CLICABLES PARA FILTRAR) */}
+          <div className="mb-4">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-extrabold text-slate-600 uppercase tracking-wide flex items-center gap-1.5">
+                <i className="fa-solid fa-network-wired text-sky-600"></i>
+                Procesos Operativos (clic para filtrar)
               </span>
+              {procesoFiltro !== 0 && (
+                <button
+                  type="button"
+                  onClick={() => setProcesoFiltro(0)}
+                  className="text-[11px] font-bold text-rose-600 hover:text-rose-700 bg-rose-50 border border-rose-200 px-2.5 py-0.5 rounded-full"
+                >
+                  <i className="fa-solid fa-xmark mr-1"></i>Mostrar todos
+                </button>
+              )}
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '14px' }}>
-              {/* PROCESO 1: FINCA -> RECEPTORÍA */}
-              <div
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+              {/* PROCESO 1 */}
+              <button
+                type="button"
                 onClick={() => handleToggleProceso(1)}
-                style={{
-                  cursor: 'pointer',
-                  background: '#ffffff',
-                  border: procesoFiltro === 1 ? '2px solid #0284c7' : '2px solid #bae6fd',
-                  borderRadius: '14px',
-                  padding: '16px',
-                  transition: 'all 0.25s',
-                  boxShadow: procesoFiltro === 1 ? '0 10px 20px rgba(2, 132, 199, 0.2)' : '0 4px 10px rgba(2, 132, 199, 0.06)',
-                  transform: procesoFiltro === 1 ? 'translateY(-3px)' : 'none',
-                  opacity: procesoFiltro === 0 || procesoFiltro === 1 ? 1 : 0.55,
-                }}
+                className={`text-left bg-white rounded-xl p-3 border-2 transition cursor-pointer ${
+                  procesoFiltro === 1 ? 'border-sky-600 shadow-md' : 'border-sky-200 hover:border-sky-400'
+                } ${procesoFiltro !== 0 && procesoFiltro !== 1 ? 'opacity-50' : ''}`}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                  <span
-                    className="badge"
-                    style={{
-                      background: '#e0f2fe',
-                      color: '#0284c7',
-                      fontWeight: 800,
-                      fontSize: '11px',
-                      padding: '3px 8px',
-                      borderRadius: '6px',
-                    }}
-                  >
-                    PROCESO 1
-                  </span>
-                  <span
-                    className="badge"
-                    style={{
-                      background: '#dcfce7',
-                      color: '#15803d',
-                      fontWeight: 800,
-                      fontSize: '10.5px',
-                    }}
-                  >
-                    <i className="fa-solid fa-plus"></i> SUMA A TANQUES
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-sky-100 text-sky-800">P1 · Finca ➔ Recept.</span>
+                  <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">+ SUMA</span>
+                </div>
+                <div className="flex items-baseline justify-between mt-1.5">
+                  <span className="text-lg font-black font-mono text-sky-700">{fmtNum(p1.totalLitros)} L</span>
+                  <span className="text-[11px] font-semibold text-slate-500">
+                    {p1.cantidadMovimientos || 0} viajes · {(p1.porcentajeDelTotal || 0).toFixed(1)}%
                   </span>
                 </div>
-                <h4 style={{ fontSize: '15px', fontWeight: 800, color: '#0f172a', margin: '0 0 6px 0' }}>
-                  📥 Finca ➔ Receptoría
-                </h4>
-                <p style={{ fontSize: '12px', color: '#64748b', margin: '0 0 12px 0', lineHeight: 1.4 }}>
-                  Descargas que ingresan físicamente al tanque con medición <strong>verificada en receptoría</strong>.
-                </p>
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'flex-end',
-                    borderTop: '1px solid #f1f5f9',
-                    paddingTop: '10px',
-                  }}
-                >
-                  <div>
-                    <div style={{ fontSize: '20px', fontWeight: 900, color: '#0284c7', fontFamily: 'monospace' }}>
-                      {fmtNum(p1.totalLitros)} Lts
-                    </div>
-                    <div style={{ fontSize: '11.5px', color: '#64748b' }}>{p1.cantidadMovimientos || 0} viajes</div>
-                  </div>
-                  <span
-                    className="badge"
-                    style={{
-                      background: '#f1f5f9',
-                      color: '#475569',
-                      fontWeight: 700,
-                      fontSize: '11px',
-                    }}
-                  >
-                    {(p1.porcentajeDelTotal || 0).toFixed(1)}%
-                  </span>
-                </div>
-              </div>
+              </button>
 
-              {/* PROCESO 2: FINCA -> RECEPTORÍA -> COMPAÑÍA */}
-              <div
+              {/* PROCESO 2 */}
+              <button
+                type="button"
                 onClick={() => handleToggleProceso(2)}
-                style={{
-                  cursor: 'pointer',
-                  background: '#ffffff',
-                  border: procesoFiltro === 2 ? '2px solid #7c3aed' : '2px solid #ddd6fe',
-                  borderRadius: '14px',
-                  padding: '16px',
-                  transition: 'all 0.25s',
-                  boxShadow: procesoFiltro === 2 ? '0 10px 20px rgba(124, 58, 237, 0.2)' : '0 4px 10px rgba(139, 92, 246, 0.06)',
-                  transform: procesoFiltro === 2 ? 'translateY(-3px)' : 'none',
-                  opacity: procesoFiltro === 0 || procesoFiltro === 2 ? 1 : 0.55,
-                }}
+                className={`text-left bg-white rounded-xl p-3 border-2 transition cursor-pointer ${
+                  procesoFiltro === 2 ? 'border-violet-600 shadow-md' : 'border-violet-200 hover:border-violet-400'
+                } ${procesoFiltro !== 0 && procesoFiltro !== 2 ? 'opacity-50' : ''}`}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                  <span
-                    className="badge"
-                    style={{
-                      background: '#ede9fe',
-                      color: '#7c3aed',
-                      fontWeight: 800,
-                      fontSize: '11px',
-                      padding: '3px 8px',
-                      borderRadius: '6px',
-                    }}
-                  >
-                    PROCESO 2
-                  </span>
-                  <span
-                    className="badge"
-                    style={{
-                      background: '#f3f4f6',
-                      color: '#4b5563',
-                      fontWeight: 800,
-                      fontSize: '10.5px',
-                    }}
-                  >
-                    <i className="fa-solid fa-arrows-split-up-and-left"></i> RUTA MIXTA / PASO
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-violet-100 text-violet-800">P2 · Mixta / Paso</span>
+                  <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">TRÁNSITO</span>
+                </div>
+                <div className="flex items-baseline justify-between mt-1.5">
+                  <span className="text-lg font-black font-mono text-violet-700">{fmtNum(p2.totalLitros)} L</span>
+                  <span className="text-[11px] font-semibold text-slate-500">
+                    {p2.cantidadMovimientos || 0} entregas · {(p2.porcentajeDelTotal || 0).toFixed(1)}%
                   </span>
                 </div>
-                <h4 style={{ fontSize: '15px', fontWeight: 800, color: '#0f172a', margin: '0 0 6px 0' }}>
-                  🔄 Finca ➔ Receptoría ➔ Cía
-                </h4>
-                <p style={{ fontSize: '12px', color: '#64748b', margin: '0 0 12px 0', lineHeight: 1.4 }}>
-                  Rutas que descargan parte en tanque (verificada) y entregan el resto a planta en el mismo circuito.
-                </p>
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'flex-end',
-                    borderTop: '1px solid #f1f5f9',
-                    paddingTop: '10px',
-                  }}
-                >
-                  <div>
-                    <div style={{ fontSize: '20px', fontWeight: 900, color: '#7c3aed', fontFamily: 'monospace' }}>
-                      {fmtNum(p2.totalLitros)} Lts
-                    </div>
-                    <div style={{ fontSize: '11.5px', color: '#64748b' }}>{p2.cantidadMovimientos || 0} entregas</div>
-                  </div>
-                  <span
-                    className="badge"
-                    style={{
-                      background: '#f1f5f9',
-                      color: '#475569',
-                      fontWeight: 700,
-                      fontSize: '11px',
-                    }}
-                  >
-                    {(p2.porcentajeDelTotal || 0).toFixed(1)}%
-                  </span>
-                </div>
-              </div>
+              </button>
 
-              {/* PROCESO 3: FINCA -> COMPAÑÍA (DIRECTA) */}
-              <div
+              {/* PROCESO 3 */}
+              <button
+                type="button"
                 onClick={() => handleToggleProceso(3)}
-                style={{
-                  cursor: 'pointer',
-                  background: '#ffffff',
-                  border: procesoFiltro === 3 ? '2px solid #ea580c' : '2px solid #fed7aa',
-                  borderRadius: '14px',
-                  padding: '16px',
-                  transition: 'all 0.25s',
-                  boxShadow: procesoFiltro === 3 ? '0 10px 20px rgba(234, 88, 12, 0.2)' : '0 4px 10px rgba(249, 115, 22, 0.06)',
-                  transform: procesoFiltro === 3 ? 'translateY(-3px)' : 'none',
-                  opacity: procesoFiltro === 0 || procesoFiltro === 3 ? 1 : 0.55,
-                }}
+                className={`text-left bg-white rounded-xl p-3 border-2 transition cursor-pointer ${
+                  procesoFiltro === 3 ? 'border-orange-600 shadow-md' : 'border-orange-200 hover:border-orange-400'
+                } ${procesoFiltro !== 0 && procesoFiltro !== 3 ? 'opacity-50' : ''}`}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                  <span
-                    className="badge"
-                    style={{
-                      background: '#ffedd5',
-                      color: '#ea580c',
-                      fontWeight: 800,
-                      fontSize: '11px',
-                      padding: '3px 8px',
-                      borderRadius: '6px',
-                    }}
-                  >
-                    PROCESO 3
-                  </span>
-                  <span
-                    className="badge"
-                    style={{
-                      background: '#f1f5f9',
-                      color: '#64748b',
-                      fontWeight: 800,
-                      fontSize: '10.5px',
-                    }}
-                  >
-                    ⚪ NEUTRO (DIRECTO A PLANTA)
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-orange-100 text-orange-800">P3 · Finca ➔ Cía</span>
+                  <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">DIRECTA</span>
+                </div>
+                <div className="flex items-baseline justify-between mt-1.5">
+                  <span className="text-lg font-black font-mono text-orange-700">{fmtNum(p3.totalLitros)} L</span>
+                  <span className="text-[11px] font-semibold text-slate-500">
+                    {p3.cantidadMovimientos || 0} viajes · {(p3.porcentajeDelTotal || 0).toFixed(1)}%
                   </span>
                 </div>
-                <h4 style={{ fontSize: '15px', fontWeight: 800, color: '#0f172a', margin: '0 0 6px 0' }}>
-                  🚛 Finca ➔ Compañía
-                </h4>
-                <p style={{ fontSize: '12px', color: '#64748b', margin: '0 0 12px 0', lineHeight: 1.4 }}>
-                  Entrega directa en ruta desde camión a la quesera/planta sin entrar a tanques.
-                </p>
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'flex-end',
-                    borderTop: '1px solid #f1f5f9',
-                    paddingTop: '10px',
-                  }}
-                >
-                  <div>
-                    <div style={{ fontSize: '20px', fontWeight: 900, color: '#ea580c', fontFamily: 'monospace' }}>
-                      {fmtNum(p3.totalLitros)} Lts
-                    </div>
-                    <div style={{ fontSize: '11.5px', color: '#64748b' }}>{p3.cantidadMovimientos || 0} viajes</div>
-                  </div>
-                  <span
-                    className="badge"
-                    style={{
-                      background: '#f1f5f9',
-                      color: '#475569',
-                      fontWeight: 700,
-                      fontSize: '11px',
-                    }}
-                  >
-                    {(p3.porcentajeDelTotal || 0).toFixed(1)}%
-                  </span>
-                </div>
-              </div>
+              </button>
 
-              {/* PROCESO 4: RECEPTORÍA -> COMPAÑÍA */}
-              <div
+              {/* PROCESO 4 */}
+              <button
+                type="button"
                 onClick={() => handleToggleProceso(4)}
-                style={{
-                  cursor: 'pointer',
-                  background: '#ffffff',
-                  border: procesoFiltro === 4 ? '2px solid #15803d' : '2px solid #bbf7d0',
-                  borderRadius: '14px',
-                  padding: '16px',
-                  transition: 'all 0.25s',
-                  boxShadow: procesoFiltro === 4 ? '0 10px 20px rgba(21, 128, 61, 0.2)' : '0 4px 10px rgba(16, 185, 129, 0.06)',
-                  transform: procesoFiltro === 4 ? 'translateY(-3px)' : 'none',
-                  opacity: procesoFiltro === 0 || procesoFiltro === 4 ? 1 : 0.55,
-                }}
+                className={`text-left bg-white rounded-xl p-3 border-2 transition cursor-pointer ${
+                  procesoFiltro === 4 ? 'border-emerald-600 shadow-md' : 'border-emerald-200 hover:border-emerald-400'
+                } ${procesoFiltro !== 0 && procesoFiltro !== 4 ? 'opacity-50' : ''}`}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                  <span
-                    className="badge"
-                    style={{
-                      background: '#dcfce7',
-                      color: '#15803d',
-                      fontWeight: 800,
-                      fontSize: '11px',
-                      padding: '3px 8px',
-                      borderRadius: '6px',
-                    }}
-                  >
-                    PROCESO 4
-                  </span>
-                  <span
-                    className="badge"
-                    style={{
-                      background: '#fee2e2',
-                      color: '#b91c1c',
-                      fontWeight: 800,
-                      fontSize: '10.5px',
-                    }}
-                  >
-                    <i className="fa-solid fa-minus"></i> RESTA DE TANQUES
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">P4 · Recept. ➔ Cía</span>
+                  <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-rose-100 text-rose-800">- RESTA</span>
+                </div>
+                <div className="flex items-baseline justify-between mt-1.5">
+                  <span className="text-lg font-black font-mono text-emerald-700">{fmtNum(p4.totalLitros)} L</span>
+                  <span className="text-[11px] font-semibold text-slate-500">
+                    {p4.cantidadMovimientos || 0} despachos · {(p4.porcentajeDelTotal || 0).toFixed(1)}%
                   </span>
                 </div>
-                <h4 style={{ fontSize: '15px', fontWeight: 800, color: '#0f172a', margin: '0 0 6px 0' }}>
-                  📤 Receptoría ➔ Compañía
-                </h4>
-                <p style={{ fontSize: '12px', color: '#64748b', margin: '0 0 12px 0', lineHeight: 1.4 }}>
-                  Despacho de leche <strong>directo de tanques de receptoría</strong> hacia plantas (UPACA, GENICA...).
-                </p>
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'flex-end',
-                    borderTop: '1px solid #f1f5f9',
-                    paddingTop: '10px',
-                  }}
-                >
-                  <div>
-                    <div style={{ fontSize: '20px', fontWeight: 900, color: '#15803d', fontFamily: 'monospace' }}>
-                      {fmtNum(p4.totalLitros)} Lts
-                    </div>
-                    <div style={{ fontSize: '11.5px', color: '#64748b' }}>{p4.cantidadMovimientos || 0} despachos</div>
-                  </div>
-                  <span
-                    className="badge"
-                    style={{
-                      background: '#f1f5f9',
-                      color: '#475569',
-                      fontWeight: 700,
-                      fontSize: '11px',
-                    }}
-                  >
-                    {(p4.porcentajeDelTotal || 0).toFixed(1)}%
-                  </span>
-                </div>
-              </div>
+              </button>
             </div>
           </div>
 
@@ -1470,12 +1132,14 @@ export const BalanceLechePage: React.FC = () => {
                 <button
                   type="button"
                   onClick={toggleIncluirDiferidos}
+                  disabled={!canEdit}
                   style={{
                     padding: '4px 10px',
                     fontSize: '11.5px',
                     fontWeight: 800,
                     borderRadius: '8px',
-                    cursor: 'pointer',
+                    cursor: canEdit ? 'pointer' : 'not-allowed',
+                    opacity: canEdit ? 1 : 0.7,
                     display: 'inline-flex',
                     alignItems: 'center',
                     gap: '6px',
@@ -1483,30 +1147,13 @@ export const BalanceLechePage: React.FC = () => {
                     color: incluirDiferidos ? '#1d4ed8' : '#b45309',
                     border: incluirDiferidos ? '1.5px solid #93c5fd' : '1.5px solid #fcd34d',
                   }}
-                  title="Alternar entre excluir o visualizar los litros diferidos en el Balance"
+                  title={canEdit ? 'Alternar entre excluir o visualizar los litros diferidos en el Balance' : 'Sin permiso para modificar esta configuración'}
                 >
                   <i className={incluirDiferidos ? 'fa-solid fa-eye' : 'fa-solid fa-clock-rotate-left'}></i>
                   {incluirDiferidos
                     ? `Visualizando Con Diferidos (+${fmtNum(totalDiferidosExcluidos)} L)`
                     : `Diferidos Excluidos (-${fmtNum(totalDiferidosExcluidos)} L)`}
                 </button>
-              </div>
-
-              {/* Badges explicativos de columnas */}
-              <div style={{ display: 'flex', gap: '12px', fontSize: '11.5px', fontWeight: 700, flexWrap: 'wrap' }}>
-                <span style={{ color: '#16a34a' }}>
-                  <i className="fa-solid fa-arrow-down" style={{ marginRight: '4px' }}></i> Entrada Tanque (Verificada)
-                </span>
-                <span style={{ color: '#dc2626' }}>
-                  <i className="fa-solid fa-arrow-up" style={{ marginRight: '4px' }}></i> Salida Tanque (Directo Receptoría)
-                </span>
-                <span style={{ color: '#4338ca' }}>
-                  <i className="fa-solid fa-clipboard-check" style={{ marginRight: '4px' }}></i> Recepción Quesera (Info)
-                </span>
-                <span style={{ color: '#0284c7' }}>
-                  <i className="fa-solid fa-arrow-right" style={{ marginRight: '4px' }}></i> Entrega Directa
-                </span>
-                <span style={{ color: '#0f172a', fontWeight: 800 }}>= Saldo en Tanque</span>
               </div>
             </div>
 
@@ -1549,27 +1196,17 @@ export const BalanceLechePage: React.FC = () => {
               }}
             >
               <div
-                className="content-card"
-                style={{ width: '100%', maxWidth: '440px', padding: '0', overflow: 'hidden', borderRadius: '16px' }}
+                className="bg-white w-full max-w-md rounded-2xl shadow-2xl border border-slate-200 overflow-hidden"
               >
-                <div
-                  style={{
-                    padding: '16px 20px',
-                    background: '#f8fafc',
-                    borderBottom: '1px solid #e2e8f0',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                  }}
-                >
-                  <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
-                    <i className="fa-solid fa-pen-to-square" style={{ color: '#0284c7', marginRight: '8px' }}></i>
+                <div className="px-5 py-4 bg-gradient-to-r from-slate-900 to-slate-800 text-white flex items-center justify-between">
+                  <h3 className="m-0 text-sm font-extrabold text-white flex items-center gap-2">
+                    <i className="fa-solid fa-pen-to-square text-sky-400"></i>
                     Ajustar Stock Inicial de Tanques
                   </h3>
                   <button
                     type="button"
                     onClick={() => setModalStockInicial(false)}
-                    style={{ background: 'transparent', border: 'none', color: '#64748b', cursor: 'pointer', fontSize: '18px' }}
+                    className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 text-white flex items-center justify-center text-base cursor-pointer"
                   >
                     &times;
                   </button>
@@ -1665,6 +1302,221 @@ export const BalanceLechePage: React.FC = () => {
               </div>
             </div>
           )}
+
+          {/* MODAL AJUSTE FINAL / MERMA EN SILO */}
+          {modalAjusteFinal && (() => {
+            const parsedFisico = Number(stockFisicoFinalInput.replace(',', '.'));
+            const fisicoValido = Number.isFinite(parsedFisico) && parsedFisico >= 0;
+            const ajusteCalculado = fisicoValido ? Math.round((parsedFisico - stockTeoricoSinAjuste) * 100) / 100 : 0;
+
+            return (
+              <div
+                style={{
+                  position: 'fixed',
+                  inset: 0,
+                  background: 'rgba(15, 23, 42, 0.55)',
+                  backdropFilter: 'blur(3px)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  zIndex: 9999,
+                  padding: '16px',
+                }}
+              >
+                <div
+                  style={{
+                    background: '#ffffff',
+                    borderRadius: '16px',
+                    width: '100%',
+                    maxWidth: '470px',
+                    boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
+                    overflow: 'hidden',
+                  }}
+                >
+                  <div
+                    style={{
+                      padding: '18px 22px',
+                      borderBottom: '1px solid #e2e8f0',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      background: '#fffbeb',
+                    }}
+                  >
+                    <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#92400e', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <i className="fa-solid fa-scale-balanced" style={{ color: '#d97706' }}></i>
+                      Ajuste Final / Merma en Silo
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setModalAjusteFinal(false)}
+                      style={{ background: 'transparent', border: 'none', color: '#64748b', cursor: 'pointer', fontSize: '18px' }}
+                    >
+                      &times;
+                    </button>
+                  </div>
+
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!fisicoValido) {
+                        toast.error('Ingrese una cantidad física válida (0 o mayor).');
+                        return;
+                      }
+                      if (!motivoAjusteFinalInput.trim()) {
+                        toast.error('Ingrese el motivo del ajuste final de silo.');
+                        return;
+                      }
+                      mutationAjusteFinalSilo.mutate({
+                        ajusteLitros: ajusteCalculado,
+                        motivo: motivoAjusteFinalInput.trim(),
+                      });
+                    }}
+                    style={{ padding: '20px 22px' }}
+                  >
+                    <div style={{ fontSize: '12.5px', color: '#475569', marginBottom: '14px', lineHeight: 1.45 }}>
+                      <p style={{ margin: '0 0 10px 0' }}>
+                        Indique los litros físicos reales al cierre del ciclo <strong>{balance?.codigoCiclo || 'Actual'}</strong>. Esto cuadrará el stock del silo y registrará la merma/ajuste sin alterar fincas ni compañías.
+                      </p>
+                      <div
+                        style={{
+                          background: '#f8fafc',
+                          border: '1px solid #e2e8f0',
+                          borderRadius: '10px',
+                          padding: '10px 14px',
+                          display: 'grid',
+                          gridTemplateColumns: '1fr 1fr',
+                          gap: '10px',
+                        }}
+                      >
+                        <div>
+                          <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>
+                            Stock Teórico Silo
+                          </div>
+                          <div style={{ fontSize: '16px', fontWeight: 900, color: '#0f172a' }}>
+                            {fmtNum(stockTeoricoSinAjuste)} Lts
+                          </div>
+                        </div>
+                        <div>
+                          <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>
+                            Ajuste / Merma Resultante
+                          </div>
+                          <div style={{ fontSize: '16px', fontWeight: 900, color: ajusteCalculado < 0 ? '#dc2626' : ajusteCalculado > 0 ? '#059669' : '#475569' }}>
+                            {ajusteCalculado > 0 ? '+' : ''}{fmtNum(ajusteCalculado)} Lts
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 800, color: '#475569', marginBottom: '6px' }}>
+                      Stock Físico Real Final en Silos (Lts):
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      placeholder="Ej: 0"
+                      value={stockFisicoFinalInput}
+                      onChange={(e) => setStockFisicoFinalInput(e.target.value)}
+                      style={{
+                        width: '100%',
+                        height: '40px',
+                        padding: '0 12px',
+                        borderRadius: '8px',
+                        border: '1.5px solid #cbd5e1',
+                        fontSize: '15px',
+                        fontWeight: 800,
+                        color: '#0f172a',
+                        marginBottom: '12px',
+                        boxSizing: 'border-box',
+                      }}
+                    />
+
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 800, color: '#475569', marginBottom: '6px' }}>
+                      Motivo / Observación (Auditoría):
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={motivoAjusteFinalInput}
+                      onChange={(e) => setMotivoAjusteFinalInput(e.target.value)}
+                      placeholder="Ej: Cierre de semana — merma operativa / limpieza de silo"
+                      style={{
+                        width: '100%',
+                        padding: '8px 12px',
+                        borderRadius: '8px',
+                        border: '1.5px solid #cbd5e1',
+                        fontSize: '12.5px',
+                        color: '#0f172a',
+                        marginBottom: '16px',
+                        boxSizing: 'border-box',
+                        resize: 'vertical',
+                      }}
+                    />
+
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      {ajusteFinalSilo !== 0 ? (
+                        <button
+                          type="button"
+                          disabled={mutationAjusteFinalSilo.isPending}
+                          onClick={() => mutationAjusteFinalSilo.mutate({ ajusteLitros: 0, motivo: '' })}
+                          style={{
+                            height: '36px',
+                            padding: '0 12px',
+                            borderRadius: '8px',
+                            fontWeight: 700,
+                            fontSize: '11.5px',
+                            background: '#fef2f2',
+                            color: '#dc2626',
+                            border: '1px solid #fecaca',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          Quitar Ajuste (0)
+                        </button>
+                      ) : <span />}
+
+                      <div style={{ display: 'flex', gap: '8px' }}>
+                        <button
+                          type="button"
+                          onClick={() => setModalAjusteFinal(false)}
+                          className="btn btn-outline"
+                          style={{ height: '38px', padding: '0 14px', borderRadius: '8px', fontWeight: 700 }}
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={mutationAjusteFinalSilo.isPending}
+                          style={{
+                            height: '38px',
+                            padding: '0 16px',
+                            borderRadius: '8px',
+                            fontWeight: 800,
+                            background: 'linear-gradient(135deg, #d97706 0%, #b45309 100%)',
+                            color: '#ffffff',
+                            border: 'none',
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                          }}
+                        >
+                          {mutationAjusteFinalSilo.isPending ? (
+                            <>
+                              <i className="fa-solid fa-spinner fa-spin"></i> Guardando...
+                            </>
+                          ) : (
+                            <>
+                              <i className="fa-solid fa-check"></i> Aplicar Ajuste
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  </form>
+                </div>
+              </div>
+            );
+          })()}
         </>
       )}
     </div>

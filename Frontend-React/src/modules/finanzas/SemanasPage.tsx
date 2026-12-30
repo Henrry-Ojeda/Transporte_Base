@@ -1,4 +1,5 @@
-import React, { useState, useMemo } from 'react';
+import { formatFechaLocalYMD } from '@/utils/fechaLocal';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
@@ -6,19 +7,20 @@ import Swal from 'sweetalert2';
 import { finanzasApi } from '@/api/finanzas.api';
 import { operacionesApi } from '@/api/operaciones.api';
 import { catalogosApi } from '@/api/catalogos.api';
+import { sistemaApi } from '@/api/sistema.api';
 import { useAuthStore } from '@/stores/authStore';
+import { useModulePermissions } from '@/hooks/useModulePermissions';
 import { esReceptoriaPrincipal } from '@/utils/procesoViaje';
 import { DataTable, type ColumnDef } from '@/components/common/DataTable';
 import { SearchableSelect } from '@/components/common/SearchableSelect';
 import { SemaforoToleranciaBadge } from '@/components/common/SemaforoToleranciaBadge';
 import type { CicloSemanalDto } from '@/types';
 
-const ANIOS_OPTIONS = [
-  { value: '2025', label: '2025' },
-  { value: '2026', label: '2026' },
-  { value: '2027', label: '2027' },
-  { value: '2028', label: '2028' },
-];
+const ANIO_ACTUAL = new Date().getFullYear();
+const ANIOS_OPTIONS = Array.from({ length: 4 }, (_, i) => {
+  const y = String(ANIO_ACTUAL - 1 + i);
+  return { value: y, label: y };
+});
 
 const DIAS_INICIO_OPTIONS = [
   { value: '2', label: 'Martes (Default)' },
@@ -50,8 +52,8 @@ function getDefaultMartesALunes() {
   const lunes = new Date(martes);
   lunes.setDate(martes.getDate() + 6);
 
-  const fInicioStr = martes.toISOString().split('T')[0];
-  const fFinStr = lunes.toISOString().split('T')[0];
+  const fInicioStr = formatFechaLocalYMD(martes);
+  const fFinStr = formatFechaLocalYMD(lunes);
 
   return {
     codigo: `Semana (${fInicioStr} al ${fFinStr})`,
@@ -64,6 +66,86 @@ function getDefaultMartesALunes() {
 export const SemanasPage: React.FC = () => {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const { canCreate, canEdit, canDelete } = useModulePermissions('CICLOS');
+  const { canView: canConfigLimite } = useModulePermissions('CONFIGURACION');
+
+  // Modal 7: Configurar Límite de Semanas Operativas Abiertas (Native <dialog> top-layer)
+  const [modalLimiteAbiertas, setModalLimiteAbiertas] = useState(false);
+  const [limiteAbiertasDraft, setLimiteAbiertasDraft] = useState<string>('3');
+  const dialogLimiteRef = useRef<HTMLDialogElement | null>(null);
+
+  useEffect(() => {
+    const dlg = dialogLimiteRef.current;
+    if (!dlg) return;
+    if (modalLimiteAbiertas) {
+      if (!dlg.open) dlg.showModal();
+    } else if (dlg.open) {
+      dlg.close();
+    }
+  }, [modalLimiteAbiertas]);
+
+  useEffect(() => {
+    const dlg = dialogLimiteRef.current;
+    if (!dlg) return;
+    const onClose = () => {
+      dlg.returnValue = '';
+      setModalLimiteAbiertas(false);
+    };
+    dlg.addEventListener('close', onClose);
+
+    // Fallback de light-dismiss para navegadores sin soporte nativo de closedby="any" (ej. Safari)
+    let cleanupFallback: (() => void) | undefined;
+    if (!('closedBy' in HTMLDialogElement.prototype)) {
+      const outside = (e: PointerEvent) => {
+        const r = dlg.getBoundingClientRect();
+        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+      };
+      let pressedOutside = false;
+      const onDown = (e: PointerEvent) => {
+        pressedOutside = outside(e);
+      };
+      const onUp = (e: PointerEvent) => {
+        if (pressedOutside && outside(e) && dlg.open) dlg.close();
+      };
+      dlg.addEventListener('pointerdown', onDown);
+      dlg.addEventListener('pointerup', onUp);
+      cleanupFallback = () => {
+        dlg.removeEventListener('pointerdown', onDown);
+        dlg.removeEventListener('pointerup', onUp);
+      };
+    }
+
+    return () => {
+      dlg.removeEventListener('close', onClose);
+      cleanupFallback?.();
+    };
+  }, []);
+
+  const { data: parametrosSistema = [] } = useQuery<any[]>({
+    queryKey: ['configuracion-parametros'],
+    queryFn: () => sistemaApi.getConfiguracion(),
+  });
+
+  const maxSemanasAbiertas = useMemo(() => {
+    const item = parametrosSistema.find(
+      (p: any) => String(p.clave || p.Clave || '').toUpperCase() === 'MAX_SEMANAS_ABIERTAS'
+    );
+    const raw = item ? String(item.valor ?? item.Valor ?? '3').trim() : '3';
+    const num = parseInt(raw, 10);
+    return !isNaN(num) && num >= 0 ? num : 3;
+  }, [parametrosSistema]);
+
+  const guardarLimiteMutation = useMutation({
+    mutationFn: (nuevoLimite: string) => sistemaApi.guardarParametro('MAX_SEMANAS_ABIERTAS', nuevoLimite),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['configuracion-parametros'] });
+      toast.success('Límite de semanas operativas abiertas actualizado.');
+      setModalLimiteAbiertas(false);
+    },
+    onError: (err: any) => {
+      toast.error(err?.response?.data?.message || 'No se pudo actualizar el límite de semanas abiertas.');
+    },
+  });
 
   // Filtro por pastillas 1:1 con V2_3_11_26 (ACTIVA | PROGRAMADO | CERRADO | TODAS)
   const [filtroEstado, setFiltroEstado] = useState<'ACTIVA' | 'PROGRAMADO' | 'CERRADO' | 'TODAS'>('ACTIVA');
@@ -158,6 +240,11 @@ export const SemanasPage: React.FC = () => {
     return copia;
   }, [ciclosRaw]);
 
+  const totalAbiertasActuales = useMemo(
+    () => ciclos.filter((s) => String(s.estado || s.Estado || '').toUpperCase() === 'ABIERTO').length,
+    [ciclos]
+  );
+
   const semanaActiva = useMemo(() => {
     return ciclos.find((c) => String(c.estado || c.Estado || '').toUpperCase() === 'ABIERTO') || ciclos[0];
   }, [ciclos]);
@@ -194,8 +281,8 @@ export const SemanasPage: React.FC = () => {
 
       items.push({
         num: `Semana ${String(sem).padStart(2, '0')}`,
-        fIni: fIni.toISOString().split('T')[0],
-        fFin: fFin.toISOString().split('T')[0],
+        fIni: formatFechaLocalYMD(fIni),
+        fFin: formatFechaLocalYMD(fFin),
       });
       cursor.setDate(cursor.getDate() + 7);
     }
@@ -237,6 +324,60 @@ export const SemanasPage: React.FC = () => {
       toast.error(err.response?.data?.message || 'Error al modificar semana.');
     },
   });
+
+  const eliminarMutation = useMutation({
+    mutationFn: (id: number) => finanzasApi.eliminarCiclo(id),
+    onSuccess: (data) => {
+      toast.success(data?.message || 'Semana operativa eliminada exitosamente.');
+      refrescarTodo();
+    },
+    onError: (err: any) => {
+      toast.error(err.response?.data?.message || 'No se pudo eliminar la semana operativa.');
+    },
+  });
+
+  const handleEliminarSemana = async (s: any) => {
+    const id = Number(s.id || s.Id);
+    const codigo = s.codigo || s.Codigo || `Semana #${id}`;
+    const fIni = String(s.fechaInicio || s.FechaInicio || '').split('T')[0];
+    const fFin = String(s.fechaFin || s.FechaFin || '').split('T')[0];
+    const res = await Swal.fire({
+      title: `¿Eliminar "${codigo}"?`,
+      html: `<p style="font-size:13.5px;color:#475569;margin:0;">Período: <strong>${fIni}</strong> al <strong>${fFin}</strong>.<br/><br/>Esta acción eliminará la semana de forma permanente. Solo se permite en semanas sin recolecciones, despachos ni pagos registrados.</p>`,
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonText: 'Sí, Eliminar Semana',
+      cancelButtonText: 'Cancelar',
+      confirmButtonColor: '#dc2626',
+      cancelButtonColor: '#64748b',
+    });
+    if (res.isConfirmed) {
+      eliminarMutation.mutate(id);
+    }
+  };
+
+  const calcularFechaEmpalmeAnio = (anioTarget: number): string => {
+    const anioPrev = anioTarget - 1;
+    const delAnioPrev = ciclos
+      .filter((c) => {
+        const fFinStr = String(c.fechaFin || c.FechaFin || '').split('T')[0];
+        const yFin = parseInt(fFinStr.slice(0, 4), 10);
+        const cod = String(c.codigo || c.Codigo || '');
+        return yFin === anioPrev || cod.includes(`(${anioPrev})`);
+      })
+      .sort((a, b) => {
+        const fa = new Date(a.fechaFin || a.FechaFin || 0).getTime();
+        const fb = new Date(b.fechaFin || b.FechaFin || 0).getTime();
+        return fb - fa;
+      });
+    if (delAnioPrev.length === 0) return '';
+    const lastFinStr = String(delAnioPrev[0].fechaFin || delAnioPrev[0].FechaFin || '').split('T')[0];
+    if (!lastFinStr) return '';
+    const d = new Date(`${lastFinStr}T12:00:00`);
+    if (isNaN(d.getTime())) return '';
+    d.setDate(d.getDate() + 1);
+    return formatFechaLocalYMD(d);
+  };
 
   const generar52Mutation = useMutation({
     mutationFn: () =>
@@ -550,7 +691,7 @@ export const SemanasPage: React.FC = () => {
               flexWrap: 'wrap',
             }}
           >
-            {!esCerrada && (
+            {canEdit && !esCerrada && (
               <button
                 type="button"
                 className="btn btn-outline"
@@ -570,7 +711,7 @@ export const SemanasPage: React.FC = () => {
               </button>
             )}
 
-            {!esActiva && !esCerrada && (
+            {canEdit && !esActiva && !esCerrada && (
               <button
                 type="button"
                 className="btn btn-outline"
@@ -590,7 +731,28 @@ export const SemanasPage: React.FC = () => {
               </button>
             )}
 
-            {esActiva && (
+            {canDelete && !esCerrada && Number(s.totalLitros || s.TotalLitros || 0) === 0 && (
+              <button
+                type="button"
+                className="btn btn-outline"
+                disabled={eliminarMutation.isPending}
+                onClick={() => handleEliminarSemana(s)}
+                title="Eliminar Semana (Solo Admin, sin movimientos)"
+                style={{
+                  padding: '5px 10px',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  color: '#dc2626',
+                  borderColor: '#fecaca',
+                  background: '#fef2f2',
+                  borderRadius: '6px',
+                }}
+              >
+                <i className="fa-solid fa-trash-can"></i> Eliminar
+              </button>
+            )}
+
+            {canEdit && esActiva && (
               <button
                 type="button"
                 className="btn btn-outline"
@@ -611,7 +773,7 @@ export const SemanasPage: React.FC = () => {
               </button>
             )}
 
-            {esCerrada && (
+            {canEdit && esCerrada && (
               <button
                 type="button"
                 className="btn btn-outline"
@@ -653,47 +815,69 @@ export const SemanasPage: React.FC = () => {
             Apertura y control de semanas de recolección (por defecto Martes a Lunes con días flexibles)
           </p>
         </div>
-        <div className="view-actions" style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+        <div className="view-actions" style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
           <button
             type="button"
             className="btn btn-outline"
-            id="btnModalCrearSemana"
-            onClick={handleAbrirCrear}
-          >
-            <i className="fa-solid fa-plus"></i> Nueva Semana Manual
-          </button>
-          <button
-            type="button"
-            className="btn btn-gradient-purple"
-            id="btnModalGenerar52"
-            onClick={() => setModalGenerar52(true)}
+            onClick={() => {
+              if (!canConfigLimite) {
+                toast.info(
+                  maxSemanasAbiertas === 0
+                    ? `Abiertas: ${totalAbiertasActuales} (Sin límite configurado)`
+                    : `Límite configurado: máximo ${maxSemanasAbiertas} semana(s) abierta(s) simultáneamente.`
+                );
+                return;
+              }
+              setLimiteAbiertasDraft(String(maxSemanasAbiertas));
+              setModalLimiteAbiertas(true);
+            }}
+            title="Configurar límite de semanas operativas abiertas simultáneamente"
             style={{
-              background: 'linear-gradient(135deg, #7c3aed, #6d28d9)',
-              color: '#ffffff',
-              border: 'none',
+              borderColor:
+                maxSemanasAbiertas > 0 && totalAbiertasActuales >= maxSemanasAbiertas ? '#f59e0b' : '#cbd5e1',
+              color:
+                maxSemanasAbiertas > 0 && totalAbiertasActuales >= maxSemanasAbiertas ? '#b45309' : 'var(--t-text)',
+              background:
+                maxSemanasAbiertas > 0 && totalAbiertasActuales >= maxSemanasAbiertas
+                  ? 'rgba(245, 158, 11, 0.12)'
+                  : 'var(--t-surface)',
               fontWeight: 700,
-              boxShadow: '0 4px 12px rgba(124, 58, 237, 0.3)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
             }}
           >
-            <i className="fa-solid fa-wand-magic-sparkles"></i> Generar 52 Semanas (Año Completo)
+            <i className="fa-solid fa-sliders"></i>
+            <span>
+              Abiertas: {totalAbiertasActuales} / {maxSemanasAbiertas === 0 ? '∞' : maxSemanasAbiertas}
+            </span>
           </button>
-          <button
-            type="button"
-            className="btn"
-            id="btnCompletar52"
-            onClick={handleCompletar52}
-            disabled={completar52Mutation.isPending}
-            style={{
-              background: 'linear-gradient(135deg, #0284c7, #0369a1)',
-              color: '#ffffff',
-              border: 'none',
-              fontWeight: 700,
-              boxShadow: '0 4px 12px rgba(2, 132, 199, 0.3)',
-            }}
-          >
-            <i className={completar52Mutation.isPending ? 'fa-solid fa-spinner fa-spin' : 'fa-solid fa-calendar-check'}></i>{' '}
-            {completar52Mutation.isPending ? 'Completando...' : 'Terminar las 52 Semanas'}
-          </button>
+          {canCreate && (
+            <button
+              type="button"
+              className="btn btn-outline"
+              id="btnModalGenerar52"
+              onClick={() => setModalGenerar52(true)}
+              style={{
+                borderColor: '#7c3aed',
+                color: '#6d28d9',
+                fontWeight: 700,
+              }}
+            >
+              <i className="fa-solid fa-wand-magic-sparkles"></i> Calendario Anual (52 Sem.)
+            </button>
+          )}
+          {canCreate && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              id="btnModalCrearSemana"
+              onClick={handleAbrirCrear}
+              style={{ fontWeight: 700 }}
+            >
+              <i className="fa-solid fa-plus"></i> Nueva Semana
+            </button>
+          )}
         </div>
       </div>
 
@@ -749,36 +933,38 @@ export const SemanasPage: React.FC = () => {
               </span>
             </div>
 
-            <div>
-              <button
-                type="button"
-                className="btn"
-                id="btnCerrarSemanaBanner"
-                onClick={() => {
-                  if (activaEsAbierta) {
-                    handleAbrirCerrar(semanaActiva);
-                  } else {
-                    toast.info('No hay ninguna semana operativa actualmente activa.');
-                  }
-                }}
-                style={{
-                  background: 'linear-gradient(135deg, #dc2626, #b91c1c)',
-                  color: '#ffffff',
-                  fontWeight: 800,
-                  fontSize: '13px',
-                  padding: '8px 16px',
-                  borderRadius: '8px',
-                  border: 'none',
-                  boxShadow: '0 4px 12px rgba(220, 38, 38, 0.4)',
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '8px',
-                }}
-              >
-                <i className="fa-solid fa-lock" style={{ fontSize: '14px' }}></i> CERRAR ESTA SEMANA OPERATIVA
-              </button>
-            </div>
+            {canEdit && (
+              <div>
+                <button
+                  type="button"
+                  className="btn"
+                  id="btnCerrarSemanaBanner"
+                  onClick={() => {
+                    if (activaEsAbierta) {
+                      handleAbrirCerrar(semanaActiva);
+                    } else {
+                      toast.info('No hay ninguna semana operativa actualmente activa.');
+                    }
+                  }}
+                  style={{
+                    background: 'linear-gradient(135deg, #dc2626, #b91c1c)',
+                    color: '#ffffff',
+                    fontWeight: 800,
+                    fontSize: '13px',
+                    padding: '8px 16px',
+                    borderRadius: '8px',
+                    border: 'none',
+                    boxShadow: '0 4px 12px rgba(220, 38, 38, 0.4)',
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                  }}
+                >
+                  <i className="fa-solid fa-lock" style={{ fontSize: '14px' }}></i> CERRAR ESTA SEMANA OPERATIVA
+                </button>
+              </div>
+            )}
           </div>
 
           <div
@@ -912,10 +1098,10 @@ export const SemanasPage: React.FC = () => {
                   marginBottom: '4px',
                 }}
               >
-                PLANTAS RECEPTORAS
+                COMPAÑÍAS DESTINO
               </span>
               <div style={{ fontSize: '16px', fontWeight: 800, color: '#0284c7' }}>
-                {Number(semanaActiva.totalCompaniasParticipantes ?? semanaActiva.TotalCompaniasParticipantes ?? 0)} Plantas
+                {Number(semanaActiva.totalCompaniasParticipantes ?? semanaActiva.TotalCompaniasParticipantes ?? 0)} Compañías
               </div>
             </div>
           </div>
@@ -1099,7 +1285,8 @@ export const SemanasPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setModalCrear(false)}
-                style={{ background: 'none', border: 'none', color: '#cbd5e1', fontSize: '22px', cursor: 'pointer' }}
+                className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white border-0 flex items-center justify-center text-lg cursor-pointer"
+                aria-label="Cerrar"
               >
                 &times;
               </button>
@@ -1121,7 +1308,7 @@ export const SemanasPage: React.FC = () => {
                     className="form-input"
                     value={formCrear.codigo}
                     onChange={(e) => setFormCrear({ ...formCrear, codigo: e.target.value })}
-                    placeholder="Ej: Semana 33 (2026-08-18 al 2026-08-24)"
+                    placeholder={`Ej: Semana 33 (${ANIO_ACTUAL}-08-18 al ${ANIO_ACTUAL}-08-24)`}
                     required
                     style={{ width: '100%', height: '40px', fontWeight: 600 }}
                   />
@@ -1283,7 +1470,12 @@ export const SemanasPage: React.FC = () => {
                     <SearchableSelect
                       options={ANIOS_OPTIONS}
                       value={form52.anio}
-                      onChange={(val) => setForm52({ ...form52, anio: String(val || '2026') })}
+                      onChange={(val) => {
+                        const nuevoAnioStr = String(val || '2026');
+                        const nuevoAnioNum = parseInt(nuevoAnioStr, 10);
+                        const empalme = !isNaN(nuevoAnioNum) ? calcularFechaEmpalmeAnio(nuevoAnioNum) : '';
+                        setForm52({ ...form52, anio: nuevoAnioStr, fechaPrimerInicio: empalme });
+                      }}
                       placeholder="Año..."
                     />
                   </div>
@@ -1372,27 +1564,45 @@ export const SemanasPage: React.FC = () => {
                   borderTop: '1px solid #e2e8f0',
                   borderRadius: '0 0 16px 16px',
                   display: 'flex',
-                  justifyContent: 'flex-end',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
                   gap: '10px',
                 }}
               >
-                <button type="button" className="btn btn-outline" onClick={() => setModalGenerar52(false)}>
-                  Cancelar
-                </button>
                 <button
-                  type="submit"
-                  className="btn"
-                  disabled={generar52Mutation.isPending}
-                  style={{
-                    background: 'linear-gradient(135deg, #7c3aed, #6d28d9)',
-                    color: '#ffffff',
-                    fontWeight: 800,
-                    border: 'none',
+                  type="button"
+                  id="btnCompletar52"
+                  onClick={() => {
+                    setModalGenerar52(false);
+                    handleCompletar52();
                   }}
+                  disabled={completar52Mutation.isPending}
+                  className="btn btn-outline"
+                  style={{ borderColor: '#0284c7', color: '#0369a1', fontWeight: 700, fontSize: '12px' }}
                 >
-                  <i className="fa-solid fa-wand-magic-sparkles"></i>{' '}
-                  {generar52Mutation.isPending ? 'Planificando...' : 'Generar las 52 Semanas'}
+                  <i className={completar52Mutation.isPending ? 'fa-solid fa-spinner fa-spin' : 'fa-solid fa-calendar-check'}></i>{' '}
+                  {completar52Mutation.isPending ? 'Completando...' : 'Solo Completar Faltantes'}
                 </button>
+                <div style={{ display: 'flex', gap: '10px' }}>
+                  <button type="button" className="btn btn-outline" onClick={() => setModalGenerar52(false)}>
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn"
+                    disabled={generar52Mutation.isPending}
+                    style={{
+                      background: 'linear-gradient(135deg, #7c3aed, #6d28d9)',
+                      color: '#ffffff',
+                      fontWeight: 800,
+                      border: 'none',
+                    }}
+                  >
+                    <i className="fa-solid fa-wand-magic-sparkles"></i>{' '}
+                    {generar52Mutation.isPending ? 'Planificando...' : 'Generar las 52 Semanas'}
+                  </button>
+                </div>
               </div>
             </form>
           </div>
@@ -1882,7 +2092,7 @@ export const SemanasPage: React.FC = () => {
                     >
                       {fincasSinPagar.map((f: any, idx: number) => {
                         const nom = f.fincaNombre || f.FincaNombre || 'Finca';
-                        const prop = f.propietario || f.Propietario || '';
+                        const prop = f.propietarioNombre || f.propietario || f.Propietario || '';
                         const lts = Number(f.totalLitros || f.TotalLitros || 0).toLocaleString('es-VE');
                         const neto = Number(f.totalNetoBs || f.TotalNetoBs || 0).toLocaleString('es-VE', {
                           minimumFractionDigits: 2,
@@ -2285,6 +2495,395 @@ export const SemanasPage: React.FC = () => {
           </div>
         </div>
       )}
+      {/* MODAL 7: CONFIGURAR LÍMITE DE SEMANAS OPERATIVAS ABIERTAS (NATIVE <dialog> TOP-LAYER) */}
+      <dialog
+        ref={dialogLimiteRef}
+        className="tzl-modal-dialog"
+        aria-labelledby="titulo-limite-semanas"
+        {...({ closedby: 'any' } as any)}
+      >
+        {(() => {
+          const draftNum = parseInt(limiteAbiertasDraft, 10) || 0;
+          const esIlimitado = draftNum === 0;
+          const pctUso = esIlimitado ? 0 : Math.min(100, Math.round((totalAbiertasActuales / Math.max(1, draftNum)) * 100));
+          const excedeActual = !esIlimitado && draftNum < totalAbiertasActuales;
+          return (
+            <div
+              style={{
+                borderRadius: '20px',
+                overflow: 'hidden',
+                background: 'var(--t-surface, #ffffff)',
+                border: '1px solid var(--t-border, #e2e8f0)',
+              }}
+            >
+              {/* Cabecera Ejecutiva Carbono (1:1 con estilo Timelapse TrazaLac) */}
+              <div
+                style={{
+                  background: 'linear-gradient(135deg, #0b1120 0%, #142033 100%)',
+                  padding: '20px 22px 18px',
+                  position: 'relative',
+                  borderBottom: '1px solid rgba(148, 163, 184, 0.16)',
+                }}
+              >
+                <div style={{ position: 'absolute', top: 0, left: 0, right: 0, display: 'flex', height: '3.5px' }}>
+                  <div style={{ flex: 7, background: '#10b981' }} />
+                  <div style={{ flex: 3, background: '#f59e0b' }} />
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '12px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                    <div
+                      style={{
+                        width: '42px',
+                        height: '42px',
+                        borderRadius: '13px',
+                        background: 'rgba(16, 185, 129, 0.16)',
+                        border: '1px solid rgba(16, 185, 129, 0.4)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <i className="fa-solid fa-sliders" style={{ color: '#34d399', fontSize: '17px' }}></i>
+                    </div>
+                    <div>
+                      <h1
+                        id="titulo-limite-semanas"
+                        style={{ margin: 0, fontSize: '17px', fontWeight: 800, color: '#f8fafc', letterSpacing: '-0.01em' }}
+                      >
+                        Límite de Semanas Abiertas
+                      </h1>
+                      <p style={{ margin: '3px 0 0', fontSize: '12px', color: '#94a3b8' }}>
+                        Controla cuántas semanas operativas pueden operar en paralelo
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    aria-label="Cerrar"
+                    onClick={() => setModalLimiteAbiertas(false)}
+                    style={{
+                      width: '32px',
+                      height: '32px',
+                      borderRadius: '10px',
+                      border: '1px solid rgba(148, 163, 184, 0.25)',
+                      background: 'rgba(255, 255, 255, 0.06)',
+                      color: '#cbd5e1',
+                      cursor: 'pointer',
+                      fontSize: '17px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0,
+                    }}
+                  >
+                    ×
+                  </button>
+                </div>
+
+                {/* Strip en vivo: Uso actual vs Límite elegido */}
+                <div
+                  style={{
+                    marginTop: '14px',
+                    padding: '10px 14px',
+                    borderRadius: '12px',
+                    background: 'rgba(255, 255, 255, 0.05)',
+                    border: '1px solid rgba(148, 163, 184, 0.16)',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '12px' }}>
+                    <span style={{ color: '#cbd5e1', fontWeight: 600 }}>
+                      <span
+                        style={{
+                          display: 'inline-block',
+                          width: '7px',
+                          height: '7px',
+                          borderRadius: '50%',
+                          background: excedeActual ? '#f59e0b' : '#10b981',
+                          marginRight: '7px',
+                        }}
+                      />
+                      Abiertas hoy: <strong style={{ color: '#ffffff' }}>{totalAbiertasActuales}</strong>
+                    </span>
+                    <span style={{ fontWeight: 800, color: esIlimitado ? '#38bdf8' : '#34d399', fontSize: '12.5px' }}>
+                      {esIlimitado ? '∞ Sin límite' : `Nuevo límite: ${draftNum} ${draftNum === 1 ? 'semana' : 'semanas'}`}
+                    </span>
+                  </div>
+                  {!esIlimitado && (
+                    <div
+                      style={{
+                        marginTop: '8px',
+                        height: '5px',
+                        borderRadius: '99px',
+                        background: 'rgba(148, 163, 184, 0.2)',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: `${pctUso}%`,
+                          height: '100%',
+                          borderRadius: '99px',
+                          background: excedeActual ? '#f59e0b' : '#10b981',
+                          transition: 'width 0.2s ease',
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Cuerpo Principal */}
+              <div style={{ padding: '20px 22px 18px' }}>
+                <div
+                  style={{
+                    fontSize: '11px',
+                    fontWeight: 800,
+                    color: 'var(--t-text-muted, #64748b)',
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.07em',
+                    marginBottom: '10px',
+                  }}
+                >
+                  Selección rápida (1 clic)
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '10px', marginBottom: '16px' }}>
+                  {[
+                    { val: '1', label: '1', sub: 'Estricto' },
+                    { val: '2', label: '2', sub: 'Semanas' },
+                    { val: '3', label: '3', sub: 'Sugerido' },
+                    { val: '4', label: '4', sub: 'Semanas' },
+                    { val: '5', label: '5', sub: 'Semanas' },
+                    { val: '6', label: '6', sub: 'Semanas' },
+                    { val: '10', label: '10', sub: 'Semanas' },
+                    { val: '0', label: '∞', sub: 'Sin límite' },
+                  ].map((opt) => {
+                    const selected = limiteAbiertasDraft === opt.val;
+                    return (
+                      <button
+                        key={opt.val}
+                        type="button"
+                        onClick={() => setLimiteAbiertasDraft(opt.val)}
+                        style={{
+                          position: 'relative',
+                          padding: '12px 6px',
+                          borderRadius: '13px',
+                          border: selected ? '2px solid #10b981' : '1px solid var(--t-border, #e2e8f0)',
+                          background: selected ? 'rgba(16, 185, 129, 0.11)' : 'var(--t-bg, #f8fafc)',
+                          color: selected ? '#059669' : 'var(--t-text, #0f172a)',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: '2px',
+                          boxShadow: selected ? '0 4px 14px rgba(16, 185, 129, 0.18)' : '0 1px 2px rgba(15, 23, 42, 0.04)',
+                          transition: 'all 0.15s ease',
+                        }}
+                      >
+                        {selected && (
+                          <span
+                            style={{
+                              position: 'absolute',
+                              top: '5px',
+                              right: '6px',
+                              width: '15px',
+                              height: '15px',
+                              borderRadius: '50%',
+                              background: '#10b981',
+                              color: '#ffffff',
+                              fontSize: '9px',
+                              fontWeight: 900,
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                            }}
+                          >
+                            ✓
+                          </span>
+                        )}
+                        <span style={{ fontSize: '20px', fontWeight: 900, lineHeight: 1.1 }}>{opt.label}</span>
+                        <span
+                          style={{
+                            fontSize: '10.5px',
+                            fontWeight: 700,
+                            color: selected ? '#059669' : 'var(--t-text-muted, #64748b)',
+                          }}
+                        >
+                          {opt.sub}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Ajuste manual inline */}
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '12px',
+                    padding: '10px 14px',
+                    borderRadius: '12px',
+                    background: 'var(--t-bg, #f8fafc)',
+                    border: '1px solid var(--t-border, #e2e8f0)',
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--t-text, #0f172a)' }}>
+                      Valor personalizado
+                    </div>
+                    <div style={{ fontSize: '11px', color: 'var(--t-text-muted, #64748b)' }}>
+                      Escribe cualquier número entre 1 y 52 (0 = ilimitado)
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      aria-label="Disminuir límite"
+                      onClick={() => {
+                        const n = Math.max(0, (parseInt(limiteAbiertasDraft, 10) || 0) - 1);
+                        setLimiteAbiertasDraft(String(n));
+                      }}
+                      style={{
+                        width: '32px',
+                        height: '32px',
+                        borderRadius: '9px',
+                        border: '1px solid var(--t-border, #cbd5e1)',
+                        background: 'var(--t-surface, #ffffff)',
+                        color: 'var(--t-text, #0f172a)',
+                        fontSize: '16px',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      −
+                    </button>
+                    <input
+                      type="number"
+                      min={0}
+                      max={52}
+                      value={limiteAbiertasDraft}
+                      onChange={(e) => {
+                        const clean = e.target.value.replace(/\D/g, '');
+                        const clamped = clean === '' ? '0' : String(Math.min(52, parseInt(clean, 10)));
+                        setLimiteAbiertasDraft(clamped);
+                      }}
+                      style={{
+                        width: '54px',
+                        height: '32px',
+                        textAlign: 'center',
+                        fontWeight: 900,
+                        fontSize: '14px',
+                        borderRadius: '9px',
+                        border: '1.5px solid #10b981',
+                        background: 'var(--t-surface, #ffffff)',
+                        color: 'var(--t-text, #0f172a)',
+                      }}
+                    />
+                    <button
+                      type="button"
+                      aria-label="Aumentar límite"
+                      onClick={() => {
+                        const n = Math.min(52, (parseInt(limiteAbiertasDraft, 10) || 0) + 1);
+                        setLimiteAbiertasDraft(String(n));
+                      }}
+                      style={{
+                        width: '32px',
+                        height: '32px',
+                        borderRadius: '9px',
+                        border: '1px solid var(--t-border, #cbd5e1)',
+                        background: 'var(--t-surface, #ffffff)',
+                        color: 'var(--t-text, #0f172a)',
+                        fontSize: '16px',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+
+                {excedeActual && (
+                  <div
+                    style={{
+                      marginTop: '12px',
+                      padding: '10px 12px',
+                      borderRadius: '10px',
+                      background: 'rgba(245, 158, 11, 0.12)',
+                      border: '1px solid rgba(245, 158, 11, 0.35)',
+                      color: '#b45309',
+                      fontSize: '11.5px',
+                      fontWeight: 600,
+                      lineHeight: 1.45,
+                    }}
+                  >
+                    <i className="fa-solid fa-circle-info" style={{ marginRight: '6px' }}></i>
+                    Las {totalAbiertasActuales} semanas ya abiertas seguirán operando, pero no podrás abrir nuevas hasta bajar de {draftNum}.
+                  </div>
+                )}
+              </div>
+
+              {/* Footer */}
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'flex-end',
+                  gap: '10px',
+                  padding: '14px 22px',
+                  background: 'var(--t-bg, #f8fafc)',
+                  borderTop: '1px solid var(--t-border, #e2e8f0)',
+                }}
+              >
+                <button
+                  type="button"
+                  className="btn"
+                  autoFocus
+                  onClick={() => setModalLimiteAbiertas(false)}
+                  style={{
+                    background: 'var(--t-surface, #ffffff)',
+                    color: 'var(--t-text, #334155)',
+                    border: '1px solid var(--t-border, #cbd5e1)',
+                    fontWeight: 700,
+                    padding: '9px 18px',
+                    borderRadius: '10px',
+                    cursor: 'pointer',
+                  }}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={guardarLimiteMutation.isPending}
+                  onClick={() => guardarLimiteMutation.mutate(limiteAbiertasDraft)}
+                  style={{
+                    background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+                    color: '#ffffff',
+                    border: 'none',
+                    fontWeight: 800,
+                    padding: '9px 20px',
+                    borderRadius: '10px',
+                    boxShadow: '0 6px 16px rgba(16, 185, 129, 0.28)',
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '7px',
+                  }}
+                >
+                  <i className="fa-solid fa-check"></i>
+                  {guardarLimiteMutation.isPending ? 'Guardando...' : 'Guardar Límite'}
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+      </dialog>
     </section>
   );
 };

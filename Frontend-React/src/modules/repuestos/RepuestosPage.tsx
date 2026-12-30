@@ -1,3 +1,4 @@
+import { getHoyLocalYMD } from '@/utils/fechaLocal';
 import React, { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -6,6 +7,7 @@ import { DataTable, type ColumnDef } from '@/components/common/DataTable';
 import { SearchableSelect, type SelectOption } from '@/components/common/SearchableSelect';
 import { confirmDeleteOrDeactivate } from '@/lib/sweetalert';
 import { CamionSelect } from '@/components/selectors';
+import { useModulePermissions } from '@/hooks/useModulePermissions';
 import type {
   RepuestoDto,
   GuardarRepuestoDto,
@@ -15,9 +17,13 @@ import type {
 
 export const RepuestosPage: React.FC = () => {
   const queryClient = useQueryClient();
+  const { canCreate, canEdit, canDelete } = useModulePermissions('REPUESTOS');
 
   const [activeTab, setActiveTab] = useState<'catalogo' | 'movimientos'>('catalogo');
   const [filtroCategoria, setFiltroCategoria] = useState<string>('');
+  const [soloStockBajo, setSoloStockBajo] = useState<boolean>(false);
+  const [filtroTipoMov, setFiltroTipoMov] = useState<string>('');
+  const [filtroCamionMov, setFiltroCamionMov] = useState<number | undefined>(undefined);
   const [modalRepuesto, setModalRepuesto] = useState(false);
   const [modoEdicionId, setModoEdicionId] = useState<number | null>(null);
   const [modalMovimiento, setModalMovimiento] = useState(false);
@@ -26,11 +32,11 @@ export const RepuestosPage: React.FC = () => {
   const initialFormRepuesto: GuardarRepuestoDto = {
     codigo: '',
     nombre: '',
-    categoria: 'FILTROS',
+    categoria: 'LUBRICANTES',
     stockActual: 0,
     stockMinimo: 2,
     costoUnitarioUSD: 0,
-    ubicacionAlmacen: 'ESTANTE A-1',
+    ubicacionAlmacen: '',
     activo: true,
   };
   const [formRepuesto, setFormRepuesto] = useState<GuardarRepuestoDto>(initialFormRepuesto);
@@ -42,7 +48,7 @@ export const RepuestosPage: React.FC = () => {
     cantidad: 1,
     costoUnitarioUSD: 0,
     camionId: undefined,
-    fecha: new Date().toISOString().split('T')[0],
+    fecha: getHoyLocalYMD(),
     observaciones: '',
   };
   const [formMovimiento, setFormMovimiento] = useState<RegistrarMovimientoRepuestoDto>(initialFormMovimiento);
@@ -72,8 +78,8 @@ export const RepuestosPage: React.FC = () => {
     () =>
       repuestos.map((r) => ({
         value: r.id,
-        label: `${r.codigo} - ${r.nombre}`,
-        subLabel: `Categoría: ${r.categoria} | Ubicación: ${r.ubicacionAlmacen || 'Almacén'}`,
+        label: r.nombre,
+        subLabel: `Categoría: ${r.categoria}`,
         badge: `Stock: ${r.stockActual}`,
       })),
     [repuestos]
@@ -158,34 +164,35 @@ export const RepuestosPage: React.FC = () => {
   const stockCriticoCount = repuestos.filter((r) => r.stockActual <= r.stockMinimo).length;
   const valorizadoAlmacenUSD = repuestos.reduce((acc, r) => acc + (r.stockActual * (r.costoUnitarioUSD || 0)), 0);
 
+  const repuestosFiltrados = useMemo(
+    () => (soloStockBajo ? repuestos.filter((r) => r.stockActual <= r.stockMinimo) : repuestos),
+    [repuestos, soloStockBajo]
+  );
+
+  const movimientosFiltrados = useMemo(
+    () =>
+      movimientos.filter((m) => {
+        if (filtroTipoMov && String(m.tipoMovimiento || '').toUpperCase() !== filtroTipoMov) return false;
+        if (filtroCamionMov && Number(m.camionId || 0) !== filtroCamionMov) return false;
+        return true;
+      }),
+    [movimientos, filtroTipoMov, filtroCamionMov]
+  );
+
   const columnsCatalogo: ColumnDef<RepuestoDto>[] = [
     {
-      header: 'CÓDIGO',
-      accessorKey: 'codigo',
-      sortable: true,
-      width: '130px',
-      cell: (row) => (
-        <span style={{ fontWeight: 800, fontFamily: 'monospace', color: '#2563eb' }}>
-          {row.codigo}
-        </span>
-      ),
-    },
-    {
-      header: 'NOMBRE / CATEGORÍA',
+      header: 'REPUESTO',
       accessorKey: 'nombre',
       sortable: true,
       cell: (row) => (
-        <div>
-          <div style={{ fontWeight: 800, color: '#0f172a' }}>{row.nombre}</div>
-          <span style={{ fontSize: '11px', color: '#64748b' }}>{row.categoria}</span>
-        </div>
+        <div style={{ fontWeight: 800, color: '#0f172a' }}>{row.nombre}</div>
       ),
     },
     {
       header: 'CATEGORÍA',
       accessorKey: 'categoria',
       sortable: true,
-      width: '140px',
+      width: '150px',
       cell: (row) => (
         <span className="badge" style={{ background: '#eff6ff', color: '#1d4ed8', border: '1px solid #bfdbfe', fontWeight: 800 }}>
           {row.categoria}
@@ -232,37 +239,36 @@ export const RepuestosPage: React.FC = () => {
       ),
     },
     {
-      header: 'UBICACIÓN',
-      accessorKey: 'ubicacionAlmacen',
-      cell: (row) => <span style={{ color: '#475569', fontSize: '12px' }}>{row.ubicacionAlmacen || 'Almacén Central'}</span>,
-    },
-    {
       header: 'ACCIONES',
       width: '90px',
       cell: (row) => (
         <div style={{ display: 'flex', gap: '6px', justifyContent: 'center' }}>
-          <button
-            type="button"
-            className="btn btn-sm btn-outline"
-            onClick={() => abrirModalEditarRepuesto(row)}
-            title="Editar repuesto"
-            style={{ height: '30px', width: '30px', padding: 0, borderRadius: '6px' }}
-          >
-            <i className="fa-solid fa-pen-to-square" style={{ fontSize: '11px' }}></i>
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm btn-outline"
-            onClick={async () => {
-              if (await confirmDeleteOrDeactivate('Eliminar el repuesto', row.nombre)) {
-                mutationEliminarRepuesto.mutate(row.id);
-              }
-            }}
-            title="Eliminar"
-            style={{ height: '30px', width: '30px', padding: 0, borderRadius: '6px', color: '#ef4444', borderColor: '#fca5a5' }}
-          >
-            <i className="fa-solid fa-trash-can" style={{ fontSize: '11px' }}></i>
-          </button>
+          {canEdit && (
+            <button
+              type="button"
+              className="btn btn-sm btn-outline"
+              onClick={() => abrirModalEditarRepuesto(row)}
+              title="Editar repuesto"
+              style={{ height: '30px', width: '30px', padding: 0, borderRadius: '6px' }}
+            >
+              <i className="fa-solid fa-pen-to-square" style={{ fontSize: '11px' }}></i>
+            </button>
+          )}
+          {canDelete && (
+            <button
+              type="button"
+              className="btn btn-sm btn-outline"
+              onClick={async () => {
+                if (await confirmDeleteOrDeactivate('Eliminar el repuesto', row.nombre)) {
+                  mutationEliminarRepuesto.mutate(row.id);
+                }
+              }}
+              title="Eliminar"
+              style={{ height: '30px', width: '30px', padding: 0, borderRadius: '6px', color: '#ef4444', borderColor: '#fca5a5' }}
+            >
+              <i className="fa-solid fa-trash-can" style={{ fontSize: '11px' }}></i>
+            </button>
+          )}
         </div>
       ),
     },
@@ -286,19 +292,26 @@ export const RepuestosPage: React.FC = () => {
       sortable: true,
       width: '140px',
       cell: (row) => {
-        const esEntrada = row.tipoMovimiento === 'ENTRADA_COMPRA';
+        const tipo = String(row.tipoMovimiento || '').toUpperCase();
+        const esEntrada = tipo === 'ENTRADA_COMPRA';
+        const esAjuste = tipo.includes('AJUSTE');
+        const bg = esEntrada ? '#ecfdf5' : esAjuste ? '#eff6ff' : '#fef2f2';
+        const color = esEntrada ? '#059669' : esAjuste ? '#1d4ed8' : '#dc2626';
+        const border = esEntrada ? '#a7f3d0' : esAjuste ? '#bfdbfe' : '#fecaca';
+        const icon = esEntrada ? 'fa-arrow-down' : esAjuste ? 'fa-sliders' : 'fa-arrow-up';
+        const label = esEntrada ? 'Compra / Ingreso' : esAjuste ? 'Ajuste de Inventario' : 'Salida a Camión';
         return (
           <span
             className="badge"
             style={{
-              background: esEntrada ? '#ecfdf5' : '#fef2f2',
-              color: esEntrada ? '#059669' : '#dc2626',
-              border: `1px solid ${esEntrada ? '#a7f3d0' : '#fecaca'}`,
+              background: bg,
+              color,
+              border: `1px solid ${border}`,
               fontWeight: 800,
             }}
           >
-            <i className={`fa-solid ${esEntrada ? 'fa-arrow-down' : 'fa-arrow-up'}`} style={{ marginRight: '4px' }}></i>
-            {esEntrada ? 'Compra / Ingreso' : 'Salida a Camión'}
+            <i className={`fa-solid ${icon}`} style={{ marginRight: '4px' }}></i>
+            {label}
           </span>
         );
       },
@@ -307,10 +320,7 @@ export const RepuestosPage: React.FC = () => {
       header: 'REPUESTO',
       accessorKey: 'repuestoNombre',
       cell: (row) => (
-        <div>
           <div style={{ fontWeight: 800, color: '#0f172a' }}>{row.repuestoNombre}</div>
-          <span style={{ fontSize: '11px', color: '#64748b', fontFamily: 'monospace' }}>{row.repuestoCodigo}</span>
-        </div>
       ),
     },
     {
@@ -360,48 +370,59 @@ export const RepuestosPage: React.FC = () => {
 
   return (
     <section id="tab-repuestos" className="tab-content" style={{ display: 'block' }}>
-      {/* CABECERA VISTA */}
-      <div className="view-header">
+      {/* CABECERA COMPACTA */}
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
         <div>
-          <h1 className="view-title">
-            <i className="fa-solid fa-boxes-stacked" style={{ color: '#10b981', marginRight: '10px' }}></i>
+          <h1 className="text-lg font-extrabold text-slate-900 flex items-center gap-2 m-0">
+            <i className="fa-solid fa-boxes-stacked text-emerald-600"></i>
             Inventario de Repuestos y Almacén
           </h1>
-          <p className="view-subtitle">
-            Control de existencias, alerta de stock crítico y suministro de piezas para el mantenimiento de camiones
+          <p className="text-xs text-slate-500 mt-0.5 mb-0">
+            Control de existencias, alertas de stock mínimo y kárdex de salidas a la flota.
           </p>
         </div>
-        <div className="view-actions" style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            className="btn btn-outline"
-            onClick={() => abrirModalMovimientoConTipo('SALIDA_MANTENIMIENTO')}
-            style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#dc2626', borderColor: '#fca5a5', background: '#fef2f2' }}
-          >
-            <i className="fa-solid fa-arrow-up-from-bracket"></i> Salida a Camión
-          </button>
-          <button
-            type="button"
-            className="btn btn-outline"
-            onClick={() => abrirModalMovimientoConTipo('ENTRADA_COMPRA')}
-            style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#059669', borderColor: '#86efac', background: '#f0fdf4' }}
-          >
-            <i className="fa-solid fa-cart-plus"></i> Entrada / Compra
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={abrirModalCrearRepuesto}
-            style={{ display: 'flex', alignItems: 'center', gap: '8px', background: '#10b981', borderColor: '#10b981' }}
-          >
-            <i className="fa-solid fa-plus"></i> Nuevo Repuesto
-          </button>
+        <div className="flex items-center gap-2 flex-wrap">
+          {canCreate && (
+            <button
+              type="button"
+              onClick={() => abrirModalMovimientoConTipo('SALIDA_MANTENIMIENTO')}
+              className="h-9 px-3.5 rounded-lg border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <i className="fa-solid fa-arrow-up-from-bracket"></i> Salida a Camión
+            </button>
+          )}
+          {canCreate && (
+            <button
+              type="button"
+              onClick={() => abrirModalMovimientoConTipo('ENTRADA_COMPRA')}
+              className="h-9 px-3.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <i className="fa-solid fa-cart-plus"></i> Entrada / Compra
+            </button>
+          )}
+          {canCreate && (
+            <button
+              type="button"
+              onClick={abrirModalCrearRepuesto}
+              className="h-9 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-xs inline-flex items-center gap-1.5 cursor-pointer border-0"
+            >
+              <i className="fa-solid fa-plus"></i> Nuevo Repuesto
+            </button>
+          )}
         </div>
       </div>
 
-      {/* KPIS DE STOCK */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px', marginBottom: '22px' }}>
-        <div className="kpi-card glass-emerald">
+      {/* KPIS DE STOCK (CLICABLES) */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 mb-5">
+        <div
+          onClick={() => {
+            setActiveTab('catalogo');
+            setSoloStockBajo(false);
+          }}
+          role="button"
+          tabIndex={0}
+          className={`kpi-card glass-emerald cursor-pointer transition-all ${activeTab === 'catalogo' && !soloStockBajo ? 'ring-2 ring-emerald-500' : ''}`}
+        >
           <div className="kpi-icon-wrap">
             <i className="fa-solid fa-boxes-packing"></i>
           </div>
@@ -412,7 +433,15 @@ export const RepuestosPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="kpi-card glass-amber">
+        <div
+          onClick={() => {
+            setActiveTab('catalogo');
+            setSoloStockBajo((prev) => !prev);
+          }}
+          role="button"
+          tabIndex={0}
+          className={`kpi-card glass-amber cursor-pointer transition-all ${soloStockBajo ? 'ring-2 ring-amber-500' : ''}`}
+        >
           <div className="kpi-icon-wrap">
             <i className="fa-solid fa-triangle-exclamation"></i>
           </div>
@@ -422,7 +451,7 @@ export const RepuestosPage: React.FC = () => {
               {stockCriticoCount}
             </div>
             <span className="kpi-foot" style={{ color: stockCriticoCount > 0 ? '#b45309' : '#059669', fontWeight: 700 }}>
-              {stockCriticoCount > 0 ? 'Requieren reposición' : 'Existencias saludables'}
+              {stockCriticoCount > 0 ? 'Clic para filtrar reposición' : 'Existencias saludables'}
             </span>
           </div>
         </div>
@@ -440,50 +469,50 @@ export const RepuestosPage: React.FC = () => {
       </div>
 
       {/* SUB-PESTAÑAS */}
-      <div style={{ display: 'flex', gap: '8px', marginBottom: '16px', borderBottom: '2px solid #e2e8f0', paddingBottom: '2px' }}>
+      <div className="flex flex-wrap gap-1.5 mb-4 border-b-2 border-slate-200 pb-0.5">
         <button
           type="button"
           onClick={() => setActiveTab('catalogo')}
           style={{
             border: 'none',
-            borderBottom: activeTab === 'catalogo' ? '3px solid #10b981' : 'none',
+            borderBottom: activeTab === 'catalogo' ? '3px solid #10b981' : '3px solid transparent',
             background: 'transparent',
             fontWeight: 800,
-            fontSize: '13.5px',
-            color: activeTab === 'catalogo' ? '#10b981' : '#64748b',
-            padding: '8px 16px',
+            fontSize: '13px',
+            color: activeTab === 'catalogo' ? '#059669' : '#64748b',
+            padding: '8px 14px',
             cursor: 'pointer',
             display: 'inline-flex',
             alignItems: 'center',
-            gap: '8px',
+            gap: '7px',
           }}
         >
-          <i className="fa-solid fa-list-check"></i> Catálogo y Stock Actual ({repuestos.length})
+          <i className="fa-solid fa-list-check"></i> Catálogo y Stock ({repuestosFiltrados.length})
         </button>
         <button
           type="button"
           onClick={() => setActiveTab('movimientos')}
           style={{
             border: 'none',
-            borderBottom: activeTab === 'movimientos' ? '3px solid #10b981' : 'none',
+            borderBottom: activeTab === 'movimientos' ? '3px solid #10b981' : '3px solid transparent',
             background: 'transparent',
             fontWeight: 800,
-            fontSize: '13.5px',
-            color: activeTab === 'movimientos' ? '#10b981' : '#64748b',
-            padding: '8px 16px',
+            fontSize: '13px',
+            color: activeTab === 'movimientos' ? '#059669' : '#64748b',
+            padding: '8px 14px',
             cursor: 'pointer',
             display: 'inline-flex',
             alignItems: 'center',
-            gap: '8px',
+            gap: '7px',
           }}
         >
-          <i className="fa-solid fa-clock-rotate-left"></i> Historial de Movimientos (Kárdex) ({movimientos.length})
+          <i className="fa-solid fa-clock-rotate-left"></i> Historial / Kárdex ({movimientosFiltrados.length})
         </button>
       </div>
 
       {activeTab === 'catalogo' ? (
         <DataTable
-          data={repuestos}
+          data={repuestosFiltrados}
           columns={columnsCatalogo}
           isLoading={loadingRepuestos}
           searchPlaceholder="Buscar repuesto por código, nombre o ubicación..."
@@ -497,21 +526,45 @@ export const RepuestosPage: React.FC = () => {
             )
           }
           actions={
-            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-              <div style={{ minWidth: '220px' }}>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSoloStockBajo((p) => !p)}
+                className={`h-9 px-3 rounded-lg border text-xs font-extrabold cursor-pointer transition-all ${
+                  soloStockBajo
+                    ? 'bg-amber-600 text-white border-amber-600'
+                    : 'bg-white text-amber-700 border-amber-300 hover:bg-amber-50'
+                }`}
+              >
+                <i className="fa-solid fa-triangle-exclamation mr-1"></i>
+                Stock Bajo ({stockCriticoCount})
+              </button>
+              <div className="min-w-[200px]">
                 <SearchableSelect
-                  options={[{ value: '', label: '-- Todas las Categorías --' }, ...categoriaOptions]}
+                  options={[{ value: '', label: 'Todas las Categorías' }, ...categoriaOptions]}
                   value={filtroCategoria}
                   onChange={(val) => setFiltroCategoria(String(val || ''))}
-                  placeholder="-- Todas las Categorías --"
+                  placeholder="Todas las Categorías"
                   allowClear={true}
                 />
               </div>
+              {(filtroCategoria || soloStockBajo) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFiltroCategoria('');
+                    setSoloStockBajo(false);
+                  }}
+                  className="h-9 px-3 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-600 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <i className="fa-solid fa-filter-circle-xmark"></i> Limpiar
+                </button>
+              )}
               <button
                 type="button"
                 className="btn btn-outline"
                 onClick={() => refetchRepuestos()}
-                style={{ height: '38px', padding: '0 12px' }}
+                style={{ height: '36px', padding: '0 12px' }}
                 title="Refrescar"
               >
                 <i className="fa-solid fa-arrows-rotate"></i>
@@ -521,7 +574,7 @@ export const RepuestosPage: React.FC = () => {
         />
       ) : (
         <DataTable
-          data={movimientos}
+          data={movimientosFiltrados}
           columns={columnsMovimientos}
           isLoading={loadingMovimientos}
           searchPlaceholder="Buscar por repuesto, código, camión u observaciones..."
@@ -533,6 +586,43 @@ export const RepuestosPage: React.FC = () => {
               (row.camionPlaca && row.camionPlaca.toLowerCase().includes(term)) ||
               (row.observaciones && row.observaciones.toLowerCase().includes(term))
             )
+          }
+          actions={
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="min-w-[180px]">
+                <SearchableSelect
+                  options={[
+                    { value: '', label: 'Todos los Movimientos' },
+                    { value: 'ENTRADA_COMPRA', label: 'Entrada / Compra' },
+                    { value: 'SALIDA_MANTENIMIENTO', label: 'Salida a Camión' },
+                    { value: 'AJUSTE', label: 'Ajuste de Inventario' },
+                  ]}
+                  value={filtroTipoMov}
+                  onChange={(val) => setFiltroTipoMov(String(val || ''))}
+                  placeholder="Todos los Movimientos"
+                  allowClear={true}
+                />
+              </div>
+              <div className="min-w-[200px]">
+                <CamionSelect
+                  value={filtroCamionMov}
+                  onChange={(id) => setFiltroCamionMov(id || undefined)}
+                  placeholder="Filtrar por camión..."
+                />
+              </div>
+              {(filtroTipoMov || filtroCamionMov) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFiltroTipoMov('');
+                    setFiltroCamionMov(undefined);
+                  }}
+                  className="h-9 px-3 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-600 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <i className="fa-solid fa-filter-circle-xmark"></i> Limpiar
+                </button>
+              )}
+            </div>
           }
         />
       )}
@@ -552,36 +642,26 @@ export const RepuestosPage: React.FC = () => {
             padding: '20px',
           }}
         >
-          <div
-            className="content-card"
-            style={{
-              width: '100%',
-              maxWidth: '540px',
-              background: '#ffffff',
-              borderRadius: '16px',
-              padding: 0,
-              overflow: 'hidden',
-              boxShadow: '0 20px 25px -5px rgba(0,0,0,0.2)',
-            }}
-          >
-            <div
-              style={{
-                padding: '16px 20px',
-                background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
-                color: '#ffffff',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-              }}
-            >
-              <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <i className="fa-solid fa-boxes-stacked"></i>
-                {modoEdicionId ? 'Editar Repuesto' : 'Nuevo Repuesto'}
-              </h3>
+          <div className="w-full max-w-[540px] bg-white rounded-2xl shadow-2xl border border-slate-200 max-h-[90vh] flex flex-col">
+            <div className="bg-gradient-to-r from-slate-900 to-slate-800 px-5 py-4 text-white flex items-center justify-between rounded-t-2xl shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 flex items-center justify-center text-base shrink-0">
+                  <i className="fa-solid fa-boxes-stacked"></i>
+                </div>
+                <div>
+                  <h3 className="m-0 text-base font-extrabold text-white">
+                    {modoEdicionId ? 'Editar Repuesto' : 'Nuevo Repuesto'}
+                  </h3>
+                  <p className="m-0 text-xs text-slate-300">
+                    Catálogo de piezas, lubricantes y umbrales de stock mínimo
+                  </p>
+                </div>
+              </div>
               <button
                 type="button"
                 onClick={cerrarModalRepuesto}
-                style={{ background: 'transparent', border: 'none', color: '#ffffff', fontSize: '16px', cursor: 'pointer' }}
+                className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white border-0 flex items-center justify-center text-base cursor-pointer"
+                aria-label="Cerrar"
               >
                 <i className="fa-solid fa-xmark"></i>
               </button>
@@ -590,27 +670,36 @@ export const RepuestosPage: React.FC = () => {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!formRepuesto.codigo || !formRepuesto.nombre) {
-                  toast.error('Complete código y nombre del repuesto');
+                if (!formRepuesto.nombre.trim()) {
+                  toast.error('Ingresa el nombre del repuesto o lubricante');
                   return;
                 }
-                mutationGuardarRepuesto.mutate(formRepuesto);
+                const prefijo = (formRepuesto.categoria || 'REP').slice(0, 3).toUpperCase();
+                const codigoAuto =
+                  formRepuesto.codigo?.trim() ||
+                  `${prefijo}-${String(Date.now()).slice(-5)}`;
+                mutationGuardarRepuesto.mutate({
+                  ...formRepuesto,
+                  codigo: codigoAuto,
+                  nombre: formRepuesto.nombre.trim(),
+                  ubicacionAlmacen: formRepuesto.ubicacionAlmacen || '',
+                });
               }}
-              style={{ padding: '20px' }}
+              className="flex flex-col flex-1 min-h-0"
             >
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px', marginBottom: '14px' }}>
+              <div className="p-5 overflow-y-auto space-y-4">
                 <div>
                   <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
-                    Código de Repuesto *
+                    Nombre del Repuesto / Lubricante *
                   </label>
                   <input
                     type="text"
                     className="form-input"
                     required
-                    placeholder="Ej: FIL-001"
-                    value={formRepuesto.codigo}
-                    onChange={(e) => setFormRepuesto({ ...formRepuesto, codigo: e.target.value.toUpperCase() })}
-                    style={{ height: '38px', fontWeight: 800, fontFamily: 'monospace' }}
+                    placeholder="Ej: Aceite 15W40, Filtro de Diésel, Caucho 295/80..."
+                    value={formRepuesto.nombre}
+                    onChange={(e) => setFormRepuesto({ ...formRepuesto, nombre: e.target.value })}
+                    style={{ height: '40px', fontWeight: 600 }}
                   />
                 </div>
 
@@ -626,99 +715,62 @@ export const RepuestosPage: React.FC = () => {
                     required
                   />
                 </div>
-              </div>
 
-              <div style={{ marginBottom: '14px' }}>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
-                  Nombre del Repuesto / Pieza *
-                </label>
-                <input
-                  type="text"
-                  className="form-input"
-                  required
-                  placeholder="Ej: Filtro de Aceite LF16015 Fleetguard"
-                  value={formRepuesto.nombre}
-                  onChange={(e) => setFormRepuesto({ ...formRepuesto, nombre: e.target.value })}
-                  style={{ height: '38px', fontWeight: 600 }}
-                />
-              </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '12px' }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
+                      {modoEdicionId ? 'Stock Actual' : 'Stock Inicial'}
+                    </label>
+                    <input
+                      type="number"
+                      className="form-input"
+                      value={formRepuesto.stockActual}
+                      onChange={(e) => setFormRepuesto({ ...formRepuesto, stockActual: Number(e.target.value) || 0 })}
+                      style={{ height: '40px', fontWeight: 800 }}
+                    />
+                  </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '12px', marginBottom: '14px' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
-                    {modoEdicionId ? 'Stock Actual' : 'Stock Inicial'}
-                  </label>
-                  <input
-                    type="number"
-                    className="form-input"
-                    value={formRepuesto.stockActual}
-                    onChange={(e) => setFormRepuesto({ ...formRepuesto, stockActual: Number(e.target.value) || 0 })}
-                    style={{ height: '38px', fontWeight: 800 }}
-                  />
-                </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
+                      Stock Mínimo
+                    </label>
+                    <input
+                      type="number"
+                      className="form-input"
+                      value={formRepuesto.stockMinimo}
+                      onChange={(e) => setFormRepuesto({ ...formRepuesto, stockMinimo: Number(e.target.value) || 0 })}
+                      style={{ height: '40px' }}
+                    />
+                  </div>
 
-                <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
-                    Stock Mínimo
-                  </label>
-                  <input
-                    type="number"
-                    className="form-input"
-                    value={formRepuesto.stockMinimo}
-                    onChange={(e) => setFormRepuesto({ ...formRepuesto, stockMinimo: Number(e.target.value) || 0 })}
-                    style={{ height: '38px' }}
-                  />
-                </div>
-
-                <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
-                    Costo USD ($)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    className="form-input"
-                    value={formRepuesto.costoUnitarioUSD}
-                    onChange={(e) => setFormRepuesto({ ...formRepuesto, costoUnitarioUSD: Number(e.target.value) || 0 })}
-                    style={{ height: '38px', fontWeight: 800, color: '#059669' }}
-                  />
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
+                      Costo USD ($)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      className="form-input"
+                      value={formRepuesto.costoUnitarioUSD}
+                      onChange={(e) => setFormRepuesto({ ...formRepuesto, costoUnitarioUSD: Number(e.target.value) || 0 })}
+                      style={{ height: '40px', fontWeight: 800, color: '#059669' }}
+                    />
+                  </div>
                 </div>
               </div>
 
-              <div style={{ marginBottom: '14px' }}>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
-                  Ubicación en Almacén
-                </label>
-                <input
-                  type="text"
-                  className="form-input"
-                  placeholder="Ej: Estante B-3, Pasillo Central"
-                  value={formRepuesto.ubicacionAlmacen}
-                  onChange={(e) => setFormRepuesto({ ...formRepuesto, ubicacionAlmacen: e.target.value })}
-                  style={{ height: '38px' }}
-                />
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '20px' }}>
+              <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 rounded-b-2xl flex justify-end gap-2.5 shrink-0">
                 <button
                   type="button"
-                  className="btn btn-outline"
                   onClick={cerrarModalRepuesto}
-                  style={{ height: '38px', padding: '0 16px' }}
+                  className="h-9 px-4 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="btn btn-primary"
                   disabled={mutationGuardarRepuesto.isPending}
-                  style={{
-                    height: '38px',
-                    padding: '0 20px',
-                    fontWeight: 700,
-                    background: '#10b981',
-                    border: 'none',
-                  }}
+                  className="h-9 px-5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 border-0 cursor-pointer disabled:opacity-60"
                 >
                   <i className="fa-solid fa-floppy-disk"></i>
                   {mutationGuardarRepuesto.isPending ? 'Guardando...' : modoEdicionId ? 'Actualizar' : 'Guardar Repuesto'}
@@ -744,36 +796,42 @@ export const RepuestosPage: React.FC = () => {
             padding: '20px',
           }}
         >
-          <div
-            className="content-card"
-            style={{
-              width: '100%',
-              maxWidth: '520px',
-              background: '#ffffff',
-              borderRadius: '16px',
-              padding: 0,
-              overflow: 'hidden',
-              boxShadow: '0 20px 25px -5px rgba(0,0,0,0.2)',
-            }}
-          >
+          <div className="w-full max-w-[520px] bg-white rounded-2xl shadow-2xl border border-slate-200 max-h-[90vh] flex flex-col">
             <div
-              style={{
-                padding: '16px 20px',
-                background: formMovimiento.tipoMovimiento === 'ENTRADA_COMPRA' ? 'linear-gradient(135deg, #059669, #047857)' : 'linear-gradient(135deg, #dc2626, #b91c1c)',
-                color: '#ffffff',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-              }}
+              className={`px-5 py-4 text-white flex items-center justify-between rounded-t-2xl shrink-0 bg-gradient-to-r ${
+                formMovimiento.tipoMovimiento === 'ENTRADA_COMPRA'
+                  ? 'from-emerald-950 to-slate-900'
+                  : 'from-rose-950 to-slate-900'
+              }`}
             >
-              <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <i className={`fa-solid ${formMovimiento.tipoMovimiento === 'ENTRADA_COMPRA' ? 'fa-cart-plus' : 'fa-arrow-up-from-bracket'}`}></i>
-                {formMovimiento.tipoMovimiento === 'ENTRADA_COMPRA' ? 'Registrar Entrada / Compra de Repuesto' : 'Registrar Salida de Repuesto a Camión'}
-              </h3>
+              <div className="flex items-center gap-3">
+                <div
+                  className={`w-10 h-10 rounded-xl border flex items-center justify-center text-base shrink-0 ${
+                    formMovimiento.tipoMovimiento === 'ENTRADA_COMPRA'
+                      ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300'
+                      : 'bg-rose-500/20 border-rose-400/40 text-rose-300'
+                  }`}
+                >
+                  <i className={`fa-solid ${formMovimiento.tipoMovimiento === 'ENTRADA_COMPRA' ? 'fa-cart-plus' : 'fa-arrow-up-from-bracket'}`}></i>
+                </div>
+                <div>
+                  <h3 className="m-0 text-base font-extrabold text-white">
+                    {formMovimiento.tipoMovimiento === 'ENTRADA_COMPRA'
+                      ? 'Registrar Entrada / Compra'
+                      : 'Registrar Salida a Camión'}
+                  </h3>
+                  <p className="m-0 text-xs text-slate-300">
+                    {formMovimiento.tipoMovimiento === 'ENTRADA_COMPRA'
+                      ? 'Reposición de stock y actualización de costo unitario'
+                      : 'Despacho de repuesto o aceite asignado a una unidad'}
+                  </p>
+                </div>
+              </div>
               <button
                 type="button"
                 onClick={() => setModalMovimiento(false)}
-                style={{ background: 'transparent', border: 'none', color: '#ffffff', fontSize: '16px', cursor: 'pointer' }}
+                className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white border-0 flex items-center justify-center text-base cursor-pointer"
+                aria-label="Cerrar"
               >
                 <i className="fa-solid fa-xmark"></i>
               </button>
@@ -792,8 +850,9 @@ export const RepuestosPage: React.FC = () => {
                 }
                 mutationMovimiento.mutate(formMovimiento);
               }}
-              style={{ padding: '20px' }}
+              className="flex flex-col flex-1 min-h-0"
             >
+              <div className="p-5 overflow-y-auto">
               <div style={{ marginBottom: '14px' }}>
                 <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
                   Repuesto a mover *
@@ -861,40 +920,41 @@ export const RepuestosPage: React.FC = () => {
                 </div>
               </div>
 
-              <div style={{ marginBottom: '14px' }}>
+              <div style={{ marginBottom: '4px' }}>
                 <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
                   Observaciones / Justificación
                 </label>
                 <input
                   type="text"
                   className="form-input"
-                  placeholder="Ej: Cambio de filtro preventivo de ruta #..."
+                  placeholder={
+                    formMovimiento.tipoMovimiento === 'ENTRADA_COMPRA'
+                      ? 'Ej: Factura #123, proveedor o nota de compra...'
+                      : 'Ej: Cambio preventivo de aceite / filtro...'
+                  }
                   value={formMovimiento.observaciones}
                   onChange={(e) => setFormMovimiento({ ...formMovimiento, observaciones: e.target.value })}
                   style={{ height: '38px' }}
                 />
               </div>
+              </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '20px' }}>
+              <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 rounded-b-2xl flex justify-end gap-2.5 shrink-0">
                 <button
                   type="button"
-                  className="btn btn-outline"
                   onClick={() => setModalMovimiento(false)}
-                  style={{ height: '38px', padding: '0 16px' }}
+                  className="h-9 px-4 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="btn btn-primary"
                   disabled={mutationMovimiento.isPending}
-                  style={{
-                    height: '38px',
-                    padding: '0 20px',
-                    fontWeight: 700,
-                    background: formMovimiento.tipoMovimiento === 'ENTRADA_COMPRA' ? '#059669' : '#dc2626',
-                    border: 'none',
-                  }}
+                  className={`h-9 px-5 rounded-lg text-white text-xs font-extrabold inline-flex items-center gap-1.5 border-0 cursor-pointer disabled:opacity-60 ${
+                    formMovimiento.tipoMovimiento === 'ENTRADA_COMPRA'
+                      ? 'bg-emerald-600 hover:bg-emerald-700'
+                      : 'bg-rose-600 hover:bg-rose-700'
+                  }`}
                 >
                   <i className="fa-solid fa-check"></i>
                   {mutationMovimiento.isPending ? 'Registrando...' : 'Confirmar Movimiento'}

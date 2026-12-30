@@ -1,4 +1,5 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronDown, Check, X } from 'lucide-react';
 
 export interface SelectOption {
@@ -45,11 +46,42 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
   const [isFiltering, setIsFiltering] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(0);
   const [dropUp, setDropUp] = useState(false);
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number; width: number; maxHeight: number } | null>(null);
+  const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const optionsListRef = useRef<HTMLDivElement>(null);
   const justSelectedRef = useRef(false);
+
+  const updateMenuPosition = useCallback(() => {
+    if (!containerRef.current) return;
+    const rect = containerRef.current.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const spaceBelow = vh - rect.bottom - 10;
+    const spaceAbove = rect.top - 10;
+
+    let openUp = false;
+    if (dropDirection === 'up') {
+      openUp = true;
+    } else if (dropDirection === 'down') {
+      // Incluso en modo 'down', abrir hacia arriba si abajo casi no cabe (<150px) y arriba hay mucho más espacio
+      openUp = spaceBelow < 150 && spaceAbove > spaceBelow + 40;
+    } else {
+      openUp = spaceBelow < 220 && spaceAbove > spaceBelow;
+    }
+
+    const availHeight = openUp ? spaceAbove : spaceBelow;
+    const maxHeight = Math.max(120, Math.min(248, availHeight));
+    const width = Math.min(Math.max(rect.width, 180), vw - 16);
+    const left = Math.max(8, Math.min(rect.left, vw - width - 8));
+    const top = openUp ? Math.max(8, rect.top - 4) : Math.min(vh - 8, rect.bottom + 4);
+
+    setDropUp(openUp);
+    setMenuPos({ top, left, width, maxHeight });
+  }, [dropDirection]);
 
   // Sincronizar texto mostrado cuando cambia value o options externamente y no se está escribiendo
   useEffect(() => {
@@ -58,32 +90,32 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
     }
   }, [value, selectedOption?.label, isOpen, isFiltering]);
 
-  // Detección de dropup o forzado hacia abajo para evitar que tape la cabecera de los modales
+  // Calcular posición del portal al abrir y al hacer scroll o resize
   useEffect(() => {
-    if (isOpen && containerRef.current) {
-      if (dropDirection === 'down') {
-        setDropUp(false);
-        return;
-      }
-      if (dropDirection === 'up') {
-        setDropUp(true);
-        return;
-      }
-      const rect = containerRef.current.getBoundingClientRect();
-      const spaceBelow = window.innerHeight - rect.bottom;
-      const spaceAbove = rect.top;
-      if (spaceBelow < 220 && spaceAbove >= 360 && spaceAbove > spaceBelow) {
-        setDropUp(true);
-      } else {
-        setDropUp(false);
-      }
+    if (!isOpen || !containerRef.current) {
+      setMenuPos(null);
+      return;
     }
-  }, [isOpen, dropDirection]);
+    const dialogHost = containerRef.current.closest('dialog') as HTMLElement | null;
+    setPortalTarget(dialogHost || document.body);
+    updateMenuPosition();
 
-  // Cerrar al hacer clic fuera
+    const onScrollOrResize = () => updateMenuPosition();
+    window.addEventListener('scroll', onScrollOrResize, true);
+    window.addEventListener('resize', onScrollOrResize);
+    return () => {
+      window.removeEventListener('scroll', onScrollOrResize, true);
+      window.removeEventListener('resize', onScrollOrResize);
+    };
+  }, [isOpen, updateMenuPosition]);
+
+  // Cerrar al hacer clic fuera (considerando tanto el input como el menú en portal)
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+      const target = event.target as Node;
+      const insideTrigger = containerRef.current && containerRef.current.contains(target);
+      const insideMenu = dropdownRef.current && dropdownRef.current.contains(target);
+      if (!insideTrigger && !insideMenu) {
         setIsOpen(false);
         setIsFiltering(false);
         setInputText(selectedOption?.label ?? '');
@@ -345,26 +377,28 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
         </div>
       </div>
 
-      {/* Lista de opciones desplegable */}
-      {isOpen && (
+      {/* Lista de opciones desplegable en Portal (jamás se recorta dentro de modales con overflow) */}
+      {isOpen && menuPos && portalTarget && createPortal(
         <div
+          ref={dropdownRef}
           style={{
-            position: 'absolute',
-            ...(dropUp ? { bottom: '100%', marginBottom: '6px' } : { top: '100%', marginTop: '4px' }),
-            left: 0,
-            right: 0,
+            position: 'fixed',
+            top: `${menuPos.top}px`,
+            left: `${menuPos.left}px`,
+            width: `${menuPos.width}px`,
+            transform: dropUp ? 'translateY(-100%)' : undefined,
             backgroundColor: '#ffffff',
             border: '1px solid #cbd5e1',
-            borderRadius: '8px',
-            boxShadow: '0 10px 25px -5px rgba(15, 23, 42, 0.2), 0 8px 10px -6px rgba(15, 23, 42, 0.15)',
-            zIndex: 99999,
+            borderRadius: '10px',
+            boxShadow: '0 14px 32px -6px rgba(15, 23, 42, 0.24), 0 6px 14px -6px rgba(15, 23, 42, 0.16)',
+            zIndex: 999999,
             overflow: 'hidden',
           }}
         >
           <div
             ref={optionsListRef}
             style={{
-              maxHeight: '240px',
+              maxHeight: `${menuPos.maxHeight}px`,
               overflowY: 'auto',
               padding: '4px 0',
             }}
@@ -407,7 +441,7 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
                       if (!opt.disabled) setHighlightedIndex(idx);
                     }}
                   >
-                    <div style={{ display: 'flex', flexDirection: 'column' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
                       <span style={{ fontWeight: isSelected ? 700 : 600, color: isSelected ? '#1d4ed8' : '#0f172a', fontSize: '13px' }}>
                         {opt.label}
                       </span>
@@ -423,7 +457,8 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
               })
             )}
           </div>
-        </div>
+        </div>,
+        portalTarget
       )}
     </div>
   );

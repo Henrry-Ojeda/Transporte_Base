@@ -22,11 +22,11 @@ export interface VersionInfo {
 export const VERSION_DATA: VersionInfo = {
   major: 3,
   minor: 114,
-  patch: 5,
-  tag: 'v3.114.5',
+  patch: 6,
+  tag: 'v3.114.6',
   ultimaActualizacion: '2026-12-30',
   tipoUltimoCambio: 'DISEÑO',
-  descripcion: 'v3.114.5: Rediseño Carbono Fleet Pro del modal Nuevo Ticket Salida a Compañía en Portal (Modo Claro/Oscuro), ensanchamiento de columna Tipo Leche sin recorte y validación diferida: "Selecciona una compañía de la lista" solo aparece al presionar Emitir Ticket sin haber elegido compañía.',
+  descripcion: 'v3.114.6: Rediseño Carbono Fleet Pro del modal Validación de Litros y Recibos por Finca en Portal (Modo Claro/Oscuro), incorporación de Fecha del Ticket y resolución real del nombre del conductor (corrigiendo "Asignado"), z-index seguro para SweetAlert2 sobre modales Portal.',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

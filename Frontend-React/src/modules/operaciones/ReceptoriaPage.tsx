@@ -725,8 +725,62 @@ export const ReceptoriaPage: React.FC = () => {
     },
   });
 
+  const resolverConductorViaje = (viaje: any): string => {
+    if (!viaje) return 'Sin asignar';
+    const directo =
+      viaje._choferNombre ||
+      viaje.nombreConductor ||
+      viaje.choferNombre ||
+      viaje.conductorNombre;
+    if (directo && String(directo).trim() && String(directo).trim().toLowerCase() !== 'asignado') {
+      return String(directo).trim();
+    }
+    const cId = Number(viaje.choferId || viaje.usuarioId || 0);
+    if (cId > 0) {
+      const chMatch = conductores.find((ch: any) => Number(ch.id) === cId);
+      if (chMatch?.nombre) return chMatch.nombre;
+      const uMatch = usuarios.find((u: any) => Number(u.id) === cId);
+      if (uMatch?.nombreCompleto) return uMatch.nombreCompleto;
+    }
+    const camId = Number(viaje.camionId || 0);
+    if (camId > 0) {
+      const camMatch = camiones.find((cm: any) => Number(cm.id) === camId);
+      if (camMatch?.choferNombre) return camMatch.choferNombre;
+    }
+    return 'Sin asignar';
+  };
+
+  const formatearFechaTicketModal = (viaje: any, despachoRef?: any): string => {
+    const raw =
+      viaje?.fecha ||
+      viaje?.fechaOperacion ||
+      viaje?.fechaRegistro ||
+      viaje?.createdAt ||
+      despachoRef?.fecha ||
+      despachoRef?.createdAt ||
+      '';
+    if (!raw) return 'Sin fecha';
+    const str = String(raw).trim();
+    const ymd = str.includes('T') ? str.split('T')[0] : str.slice(0, 10);
+    const parts = ymd.split('-');
+    if (parts.length === 3) {
+      const y = Number(parts[0]);
+      const m = Number(parts[1]);
+      const d = Number(parts[2]);
+      if (y > 2000 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+        const dt = new Date(y, m - 1, d);
+        const diaSem = dt.toLocaleDateString('es-VE', { weekday: 'short' }).replace(/\.$/, '');
+        const diaCap = diaSem.charAt(0).toUpperCase() + diaSem.slice(1);
+        const dd = String(d).padStart(2, '0');
+        const mm = String(m).padStart(2, '0');
+        return `${diaCap}, ${dd}/${mm}/${y}`;
+      }
+    }
+    return ymd;
+  };
+
   const handleForzarEnvioReceptoria = async (viaje: any) => {
-    const choferNom = viaje._choferNombre || viaje.nombreConductor || 'Elvis Macias';
+    const choferNom = resolverConductorViaje(viaje);
     const placa = viaje.camionPlaca || 'Cisterna';
     const lts = viaje._litrosRecogidos ? `${viaje._litrosRecogidos.toLocaleString()} Lts` : '';
     const res = await Swal.fire({
@@ -799,7 +853,7 @@ export const ReceptoriaPage: React.FC = () => {
         icon: 'warning',
         title: 'Proceso Operativo en Curso',
         html: `<div style="text-align: left; font-size: 13.5px; line-height: 1.5;">
-          <p>El conductor <b>${viaje.choferNombre || 'asignado'}</b> aún se encuentra <b>recolectando en fincas</b> con la cisterna <b>${viaje.camionPlaca || ''}</b>.</p>
+          <p>El conductor <b>${resolverConductorViaje(viaje)}</b> aún se encuentra <b>recolectando en fincas</b> con la cisterna <b>${viaje.camionPlaca || ''}</b>.</p>
           <div style="background: #fffbeb; border: 1.5px solid #fef3c7; border-left: 4px solid #f59e0b; padding: 10px 12px; border-radius: 8px; margin: 12px 0; color: #92400e;">
             ⚠️ <b>Respeto Obligatorio del Proceso:</b><br/>
             Aunque usted sea Administrador, no se puede verificar litros ni descargar en Receptoría mientras el chofer no haya finalizado su recorrido en campo y enviado la cisterna a Planta.
@@ -1082,8 +1136,10 @@ export const ReceptoriaPage: React.FC = () => {
     const viajeCorrespondiente = {
       ...(viajesActivos.find((v) => v.id === cRutaId) || {
         id: cRutaId,
+        fecha: despacho.fecha || despacho.createdAt,
         camionPlaca: despacho.camionPlaca,
         choferNombre: despacho.nombreConductor || (despacho as any).conductorNombre,
+        nombreConductor: despacho.nombreConductor || (despacho as any).conductorNombre,
         totalLitrosRecogidos: despacho.litrosDespachados,
         procesoActualId: 3,
         estado: 'RECEPCIONADO',
@@ -1101,7 +1157,7 @@ export const ReceptoriaPage: React.FC = () => {
         icon: 'warning',
         title: 'Proceso Operativo en Curso',
         html: `<div style="text-align: left; font-size: 13.5px; line-height: 1.5;">
-          <p>El conductor <b>${viaje.choferNombre || 'asignado'}</b> aún se encuentra <b>recolectando en fincas</b> con la cisterna <b>${viaje.camionPlaca || ''}</b>.</p>
+          <p>El conductor <b>${resolverConductorViaje(viaje)}</b> aún se encuentra <b>recolectando en fincas</b> con la cisterna <b>${viaje.camionPlaca || ''}</b>.</p>
           <div style="background: #fffbeb; border: 1.5px solid #fef3c7; border-left: 4px solid #f59e0b; padding: 10px 12px; border-radius: 8px; margin: 12px 0; color: #92400e;">
             ⚠️ <b>Respeto Obligatorio del Proceso:</b><br/>
             Aunque usted sea Administrador, no se puede verificar litros ni descargar en Receptoría mientras el chofer no haya finalizado su recorrido en campo y enviado la cisterna a Planta.
@@ -1607,7 +1663,7 @@ export const ReceptoriaPage: React.FC = () => {
           : totalBrutoTicket;
 
         const choferObj = conductores.find((ch: any) => ch.id === (v.choferId || v.usuarioId) || (ch.nombre && v.nombreConductor && ch.nombre.trim().toUpperCase() === v.nombreConductor.trim().toUpperCase()));
-        const choferNombre = v.nombreConductor || v.choferNombre || (v as any).conductorNombre || choferObj?.nombre || usuarios.find(u => u.id === (v.usuarioId || v.choferId))?.nombreCompleto || 'Elvis Macias';
+        const choferNombre = v.nombreConductor || v.choferNombre || (v as any).conductorNombre || choferObj?.nombre || usuarios.find(u => u.id === (v.usuarioId || v.choferId))?.nombreCompleto || 'Sin asignar';
 
         const fincasSoloRuta = totalDespachadoExterno > 0
           ? fincasT.filter((f: any) => {
@@ -2098,7 +2154,7 @@ export const ReceptoriaPage: React.FC = () => {
                   const totalParadas = Number(c._totalParadas || 0);
 
                   // 2. Chofer Asignado
-                  const choferNombre = c._choferNombre || 'Elvis Macias';
+                  const choferNombre = resolverConductorViaje(c);
 
                   // 3. Camión y Capacidad
                   const camionObj = camiones.find(cam => cam.id === c.camionId || (cam.placa && c.camionPlaca && cam.placa.trim().toUpperCase() === c.camionPlaca.trim().toUpperCase()));
@@ -5222,681 +5278,781 @@ export const ReceptoriaPage: React.FC = () => {
           estAuditCheck === 'FINALIZADO' ||
           estAuditCheck === 'CONFIRMADO' ||
           estAuditCheck === 'ENTREGADO';
-        return (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.75)',
-            backdropFilter: 'blur(4px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 9999,
-            padding: '16px',
-          }}
-        >
+        const conductorReal = resolverConductorViaje(viajeParaRecibir);
+        const fechaTicketFmt = formatearFechaTicketModal(viajeParaRecibir, despachoSeleccionado);
+        const litrosReportadosTicket = Number(viajeParaRecibir.totalLitrosRecogidos || viajeParaRecibir.totalLitrosFinca || 0);
+        const litrosValidadosTotal = fincasViajeVerificar
+          .filter((f, idx) => fincasVerificadasIds.has(Number(f.id || f.fincaId || idx)))
+          .reduce((acc, f) => acc + Number(f.litros || f.litrosLeche || 0), 0);
+        const totalFincasVal = fincasViajeVerificar.length;
+        const validadasCount = fincasVerificadasIds.size;
+        const progresoPct = totalFincasVal > 0 ? Math.round((validadasCount / totalFincasVal) * 100) : 0;
+        const completoVal = validadasCount === totalFincasVal && totalFincasVal > 0;
+        const fincasConDiscrepancia = fincasViajeVerificar.filter(
+          (f: any) => String(f.ocrReciboEstado || f.OcrReciboEstado || '').toUpperCase() === 'DISCREPANCIA'
+        );
+
+        return createPortal(
           <div
-            style={{
-              background: '#ffffff',
-              borderRadius: '16px',
-              maxWidth: '1060px',
-              width: '100%',
-              height: '90vh',
-              maxHeight: '94vh',
-              display: 'flex',
-              flexDirection: 'column',
-              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
-              overflow: 'hidden',
+            className="tzl-vf-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Validación de Litros y Recibos por Finca — Ticket #${viajeParaRecibir.id}`}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setModalValidarFincasTicket(false);
             }}
           >
-            {/* ENCABEZADO */}
-            <div
-              style={{
-                background: isTicketAuditReadOnly
-                  ? 'linear-gradient(135deg, #065f46, #059669)'
-                  : 'linear-gradient(135deg, #1e3a8a, #2563eb)',
-                color: '#ffffff',
-                padding: '12px 20px',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                flexShrink: 0,
-              }}
-            >
-              <div>
-                <h3 style={{ margin: 0, fontSize: '15.5px', fontWeight: 800, color: '#ffffff', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <i className={`fa-solid ${isTicketAuditReadOnly ? 'fa-circle-check' : 'fa-clipboard-check'}`}></i>
-                  {isTicketAuditReadOnly
-                    ? `Auditoría de Fincas Confirmadas — Ticket #${viajeParaRecibir.id}`
-                    : `Validación de Litros y Recibos por Finca — Ticket #${viajeParaRecibir.id}`}
-                </h3>
-                <p style={{ margin: '2px 0 0', fontSize: '11.5px', color: isTicketAuditReadOnly ? '#d1fae5' : '#bfdbfe', fontWeight: 500 }}>
-                  Cisterna: {viajeParaRecibir.camionPlaca || 'Camión Cisterna'} • Conductor: {viajeParaRecibir.choferNombre || 'Asignado'} • Reportado: {(Number(viajeParaRecibir.totalLitrosRecogidos || viajeParaRecibir.totalLitrosFinca || 0)).toLocaleString()} Lts
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setModalValidarFincasTicket(false)}
-                style={{ background: 'transparent', border: 'none', color: '#ffffff', fontSize: '18px', cursor: 'pointer' }}
-              >
-                <i className="fa-solid fa-xmark"></i>
-              </button>
-            </div>
-
-            {/* CONTENIDO DEL MODAL */}
-            <div style={{ padding: '12px 18px', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: '10px', overflow: 'hidden' }}>
-              {/* Banner de instrucción compacto */}
-              {isTicketAuditReadOnly ? (
-                <div style={{ background: '#ecfdf5', border: '1px solid #a7f3d0', borderLeft: '4px solid #059669', padding: '6px 12px', borderRadius: '8px', fontSize: '11.5px', color: '#065f46', flexShrink: 0 }}>
-                  <i className="fa-solid fa-lock" style={{ marginRight: '6px' }}></i>
-                  <strong>Auditoría de Solo Lectura:</strong> Este ticket ya fue confirmado y finalizado en Receptoría. No admite nuevas confirmaciones, diferimientos ni devoluciones.
-                </div>
-              ) : (
-                <div style={{ background: '#eff6ff', border: '1px solid #bfdbfe', borderLeft: '4px solid #2563eb', padding: '6px 12px', borderRadius: '8px', fontSize: '11.5px', color: '#1e40af', flexShrink: 0 }}>
-                  <i className="fa-solid fa-circle-info" style={{ marginRight: '6px' }}></i>
-                  <strong>Paso 1:</strong> Confirme que los litros y recibos coincidan antes de dar entrada a Receptoría (o difiera al siguiente ciclo si aplica).
-                </div>
-              )}
-
-              {/* KPIs de Control compactos */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '8px', flexShrink: 0 }}>
-                <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '6px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: '10.5px', color: '#64748b', fontWeight: 700, textTransform: 'uppercase' }}>Fincas</span>
-                  <strong style={{ fontSize: '15px', fontWeight: 900, color: '#0f172a' }}>{fincasViajeVerificar.length}</strong>
-                </div>
-                <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '6px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: '10.5px', color: '#64748b', fontWeight: 700, textTransform: 'uppercase' }}>Validadas</span>
-                  <strong style={{ fontSize: '15px', fontWeight: 900, color: fincasVerificadasIds.size === fincasViajeVerificar.length && fincasViajeVerificar.length > 0 ? '#16a34a' : '#2563eb' }}>
-                    {fincasVerificadasIds.size}/{fincasViajeVerificar.length}
-                  </strong>
-                </div>
-                <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '6px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: '10.5px', color: '#64748b', fontWeight: 700, textTransform: 'uppercase' }}>Litros Val.</span>
-                  <strong style={{ fontSize: '15px', fontWeight: 900, color: '#0284c7' }}>
-                    {fincasViajeVerificar.filter((f, idx) => fincasVerificadasIds.has(Number(f.id || f.fincaId || idx))).reduce((acc, f) => acc + Number(f.litros || f.litrosLeche || 0), 0).toLocaleString()} L
-                  </strong>
-                </div>
-                <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '6px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: '10.5px', color: '#64748b', fontWeight: 700, textTransform: 'uppercase' }}>Estado</span>
-                  {fincasVerificadasIds.size === fincasViajeVerificar.length && fincasViajeVerificar.length > 0 ? (
-                    <span className="badge" style={{ background: '#dcfce7', color: '#16a34a', border: '1px solid #bbf7d0', fontSize: '10.5px', fontWeight: 800 }}>
-                      <i className="fa-solid fa-circle-check mr-1"></i> Completo
-                    </span>
-                  ) : (
-                    <span className="badge" style={{ background: '#fef3c7', color: '#b45309', border: '1px solid #fde68a', fontSize: '10.5px', fontWeight: 800 }}>
-                      {fincasViajeVerificar.length - fincasVerificadasIds.size} Pend.
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {/* Barra de Acciones y Filtro */}
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                  {!isTicketAuditReadOnly && fincasViajeVerificar.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (fincasVerificadasIds.size === fincasViajeVerificar.length) {
-                          setFincasVerificadasIds(new Set());
-                        } else {
-                          setFincasVerificadasIds(new Set(fincasViajeVerificar.map((f, idx) => Number(f.id || f.fincaId || idx))));
-                        }
-                      }}
-                      className="btn btn-sm"
-                      style={{
-                        height: '34px',
-                        padding: '0 14px',
-                        fontSize: '12px',
-                        fontWeight: 800,
-                        borderRadius: '8px',
-                        cursor: 'pointer',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '8px',
-                        background: fincasVerificadasIds.size === fincasViajeVerificar.length ? '#f0fdf4' : '#eff6ff',
-                        color: fincasVerificadasIds.size === fincasViajeVerificar.length ? '#16a34a' : '#2563eb',
-                        border: fincasVerificadasIds.size === fincasViajeVerificar.length ? '1.5px solid #86efac' : '1.5px solid #bfdbfe',
-                      }}
+            <div className="tzl-vf-dialog">
+              {/* CABECERA EJECUTIVA CARBONO FLEET PRO */}
+              <div className={`tzl-vf-header ${isTicketAuditReadOnly ? 'is-readonly' : ''}`}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
+                    <div
+                      className="tzl-af-header-icon"
+                      style={
+                        isTicketAuditReadOnly
+                          ? { background: 'rgba(16, 185, 129, 0.2)', borderColor: 'rgba(52, 211, 153, 0.42)', color: '#6ee7b7' }
+                          : { background: 'rgba(56, 189, 248, 0.18)', borderColor: 'rgba(56, 189, 248, 0.38)', color: '#7dd3fc' }
+                      }
                     >
-                      <i className={fincasVerificadasIds.size === fincasViajeVerificar.length ? "fa-solid fa-square-check" : "fa-regular fa-square"}></i>
-                      {fincasVerificadasIds.size === fincasViajeVerificar.length ? 'Deseleccionar Todas' : 'Seleccionar Todas las Fincas'}
-                    </button>
-                  )}
+                      <i className={`fa-solid ${isTicketAuditReadOnly ? 'fa-circle-check' : 'fa-clipboard-check'}`}></i>
+                    </div>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <h3 style={{ margin: 0, fontSize: '16.5px', fontWeight: 800, color: '#ffffff', letterSpacing: '-0.01em' }}>
+                          {isTicketAuditReadOnly ? 'Auditoría de Fincas Confirmadas' : 'Validación de Litros y Recibos por Finca'}
+                        </h3>
+                        <span
+                          style={{
+                            padding: '2px 9px',
+                            borderRadius: '999px',
+                            fontSize: '11px',
+                            fontWeight: 800,
+                            background: isTicketAuditReadOnly ? 'rgba(52, 211, 153, 0.22)' : 'rgba(59, 130, 246, 0.26)',
+                            border: isTicketAuditReadOnly ? '1px solid rgba(52, 211, 153, 0.45)' : '1px solid rgba(96, 165, 250, 0.45)',
+                            color: '#ffffff',
+                          }}
+                        >
+                          Ticket #{viajeParaRecibir.id}
+                        </span>
+                      </div>
+                      <span style={{ fontSize: '11.5px', color: '#94a3b8', display: 'block', marginTop: '2px' }}>
+                        {isTicketAuditReadOnly
+                          ? 'Registro histórico auditado en Receptoría'
+                          : 'Verificación de recibos y volumen recolectado antes de recepción en silos'}
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setModalValidarFincasTicket(false)}
+                    style={{
+                      background: 'rgba(255, 255, 255, 0.08)',
+                      border: '1px solid rgba(148, 163, 184, 0.24)',
+                      width: '34px',
+                      height: '34px',
+                      borderRadius: '10px',
+                      color: '#e2e8f0',
+                      fontSize: '16px',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0,
+                    }}
+                    aria-label="Cerrar modal"
+                  >
+                    <i className="fa-solid fa-xmark"></i>
+                  </button>
                 </div>
 
-                <div style={{ position: 'relative', minWidth: '240px' }}>
-                  <input
-                    type="text"
-                    placeholder="Buscar finca o productor..."
-                    value={busquedaFincasValidar}
-                    onChange={(e) => setBusquedaFincasValidar(e.target.value)}
-                    className="form-control"
-                    style={{ height: '34px', fontSize: '12px', paddingLeft: '30px' }}
-                  />
-                  <i className="fa-solid fa-magnifying-glass" style={{ position: 'absolute', left: '10px', top: '10px', color: '#94a3b8', fontSize: '12px' }}></i>
+                {/* Franja de metadatos del Ticket: Fecha, Conductor, Cisterna y Reportado */}
+                <div className="tzl-vf-meta-strip">
+                  <span className="tzl-vf-meta-pill is-date">
+                    <i className="fa-regular fa-calendar"></i>
+                    <span>Fecha Ticket:</span>
+                    <strong>{fechaTicketFmt}</strong>
+                  </span>
+                  <span className="tzl-vf-meta-pill is-driver">
+                    <i className="fa-solid fa-user-tie"></i>
+                    <span>Conductor:</span>
+                    <strong>{conductorReal}</strong>
+                  </span>
+                  <span className="tzl-vf-meta-pill">
+                    <i className="fa-solid fa-truck"></i>
+                    <span>Cisterna:</span>
+                    <strong>{viajeParaRecibir.camionPlaca || 'Camión Cisterna'}</strong>
+                  </span>
+                  <span className="tzl-vf-meta-pill is-liters">
+                    <i className="fa-solid fa-droplet"></i>
+                    <span>Reportado:</span>
+                    <strong>{litrosReportadosTicket.toLocaleString()} Lts</strong>
+                  </span>
+                  {viajeParaRecibir.nombreCompaniaDestino && (
+                    <span className="tzl-vf-meta-pill">
+                      <i className="fa-solid fa-industry"></i>
+                      <span>Destino:</span>
+                      <strong>{viajeParaRecibir.nombreCompaniaDestino}</strong>
+                    </span>
+                  )}
                 </div>
               </div>
 
-              {/* Alerta global IA si alguna finca tiene discrepancia entre litros registrados y foto del recibo */}
-              {(() => {
-                const fincasConDiscrepancia = fincasViajeVerificar.filter(
-                  (f: any) => String(f.ocrReciboEstado || f.OcrReciboEstado || '').toUpperCase() === 'DISCREPANCIA'
-                );
-                if (fincasConDiscrepancia.length === 0) return null;
-                return (
+              {/* CONTENIDO DEL MODAL */}
+              <div className="tzl-vf-body">
+                {/* Banner de instrucción compacto */}
+                <div className={`tzl-vf-callout ${isTicketAuditReadOnly ? 'is-readonly' : ''}`}>
+                  <i className={`fa-solid ${isTicketAuditReadOnly ? 'fa-lock' : 'fa-circle-info'}`} style={{ fontSize: '13.5px', flexShrink: 0 }}></i>
+                  <span>
+                    {isTicketAuditReadOnly ? (
+                      <>
+                        <strong>Auditoría de Solo Lectura:</strong> Este ticket ya fue confirmado y finalizado en Receptoría. No admite nuevas confirmaciones, diferimientos ni devoluciones.
+                      </>
+                    ) : (
+                      <>
+                        <strong>Paso 1:</strong> Confirme que los litros y recibos coincidan antes de dar entrada a Receptoría (o difiera al siguiente ciclo si aplica).
+                      </>
+                    )}
+                  </span>
+                </div>
+
+                {/* KPIs de Control */}
+                <div className="tzl-vf-kpis">
+                  <div className="tzl-vf-kpi">
+                    <div>
+                      <div className="tzl-vf-kpi-label">Fincas</div>
+                      <div className="tzl-vf-kpi-value">{totalFincasVal}</div>
+                    </div>
+                    <span style={{ width: '32px', height: '32px', borderRadius: '9px', background: 'rgba(100, 116, 139, 0.12)', color: 'var(--vf-muted)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '13px' }}>
+                      <i className="fa-solid fa-tractor"></i>
+                    </span>
+                  </div>
+                  <div className="tzl-vf-kpi">
+                    <div>
+                      <div className="tzl-vf-kpi-label">Validadas</div>
+                      <div className="tzl-vf-kpi-value" style={{ color: completoVal ? '#10b981' : '#3b82f6' }}>
+                        {validadasCount}/{totalFincasVal}
+                      </div>
+                    </div>
+                    <span style={{ width: '32px', height: '32px', borderRadius: '9px', background: completoVal ? 'rgba(16, 185, 129, 0.14)' : 'rgba(59, 130, 246, 0.14)', color: completoVal ? '#10b981' : '#3b82f6', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '13px' }}>
+                      <i className="fa-solid fa-list-check"></i>
+                    </span>
+                  </div>
+                  <div className="tzl-vf-kpi">
+                    <div>
+                      <div className="tzl-vf-kpi-label">Litros Val.</div>
+                      <div className="tzl-vf-kpi-value" style={{ color: '#0284c7' }}>
+                        {litrosValidadosTotal.toLocaleString()} L
+                      </div>
+                    </div>
+                    <span style={{ width: '32px', height: '32px', borderRadius: '9px', background: 'rgba(2, 132, 199, 0.14)', color: '#0284c7', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '13px' }}>
+                      <i className="fa-solid fa-fill-drip"></i>
+                    </span>
+                  </div>
+                  <div className="tzl-vf-kpi">
+                    <div>
+                      <div className="tzl-vf-kpi-label">Estado</div>
+                      <div style={{ marginTop: '3px' }}>
+                        {completoVal ? (
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', padding: '2px 9px', borderRadius: '999px', background: 'rgba(16, 185, 129, 0.15)', border: '1px solid rgba(16, 185, 129, 0.35)', color: '#10b981', fontSize: '11px', fontWeight: 800 }}>
+                            <i className="fa-solid fa-circle-check"></i> Completo
+                          </span>
+                        ) : (
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', padding: '2px 9px', borderRadius: '999px', background: 'rgba(245, 158, 11, 0.14)', border: '1px solid rgba(245, 158, 11, 0.35)', color: '#d97706', fontSize: '11px', fontWeight: 800 }}>
+                            <i className="fa-regular fa-clock"></i> {Math.max(0, totalFincasVal - validadasCount)} Pend.
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <span style={{ fontSize: '12px', fontWeight: 900, color: completoVal ? '#10b981' : 'var(--vf-muted)', fontVariantNumeric: 'tabular-nums' }}>
+                      {progresoPct}%
+                    </span>
+                  </div>
+                </div>
+
+                {/* Barra de Acciones y Filtro */}
+                <div className="tzl-vf-toolbar">
+                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                    {!isTicketAuditReadOnly && totalFincasVal > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (validadasCount === totalFincasVal) {
+                            setFincasVerificadasIds(new Set());
+                          } else {
+                            setFincasVerificadasIds(new Set(fincasViajeVerificar.map((f, idx) => Number(f.id || f.fincaId || idx))));
+                          }
+                        }}
+                        style={{
+                          height: '36px',
+                          padding: '0 14px',
+                          fontSize: '12px',
+                          fontWeight: 800,
+                          borderRadius: '10px',
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '8px',
+                          background: completoVal ? 'rgba(16, 185, 129, 0.12)' : 'rgba(37, 99, 235, 0.1)',
+                          color: completoVal ? '#059669' : '#2563eb',
+                          border: completoVal ? '1.5px solid rgba(16, 185, 129, 0.42)' : '1.5px solid rgba(37, 99, 235, 0.35)',
+                        }}
+                      >
+                        <i className={completoVal ? 'fa-solid fa-square-check' : 'fa-regular fa-square'}></i>
+                        {completoVal ? 'Deseleccionar Todas' : 'Seleccionar Todas las Fincas'}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="tzl-vf-search-wrap">
+                    <i className="fa-solid fa-magnifying-glass" style={{ position: 'absolute', left: '12px', top: '12px', color: 'var(--vf-muted)', fontSize: '12px', pointerEvents: 'none' }}></i>
+                    <input
+                      type="text"
+                      placeholder="Buscar finca o productor..."
+                      value={busquedaFincasValidar}
+                      onChange={(e) => setBusquedaFincasValidar(e.target.value)}
+                      className="tzl-vf-search-input"
+                    />
+                    {busquedaFincasValidar && (
+                      <button
+                        type="button"
+                        onClick={() => setBusquedaFincasValidar('')}
+                        aria-label="Limpiar búsqueda"
+                        style={{
+                          position: 'absolute',
+                          right: '8px',
+                          top: '8px',
+                          width: '20px',
+                          height: '20px',
+                          borderRadius: '6px',
+                          border: 'none',
+                          background: 'rgba(148, 163, 184, 0.2)',
+                          color: 'var(--vf-muted)',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          fontSize: '11px',
+                        }}
+                      >
+                        <i className="fa-solid fa-xmark"></i>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Alerta global IA si alguna finca tiene discrepancia entre litros registrados y foto del recibo */}
+                {fincasConDiscrepancia.length > 0 && (
                   <div
                     style={{
-                      background: '#fef2f2',
-                      border: '2px solid #ef4444',
-                      borderRadius: '10px',
-                      padding: '10px 14px',
+                      background: 'rgba(239, 68, 68, 0.1)',
+                      border: '1.5px solid rgba(239, 68, 68, 0.5)',
+                      borderRadius: '11px',
+                      padding: '9px 14px',
                       display: 'flex',
                       alignItems: 'center',
                       gap: '10px',
-                      color: '#991b1b',
-                      fontSize: '12.5px',
+                      color: '#dc2626',
+                      fontSize: '12px',
                       fontWeight: 800,
+                      flexShrink: 0,
                     }}
                   >
-                    <i className="fa-solid fa-triangle-exclamation" style={{ fontSize: '18px', color: '#dc2626' }}></i>
+                    <i className="fa-solid fa-triangle-exclamation" style={{ fontSize: '16px', flexShrink: 0 }}></i>
                     <div>
                       ATENCIÓN: {fincasConDiscrepancia.length} {fincasConDiscrepancia.length === 1 ? 'finca presenta' : 'fincas presentan'} diferencia entre los litros registrados y la foto del recibo. Por favor validar las filas marcadas en rojo.
                     </div>
                   </div>
-                );
-              })()}
-
-              {/* Tabla de Fincas */}
-              {cargandoFincasViaje ? (
-                <div style={{ padding: '30px', textAlign: 'center', color: '#64748b', fontSize: '13px' }}>
-                  <i className="fa-solid fa-spinner fa-spin" style={{ marginRight: '6px' }}></i> Cargando fincas y comprobantes del ticket...
-                </div>
-              ) : fincasViajeVerificar.length === 0 ? (
-                <div style={{ padding: '24px', textAlign: 'center', color: '#94a3b8', fontSize: '13px', background: '#ffffff', borderRadius: '10px', border: '1px dashed #cbd5e1' }}>
-                  No hay paradas con leche recolectada en este ticket (las fincas sin litros se omiten de la validación).
-                </div>
-              ) : (
-                <div style={{ flex: 1, minHeight: '280px', overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: '10px', background: '#ffffff' }}>
-                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
-                    <thead style={{ background: '#f1f5f9', position: 'sticky', top: 0, zIndex: 2 }}>
-                      <tr style={{ borderBottom: '1.5px solid #cbd5e1', textAlign: 'left' }}>
-                        <th style={{ padding: '10px', width: '42px', textAlign: 'center' }}>
-                          <input
-                            type="checkbox"
-                            title="Marcar / Desmarcar Todas"
-                            disabled={isTicketAuditReadOnly}
-                            checked={fincasViajeVerificar.length > 0 && fincasVerificadasIds.size === fincasViajeVerificar.length}
-                            onChange={(e) => {
-                              if (isTicketAuditReadOnly) return;
-                              if (e.target.checked) {
-                                setFincasVerificadasIds(new Set(fincasViajeVerificar.map((f, idx) => Number(f.id || f.fincaId || idx))));
-                              } else {
-                                setFincasVerificadasIds(new Set());
-                              }
-                            }}
-                            style={{ width: '16px', height: '16px', cursor: isTicketAuditReadOnly ? 'default' : 'pointer', accentColor: '#2563eb' }}
-                          />
-                        </th>
-                        <th style={{ padding: '10px', fontWeight: 700, color: '#475569' }}>Finca / Productor</th>
-                        <th style={{ padding: '10px', fontWeight: 700, color: '#475569', textAlign: 'right' }}>Litros Recibo</th>
-                        <th style={{ padding: '10px', fontWeight: 700, color: '#475569', textAlign: 'center' }}>Tipo / Condición</th>
-                        <th style={{ padding: '10px', fontWeight: 700, color: '#475569', textAlign: 'center' }}>Comprobante / Foto</th>
-                        <th style={{ padding: '10px', fontWeight: 700, color: '#475569', textAlign: 'center' }}>Diferir Ciclo</th>
-                        <th style={{ padding: '10px', fontWeight: 700, color: '#475569', textAlign: 'center' }}>Estado</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(() => {
-                        const q = busquedaFincasValidar.toLowerCase().trim();
-                        const filtradas = fincasViajeVerificar.filter((f) => {
-                          if (!q) return true;
-                          const nF = (f.fincaNombre || f.nombre || '').toLowerCase();
-                          const nP = (f.propietarioNombre || f.propietario || '').toLowerCase();
-                          return nF.includes(q) || nP.includes(q);
-                        });
-
-                        const gruposMap = new Map<
-                          string,
-                          {
-                            key: string;
-                            titulo: string;
-                            icon: string;
-                            color: string;
-                            bg: string;
-                            border: string;
-                            sortOrder: number;
-                            items: any[];
-                          }
-                        >();
-
-                        filtradas.forEach((f) => {
-                          const catF = (fincasCatalogo || []).find(
-                            (fc: any) => Number(fc.id) === Number(f.fincaId || f.FincaId || f.id)
-                          );
-                          const esTransp = Number(f.tipoServicioId || catF?.tipoServicioId || 1) === 2;
-                          const esAcida = Boolean(f.esAcida);
-                          const tipoRaw = String(f.tipoLeche || f.TipoLeche || 'VACA').toUpperCase().trim();
-                          const tipoLabel = tipoRaw.includes('BUFAL') ? 'BÚFALA' : tipoRaw;
-                          const servLabel = esTransp ? 'TRANSPORTE' : 'RUTA';
-                          const key = `${servLabel}|${tipoLabel}|${esAcida ? 'ACIDA' : 'BUENA'}`;
-
-                          if (!gruposMap.has(key)) {
-                            const esBufala = tipoLabel.includes('BUFAL');
-                            const color = esAcida
-                              ? (esTransp ? '#be123c' : '#dc2626')
-                              : esBufala
-                                ? '#0f766e'
-                                : (esTransp ? '#7e22ce' : '#1d4ed8');
-                            const bg = esAcida
-                              ? (esTransp ? '#fff1f2' : '#fef2f2')
-                              : esBufala
-                                ? '#f0fdfa'
-                                : (esTransp ? '#f5f3ff' : '#eff6ff');
-                            const border = esAcida
-                              ? (esTransp ? '#fecdd3' : '#fecaca')
-                              : esBufala
-                                ? '#99f6e4'
-                                : (esTransp ? '#ddd6fe' : '#bfdbfe');
-                            const icon = esAcida
-                              ? 'fa-triangle-exclamation'
-                              : (esTransp ? 'fa-truck' : 'fa-route');
-                            const sortOrder =
-                              (esAcida ? 100 : 0) +
-                              (esTransp ? 20 : 0) +
-                              (esBufala ? 5 : 0);
-
-                            gruposMap.set(key, {
-                              key,
-                              titulo: `${servLabel} • ${tipoLabel}${esAcida ? ' — LECHE ÁCIDA' : ' (Leche Buena)'}`,
-                              icon,
-                              color,
-                              bg,
-                              border,
-                              sortOrder,
-                              items: [],
-                            });
-                          }
-                          gruposMap.get(key)!.items.push(f);
-                        });
-
-                        return Array.from(gruposMap.values())
-                          .sort((a, b) => a.sortOrder - b.sortOrder || a.titulo.localeCompare(b.titulo))
-                          .map((grupo) => {
-                            const totalGrupoLts = grupo.items.reduce(
-                              (acc, f) => acc + Number(f.litros || f.litrosLeche || 0),
-                              0
-                            );
-                            return (
-                              <React.Fragment key={grupo.key}>
-                                <tr style={{ background: grupo.bg, borderTop: `1.5px solid ${grupo.border}`, borderBottom: `1.5px solid ${grupo.border}` }}>
-                                  <td colSpan={7} style={{ padding: '7px 12px' }}>
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-                                      <span style={{ fontSize: '11.5px', fontWeight: 900, color: grupo.color, display: 'inline-flex', alignItems: 'center', gap: '6px', letterSpacing: '0.02em' }}>
-                                        <i className={`fa-solid ${grupo.icon}`}></i>
-                                        {grupo.titulo}
-                                      </span>
-                                      <span style={{ fontSize: '11.5px', fontWeight: 800, color: grupo.color }}>
-                                        {grupo.items.length} {grupo.items.length === 1 ? 'finca' : 'fincas'} • {totalGrupoLts.toLocaleString()} Lts
-                                      </span>
-                                    </div>
-                                  </td>
-                                </tr>
-                                {grupo.items.map((f, idx) => {
-                                  const fid = Number(f.id || f.fincaId || idx);
-                                  const verificado = fincasVerificadasIds.has(fid);
-                                  const foto = f.fotoComprobante || f.fotoReciboUrl;
-                                  const lts = Number(f.litros || f.litrosLeche || 0);
-                                  const nomFinca = f.fincaNombre || f.nombre || `Finca #${f.fincaId || fid}`;
-                                  const prop = f.propietarioNombre || f.propietario || '';
-                                  const catF = (fincasCatalogo || []).find((fc: any) => Number(fc.id) === Number(f.fincaId || f.FincaId || f.id));
-                                  const esTransp = Number(f.tipoServicioId || catF?.tipoServicioId || 1) === 2;
-                                  const ocrEstado = String(f.ocrReciboEstado || f.OcrReciboEstado || '').toUpperCase();
-                                  const ocrLitros = f.ocrReciboLitrosDetectados ?? f.OcrReciboLitrosDetectados;
-                                  const esDiscrepanciaOcr = ocrEstado === 'DISCREPANCIA';
-                                  const esOcrOk = ocrEstado === 'COINCIDE';
-
-                          return (
-                            <tr
-                              key={fid}
-                              onClick={() => {
-                                if (isTicketAuditReadOnly) return;
-                                setFincasVerificadasIds((prev) => {
-                                  const next = new Set(prev);
-                                  if (next.has(fid)) next.delete(fid);
-                                  else next.add(fid);
-                                  return next;
-                                });
-                              }}
-                              style={{
-                                borderBottom: esDiscrepanciaOcr ? '1.5px solid #fca5a5' : '1px solid #f1f5f9',
-                                borderLeft: esDiscrepanciaOcr ? '4px solid #dc2626' : undefined,
-                                background: esDiscrepanciaOcr
-                                  ? '#fef2f2'
-                                  : verificado
-                                    ? '#f0fdf4'
-                                    : idx % 2 === 0
-                                      ? '#ffffff'
-                                      : '#fafafa',
-                                cursor: isTicketAuditReadOnly ? 'default' : 'pointer',
-                                transition: 'background-color 0.15s',
-                              }}
-                            >
-                              <td style={{ padding: '10px', textAlign: 'center' }} onClick={(e) => e.stopPropagation()}>
-                                <input
-                                  type="checkbox"
-                                  disabled={isTicketAuditReadOnly}
-                                  checked={verificado}
-                                  onChange={(e) => {
-                                    if (isTicketAuditReadOnly) return;
-                                    setFincasVerificadasIds((prev) => {
-                                      const next = new Set(prev);
-                                      if (e.target.checked) next.add(fid);
-                                      else next.delete(fid);
-                                      return next;
-                                    });
-                                  }}
-                                  style={{ width: '16px', height: '16px', cursor: isTicketAuditReadOnly ? 'default' : 'pointer', accentColor: '#16a34a' }}
-                                />
-                              </td>
-                              <td style={{ padding: '10px' }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                                  <span style={{ fontWeight: 800, color: '#0f172a' }}>{nomFinca}</span>
-                                  <span
-                                    style={{
-                                      fontSize: '9.5px',
-                                      fontWeight: 800,
-                                      padding: '1px 6px',
-                                      borderRadius: '4px',
-                                      background: esTransp ? '#f3e8ff' : '#dbeafe',
-                                      color: esTransp ? '#7e22ce' : '#1d4ed8',
-                                      border: esTransp ? '1px solid #d8b4fe' : '1px solid #bfdbfe',
-                                    }}
-                                  >
-                                    {esTransp ? 'TRANSPORTE' : 'RUTA'}
-                                  </span>
-                                </div>
-                                {prop && <div style={{ fontSize: '11px', color: '#64748b' }}>{prop}</div>}
-                                {esDiscrepanciaOcr && (
-                                  <div
-                                    style={{
-                                      marginTop: '5px',
-                                      padding: '4px 8px',
-                                      borderRadius: '6px',
-                                      background: '#fee2e2',
-                                      border: '1px solid #f87171',
-                                      color: '#b91c1c',
-                                      fontSize: '10.5px',
-                                      fontWeight: 900,
-                                      display: 'inline-flex',
-                                      alignItems: 'center',
-                                      gap: '5px',
-                                    }}
-                                  >
-                                    <i className="fa-solid fa-triangle-exclamation"></i>
-                                    <span>
-                                      LITROS Y RECIBO NO COINCIDEN — POR FAVOR VALIDAR
-                                      {ocrLitros != null ? ` (Recibo IA: ${Number(ocrLitros).toLocaleString()} L)` : ''}
-                                    </span>
-                                  </div>
-                                )}
-                                {esOcrOk && (
-                                  <div
-                                    style={{
-                                      marginTop: '3px',
-                                      fontSize: '10px',
-                                      fontWeight: 800,
-                                      color: '#15803d',
-                                      display: 'inline-flex',
-                                      alignItems: 'center',
-                                      gap: '4px',
-                                    }}
-                                  >
-                                    <i className="fa-solid fa-circle-check"></i> Recibo IA verificado
-                                  </div>
-                                )}
-                              </td>
-                              <td style={{ padding: '10px', textAlign: 'right', fontWeight: 900, color: '#0284c7', fontSize: '13px' }}>
-                                {lts.toLocaleString()} Lts
-                              </td>
-                              <td style={{ padding: '10px', textAlign: 'center' }}>
-                                <span style={{ fontSize: '11px', padding: '2px 8px', borderRadius: '4px', background: f.esAcida ? '#fee2e2' : '#f1f5f9', color: f.esAcida ? '#dc2626' : '#475569', fontWeight: 700 }}>
-                                  {f.tipoLeche || 'VACA'} {f.esAcida ? '(Ácida)' : ''}
-                                </span>
-                                {f.observacion && (
-                                  <div style={{ fontSize: '10px', color: '#94a3b8', fontStyle: 'italic', maxWidth: '160px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', margin: '2px auto 0' }}>
-                                    {f.observacion}
-                                  </div>
-                                )}
-                              </td>
-                                <td style={{ padding: '10px', textAlign: 'center' }} onClick={(e) => e.stopPropagation()}>
-                                {foto ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => setModalVerFotoRecibo(foto)}
-                                    className="btn btn-sm"
-                                    title="Ver foto del ticket / recibo"
-                                    style={{
-                                      padding: '3px 8px',
-                                      fontSize: '11px',
-                                      fontWeight: 700,
-                                      borderRadius: '6px',
-                                      color: '#16a34a',
-                                      borderColor: '#86efac',
-                                      background: '#f0fdf4',
-                                      cursor: 'pointer',
-                                      display: 'inline-flex',
-                                      alignItems: 'center',
-                                      gap: '4px',
-                                    }}
-                                  >
-                                    <i className="fa-solid fa-camera"></i> Ver Foto
-                                  </button>
-                                ) : (
-                                  <span style={{ color: '#94a3b8', fontSize: '11px' }}>Sin foto</span>
-                                )}
-                                {hasCalidadLeche && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setExamenLecheDefaults({
-                                        nivelPrueba: 'FINCA',
-                                        controlRutaId: Number(viajeParaRecibir.id),
-                                        rutaRecoleccionId: Number(f.id) || null,
-                                        fincaId: Number(f.fincaId || f.FincaId || f.id),
-                                        fincaNombre: nomFinca,
-                                        choferId: Number(viajeParaRecibir.usuarioId || viajeParaRecibir.choferId || 0) || null,
-                                        camionId: Number(viajeParaRecibir.camionId || 0) || null,
-                                        litrosAsociados: lts,
-                                        fecha: viajeParaRecibir.fecha || hoyStr,
-                                        tipoLeche: f.tipoLeche || 'VACA',
-                                        fincasTicket: fincasViajeVerificar.map((fv: any, idxFv: number) => ({
-                                          fincaId: Number(fv.fincaId || fv.FincaId || fv.id || idxFv),
-                                          nombre: fv.fincaNombre || fv.nombre || `Finca #${fv.fincaId || fv.id || idxFv}`,
-                                          litros: Number(fv.litros || fv.litrosLeche || 0),
-                                          tipoLeche: fv.tipoLeche || 'VACA',
-                                          rutaRecoleccionId: Number(fv.id) || null,
-                                        })),
-                                      });
-                                      setModalExamenLecheOpen(true);
-                                    }}
-                                    style={{
-                                      marginLeft: '4px',
-                                      padding: '3px 8px',
-                                      fontSize: '11px',
-                                      fontWeight: 700,
-                                      borderRadius: '6px',
-                                      color: '#0891b2',
-                                      border: '1px solid #67e8f9',
-                                      background: '#ecfeff',
-                                      cursor: 'pointer',
-                                      display: 'inline-flex',
-                                      alignItems: 'center',
-                                      gap: '4px',
-                                    }}
-                                    title="Registrar Examen de Leche (Lactoscan S50) para esta finca"
-                                  >
-                                    <i className="fa-solid fa-flask-vial"></i> Examen
-                                  </button>
-                                )}
-                              </td>
-                              <td style={{ padding: '7px 10px', textAlign: 'center', whiteSpace: 'nowrap' }} onClick={(e) => e.stopPropagation()}>
-                                {f.esDiferido || Number(f.litrosDiferidos || 0) > 0 ? (
-                                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                                    <span style={{ fontSize: '10.5px', fontWeight: 800, color: '#b45309', background: '#fef3c7', border: '1px solid #fde68a', padding: '2px 7px', borderRadius: '5px', whiteSpace: 'nowrap' }}>
-                                      <i className="fa-solid fa-clock-rotate-left"></i> {Number(f.litrosDiferidos || lts).toLocaleString()} L
-                                    </span>
-                                    {!isTicketAuditReadOnly && (
-                                      <button
-                                        type="button"
-                                        onClick={() => handleRevertirDiferirReceptoria(f)}
-                                        style={{
-                                          fontSize: '10px',
-                                          fontWeight: 700,
-                                          color: '#dc2626',
-                                          background: '#fff1f2',
-                                          border: '1px solid #fecdd3',
-                                          borderRadius: '4px',
-                                          padding: '2px 6px',
-                                          cursor: 'pointer',
-                                        }}
-                                      >
-                                        Revertir
-                                      </button>
-                                    )}
-                                  </div>
-                                ) : isTicketAuditReadOnly ? (
-                                  <span style={{ fontSize: '11px', color: '#94a3b8' }}>—</span>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDiferirFincaReceptoria(f)}
-                                    style={{
-                                      padding: '3px 8px',
-                                      fontSize: '11px',
-                                      fontWeight: 700,
-                                      borderRadius: '6px',
-                                      color: '#b45309',
-                                      border: '1px solid #fcd34d',
-                                      background: '#fffbeb',
-                                      cursor: 'pointer',
-                                      display: 'inline-flex',
-                                      alignItems: 'center',
-                                      gap: '4px',
-                                    }}
-                                    title="Posponer pago de estos litros para el siguiente ciclo semanal"
-                                  >
-                                    <i className="fa-solid fa-clock-rotate-left"></i> Diferir
-                                  </button>
-                                )}
-                              </td>
-                              <td style={{ padding: '10px', textAlign: 'center' }}>
-                                {verificado ? (
-                                  <span style={{ fontSize: '11px', fontWeight: 800, color: '#16a34a', background: '#dcfce7', padding: '3px 8px', borderRadius: '6px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                                    <i className="fa-solid fa-circle-check"></i> Validado
-                                  </span>
-                                ) : (
-                                  <span style={{ fontSize: '11px', fontWeight: 600, color: '#94a3b8', background: '#f1f5f9', padding: '3px 8px', borderRadius: '6px' }}>
-                                    Pendiente
-                                  </span>
-                                )}
-                              </td>
-                                </tr>
-                                  );
-                                })}
-                              </React.Fragment>
-                            );
-                          });
-                      })()}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-
-            {/* PIE DEL MODAL DE VALIDACIÓN */}
-            <div
-              style={{
-                padding: '14px 22px',
-                background: '#f8fafc',
-                borderTop: '1px solid #e2e8f0',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                flexWrap: 'wrap',
-                gap: '10px',
-              }}
-            >
-              <span style={{ fontSize: '12px', color: '#64748b', fontWeight: 600 }}>
-                {fincasVerificadasIds.size} de {fincasViajeVerificar.length} fincas validadas
-              </span>
-              <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-                {!isTicketAuditReadOnly && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setModalValidarFincasTicket(false);
-                      handleDevolverTicketAlChofer(Number(viajeParaRecibir.id));
-                    }}
-                    disabled={devolverAlChoferMutation.isPending}
-                    style={{
-                      height: '38px',
-                      padding: '0 14px',
-                      fontWeight: 700,
-                      fontSize: '12px',
-                      background: '#fff1f2',
-                      border: '1.5px solid #fecdd3',
-                      borderRadius: '8px',
-                      color: '#e11d48',
-                      cursor: 'pointer',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '6px',
-                      transition: 'all 0.15s ease',
-                    }}
-                    title="Devolver ticket al chofer para que agregue o modifique fincas"
-                  >
-                    <i className="fa-solid fa-arrow-rotate-left"></i>
-                    {devolverAlChoferMutation.isPending ? 'Devolviendo...' : 'Devolver al Chofer'}
-                  </button>
                 )}
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => setModalValidarFincasTicket(false)}
-                  style={{ height: '38px', padding: '0 16px', fontWeight: 600 }}
-                >
-                  {isTicketAuditReadOnly ? 'Cerrar' : 'Cancelar'}
-                </button>
-                {!isTicketAuditReadOnly && (
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={confirmarValidacionFincas}
-                    style={{
-                      height: '38px',
-                      padding: '0 20px',
-                      fontWeight: 800,
-                      fontSize: '13px',
-                      background: 'linear-gradient(135deg, #16a34a, #15803d)',
-                      border: 'none',
-                      borderRadius: '8px',
-                      color: '#ffffff',
-                      cursor: 'pointer',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '8px',
-                      boxShadow: '0 4px 12px rgba(22, 163, 74, 0.25)',
-                    }}
-                  >
-                    <i className="fa-solid fa-check-double"></i> Confirmar Validación y Continuar a Recepción
-                  </button>
+
+                {/* Tabla de Fincas */}
+                {cargandoFincasViaje ? (
+                  <div style={{ padding: '36px', textAlign: 'center', color: 'var(--vf-muted)', fontSize: '13px', background: 'var(--vf-card)', borderRadius: '14px', border: '1px solid var(--vf-border)' }}>
+                    <i className="fa-solid fa-spinner fa-spin" style={{ marginRight: '8px' }}></i> Cargando fincas y comprobantes del ticket...
+                  </div>
+                ) : fincasViajeVerificar.length === 0 ? (
+                  <div style={{ padding: '28px', textAlign: 'center', color: 'var(--vf-muted)', fontSize: '13px', background: 'var(--vf-card)', borderRadius: '14px', border: '1px dashed var(--vf-border-strong)' }}>
+                    No hay paradas con leche recolectada en este ticket (las fincas sin litros se omiten de la validación).
+                  </div>
+                ) : (
+                  <div className="tzl-vf-table-wrap">
+                    <table className="tzl-vf-table">
+                      <thead>
+                        <tr style={{ textAlign: 'left' }}>
+                          <th style={{ width: '44px', textAlign: 'center' }}>
+                            <input
+                              type="checkbox"
+                              title="Marcar / Desmarcar Todas"
+                              disabled={isTicketAuditReadOnly}
+                              checked={totalFincasVal > 0 && validadasCount === totalFincasVal}
+                              onChange={(e) => {
+                                if (isTicketAuditReadOnly) return;
+                                if (e.target.checked) {
+                                  setFincasVerificadasIds(new Set(fincasViajeVerificar.map((f, idx) => Number(f.id || f.fincaId || idx))));
+                                } else {
+                                  setFincasVerificadasIds(new Set());
+                                }
+                              }}
+                              style={{ width: '16px', height: '16px', cursor: isTicketAuditReadOnly ? 'default' : 'pointer', accentColor: '#10b981' }}
+                            />
+                          </th>
+                          <th>Finca / Productor</th>
+                          <th style={{ textAlign: 'right' }}>Litros Recibo</th>
+                          <th style={{ textAlign: 'center' }}>Tipo / Condición</th>
+                          <th style={{ textAlign: 'center' }}>Comprobante / Foto</th>
+                          <th style={{ textAlign: 'center' }}>Diferir Ciclo</th>
+                          <th style={{ textAlign: 'center' }}>Estado</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(() => {
+                          const q = busquedaFincasValidar.toLowerCase().trim();
+                          const filtradas = fincasViajeVerificar.filter((f) => {
+                            if (!q) return true;
+                            const nF = (f.fincaNombre || f.nombre || '').toLowerCase();
+                            const nP = (f.propietarioNombre || f.propietario || '').toLowerCase();
+                            return nF.includes(q) || nP.includes(q);
+                          });
+
+                          if (filtradas.length === 0) {
+                            return (
+                              <tr>
+                                <td colSpan={7} style={{ padding: '28px', textAlign: 'center', color: 'var(--vf-muted)', fontSize: '13px' }}>
+                                  No se encontraron fincas que coincidan con "{busquedaFincasValidar}".
+                                </td>
+                              </tr>
+                            );
+                          }
+
+                          const gruposMap = new Map<
+                            string,
+                            {
+                              key: string;
+                              titulo: string;
+                              icon: string;
+                              color: string;
+                              bg: string;
+                              border: string;
+                              sortOrder: number;
+                              items: any[];
+                            }
+                          >();
+
+                          filtradas.forEach((f) => {
+                            const catF = (fincasCatalogo || []).find(
+                              (fc: any) => Number(fc.id) === Number(f.fincaId || f.FincaId || f.id)
+                            );
+                            const esTransp = Number(f.tipoServicioId || catF?.tipoServicioId || 1) === 2;
+                            const esAcida = Boolean(f.esAcida);
+                            const tipoRaw = String(f.tipoLeche || f.TipoLeche || 'VACA').toUpperCase().trim();
+                            const tipoLabel = tipoRaw.includes('BUFAL') ? 'BÚFALA' : tipoRaw;
+                            const servLabel = esTransp ? 'TRANSPORTE' : 'RUTA';
+                            const key = `${servLabel}|${tipoLabel}|${esAcida ? 'ACIDA' : 'BUENA'}`;
+
+                            if (!gruposMap.has(key)) {
+                              const esBufala = tipoLabel.includes('BUFAL');
+                              const color = esAcida
+                                ? (esTransp ? '#e11d48' : '#dc2626')
+                                : esBufala
+                                  ? '#0d9488'
+                                  : (esTransp ? '#7c3aed' : '#2563eb');
+                              const bg = esAcida
+                                ? 'rgba(239, 68, 68, 0.09)'
+                                : esBufala
+                                  ? 'rgba(13, 148, 136, 0.1)'
+                                  : (esTransp ? 'rgba(124, 58, 237, 0.09)' : 'rgba(37, 99, 235, 0.09)');
+                              const border = esAcida
+                                ? 'rgba(239, 68, 68, 0.28)'
+                                : esBufala
+                                  ? 'rgba(13, 148, 136, 0.3)'
+                                  : (esTransp ? 'rgba(124, 58, 237, 0.28)' : 'rgba(37, 99, 235, 0.26)');
+                              const icon = esAcida
+                                ? 'fa-triangle-exclamation'
+                                : (esTransp ? 'fa-truck' : 'fa-route');
+                              const sortOrder =
+                                (esAcida ? 100 : 0) +
+                                (esTransp ? 20 : 0) +
+                                (esBufala ? 5 : 0);
+
+                              gruposMap.set(key, {
+                                key,
+                                titulo: `${servLabel} • ${tipoLabel}${esAcida ? ' — LECHE ÁCIDA' : ' (Leche Buena)'}`,
+                                icon,
+                                color,
+                                bg,
+                                border,
+                                sortOrder,
+                                items: [],
+                              });
+                            }
+                            gruposMap.get(key)!.items.push(f);
+                          });
+
+                          return Array.from(gruposMap.values())
+                            .sort((a, b) => a.sortOrder - b.sortOrder || a.titulo.localeCompare(b.titulo))
+                            .map((grupo) => {
+                              const totalGrupoLts = grupo.items.reduce(
+                                (acc, f) => acc + Number(f.litros || f.litrosLeche || 0),
+                                0
+                              );
+                              return (
+                                <React.Fragment key={grupo.key}>
+                                  <tr style={{ background: grupo.bg, borderTop: `1.5px solid ${grupo.border}`, borderBottom: `1.5px solid ${grupo.border}` }}>
+                                    <td colSpan={7} style={{ padding: '7px 14px' }}>
+                                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                                        <span style={{ fontSize: '11.5px', fontWeight: 900, color: grupo.color, display: 'inline-flex', alignItems: 'center', gap: '7px', letterSpacing: '0.02em' }}>
+                                          <i className={`fa-solid ${grupo.icon}`}></i>
+                                          {grupo.titulo}
+                                        </span>
+                                        <span style={{ fontSize: '11.5px', fontWeight: 800, color: grupo.color, fontVariantNumeric: 'tabular-nums' }}>
+                                          {grupo.items.length} {grupo.items.length === 1 ? 'finca' : 'fincas'} • {totalGrupoLts.toLocaleString()} Lts
+                                        </span>
+                                      </div>
+                                    </td>
+                                  </tr>
+                                  {grupo.items.map((f, idx) => {
+                                    const fid = Number(f.id || f.fincaId || idx);
+                                    const verificado = fincasVerificadasIds.has(fid);
+                                    const foto = f.fotoComprobante || f.fotoReciboUrl;
+                                    const lts = Number(f.litros || f.litrosLeche || 0);
+                                    const nomFinca = f.fincaNombre || f.nombre || `Finca #${f.fincaId || fid}`;
+                                    const prop = f.propietarioNombre || f.propietario || '';
+                                    const catF = (fincasCatalogo || []).find((fc: any) => Number(fc.id) === Number(f.fincaId || f.FincaId || f.id));
+                                    const esTransp = Number(f.tipoServicioId || catF?.tipoServicioId || 1) === 2;
+                                    const ocrEstado = String(f.ocrReciboEstado || f.OcrReciboEstado || '').toUpperCase();
+                                    const ocrLitros = f.ocrReciboLitrosDetectados ?? f.OcrReciboLitrosDetectados;
+                                    const esDiscrepanciaOcr = ocrEstado === 'DISCREPANCIA';
+                                    const esOcrOk = ocrEstado === 'COINCIDE';
+
+                                    return (
+                                      <tr
+                                        key={fid}
+                                        className={`tzl-vf-row ${esDiscrepanciaOcr ? 'is-ocr-error' : verificado ? 'is-checked' : ''}`}
+                                        onClick={() => {
+                                          if (isTicketAuditReadOnly) return;
+                                          setFincasVerificadasIds((prev) => {
+                                            const next = new Set(prev);
+                                            if (next.has(fid)) next.delete(fid);
+                                            else next.add(fid);
+                                            return next;
+                                          });
+                                        }}
+                                        style={{ cursor: isTicketAuditReadOnly ? 'default' : 'pointer' }}
+                                      >
+                                        <td style={{ padding: '10px 12px', textAlign: 'center' }} onClick={(e) => e.stopPropagation()}>
+                                          <input
+                                            type="checkbox"
+                                            disabled={isTicketAuditReadOnly}
+                                            checked={verificado}
+                                            onChange={(e) => {
+                                              if (isTicketAuditReadOnly) return;
+                                              setFincasVerificadasIds((prev) => {
+                                                const next = new Set(prev);
+                                                if (e.target.checked) next.add(fid);
+                                                else next.delete(fid);
+                                                return next;
+                                              });
+                                            }}
+                                            style={{ width: '16px', height: '16px', cursor: isTicketAuditReadOnly ? 'default' : 'pointer', accentColor: '#10b981' }}
+                                          />
+                                        </td>
+                                        <td style={{ padding: '10px 12px' }}>
+                                          <div style={{ display: 'flex', alignItems: 'center', gap: '7px', flexWrap: 'wrap' }}>
+                                            <span style={{ fontWeight: 800, color: 'var(--vf-text)' }}>{nomFinca}</span>
+                                            <span
+                                              style={{
+                                                fontSize: '9.5px',
+                                                fontWeight: 800,
+                                                padding: '1px 6px',
+                                                borderRadius: '5px',
+                                                background: esTransp ? 'rgba(124, 58, 237, 0.14)' : 'rgba(37, 99, 235, 0.12)',
+                                                color: esTransp ? '#7c3aed' : '#2563eb',
+                                                border: esTransp ? '1px solid rgba(124, 58, 237, 0.3)' : '1px solid rgba(37, 99, 235, 0.25)',
+                                              }}
+                                            >
+                                              {esTransp ? 'TRANSPORTE' : 'RUTA'}
+                                            </span>
+                                          </div>
+                                          {prop && <div style={{ fontSize: '11px', color: 'var(--vf-muted)', marginTop: '1px' }}>{prop}</div>}
+                                          {esDiscrepanciaOcr && (
+                                            <div
+                                              style={{
+                                                marginTop: '5px',
+                                                padding: '4px 8px',
+                                                borderRadius: '6px',
+                                                background: 'rgba(239, 68, 68, 0.14)',
+                                                border: '1px solid rgba(239, 68, 68, 0.45)',
+                                                color: '#dc2626',
+                                                fontSize: '10.5px',
+                                                fontWeight: 900,
+                                                display: 'inline-flex',
+                                                alignItems: 'center',
+                                                gap: '5px',
+                                              }}
+                                            >
+                                              <i className="fa-solid fa-triangle-exclamation"></i>
+                                              <span>
+                                                LITROS Y RECIBO NO COINCIDEN — POR FAVOR VALIDAR
+                                                {ocrLitros != null ? ` (Recibo IA: ${Number(ocrLitros).toLocaleString()} L)` : ''}
+                                              </span>
+                                            </div>
+                                          )}
+                                          {esOcrOk && (
+                                            <div
+                                              style={{
+                                                marginTop: '3px',
+                                                fontSize: '10px',
+                                                fontWeight: 800,
+                                                color: '#10b981',
+                                                display: 'inline-flex',
+                                                alignItems: 'center',
+                                                gap: '4px',
+                                              }}
+                                            >
+                                              <i className="fa-solid fa-circle-check"></i> Recibo IA verificado
+                                            </div>
+                                          )}
+                                        </td>
+                                        <td style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 900, color: '#0284c7', fontSize: '13.5px', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                                          {lts.toLocaleString()} Lts
+                                        </td>
+                                        <td style={{ padding: '10px 12px', textAlign: 'center' }}>
+                                          <span
+                                            style={{
+                                              fontSize: '11px',
+                                              padding: '3px 9px',
+                                              borderRadius: '6px',
+                                              background: f.esAcida ? 'rgba(239, 68, 68, 0.14)' : 'rgba(100, 116, 139, 0.12)',
+                                              color: f.esAcida ? '#dc2626' : 'var(--vf-text-sec)',
+                                              fontWeight: 800,
+                                              whiteSpace: 'nowrap',
+                                            }}
+                                          >
+                                            {f.tipoLeche || 'VACA'} {f.esAcida ? '(Ácida)' : ''}
+                                          </span>
+                                          {f.observacion && (
+                                            <div title={f.observacion} style={{ fontSize: '10px', color: 'var(--vf-muted)', fontStyle: 'italic', maxWidth: '160px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', margin: '3px auto 0' }}>
+                                              {f.observacion}
+                                            </div>
+                                          )}
+                                        </td>
+                                        <td style={{ padding: '10px 12px', textAlign: 'center', whiteSpace: 'nowrap' }} onClick={(e) => e.stopPropagation()}>
+                                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                                            {foto ? (
+                                              <button
+                                                type="button"
+                                                onClick={() => setModalVerFotoRecibo(foto)}
+                                                title="Ver foto del ticket / recibo"
+                                                style={{
+                                                  padding: '4px 9px',
+                                                  fontSize: '11px',
+                                                  fontWeight: 800,
+                                                  borderRadius: '7px',
+                                                  color: '#059669',
+                                                  border: '1px solid rgba(16, 185, 129, 0.42)',
+                                                  background: 'rgba(16, 185, 129, 0.1)',
+                                                  cursor: 'pointer',
+                                                  display: 'inline-flex',
+                                                  alignItems: 'center',
+                                                  gap: '5px',
+                                                }}
+                                              >
+                                                <i className="fa-solid fa-camera"></i> Ver Foto
+                                              </button>
+                                            ) : (
+                                              <span style={{ color: 'var(--vf-muted)', fontSize: '11px', fontWeight: 500 }}>Sin foto</span>
+                                            )}
+                                            {hasCalidadLeche && (
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  setExamenLecheDefaults({
+                                                    nivelPrueba: 'FINCA',
+                                                    controlRutaId: Number(viajeParaRecibir.id),
+                                                    rutaRecoleccionId: Number(f.id) || null,
+                                                    fincaId: Number(f.fincaId || f.FincaId || f.id),
+                                                    fincaNombre: nomFinca,
+                                                    choferId: Number(viajeParaRecibir.usuarioId || viajeParaRecibir.choferId || 0) || null,
+                                                    camionId: Number(viajeParaRecibir.camionId || 0) || null,
+                                                    litrosAsociados: lts,
+                                                    fecha: viajeParaRecibir.fecha || hoyStr,
+                                                    tipoLeche: f.tipoLeche || 'VACA',
+                                                    fincasTicket: fincasViajeVerificar.map((fv: any, idxFv: number) => ({
+                                                      fincaId: Number(fv.fincaId || fv.FincaId || fv.id || idxFv),
+                                                      nombre: fv.fincaNombre || fv.nombre || `Finca #${fv.fincaId || fv.id || idxFv}`,
+                                                      litros: Number(fv.litros || fv.litrosLeche || 0),
+                                                      tipoLeche: fv.tipoLeche || 'VACA',
+                                                      rutaRecoleccionId: Number(fv.id) || null,
+                                                    })),
+                                                  });
+                                                  setModalExamenLecheOpen(true);
+                                                }}
+                                                style={{
+                                                  padding: '4px 9px',
+                                                  fontSize: '11px',
+                                                  fontWeight: 800,
+                                                  borderRadius: '7px',
+                                                  color: '#0891b2',
+                                                  border: '1px solid rgba(6, 182, 212, 0.42)',
+                                                  background: 'rgba(6, 182, 212, 0.1)',
+                                                  cursor: 'pointer',
+                                                  display: 'inline-flex',
+                                                  alignItems: 'center',
+                                                  gap: '5px',
+                                                }}
+                                                title="Registrar Examen de Leche (Lactoscan S50) para esta finca"
+                                              >
+                                                <i className="fa-solid fa-flask-vial"></i> Examen
+                                              </button>
+                                            )}
+                                          </div>
+                                        </td>
+                                        <td style={{ padding: '8px 12px', textAlign: 'center', whiteSpace: 'nowrap' }} onClick={(e) => e.stopPropagation()}>
+                                          {f.esDiferido || Number(f.litrosDiferidos || 0) > 0 ? (
+                                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                                              <span style={{ fontSize: '10.5px', fontWeight: 800, color: '#d97706', background: 'rgba(245, 158, 11, 0.14)', border: '1px solid rgba(245, 158, 11, 0.35)', padding: '3px 8px', borderRadius: '6px', whiteSpace: 'nowrap' }}>
+                                                <i className="fa-solid fa-clock-rotate-left"></i> {Number(f.litrosDiferidos || lts).toLocaleString()} L
+                                              </span>
+                                              {!isTicketAuditReadOnly && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleRevertirDiferirReceptoria(f)}
+                                                  style={{
+                                                    fontSize: '10.5px',
+                                                    fontWeight: 800,
+                                                    color: '#e11d48',
+                                                    background: 'rgba(225, 29, 72, 0.1)',
+                                                    border: '1px solid rgba(225, 29, 72, 0.32)',
+                                                    borderRadius: '6px',
+                                                    padding: '3px 7px',
+                                                    cursor: 'pointer',
+                                                  }}
+                                                >
+                                                  Revertir
+                                                </button>
+                                              )}
+                                            </div>
+                                          ) : isTicketAuditReadOnly ? (
+                                            <span style={{ fontSize: '11px', color: 'var(--vf-muted)' }}>—</span>
+                                          ) : (
+                                            <button
+                                              type="button"
+                                              onClick={() => handleDiferirFincaReceptoria(f)}
+                                              style={{
+                                                padding: '4px 10px',
+                                                fontSize: '11px',
+                                                fontWeight: 800,
+                                                borderRadius: '7px',
+                                                color: '#d97706',
+                                                border: '1px solid rgba(245, 158, 11, 0.42)',
+                                                background: 'rgba(245, 158, 11, 0.1)',
+                                                cursor: 'pointer',
+                                                display: 'inline-flex',
+                                                alignItems: 'center',
+                                                gap: '5px',
+                                              }}
+                                              title="Posponer pago de estos litros para el siguiente ciclo semanal"
+                                            >
+                                              <i className="fa-solid fa-clock-rotate-left"></i> Diferir
+                                            </button>
+                                          )}
+                                        </td>
+                                        <td style={{ padding: '10px 12px', textAlign: 'center', whiteSpace: 'nowrap' }}>
+                                          {verificado ? (
+                                            <span style={{ fontSize: '11px', fontWeight: 800, color: '#059669', background: 'rgba(16, 185, 129, 0.14)', border: '1px solid rgba(16, 185, 129, 0.3)', padding: '3px 9px', borderRadius: '999px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                              <i className="fa-solid fa-circle-check"></i> Validado
+                                            </span>
+                                          ) : (
+                                            <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--vf-muted)', background: 'rgba(148, 163, 184, 0.14)', padding: '3px 9px', borderRadius: '999px' }}>
+                                              Pendiente
+                                            </span>
+                                          )}
+                                        </td>
+                                      </tr>
+                                    );
+                                  })}
+                                </React.Fragment>
+                              );
+                            });
+                        })()}
+                      </tbody>
+                    </table>
+                  </div>
                 )}
               </div>
+
+              {/* PIE DEL MODAL DE VALIDACIÓN */}
+              <div className="tzl-vf-footer">
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <span style={{ fontSize: '12.5px', color: 'var(--vf-text-sec)', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
+                    {validadasCount} de {totalFincasVal} fincas validadas
+                  </span>
+                  {totalFincasVal > 0 && (
+                    <div style={{ width: '96px', height: '6px', borderRadius: '999px', background: 'var(--vf-border)', overflow: 'hidden' }}>
+                      <div
+                        style={{
+                          width: `${progresoPct}%`,
+                          height: '100%',
+                          borderRadius: '999px',
+                          background: completoVal ? '#10b981' : '#3b82f6',
+                          transition: 'width 180ms ease',
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+                  {!isTicketAuditReadOnly && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setModalValidarFincasTicket(false);
+                        handleDevolverTicketAlChofer(Number(viajeParaRecibir.id));
+                      }}
+                      disabled={devolverAlChoferMutation.isPending}
+                      style={{
+                        height: '40px',
+                        padding: '0 14px',
+                        fontWeight: 800,
+                        fontSize: '12px',
+                        background: 'rgba(225, 29, 72, 0.08)',
+                        border: '1.5px solid rgba(225, 29, 72, 0.34)',
+                        borderRadius: '10px',
+                        color: '#e11d48',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                      }}
+                      title="Devolver ticket al chofer para que agregue o modifique fincas"
+                    >
+                      <i className="fa-solid fa-arrow-rotate-left"></i>
+                      {devolverAlChoferMutation.isPending ? 'Devolviendo...' : 'Devolver al Chofer'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => setModalValidarFincasTicket(false)}
+                    style={{ height: '40px', padding: '0 16px', fontWeight: 700, borderRadius: '10px' }}
+                  >
+                    {isTicketAuditReadOnly ? 'Cerrar' : 'Cancelar'}
+                  </button>
+                  {!isTicketAuditReadOnly && (
+                    <button
+                      type="button"
+                      className="tzl-vf-btn-confirm"
+                      onClick={confirmarValidacionFincas}
+                    >
+                      <i className="fa-solid fa-check-double"></i> Confirmar Validación y Continuar a Recepción
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
+          </div>,
+          document.body
         );
       })()}
 
@@ -5965,7 +6121,7 @@ export const ReceptoriaPage: React.FC = () => {
                     Verificación y Recepción en Planta / Receptoría
                   </h3>
                   <p style={{ margin: '3px 0 0', fontSize: '12px', color: '#e0f2fe', fontWeight: 600 }}>
-                    Viaje #{viajeParaRecibir.id} • {viajeParaRecibir.camionPlaca || 'Camión Cisterna'} • Conductor: {viajeParaRecibir.choferNombre || 'Asignado'}
+                    Viaje #{viajeParaRecibir.id} • {formatearFechaTicketModal(viajeParaRecibir, despachoSeleccionado)} • {viajeParaRecibir.camionPlaca || 'Camión Cisterna'} • Conductor: {resolverConductorViaje(viajeParaRecibir)}
                   </p>
                 </div>
               </div>

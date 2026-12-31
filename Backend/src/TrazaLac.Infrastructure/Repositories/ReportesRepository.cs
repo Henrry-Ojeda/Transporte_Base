@@ -1372,11 +1372,24 @@ namespace TrazaLac.Infrastructure.Repositories
                 }
                 else
                 {
-                    // Sin filas en TB_CONTROL_COMPANIAS (solo Receptoría, histórico migrado, o abierto en recolección)
+                    // Sin filas en TB_CONTROL_COMPANIAS (solo Receptoría, mixto histórico, o abierto en recolección)
                     bool esSoloCompania = tipoDest == "COMPANIA" || tipoDest == "COMPANIA_DIRECTA" || tipoDest == "DIRECTO";
-                    int recibidoDirecto = esSoloCompania
-                        ? (ltsEntComp > 0 ? ltsEntComp : totLtsRecep)
-                        : (ltsRecibRecep > 0 ? ltsRecibRecep : totLtsRecep);
+                    bool esMixtoSinCc = tipoDest == "RECEPTORIA_Y_COMPANIA" || (ltsRecibRecep > 0 && ltsEntComp > 0);
+                    int recibidoDirecto;
+                    if (esMixtoSinCc)
+                    {
+                        recibidoDirecto = (totLtsRecep == ltsRecibRecep + ltsEntComp)
+                            ? totLtsRecep
+                            : (ltsRecibRecep + ltsEntComp);
+                    }
+                    else if (esSoloCompania)
+                    {
+                        recibidoDirecto = ltsEntComp > 0 ? ltsEntComp : totLtsRecep;
+                    }
+                    else
+                    {
+                        recibidoDirecto = ltsRecibRecep > 0 ? ltsRecibRecep : totLtsRecep;
+                    }
 
                     if (viajeMarcadoConfirmado && recibidoDirecto > 0)
                     {
@@ -1425,7 +1438,7 @@ namespace TrazaLac.Infrastructure.Repositories
 
                 string extNoms = nombresExternos.Count > 0 ? string.Join(", ", nombresExternos) : compDestNom;
                 string destinoLegible;
-                if (envRecep > 0 && envExt > 0)
+                if ((envRecep > 0 && envExt > 0) || tipoDest == "RECEPTORIA_Y_COMPANIA")
                     destinoLegible = !string.IsNullOrWhiteSpace(extNoms) ? $"Receptoría + {extNoms}" : "Receptoría + Compañía";
                 else if (envExt > 0 || tipoDest == "COMPANIA" || tipoDest == "COMPANIA_DIRECTA" || tipoDest == "DIRECTO")
                     destinoLegible = !string.IsNullOrWhiteSpace(extNoms) ? extNoms : "Compañía Directa";

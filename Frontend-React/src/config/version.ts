@@ -22,11 +22,11 @@ export interface VersionInfo {
 export const VERSION_DATA: VersionInfo = {
   major: 3,
   minor: 115,
-  patch: 0,
-  tag: 'v3.115.0',
+  patch: 1,
+  tag: 'v3.115.1',
   ultimaActualizacion: '2026-12-31',
   tipoUltimoCambio: 'DISEÑO_LOGICA',
-  descripcion: 'v3.115.0: Mejora integral de 7. RELACIÓN CHOFER con cálculo exacto de mermas en Backend (sin doble conteo ni viajes abiertos), tabla de Merma Total por Fecha y por Ticket, comparativo Todos los Choferes o individual, desglose Pérdida/Sobrante y soporte Modo Claro/Oscuro.',
+  descripcion: 'v3.115.1: Emparejamiento exacto Enviado vs Recibido y Merma en 7. RELACIÓN CHOFER (tramos sin confirmar emparejados a 0 merma falsa, tickets mixtos Receptoría+Compañía sin omitir tramos y reconstrucción de tickets históricos migrados con MermaTotalLitros real).',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

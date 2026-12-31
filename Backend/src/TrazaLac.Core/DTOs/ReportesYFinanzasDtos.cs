@@ -125,12 +125,14 @@ namespace TrazaLac.Core.DTOs
         public int UsuarioId { get; set; }
         public int LitrosRuta { get; set; }
         public int LitrosQuesera { get; set; }
-        public int Diferencia => Confirmado ? (LitrosQuesera - LitrosRuta) : 0;
-        public int MermaLitros => Confirmado ? (LitrosRuta - LitrosQuesera) : 0;
-        public decimal PorcentajeMerma => (Confirmado && LitrosRuta > 0)
+        public int Diferencia => (Confirmado || Parcial) ? (LitrosQuesera - LitrosRuta) : 0;
+        public int MermaLitros => (Confirmado || Parcial) ? (LitrosRuta - LitrosQuesera) : 0;
+        public decimal PorcentajeMerma => ((Confirmado || Parcial) && LitrosRuta > 0)
             ? Math.Round((Math.Abs(LitrosRuta - LitrosQuesera) / (decimal)LitrosRuta) * 100m, 2)
             : 0m;
         public bool Confirmado { get; set; } = true;
+        public bool Parcial { get; set; }
+        public int LitrosSinConfirmar { get; set; }
         public string Estado { get; set; } = string.Empty;
         public string? Destino { get; set; }
         public string? Observacion { get; set; }

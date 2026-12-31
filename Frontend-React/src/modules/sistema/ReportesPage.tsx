@@ -3528,10 +3528,13 @@ const RenderReporteRelacionChoferes: React.FC<{
             if (!agruparPorFecha) {
               return diarioRaw.map((d) => {
                 const confirmado = d.confirmado !== false;
+                const parcial = Boolean(d.parcial);
+                const tieneCalculo = confirmado || parcial;
                 const lr = Number(d.litrosRuta || d.LitrosRuta || 0);
                 const lq = Number(d.litrosQuesera || d.LitrosQuesera || 0);
-                const merma = confirmado ? (lr - lq) : 0;
-                const pct = confirmado && lr > 0 ? ((Math.abs(merma) / lr) * 100).toFixed(2) : '0.00';
+                const sinConf = Number(d.litrosSinConfirmar || d.LitrosSinConfirmar || 0);
+                const merma = tieneCalculo ? (lr - lq) : 0;
+                const pct = tieneCalculo && lr > 0 ? ((Math.abs(merma) / lr) * 100).toFixed(2) : '0.00';
                 return {
                   key: String(d.ticketId || d.TicketId || `${d.fecha}-${lr}`),
                   fecha: d.fecha || d.Fecha || '',
@@ -3539,10 +3542,12 @@ const RenderReporteRelacionChoferes: React.FC<{
                   destino: d.destino || d.Destino || 'Receptoría',
                   litrosRuta: lr,
                   litrosQuesera: lq,
+                  litrosSinConfirmar: sinConf,
                   merma,
                   pct,
                   confirmado,
-                  estado: d.estado || d.Estado || (confirmado ? 'FINALIZADO' : 'PENDIENTE'),
+                  parcial,
+                  estado: d.estado || d.Estado || (confirmado ? 'FINALIZADO' : parcial ? 'PARCIAL' : 'SIN CONFIRMAR'),
                   pendientesEnFecha: confirmado ? 0 : 1,
                 };
               });
@@ -3557,7 +3562,9 @@ const RenderReporteRelacionChoferes: React.FC<{
                 litrosRutaConf: number;
                 litrosQueseraConf: number;
                 litrosPendientes: number;
+                litrosSinConfirmarTotal: number;
                 confirmadosCount: number;
+                parcialesCount: number;
                 pendientesCount: number;
               }
             >();
@@ -3572,7 +3579,9 @@ const RenderReporteRelacionChoferes: React.FC<{
                   litrosRutaConf: 0,
                   litrosQueseraConf: 0,
                   litrosPendientes: 0,
+                  litrosSinConfirmarTotal: 0,
                   confirmadosCount: 0,
+                  parcialesCount: 0,
                   pendientesCount: 0,
                 });
               }
@@ -3583,12 +3592,17 @@ const RenderReporteRelacionChoferes: React.FC<{
               if (dest) entry.destinos.add(dest);
 
               const confirmado = d.confirmado !== false;
+              const parcial = Boolean(d.parcial);
               const lr = Number(d.litrosRuta || d.LitrosRuta || 0);
               const lq = Number(d.litrosQuesera || d.LitrosQuesera || 0);
-              if (confirmado) {
+              const sinConf = Number(d.litrosSinConfirmar || d.LitrosSinConfirmar || 0);
+              entry.litrosSinConfirmarTotal += sinConf;
+
+              if (confirmado || parcial) {
                 entry.litrosRutaConf += lr;
                 entry.litrosQueseraConf += lq;
-                entry.confirmadosCount++;
+                if (parcial) entry.parcialesCount++;
+                else entry.confirmadosCount++;
               } else {
                 entry.litrosPendientes += lr;
                 entry.pendientesCount++;
@@ -3598,20 +3612,25 @@ const RenderReporteRelacionChoferes: React.FC<{
             return Array.from(mapFecha.values())
               .sort((a, b) => b.fecha.localeCompare(a.fecha))
               .map((g) => {
-                const tieneConf = g.confirmadosCount > 0;
-                const merma = tieneConf ? (g.litrosRutaConf - g.litrosQueseraConf) : 0;
-                const pct = tieneConf && g.litrosRutaConf > 0 ? ((Math.abs(merma) / g.litrosRutaConf) * 100).toFixed(2) : '0.00';
+                const tieneCalculo = g.confirmadosCount > 0 || g.parcialesCount > 0;
+                const parcial = g.parcialesCount > 0 || (g.confirmadosCount > 0 && g.pendientesCount > 0);
+                const totalEnvDia = g.litrosRutaConf + g.litrosPendientes;
+                const totalRecDia = g.litrosQueseraConf + g.litrosPendientes;
+                const merma = tieneCalculo ? (g.litrosRutaConf - g.litrosQueseraConf) : 0;
+                const pct = tieneCalculo && totalEnvDia > 0 ? ((Math.abs(merma) / totalEnvDia) * 100).toFixed(2) : '0.00';
                 return {
                   key: g.fecha,
                   fecha: g.fecha,
                   ticketsLabel: g.tickets.length > 0 ? g.tickets.join(', ') : '—',
                   destino: Array.from(g.destinos).join(' · ') || 'Receptoría',
-                  litrosRuta: tieneConf ? g.litrosRutaConf : g.litrosPendientes,
-                  litrosQuesera: g.litrosQueseraConf,
+                  litrosRuta: totalEnvDia,
+                  litrosQuesera: totalRecDia,
+                  litrosSinConfirmar: g.litrosSinConfirmarTotal,
                   merma,
                   pct,
-                  confirmado: tieneConf,
-                  estado: tieneConf ? (g.pendientesCount > 0 ? `CONF. (+${g.pendientesCount} PEND.)` : 'CONFIRMADO') : 'PENDIENTE',
+                  confirmado: tieneCalculo && !parcial,
+                  parcial,
+                  estado: !tieneCalculo ? 'SIN CONFIRMAR' : parcial ? 'PARCIAL' : 'CONFIRMADO',
                   pendientesEnFecha: g.pendientesCount,
                 };
               });
@@ -3748,8 +3767,8 @@ const RenderReporteRelacionChoferes: React.FC<{
                           <th style={{ textAlign: 'center', width: '13%' }}>Fecha</th>
                           <th style={{ textAlign: 'center', width: '14%' }}>Ticket(s)</th>
                           <th style={{ textAlign: 'left', width: '21%' }}>Destino</th>
-                          <th style={{ textAlign: 'right', width: '13%' }}>Litros Finca</th>
-                          <th style={{ textAlign: 'right', width: '13%' }}>Entregado</th>
+                          <th style={{ textAlign: 'right', width: '13%' }}>Enviado</th>
+                          <th style={{ textAlign: 'right', width: '13%' }}>Recibido / Emp.</th>
                           <th style={{ textAlign: 'right', width: '13%' }}>Merma / Sob.</th>
                           <th style={{ textAlign: 'center', width: '13%' }}>% / Estado</th>
                         </tr>
@@ -3763,9 +3782,10 @@ const RenderReporteRelacionChoferes: React.FC<{
                           </tr>
                         ) : (
                           filasMermaFecha.map((fila) => {
-                            const esMermaAlta = fila.confirmado && fila.merma > 0 && parseFloat(fila.pct) > 1.0;
-                            const esMermaLeve = fila.confirmado && fila.merma > 0 && !esMermaAlta;
-                            const esSobrante = fila.confirmado && fila.merma < 0;
+                            const tieneCalculo = fila.confirmado || fila.parcial;
+                            const esMermaAlta = tieneCalculo && fila.merma > 0 && parseFloat(fila.pct) > 1.0;
+                            const esMermaLeve = tieneCalculo && fila.merma > 0 && !esMermaAlta;
+                            const esSobrante = tieneCalculo && fila.merma < 0;
                             return (
                               <tr key={fila.key}>
                                 <td style={{ textAlign: 'center', fontWeight: 800, whiteSpace: 'nowrap' }}>
@@ -3781,8 +3801,13 @@ const RenderReporteRelacionChoferes: React.FC<{
                                 <td style={{ textAlign: 'right', fontWeight: 800, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
                                   {formatearNumero(fila.litrosRuta)} L
                                 </td>
-                                <td style={{ textAlign: 'right', fontWeight: 800, color: fila.confirmado ? '#2563eb' : 'var(--rc-muted)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-                                  {fila.confirmado ? `${formatearNumero(fila.litrosQuesera)} L` : 'Pendiente'}
+                                <td style={{ textAlign: 'right', fontWeight: 800, color: tieneCalculo ? '#2563eb' : 'var(--rc-muted)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                                  <div>{formatearNumero(fila.litrosQuesera)} L</div>
+                                  {fila.litrosSinConfirmar > 0 && (
+                                    <div style={{ fontSize: '10px', fontWeight: 700, color: '#d97706' }}>
+                                      Emparejado ({formatearNumero(fila.litrosSinConfirmar)} L sin conf.)
+                                    </div>
+                                  )}
                                 </td>
                                 <td
                                   style={{
@@ -3790,7 +3815,7 @@ const RenderReporteRelacionChoferes: React.FC<{
                                     fontWeight: 900,
                                     fontVariantNumeric: 'tabular-nums',
                                     whiteSpace: 'nowrap',
-                                    color: !fila.confirmado
+                                    color: !tieneCalculo
                                       ? 'var(--rc-muted)'
                                       : fila.merma > 0
                                         ? '#dc2626'
@@ -3799,28 +3824,28 @@ const RenderReporteRelacionChoferes: React.FC<{
                                           : 'var(--rc-muted)',
                                   }}
                                 >
-                                  {fila.confirmado ? formatearBalanceLitros(fila.merma) : '—'}
+                                  {tieneCalculo ? formatearBalanceLitros(fila.merma) : '0 L'}
                                 </td>
                                 <td style={{ textAlign: 'center', whiteSpace: 'nowrap' }}>
-                                  {!fila.confirmado ? (
+                                  {!tieneCalculo ? (
                                     <span style={{ padding: '2px 8px', borderRadius: '999px', fontSize: '10.5px', fontWeight: 800, background: 'rgba(245, 158, 11, 0.14)', color: '#d97706' }}>
-                                      Pendiente
+                                      Sin Conf. (Emp.)
                                     </span>
                                   ) : esMermaAlta ? (
                                     <span style={{ padding: '2px 8px', borderRadius: '999px', fontSize: '10.5px', fontWeight: 800, background: 'rgba(239, 68, 68, 0.14)', color: '#dc2626' }}>
-                                      {fila.pct}% Alta
+                                      {fila.pct}% Alta{fila.parcial ? ' · Parc.' : ''}
                                     </span>
                                   ) : esMermaLeve ? (
                                     <span style={{ padding: '2px 8px', borderRadius: '999px', fontSize: '10.5px', fontWeight: 800, background: 'rgba(245, 158, 11, 0.14)', color: '#d97706' }}>
-                                      {fila.pct}% Leve
+                                      {fila.pct}% Leve{fila.parcial ? ' · Parc.' : ''}
                                     </span>
                                   ) : esSobrante ? (
                                     <span style={{ padding: '2px 8px', borderRadius: '999px', fontSize: '10.5px', fontWeight: 800, background: 'rgba(16, 185, 129, 0.14)', color: '#059669' }}>
-                                      +{fila.pct}% Sob.
+                                      +{fila.pct}% Sob.{fila.parcial ? ' · Parc.' : ''}
                                     </span>
                                   ) : (
                                     <span style={{ padding: '2px 8px', borderRadius: '999px', fontSize: '10.5px', fontWeight: 800, background: 'rgba(16, 185, 129, 0.14)', color: '#059669' }}>
-                                      0.00% OK
+                                      0.00% {fila.parcial ? 'Parcial' : 'OK'}
                                     </span>
                                   )}
                                 </td>

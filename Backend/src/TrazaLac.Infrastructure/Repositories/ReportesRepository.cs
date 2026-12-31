@@ -1217,6 +1217,8 @@ namespace TrazaLac.Infrastructure.Repositories
                     ISNULL(c.LitrosRecibidosReceptoria, 0) AS LtsRecibRecep,
                     ISNULL(c.TotalLitrosReceptoria, 0) AS TotLtsRecep,
                     ISNULL(c.LitrosEntregadosCompania, 0) AS LtsEntComp,
+                    c.DiferenciaLitros AS DiffBd,
+                    c.MermaTotalLitros AS MermaBd,
                     ISNULL(cp.Nombre, '') AS CompaniaDestinoNombre,
                     ISNULL(c.Observacion, '') AS Observacion
                 FROM TB_CONTROL_RUTAS c
@@ -1228,25 +1230,23 @@ namespace TrazaLac.Infrastructure.Repositories
 
             var ticketsRows = (await connection.QueryAsync<dynamic>(sqlTickets, queryParams)).ToList();
 
-            // 2. Consultar despachos a compañías externas vinculados a tickets del período (sin doble conteo)
-            var litrosExternosPorRuta = new Dictionary<long, int>();
-            var externosPendientesPorRuta = new HashSet<long>();
-            var nombresExternosPorRuta = new Dictionary<long, HashSet<string>>();
+            // 2. Consultar TODOS los despachos vinculados en TB_CONTROL_COMPANIAS (Receptoría EsPrincipal=1 y Compañías externas EsPrincipal=0)
+            var despachosPorRuta = new Dictionary<long, List<(bool EsPrincipal, string Estado, int Despachado, int? Recibido, string CompaniaNombre)>>();
 
             if (ticketsRows.Any())
             {
                 var sqlDespachos = @"
                     SELECT
                         cc.ControlRutaId,
+                        CAST(ISNULL(comp.EsPrincipal, 0) AS BIT) AS EsPrincipal,
                         UPPER(ISNULL(cc.Estado, 'PENDIENTE')) AS Estado,
                         ISNULL(cc.LitrosDespachados, 0) AS Despachado,
-                        ISNULL(cc.LitrosRecibidosCompania, 0) AS Recibido,
+                        cc.LitrosRecibidosCompania AS Recibido,
                         ISNULL(comp.Nombre, 'Compañía') AS CompaniaNombre
                     FROM TB_CONTROL_COMPANIAS cc
                     INNER JOIN TB_COMPANIAS comp ON cc.CompaniaId = comp.Id
                     INNER JOIN TB_CONTROL_RUTAS cr ON cc.ControlRutaId = cr.Id
                     WHERE CAST(cr.Fecha AS DATE) >= @fechaInicio AND CAST(cr.Fecha AS DATE) <= @fechaFin
-                      AND ISNULL(comp.EsPrincipal, 0) = 0
                       AND UPPER(ISNULL(cc.Estado, '')) <> 'ANULADO'";
 
                 var despRows = (await connection.QueryAsync<dynamic>(sqlDespachos, queryParams)).ToList();
@@ -1254,31 +1254,22 @@ namespace TrazaLac.Infrastructure.Repositories
                 {
                     if (d.ControlRutaId == null) continue;
                     long crId = Convert.ToInt64(d.ControlRutaId);
+                    bool esPrincipal = Convert.ToBoolean(d.EsPrincipal);
                     string estD = Convert.ToString(d.Estado) ?? "PENDIENTE";
                     int desp = Convert.ToInt32(d.Despachado);
-                    int rec = Convert.ToInt32(d.Recibido);
-                    string nomComp = Convert.ToString(d.CompaniaNombre) ?? "Compañía";
+                    int? rec = d.Recibido != null ? Convert.ToInt32(d.Recibido) : (int?)null;
+                    string nomComp = (Convert.ToString(d.CompaniaNombre) ?? "Compañía").Trim();
 
-                    if (!nombresExternosPorRuta.TryGetValue(crId, out var setNom))
+                    if (!despachosPorRuta.TryGetValue(crId, out var list))
                     {
-                        setNom = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                        nombresExternosPorRuta[crId] = setNom;
+                        list = new List<(bool, string, int, int?, string)>();
+                        despachosPorRuta[crId] = list;
                     }
-                    if (!string.IsNullOrWhiteSpace(nomComp)) setNom.Add(nomComp.Trim());
-
-                    bool confirmadoD = estadosConfirmados.Contains(estD) && (rec > 0 || desp == 0);
-                    if (confirmadoD)
-                    {
-                        litrosExternosPorRuta[crId] = (litrosExternosPorRuta.TryGetValue(crId, out var prev) ? prev : 0) + rec;
-                    }
-                    else
-                    {
-                        externosPendientesPorRuta.Add(crId);
-                    }
+                    list.Add((esPrincipal, estD, desp, rec, nomComp));
                 }
             }
 
-            // 3. Agrupar exactamente por chofer (sin doble conteo y excluyendo pendientes del cálculo de merma)
+            // 3. Emparejar exactamente Enviado vs Recibido y Merma por ticket (sin falsas mermas en tramos sin confirmar ni históricos migrados)
             var choferMap = new Dictionary<int, ReporteRelacionChoferDto>();
 
             foreach (var t in ticketsRows)
@@ -1294,47 +1285,152 @@ namespace TrazaLac.Infrastructure.Repositories
                 int ltsRecibRecep = Convert.ToInt32(t.LtsRecibRecep);
                 int totLtsRecep = Convert.ToInt32(t.TotLtsRecep);
                 int ltsEntComp = Convert.ToInt32(t.LtsEntComp);
+                int? mermaBd = t.MermaBd != null ? Convert.ToInt32(t.MermaBd) : (t.DiffBd != null ? Convert.ToInt32(t.DiffBd) : (int?)null);
                 string compDestNom = (Convert.ToString(t.CompaniaDestinoNombre) ?? string.Empty).Trim();
                 string obs = Convert.ToString(t.Observacion) ?? string.Empty;
 
-                bool esMixto = tipoDest == "RECEPTORIA_Y_COMPANIA";
-                bool esSoloCompania = tipoDest == "COMPANIA" || tipoDest == "COMPANIA_DIRECTA" || tipoDest == "DIRECTO";
-                int ltsExternos = litrosExternosPorRuta.TryGetValue(ticketId, out var extVal) ? extVal : 0;
-                bool tieneExternoPendiente = externosPendientesPorRuta.Contains(ticketId);
-                bool viajeConfirmado = estadosConfirmados.Contains(estado) || procesoId >= 4;
-                bool confirmado = viajeConfirmado && !tieneExternoPendiente && ltsFinca > 0;
+                var despTicket = despachosPorRuta.TryGetValue(ticketId, out var dl)
+                    ? dl
+                    : new List<(bool EsPrincipal, string Estado, int Despachado, int? Recibido, string CompaniaNombre)>();
 
-                int ltsEntregados = 0;
-                if (confirmado)
+                var despExternos = despTicket.Where(x => !x.EsPrincipal).ToList();
+                var despReceptoria = despTicket.Where(x => x.EsPrincipal).ToList();
+
+                bool viajeMarcadoConfirmado = estadosConfirmados.Contains(estado) || procesoId >= 4;
+                bool tieneConfirmadoAlguno = false;
+                bool tieneSinConfirmarAlguno = false;
+                int litrosSinConfirmar = 0;
+
+                // A) Tramo Externo (Compañías no principales)
+                int envExt = 0;
+                int recExt = 0;
+                var nombresExternos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var ext in despExternos)
                 {
-                    if (esMixto || esSoloCompania || ltsExternos > 0)
+                    if (!string.IsNullOrWhiteSpace(ext.CompaniaNombre)) nombresExternos.Add(ext.CompaniaNombre);
+                    bool confExt = estadosConfirmados.Contains(ext.Estado) && ext.Recibido.HasValue && (ext.Recibido.Value > 0 || ext.Despachado == 0);
+                    envExt += ext.Despachado;
+                    if (confExt)
                     {
-                        int parteRecep = esSoloCompania ? 0 : ltsRecibRecep;
-                        int parteComp = ltsExternos > 0 ? ltsExternos : ltsEntComp;
-                        ltsEntregados = parteRecep + parteComp;
+                        recExt += ext.Recibido!.Value;
+                        tieneConfirmadoAlguno = true;
                     }
                     else
                     {
-                        ltsEntregados = ltsRecibRecep > 0 ? ltsRecibRecep : totLtsRecep;
+                        // Tramo aún sin confirmar: emparejar con lo enviado (0 merma falsa)
+                        recExt += ext.Despachado;
+                        tieneSinConfirmarAlguno = true;
+                        litrosSinConfirmar += ext.Despachado;
                     }
                 }
 
-                string destinoLegible;
-                var extNoms = nombresExternosPorRuta.TryGetValue(ticketId, out var nomSet) && nomSet.Count > 0
-                    ? string.Join(", ", nomSet)
-                    : compDestNom;
-                if (esSoloCompania)
+                // B) Tramo Receptoría
+                int envRecep = 0;
+                int recRecep = 0;
+                if (despReceptoria.Count > 0)
                 {
-                    destinoLegible = !string.IsNullOrWhiteSpace(extNoms) ? extNoms : "Compañía Directa";
+                    envRecep = despReceptoria.Sum(x => x.Despachado);
+                    bool confRecep = despReceptoria.Any(x => estadosConfirmados.Contains(x.Estado) && x.Recibido.HasValue && x.Recibido.Value > 0)
+                                     || (viajeMarcadoConfirmado && ltsRecibRecep > 0);
+                    if (confRecep)
+                    {
+                        if (ltsRecibRecep > 0)
+                        {
+                            recRecep = ltsRecibRecep;
+                        }
+                        else
+                        {
+                            // Si múltiples filas de Receptoría repiten el mismo total consolidado (ej. Vaca+Búfala), tomarlo 1 sola vez
+                            var distintosRec = despReceptoria.Where(x => x.Recibido.HasValue && x.Recibido.Value > 0).Select(x => x.Recibido!.Value).Distinct().ToList();
+                            if (distintosRec.Count == 1 && despReceptoria.Count > 1 && distintosRec[0] >= envRecep * 0.8)
+                                recRecep = distintosRec[0];
+                            else
+                                recRecep = despReceptoria.Sum(x => x.Recibido ?? x.Despachado);
+                        }
+                        tieneConfirmadoAlguno = true;
+                    }
+                    else
+                    {
+                        // Tramo Receptoría aún sin confirmar: emparejar con lo enviado
+                        recRecep = envRecep;
+                        tieneSinConfirmarAlguno = true;
+                        litrosSinConfirmar += envRecep;
+                    }
                 }
-                else if (esMixto || (!string.IsNullOrWhiteSpace(extNoms) && ltsExternos > 0))
+                else if (despExternos.Count > 0)
                 {
-                    destinoLegible = !string.IsNullOrWhiteSpace(extNoms) ? $"Receptoría + {extNoms}" : "Receptoría + Compañía";
+                    // Tiene despachos externos registrados en TB_CONTROL_COMPANIAS; revisar si además hubo recepción física en Receptoría
+                    if (ltsRecibRecep > 0)
+                    {
+                        recRecep = ltsRecibRecep;
+                        int remanenteFinca = ltsFinca - envExt;
+                        envRecep = (remanenteFinca > 0 && Math.Abs(remanenteFinca - recRecep) <= Math.Max(400, recRecep * 0.25))
+                            ? remanenteFinca
+                            : recRecep;
+                        tieneConfirmadoAlguno = true;
+                    }
                 }
                 else
                 {
-                    destinoLegible = "Receptoría";
+                    // Sin filas en TB_CONTROL_COMPANIAS (solo Receptoría, histórico migrado, o abierto en recolección)
+                    bool esSoloCompania = tipoDest == "COMPANIA" || tipoDest == "COMPANIA_DIRECTA" || tipoDest == "DIRECTO";
+                    int recibidoDirecto = esSoloCompania
+                        ? (ltsEntComp > 0 ? ltsEntComp : totLtsRecep)
+                        : (ltsRecibRecep > 0 ? ltsRecibRecep : totLtsRecep);
+
+                    if (viajeMarcadoConfirmado && recibidoDirecto > 0)
+                    {
+                        recRecep = recibidoDirecto;
+                        // Si el ticket es histórico migrado donde TotalLitrosFinca quedó incompleto (desfase irreal >25% y >300L),
+                        // reconstruir lo enviado exacto con la merma real registrada en BD (Recibido + MermaBD)
+                        bool fincaDesfasada = ltsFinca <= 0
+                            || (recRecep > ltsFinca && (recRecep - ltsFinca) > Math.Max(300, ltsFinca * 0.25));
+                        if (fincaDesfasada && mermaBd.HasValue && Math.Abs(mermaBd.Value) < Math.Abs(ltsFinca - recRecep))
+                        {
+                            envRecep = Math.Max(0, recRecep + mermaBd.Value);
+                        }
+                        else if (fincaDesfasada && estado == "CUADRADO")
+                        {
+                            envRecep = recRecep;
+                        }
+                        else
+                        {
+                            envRecep = ltsFinca > 0 ? ltsFinca : recRecep;
+                        }
+                        tieneConfirmadoAlguno = true;
+                    }
+                    else
+                    {
+                        // Ticket abierto / en receptoría aún sin confirmar: emparejar Enviado = Recibido
+                        envRecep = ltsFinca;
+                        recRecep = ltsFinca;
+                        if (ltsFinca > 0)
+                        {
+                            tieneSinConfirmarAlguno = true;
+                            litrosSinConfirmar += ltsFinca;
+                        }
+                    }
                 }
+
+                int ltsEnviadosFinal = envRecep + envExt;
+                int ltsRecibidosFinal = recRecep + recExt;
+                if (ltsEnviadosFinal <= 0 && ltsFinca > 0)
+                {
+                    ltsEnviadosFinal = ltsFinca;
+                    if (!tieneConfirmadoAlguno) ltsRecibidosFinal = ltsFinca;
+                }
+
+                bool confirmadoTotal = tieneConfirmadoAlguno && !tieneSinConfirmarAlguno && ltsEnviadosFinal > 0;
+                bool parcial = tieneConfirmadoAlguno && tieneSinConfirmarAlguno && ltsEnviadosFinal > 0;
+
+                string extNoms = nombresExternos.Count > 0 ? string.Join(", ", nombresExternos) : compDestNom;
+                string destinoLegible;
+                if (envRecep > 0 && envExt > 0)
+                    destinoLegible = !string.IsNullOrWhiteSpace(extNoms) ? $"Receptoría + {extNoms}" : "Receptoría + Compañía";
+                else if (envExt > 0 || tipoDest == "COMPANIA" || tipoDest == "COMPANIA_DIRECTA" || tipoDest == "DIRECTO")
+                    destinoLegible = !string.IsNullOrWhiteSpace(extNoms) ? extNoms : "Compañía Directa";
+                else
+                    destinoLegible = "Receptoría";
 
                 if (!choferMap.TryGetValue(uid, out var chDto))
                 {
@@ -1351,27 +1447,33 @@ namespace TrazaLac.Infrastructure.Repositories
                     Fecha = fechaStr,
                     TicketId = ticketId,
                     UsuarioId = uid,
-                    LitrosRuta = ltsFinca,
-                    LitrosQuesera = ltsEntregados,
-                    Confirmado = confirmado,
-                    Estado = confirmado ? estado : (tieneExternoPendiente ? "PENDIENTE COMPAÑÍA" : estado),
+                    LitrosRuta = ltsEnviadosFinal,
+                    LitrosQuesera = ltsRecibidosFinal,
+                    Confirmado = confirmadoTotal,
+                    Parcial = parcial,
+                    LitrosSinConfirmar = litrosSinConfirmar,
+                    Estado = confirmadoTotal ? estado : (parcial ? "PARCIAL (EMPAREJADO)" : "SIN CONFIRMAR"),
                     Destino = destinoLegible,
                     Observacion = obs
                 });
 
-                if (confirmado)
+                if (confirmadoTotal || parcial)
                 {
-                    chDto.LitrosRuta += ltsFinca;
-                    chDto.LitrosQuesera += ltsEntregados;
+                    chDto.LitrosRuta += ltsEnviadosFinal;
+                    chDto.LitrosQuesera += ltsRecibidosFinal;
                     chDto.TicketsConfirmados++;
-                    int diffTicket = ltsFinca - ltsEntregados;
+                    int diffTicket = ltsEnviadosFinal - ltsRecibidosFinal;
                     if (diffTicket > 0) chDto.MermaBrutaLitros += diffTicket;
                     else if (diffTicket < 0) chDto.SobranteLitros += Math.Abs(diffTicket);
+                    if (parcial)
+                    {
+                        chDto.LitrosPendientes += litrosSinConfirmar;
+                    }
                 }
-                else if (ltsFinca > 0)
+                else if (ltsEnviadosFinal > 0)
                 {
                     chDto.TicketsPendientes++;
-                    chDto.LitrosPendientes += ltsFinca;
+                    chDto.LitrosPendientes += ltsEnviadosFinal;
                 }
             }
 

@@ -1360,7 +1360,11 @@ namespace TrazaLac.Infrastructure.Repositories
                 else if (despExternos.Count > 0)
                 {
                     // Tiene despachos externos registrados en TB_CONTROL_COMPANIAS; revisar si además hubo recepción física en Receptoría
-                    if (ltsRecibRecep > 0)
+                    // Evitar duplicar cuando TipoDestino es COMPANIA_DIRECTA y LitrosRecibidosReceptoria repite exactamente recExt (ej. #1122, #1073)
+                    bool recepEsDuplicadoDeExt = (tipoDest == "COMPANIA_DIRECTA" || tipoDest == "COMPANIA" || tipoDest == "DIRECTO")
+                        && ltsRecibRecep > 0
+                        && Math.Abs(ltsRecibRecep - recExt) <= 5;
+                    if (ltsRecibRecep > 0 && !recepEsDuplicadoDeExt)
                     {
                         recRecep = ltsRecibRecep;
                         int remanenteFinca = ltsFinca - envExt;
@@ -1394,10 +1398,9 @@ namespace TrazaLac.Infrastructure.Repositories
                     if (viajeMarcadoConfirmado && recibidoDirecto > 0)
                     {
                         recRecep = recibidoDirecto;
-                        // Si el ticket es histórico migrado donde TotalLitrosFinca quedó incompleto (desfase irreal >25% y >300L),
-                        // reconstruir lo enviado exacto con la merma real registrada en BD (Recibido + MermaBD)
-                        bool fincaDesfasada = ltsFinca <= 0
-                            || (recRecep > ltsFinca && (recRecep - ltsFinca) > Math.Max(300, ltsFinca * 0.25));
+                        // Si el ticket es histórico migrado donde TotalLitrosFinca quedó incompleto (Recibido > Finca + 50 L)
+                        // y la BD registró una merma/diferencia real menor (ej. 0, 6, 15, 22, 38), reconstruir lo enviado exacto (Recibido + MermaBD)
+                        bool fincaDesfasada = ltsFinca <= 0 || (recRecep > ltsFinca + 50);
                         if (fincaDesfasada && mermaBd.HasValue && Math.Abs(mermaBd.Value) < Math.Abs(ltsFinca - recRecep))
                         {
                             envRecep = Math.Max(0, recRecep + mermaBd.Value);

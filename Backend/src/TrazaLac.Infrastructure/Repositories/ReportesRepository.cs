@@ -1188,23 +1188,194 @@ namespace TrazaLac.Infrastructure.Repositories
         public async Task<List<ReporteRelacionChoferDto>> ObtenerReporteRelacionChoferesAsync(DateTime fechaInicio, DateTime fechaFin)
         {
             using var connection = new SqlConnection(_connectionString);
+            var queryParams = new
+            {
+                fechaInicio = fechaInicio.Date,
+                fechaFin = fechaFin.Date
+            };
 
-            var sql = @"
-                SELECT 
+            var estadosConfirmados = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "FINALIZADO", "CUADRADO", "ENTREGADO", "CERRADO"
+            };
+
+            // 1. Consultar tickets de control de rutas del período (excluyendo anulados)
+            var sqlTickets = @"
+                SELECT
+                    c.Id AS TicketId,
                     c.UsuarioId,
                     ISNULL(u.NombreCompleto, u.Username) AS Chofer,
-                    SUM(c.TotalLitrosFinca) AS LitrosRuta,
-                    SUM(c.TotalLitrosReceptoria + ISNULL(c.LitrosEntregadosCompania, 0)) AS LitrosQuesera
+                    CONVERT(varchar(10), c.Fecha, 120) AS Fecha,
+                    UPPER(ISNULL(c.TipoDestino, 'RECEPTORIA')) AS TipoDestino,
+                    UPPER(ISNULL(c.Estado, 'ABIERTO')) AS Estado,
+                    ISNULL(c.ProcesoActualId, 1) AS ProcesoActualId,
+                    COALESCE(
+                        NULLIF(c.TotalLitrosFinca, 0),
+                        (SELECT SUM(r.Litros) FROM TB_RUTAS_RECOLECCION r WHERE r.ControlRutaId = c.Id AND ISNULL(r.Litros, 0) > 0),
+                        0
+                    ) AS LtsFinca,
+                    ISNULL(c.LitrosRecibidosReceptoria, 0) AS LtsRecibRecep,
+                    ISNULL(c.TotalLitrosReceptoria, 0) AS TotLtsRecep,
+                    ISNULL(c.LitrosEntregadosCompania, 0) AS LtsEntComp,
+                    ISNULL(cp.Nombre, '') AS CompaniaDestinoNombre,
+                    ISNULL(c.Observacion, '') AS Observacion
                 FROM TB_CONTROL_RUTAS c
                 LEFT JOIN TB_USUARIOS u ON c.UsuarioId = u.Id
+                LEFT JOIN TB_COMPANIAS cp ON c.CompaniaDestinoId = cp.Id
                 WHERE CAST(c.Fecha AS DATE) >= @fechaInicio AND CAST(c.Fecha AS DATE) <= @fechaFin
-                GROUP BY c.UsuarioId, u.NombreCompleto, u.Username
-                ORDER BY Chofer";
+                  AND UPPER(ISNULL(c.Estado, '')) <> 'ANULADO'
+                ORDER BY c.Fecha DESC, c.Id DESC";
 
-            var rows = (await connection.QueryAsync<ReporteRelacionChoferDto>(sql, new { 
-                fechaInicio = fechaInicio.Date, 
-                fechaFin = fechaFin.Date 
-            })).ToList();
+            var ticketsRows = (await connection.QueryAsync<dynamic>(sqlTickets, queryParams)).ToList();
+
+            // 2. Consultar despachos a compañías externas vinculados a tickets del período (sin doble conteo)
+            var litrosExternosPorRuta = new Dictionary<long, int>();
+            var externosPendientesPorRuta = new HashSet<long>();
+            var nombresExternosPorRuta = new Dictionary<long, HashSet<string>>();
+
+            if (ticketsRows.Any())
+            {
+                var sqlDespachos = @"
+                    SELECT
+                        cc.ControlRutaId,
+                        UPPER(ISNULL(cc.Estado, 'PENDIENTE')) AS Estado,
+                        ISNULL(cc.LitrosDespachados, 0) AS Despachado,
+                        ISNULL(cc.LitrosRecibidosCompania, 0) AS Recibido,
+                        ISNULL(comp.Nombre, 'Compañía') AS CompaniaNombre
+                    FROM TB_CONTROL_COMPANIAS cc
+                    INNER JOIN TB_COMPANIAS comp ON cc.CompaniaId = comp.Id
+                    INNER JOIN TB_CONTROL_RUTAS cr ON cc.ControlRutaId = cr.Id
+                    WHERE CAST(cr.Fecha AS DATE) >= @fechaInicio AND CAST(cr.Fecha AS DATE) <= @fechaFin
+                      AND ISNULL(comp.EsPrincipal, 0) = 0
+                      AND UPPER(ISNULL(cc.Estado, '')) <> 'ANULADO'";
+
+                var despRows = (await connection.QueryAsync<dynamic>(sqlDespachos, queryParams)).ToList();
+                foreach (var d in despRows)
+                {
+                    if (d.ControlRutaId == null) continue;
+                    long crId = Convert.ToInt64(d.ControlRutaId);
+                    string estD = Convert.ToString(d.Estado) ?? "PENDIENTE";
+                    int desp = Convert.ToInt32(d.Despachado);
+                    int rec = Convert.ToInt32(d.Recibido);
+                    string nomComp = Convert.ToString(d.CompaniaNombre) ?? "Compañía";
+
+                    if (!nombresExternosPorRuta.TryGetValue(crId, out var setNom))
+                    {
+                        setNom = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        nombresExternosPorRuta[crId] = setNom;
+                    }
+                    if (!string.IsNullOrWhiteSpace(nomComp)) setNom.Add(nomComp.Trim());
+
+                    bool confirmadoD = estadosConfirmados.Contains(estD) && (rec > 0 || desp == 0);
+                    if (confirmadoD)
+                    {
+                        litrosExternosPorRuta[crId] = (litrosExternosPorRuta.TryGetValue(crId, out var prev) ? prev : 0) + rec;
+                    }
+                    else
+                    {
+                        externosPendientesPorRuta.Add(crId);
+                    }
+                }
+            }
+
+            // 3. Agrupar exactamente por chofer (sin doble conteo y excluyendo pendientes del cálculo de merma)
+            var choferMap = new Dictionary<int, ReporteRelacionChoferDto>();
+
+            foreach (var t in ticketsRows)
+            {
+                long ticketId = Convert.ToInt64(t.TicketId);
+                int uid = Convert.ToInt32(t.UsuarioId);
+                string choferNom = Convert.ToString(t.Chofer) ?? $"Chofer #{uid}";
+                string fechaStr = Convert.ToString(t.Fecha) ?? string.Empty;
+                string tipoDest = Convert.ToString(t.TipoDestino) ?? "RECEPTORIA";
+                string estado = Convert.ToString(t.Estado) ?? "ABIERTO";
+                int procesoId = Convert.ToInt32(t.ProcesoActualId);
+                int ltsFinca = Convert.ToInt32(t.LtsFinca);
+                int ltsRecibRecep = Convert.ToInt32(t.LtsRecibRecep);
+                int totLtsRecep = Convert.ToInt32(t.TotLtsRecep);
+                int ltsEntComp = Convert.ToInt32(t.LtsEntComp);
+                string compDestNom = (Convert.ToString(t.CompaniaDestinoNombre) ?? string.Empty).Trim();
+                string obs = Convert.ToString(t.Observacion) ?? string.Empty;
+
+                bool esMixto = tipoDest == "RECEPTORIA_Y_COMPANIA";
+                bool esSoloCompania = tipoDest == "COMPANIA" || tipoDest == "COMPANIA_DIRECTA" || tipoDest == "DIRECTO";
+                int ltsExternos = litrosExternosPorRuta.TryGetValue(ticketId, out var extVal) ? extVal : 0;
+                bool tieneExternoPendiente = externosPendientesPorRuta.Contains(ticketId);
+                bool viajeConfirmado = estadosConfirmados.Contains(estado) || procesoId >= 4;
+                bool confirmado = viajeConfirmado && !tieneExternoPendiente && ltsFinca > 0;
+
+                int ltsEntregados = 0;
+                if (confirmado)
+                {
+                    if (esMixto || esSoloCompania || ltsExternos > 0)
+                    {
+                        int parteRecep = esSoloCompania ? 0 : ltsRecibRecep;
+                        int parteComp = ltsExternos > 0 ? ltsExternos : ltsEntComp;
+                        ltsEntregados = parteRecep + parteComp;
+                    }
+                    else
+                    {
+                        ltsEntregados = ltsRecibRecep > 0 ? ltsRecibRecep : totLtsRecep;
+                    }
+                }
+
+                string destinoLegible;
+                var extNoms = nombresExternosPorRuta.TryGetValue(ticketId, out var nomSet) && nomSet.Count > 0
+                    ? string.Join(", ", nomSet)
+                    : compDestNom;
+                if (esSoloCompania)
+                {
+                    destinoLegible = !string.IsNullOrWhiteSpace(extNoms) ? extNoms : "Compañía Directa";
+                }
+                else if (esMixto || (!string.IsNullOrWhiteSpace(extNoms) && ltsExternos > 0))
+                {
+                    destinoLegible = !string.IsNullOrWhiteSpace(extNoms) ? $"Receptoría + {extNoms}" : "Receptoría + Compañía";
+                }
+                else
+                {
+                    destinoLegible = "Receptoría";
+                }
+
+                if (!choferMap.TryGetValue(uid, out var chDto))
+                {
+                    chDto = new ReporteRelacionChoferDto
+                    {
+                        UsuarioId = uid,
+                        Chofer = choferNom
+                    };
+                    choferMap[uid] = chDto;
+                }
+
+                chDto.DetalleDiario.Add(new ReporteRelacionChoferDiarioDto
+                {
+                    Fecha = fechaStr,
+                    TicketId = ticketId,
+                    UsuarioId = uid,
+                    LitrosRuta = ltsFinca,
+                    LitrosQuesera = ltsEntregados,
+                    Confirmado = confirmado,
+                    Estado = confirmado ? estado : (tieneExternoPendiente ? "PENDIENTE COMPAÑÍA" : estado),
+                    Destino = destinoLegible,
+                    Observacion = obs
+                });
+
+                if (confirmado)
+                {
+                    chDto.LitrosRuta += ltsFinca;
+                    chDto.LitrosQuesera += ltsEntregados;
+                    chDto.TicketsConfirmados++;
+                    int diffTicket = ltsFinca - ltsEntregados;
+                    if (diffTicket > 0) chDto.MermaBrutaLitros += diffTicket;
+                    else if (diffTicket < 0) chDto.SobranteLitros += Math.Abs(diffTicket);
+                }
+                else if (ltsFinca > 0)
+                {
+                    chDto.TicketsPendientes++;
+                    chDto.LitrosPendientes += ltsFinca;
+                }
+            }
+
+            var rows = choferMap.Values.OrderBy(x => x.Chofer).ToList();
 
             if (!rows.Any())
             {
@@ -1239,13 +1410,10 @@ namespace TrazaLac.Infrastructure.Repositories
                     FULL OUTER JOIN EntregasPorChofer e ON r.UsuarioId = e.UsuarioId
                     ORDER BY Chofer";
 
-                rows = (await connection.QueryAsync<ReporteRelacionChoferDto>(sqlFallback, new { 
-                    fechaInicio = fechaInicio.Date, 
-                    fechaFin = fechaFin.Date 
-                })).ToList();
+                rows = (await connection.QueryAsync<ReporteRelacionChoferDto>(sqlFallback, queryParams)).ToList();
             }
 
-            // Consultar detalle completo de fincas recogidas por fecha, chofer y observaciones
+            // 4. Consultar detalle completo de fincas recogidas por fecha, chofer y observaciones
             var sqlDetalleFincas = @"
                 SELECT 
                     r.Id,
@@ -1264,35 +1432,11 @@ namespace TrazaLac.Infrastructure.Repositories
                   AND r.Litros > 0
                 ORDER BY r.Fecha DESC, r.Id DESC";
 
-            var detalleFincas = (await connection.QueryAsync<ReporteRelacionChoferDetalleDto>(sqlDetalleFincas, new { 
-                fechaInicio = fechaInicio.Date, 
-                fechaFin = fechaFin.Date 
-            })).ToList();
-
-            var sqlDetalleDiario = @"
-                SELECT 
-                    c.UsuarioId,
-                    CONVERT(varchar(10), c.Fecha, 120) AS Fecha,
-                    c.Id AS TicketId,
-                    ISNULL(c.TotalLitrosFinca, 0) AS LitrosRuta,
-                    ISNULL(CASE WHEN c.TipoDestino IN ('COMPANIA_DIRECTA', 'DIRECTO', 'RECEPTORIA_Y_COMPANIA') 
-                                THEN ISNULL(c.LitrosEntregadosCompania, c.TotalLitrosReceptoria) 
-                                ELSE c.TotalLitrosReceptoria END, 0) AS LitrosQuesera,
-                    ISNULL(c.Observacion, '') AS Observacion,
-                    ISNULL(c.TipoDestino, 'RECEPTORIA') AS Destino
-                FROM TB_CONTROL_RUTAS c
-                WHERE CAST(c.Fecha AS DATE) >= @fechaInicio AND CAST(c.Fecha AS DATE) <= @fechaFin
-                ORDER BY c.Fecha DESC, c.Id DESC";
-
-            var detalleDiario = (await connection.QueryAsync<ReporteRelacionChoferDiarioDto>(sqlDetalleDiario, new { 
-                fechaInicio = fechaInicio.Date, 
-                fechaFin = fechaFin.Date 
-            })).ToList();
+            var detalleFincas = (await connection.QueryAsync<ReporteRelacionChoferDetalleDto>(sqlDetalleFincas, queryParams)).ToList();
 
             foreach (var ch in rows)
             {
                 ch.DetalleFincas = detalleFincas.Where(d => d.UsuarioId == ch.UsuarioId).ToList();
-                ch.DetalleDiario = detalleDiario.Where(d => d.UsuarioId == ch.UsuarioId).ToList();
             }
 
             return rows;

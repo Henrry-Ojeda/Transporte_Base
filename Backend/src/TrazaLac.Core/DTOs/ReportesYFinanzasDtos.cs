@@ -125,7 +125,13 @@ namespace TrazaLac.Core.DTOs
         public int UsuarioId { get; set; }
         public int LitrosRuta { get; set; }
         public int LitrosQuesera { get; set; }
-        public int Diferencia => LitrosQuesera - LitrosRuta;
+        public int Diferencia => Confirmado ? (LitrosQuesera - LitrosRuta) : 0;
+        public int MermaLitros => Confirmado ? (LitrosRuta - LitrosQuesera) : 0;
+        public decimal PorcentajeMerma => (Confirmado && LitrosRuta > 0)
+            ? Math.Round((Math.Abs(LitrosRuta - LitrosQuesera) / (decimal)LitrosRuta) * 100m, 2)
+            : 0m;
+        public bool Confirmado { get; set; } = true;
+        public string Estado { get; set; } = string.Empty;
         public string? Destino { get; set; }
         public string? Observacion { get; set; }
     }
@@ -137,6 +143,11 @@ namespace TrazaLac.Core.DTOs
         public int LitrosRuta { get; set; }
         public int LitrosQuesera { get; set; }
         public int Diferencias => LitrosRuta - LitrosQuesera;
+        public int MermaBrutaLitros { get; set; }
+        public int SobranteLitros { get; set; }
+        public int LitrosPendientes { get; set; }
+        public int TicketsConfirmados { get; set; }
+        public int TicketsPendientes { get; set; }
         public int TotalLitros => LitrosRuta + LitrosQuesera;
         public List<ReporteRelacionChoferDetalleDto> DetalleFincas { get; set; } = new();
         public List<ReporteRelacionChoferDiarioDto> DetalleDiario { get; set; } = new();

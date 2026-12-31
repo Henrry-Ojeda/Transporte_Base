@@ -353,7 +353,7 @@ export const ReportesPage: React.FC = () => {
       (tipoReporte === 'FINCAS' && Boolean(finca1Id || finca2Id)) ||
       (tipoReporte === 'RECEPTORIAS' && Boolean(companiaId)) ||
       (tipoReporte === 'CHOFERES' && Boolean(esChofer ? currentUser?.id : choferId)) ||
-      (tipoReporte === 'RELACION_CHOFER' && Boolean(esChofer ? currentUser?.id : choferId)) ||
+      tipoReporte === 'RELACION_CHOFER' ||
       (tipoReporte === 'BANCOS' && Boolean(bancoId)) ||
       tipoReporte === 'RELACION_PAGOS_COMPANIAS',
   });
@@ -1088,18 +1088,18 @@ export const ReportesPage: React.FC = () => {
               </div>
             )}
 
-            {/* Subfiltro RELACION CHOFER: Conductor */}
+            {/* Subfiltro RELACION CHOFER: Conductor (opcional para ver Todos o 1 específico) */}
             {tipoReporte === 'RELACION_CHOFER' && (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '20px' }}>
                 <div>
                   <label style={{ fontSize: '13px', color: '#1e293b', marginBottom: '6px', display: 'block', fontWeight: 700 }}>
-                    <i className="fa-solid fa-truck-arrow-right" style={{ color: '#ea580c' }}></i> Conductor / Chofer:
+                    <i className="fa-solid fa-truck-arrow-right" style={{ color: '#ea580c' }}></i> Conductor / Chofer (opcional):
                   </label>
                   <SearchableSelect
-                    options={choferesOptions}
+                    options={esChofer ? choferesOptions : [{ value: '', label: '— Todos los Choferes (Comparativo de Mermas) —' }, ...choferesOptions]}
                     value={choferId}
                     onChange={(val) => setChoferId(String(val || ''))}
-                    placeholder="Seleccionar Chofer para ver Relación..."
+                    placeholder="Todos los Choferes..."
                     searchPlaceholder="Buscar chofer..."
                   />
                 </div>
@@ -1179,14 +1179,6 @@ export const ReportesPage: React.FC = () => {
             <h3 style={{ fontSize: '16px', color: '#0f172a', fontWeight: 700, marginBottom: '6px' }}>Seleccione un Conductor / Chofer</h3>
             <p style={{ color: '#64748b', fontSize: '13px', margin: 0 }}>
               Seleccione un chofer para visualizar el reporte detallado de recolecciones.
-            </p>
-          </div>
-        ) : tipoReporte === 'RELACION_CHOFER' && !choferId ? (
-          <div style={{ textAlign: 'center', padding: '48px 20px', background: '#ffffff', borderRadius: '12px', border: '1px dashed #cbd5e1', boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
-            <i className="fa-solid fa-truck-arrow-right" style={{ fontSize: '40px', marginBottom: '12px', color: '#ea580c', display: 'block' }}></i>
-            <h3 style={{ fontSize: '16px', color: '#0f172a', fontWeight: 700, marginBottom: '6px' }}>Seleccione un Conductor / Chofer</h3>
-            <p style={{ color: '#64748b', fontSize: '13px', margin: 0 }}>
-              Seleccione un chofer para ver la relación de viajes, entregas y mermas.
             </p>
           </div>
         ) : tipoReporte === 'BANCOS' && !bancoId ? (
@@ -3132,8 +3124,17 @@ const RenderReporteRelacionChoferes: React.FC<{
 }> = ({ data, fechaDesde, fechaHasta, filtroTermino, onCambiarFiltroTermino, onCapturar, onExportarExcel }) => {
   const lista = Array.isArray(data) ? data : [];
   const containerRef = useRef<HTMLDivElement>(null);
+  const [vistaSeccion, setVistaSeccion] = useState<'MERMA_FECHAS' | 'FINCAS' | 'TODO'>('MERMA_FECHAS');
+  const [agruparPorFecha, setAgruparPorFecha] = useState<boolean>(true);
 
-  // Filtrado en vivo reactivo (1:1 V2_3_11_26)
+  const formatearBalanceLitros = (mermaPositiva: number) => {
+    // mermaPositiva = LitrosRuta - LitrosQuesera (> 0 significa Merma/Pérdida, < 0 significa Sobrante)
+    if (mermaPositiva > 0) return `-${formatearNumero(mermaPositiva)} L`;
+    if (mermaPositiva < 0) return `+${formatearNumero(Math.abs(mermaPositiva))} L`;
+    return '0 L';
+  };
+
+  // Filtrado en vivo reactivo (soporta chofer, destino, fecha y fincas)
   const datosFiltrados = useMemo(() => {
     const termClean = (filtroTermino || '').trim().toLowerCase();
     if (!termClean) return lista;
@@ -3142,6 +3143,8 @@ const RenderReporteRelacionChoferes: React.FC<{
       .map((r: any) => {
         const chName = (r.chofer || '').toLowerCase();
         const fincas = r.detalleFincas || r.DetalleFincas || [];
+        const diario = r.detalleDiario || r.DetalleDiario || [];
+
         const fincasCoincidentes = fincas.filter((f: any) => {
           const fNom = (f.fincaNombre || f.FincaNombre || '').toLowerCase();
           const fProp = (f.propietario || f.Propietario || '').toLowerCase();
@@ -3151,40 +3154,95 @@ const RenderReporteRelacionChoferes: React.FC<{
           return fNom.includes(termClean) || fProp.includes(termClean) || fTipo.includes(termClean) || fObs.includes(termClean) || fFec.includes(termClean);
         });
 
+        const diarioCoincidente = diario.filter((d: any) => {
+          const dFec = formatearFechaLocal(d.fecha || d.Fecha).toLowerCase();
+          const dDest = String(d.destino || d.Destino || '').toLowerCase();
+          const dObs = String(d.observacion || d.Observacion || '').toLowerCase();
+          const dTkt = String(d.ticketId || d.TicketId || '');
+          return dFec.includes(termClean) || dDest.includes(termClean) || dObs.includes(termClean) || dTkt.includes(termClean);
+        });
+
         if (chName.includes(termClean)) {
           return r;
         }
-        if (fincasCoincidentes.length > 0) {
-          return { ...r, detalleFincas: fincasCoincidentes, DetalleFincas: fincasCoincidentes };
+        if (fincasCoincidentes.length > 0 || diarioCoincidente.length > 0) {
+          return {
+            ...r,
+            detalleFincas: fincasCoincidentes.length > 0 ? fincasCoincidentes : fincas,
+            DetalleFincas: fincasCoincidentes.length > 0 ? fincasCoincidentes : fincas,
+            detalleDiario: diarioCoincidente.length > 0 ? diarioCoincidente : diario,
+            DetalleDiario: diarioCoincidente.length > 0 ? diarioCoincidente : diario,
+          };
         }
         return null;
       })
       .filter(Boolean);
   }, [lista, filtroTermino]);
 
-  // Cálculos de KPIs Superiores Globales (1:1 V2_3_11_26)
-  let sumLitrosRuta = 0;
-  let sumLitrosQuesera = 0;
-  let sumDiferencias = 0;
+  // Cálculos globales consolidados del rango de fechas seleccionado
+  const resumenGlobal = useMemo(() => {
+    let sumLitrosRuta = 0;
+    let sumLitrosQuesera = 0;
+    let sumDiferencias = 0;
+    let sumMermaBruta = 0;
+    let sumSobrante = 0;
+    let sumConfirmados = 0;
+    let sumPendientes = 0;
 
-  datosFiltrados.forEach((r: any) => {
-    const lRuta = Number(r.litrosRuta || 0);
-    const lQuesera = Number(r.litrosQuesera || 0);
-    const diff = Number(r.diferencias != null ? r.diferencias : (lRuta - lQuesera));
+    datosFiltrados.forEach((r: any) => {
+      const lRuta = Number(r.litrosRuta || 0);
+      const lQuesera = Number(r.litrosQuesera || 0);
+      const diff = Number(r.diferencias != null ? r.diferencias : (lRuta - lQuesera));
+      const diario = r.detalleDiario || r.DetalleDiario || [];
+      const mBruta = r.mermaBrutaLitros != null
+        ? Number(r.mermaBrutaLitros)
+        : diario.reduce((acc: number, d: any) => {
+            const conf = d.confirmado !== false;
+            const m = conf ? (Number(d.litrosRuta || 0) - Number(d.litrosQuesera || 0)) : 0;
+            return acc + (m > 0 ? m : 0);
+          }, 0);
+      const sob = r.sobranteLitros != null
+        ? Number(r.sobranteLitros)
+        : diario.reduce((acc: number, d: any) => {
+            const conf = d.confirmado !== false;
+            const m = conf ? (Number(d.litrosRuta || 0) - Number(d.litrosQuesera || 0)) : 0;
+            return acc + (m < 0 ? Math.abs(m) : 0);
+          }, 0);
+      const confCount = r.ticketsConfirmados != null
+        ? Number(r.ticketsConfirmados)
+        : diario.filter((d: any) => d.confirmado !== false).length;
+      const pendCount = r.ticketsPendientes != null
+        ? Number(r.ticketsPendientes)
+        : diario.filter((d: any) => d.confirmado === false).length;
 
-    sumLitrosRuta += lRuta;
-    sumLitrosQuesera += lQuesera;
-    sumDiferencias += diff;
-  });
+      sumLitrosRuta += lRuta;
+      sumLitrosQuesera += lQuesera;
+      sumDiferencias += diff;
+      sumMermaBruta += mBruta;
+      sumSobrante += sob;
+      sumConfirmados += confCount;
+      sumPendientes += pendCount;
+    });
 
-  const pctTotalMerma = sumLitrosRuta > 0 ? ((Math.abs(sumDiferencias) / sumLitrosRuta) * 100).toFixed(2) : '0.00';
+    const pctTotalMerma = sumLitrosRuta > 0 ? ((Math.abs(sumDiferencias) / sumLitrosRuta) * 100).toFixed(2) : '0.00';
+    return {
+      sumLitrosRuta,
+      sumLitrosQuesera,
+      sumDiferencias,
+      sumMermaBruta,
+      sumSobrante,
+      sumConfirmados,
+      sumPendientes,
+      pctTotalMerma,
+    };
+  }, [datosFiltrados]);
 
   if (lista.length === 0) {
     return (
-      <div style={{ textAlign: 'center', padding: '40px 20px', color: '#64748b', background: '#ffffff', borderRadius: '16px', border: '1.5px dashed #cbd5e1', boxShadow: '0 4px 14px rgba(0,0,0,0.03)' }}>
-        <i className="fa-solid fa-truck-ramp-box" style={{ fontSize: '38px', marginBottom: '12px', display: 'block', color: '#94a3b8' }}></i>
-        <div style={{ fontWeight: 800, fontSize: '16px', color: '#1e293b' }}>No se encontraron viajes o recolecciones</div>
-        <div style={{ fontSize: '13px', color: '#64748b', marginTop: '4px' }}>
+      <div className="tzl-rc-root" style={{ textAlign: 'center', padding: '44px 20px', background: 'var(--rc-surface)', borderRadius: '16px', border: '1.5px dashed var(--rc-border-strong)' }}>
+        <i className="fa-solid fa-truck-ramp-box" style={{ fontSize: '38px', marginBottom: '12px', display: 'block', color: 'var(--rc-muted)' }}></i>
+        <div style={{ fontWeight: 800, fontSize: '16px', color: 'var(--rc-text)' }}>No se encontraron viajes o recolecciones</div>
+        <div style={{ fontSize: '13px', color: 'var(--rc-muted)', marginTop: '4px' }}>
           En el rango seleccionado ({formatearFechaLocal(fechaDesde)} al {formatearFechaLocal(fechaHasta)}).
         </div>
       </div>
@@ -3192,36 +3250,15 @@ const RenderReporteRelacionChoferes: React.FC<{
   }
 
   return (
-    <div ref={containerRef}>
-      {/* BUSCADOR EN VIVO DE FINCA / CONDUCTOR (1:1 V2_3_11_26) */}
-      <div
-        style={{
-          background: '#ffffff',
-          border: '1.5px solid #cbd5e1',
-          borderRadius: '12px',
-          padding: '10px 16px',
-          marginBottom: '16px',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '12px',
-          boxShadow: '0 2px 8px rgba(0,0,0,0.03)',
-        }}
-      >
-        <i className="fa-solid fa-magnifying-glass" style={{ color: '#2563eb', fontSize: '16px' }}></i>
+    <div ref={containerRef} className="tzl-rc-root">
+      {/* BUSCADOR EN VIVO */}
+      <div className="tzl-rc-searchbar no-capture">
+        <i className="fa-solid fa-magnifying-glass" style={{ color: '#2563eb', fontSize: '15px' }}></i>
         <input
           type="text"
           value={filtroTermino}
           onChange={(e) => onCambiarFiltroTermino(e.target.value)}
-          placeholder="Filtrar en vivo por Finca, Propietario, Conductor o Tipo de Leche..."
-          style={{
-            border: 'none',
-            outline: 'none',
-            width: '100%',
-            fontSize: '13.5px',
-            fontWeight: 600,
-            color: '#0f172a',
-            background: 'transparent',
-          }}
+          placeholder="Filtrar en vivo por Conductor, Fecha, Ticket, Destino o Finca..."
           autoComplete="off"
         />
         {filtroTermino && (
@@ -3229,130 +3266,385 @@ const RenderReporteRelacionChoferes: React.FC<{
             type="button"
             onClick={() => onCambiarFiltroTermino('')}
             title="Limpiar filtro"
-            style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: '14px', padding: '4px' }}
+            style={{ background: 'none', border: 'none', color: 'var(--rc-muted)', cursor: 'pointer', fontSize: '14px', padding: '4px' }}
           >
             <i className="fa-solid fa-xmark"></i>
           </button>
         )}
       </div>
 
-      {/* KPI RESUMEN SUPERIOR (1:1 V2_3_11_26) */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '12px', marginBottom: '20px' }}>
-        <div style={{ background: '#ffffff', border: '1.5px solid #cbd5e1', borderRadius: '14px', padding: '14px', textAlign: 'center', boxShadow: '0 2px 8px rgba(0,0,0,0.03)' }}>
-          <div style={{ fontSize: '10px', fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>Total Litros Finca</div>
-          <div style={{ fontSize: '18px', fontWeight: 900, color: '#0f172a', marginTop: '4px' }}>{formatearNumero(sumLitrosRuta)} L</div>
+      {/* KPI RESUMEN DEL PERÍODO SELECCIONADO */}
+      <div className="tzl-rc-kpis">
+        <div className="tzl-rc-kpi">
+          <div className="tzl-rc-kpi-label">Recogido en Fincas</div>
+          <div className="tzl-rc-kpi-val">{formatearNumero(resumenGlobal.sumLitrosRuta)} L</div>
+          <div className="tzl-rc-kpi-sub">Viajes confirmados</div>
         </div>
-        <div style={{ background: '#ffffff', border: '1.5px solid #cbd5e1', borderRadius: '14px', padding: '14px', textAlign: 'center', boxShadow: '0 2px 8px rgba(0,0,0,0.03)' }}>
-          <div style={{ fontSize: '10px', fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>Total Litros Destino</div>
-          <div style={{ fontSize: '18px', fontWeight: 900, color: '#2563eb', marginTop: '4px' }}>{formatearNumero(sumLitrosQuesera)} L</div>
+        <div className="tzl-rc-kpi">
+          <div className="tzl-rc-kpi-label">Entregado Destino</div>
+          <div className="tzl-rc-kpi-val" style={{ color: '#2563eb' }}>{formatearNumero(resumenGlobal.sumLitrosQuesera)} L</div>
+          <div className="tzl-rc-kpi-sub">Receptoría / Compañías</div>
         </div>
-        <div style={{ background: '#ffffff', border: '1.5px solid #cbd5e1', borderRadius: '14px', padding: '14px', textAlign: 'center', boxShadow: '0 2px 8px rgba(0,0,0,0.03)' }}>
-          <div style={{ fontSize: '10px', fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>Merma Total</div>
-          <div style={{ fontSize: '18px', fontWeight: 900, color: sumDiferencias > 0 ? '#b91c1c' : (sumDiferencias < 0 ? '#047857' : '#475569'), marginTop: '4px' }}>
-            {sumDiferencias > 0 ? `+${formatearNumero(sumDiferencias)}` : formatearNumero(sumDiferencias)} L
+        <div className="tzl-rc-kpi" style={{ borderColor: resumenGlobal.sumDiferencias > 0 ? 'rgba(239, 68, 68, 0.4)' : resumenGlobal.sumDiferencias < 0 ? 'rgba(16, 185, 129, 0.4)' : undefined }}>
+          <div className="tzl-rc-kpi-label">
+            {resumenGlobal.sumDiferencias > 0 ? 'Total Merma del Período' : resumenGlobal.sumDiferencias < 0 ? 'Sobrante Neto del Período' : 'Balance del Período'}
+          </div>
+          <div
+            className="tzl-rc-kpi-val"
+            style={{ color: resumenGlobal.sumDiferencias > 0 ? '#dc2626' : resumenGlobal.sumDiferencias < 0 ? '#059669' : 'var(--rc-muted)' }}
+          >
+            {formatearBalanceLitros(resumenGlobal.sumDiferencias)}
+          </div>
+          <div className="tzl-rc-kpi-sub">
+            {resumenGlobal.sumMermaBruta > 0 || resumenGlobal.sumSobrante > 0
+              ? `Pérdida: -${formatearNumero(resumenGlobal.sumMermaBruta)} L · Sobrante: +${formatearNumero(resumenGlobal.sumSobrante)} L`
+              : 'Cuadre exacto en el período'}
           </div>
         </div>
-        <div style={{ background: '#ffffff', border: '1.5px solid #cbd5e1', borderRadius: '14px', padding: '14px', textAlign: 'center', boxShadow: '0 2px 8px rgba(0,0,0,0.03)' }}>
-          <div style={{ fontSize: '10px', fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>% Merma Ponderado</div>
-          <div style={{ fontSize: '18px', fontWeight: 900, color: parseFloat(pctTotalMerma) > 1.0 ? '#b91c1c' : '#047857', marginTop: '4px' }}>
-            {pctTotalMerma}%
+        <div className="tzl-rc-kpi">
+          <div className="tzl-rc-kpi-label">% Merma Ponderado</div>
+          <div
+            className="tzl-rc-kpi-val"
+            style={{ color: resumenGlobal.sumDiferencias > 0 && parseFloat(resumenGlobal.pctTotalMerma) > 1.0 ? '#dc2626' : '#059669' }}
+          >
+            {resumenGlobal.pctTotalMerma}%
+          </div>
+          <div className="tzl-rc-kpi-sub">
+            {resumenGlobal.sumDiferencias > 0 && parseFloat(resumenGlobal.pctTotalMerma) > 1.0 ? 'Por encima de 1.0%' : 'Dentro de tolerancia'}
+          </div>
+        </div>
+        <div className="tzl-rc-kpi">
+          <div className="tzl-rc-kpi-label">Viajes del Período</div>
+          <div className="tzl-rc-kpi-val">{resumenGlobal.sumConfirmados}</div>
+          <div className="tzl-rc-kpi-sub">
+            {resumenGlobal.sumPendientes > 0
+              ? `${resumenGlobal.sumPendientes} pendiente(s) sin cerrar`
+              : `${datosFiltrados.length} ${datosFiltrados.length === 1 ? 'conductor' : 'conductores'}`}
           </div>
         </div>
       </div>
 
-      {/* HEADER DE SECCIÓN */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px', flexWrap: 'wrap', gap: '8px' }}>
-        <div style={{ fontSize: '15px', fontWeight: 900, color: '#0f172a', textTransform: 'uppercase', letterSpacing: '0.02em' }}>
-          <i className="fa-solid fa-truck-moving" style={{ color: '#2563eb', marginRight: '6px' }}></i> RELACIÓN DE CONDUCTORES Y VIAJES
+      {/* HEADER DE SECCIÓN + CONTROLES DE VISTA */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px', flexWrap: 'wrap', gap: '10px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          <div style={{ fontSize: '15px', fontWeight: 900, color: 'var(--rc-text)', textTransform: 'uppercase', letterSpacing: '0.02em' }}>
+            <i className="fa-solid fa-truck-moving" style={{ color: '#2563eb', marginRight: '6px' }}></i>
+            RELACIÓN DE MERMAS POR CHOFER
+          </div>
+          <span style={{ fontSize: '12px', color: 'var(--rc-text-sec)', fontWeight: 700, background: 'var(--rc-surface)', border: '1px solid var(--rc-border)', padding: '4px 10px', borderRadius: '999px' }}>
+            <i className="fa-regular fa-calendar-check" style={{ marginRight: '5px', color: '#2563eb' }}></i>
+            {formatearFechaLocal(fechaDesde)} al {formatearFechaLocal(fechaHasta)}
+          </span>
         </div>
-        <div style={{ fontSize: '12px', color: '#64748b', fontWeight: 600, background: '#f1f5f9', padding: '4px 10px', borderRadius: '8px' }}>
-          <i className="fa-regular fa-calendar-check" style={{ marginRight: '4px' }}></i> Período: {formatearFechaLocal(fechaDesde)} al {formatearFechaLocal(fechaHasta)}
+
+        <div className="no-capture" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <div className="tzl-rc-tabs" role="tablist" aria-label="Secciones del reporte">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={vistaSeccion === 'MERMA_FECHAS'}
+              className={`tzl-rc-tab ${vistaSeccion === 'MERMA_FECHAS' ? 'is-active' : ''}`}
+              onClick={() => setVistaSeccion('MERMA_FECHAS')}
+            >
+              <i className="fa-regular fa-calendar-days"></i> Merma por Fecha
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={vistaSeccion === 'FINCAS'}
+              className={`tzl-rc-tab ${vistaSeccion === 'FINCAS' ? 'is-active' : ''}`}
+              onClick={() => setVistaSeccion('FINCAS')}
+            >
+              <i className="fa-solid fa-cow"></i> Fincas
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={vistaSeccion === 'TODO'}
+              className={`tzl-rc-tab ${vistaSeccion === 'TODO' ? 'is-active' : ''}`}
+              onClick={() => setVistaSeccion('TODO')}
+            >
+              <i className="fa-solid fa-layer-group"></i> Todo
+            </button>
+          </div>
+
+          {vistaSeccion !== 'FINCAS' && (
+            <div className="tzl-rc-tabs">
+              <button
+                type="button"
+                className={`tzl-rc-tab ${agruparPorFecha ? 'is-active' : ''}`}
+                onClick={() => setAgruparPorFecha(true)}
+                title="Sumar todos los viajes de una misma fecha en una fila"
+              >
+                Por Fecha
+              </button>
+              <button
+                type="button"
+                className={`tzl-rc-tab ${!agruparPorFecha ? 'is-active' : ''}`}
+                onClick={() => setAgruparPorFecha(false)}
+                title="Mostrar cada ticket individualmente"
+              >
+                Por Ticket
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* TARJETAS DE CHOFERES (1:1 V2_3_11_26) */}
+      {/* TABLA COMPARATIVA CONSOLIDADA CUANDO HAY 2 O MÁS CHOFERES */}
+      {datosFiltrados.length > 1 && (
+        <div className="tzl-rc-card" style={{ marginBottom: '20px' }}>
+          <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--rc-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+            <strong style={{ fontSize: '13px', textTransform: 'uppercase', letterSpacing: '0.03em', color: 'var(--rc-text)' }}>
+              <i className="fa-solid fa-ranking-star" style={{ color: '#f59e0b', marginRight: '7px' }}></i>
+              Resumen Comparativo de Mermas ({formatearFechaLocal(fechaDesde)} al {formatearFechaLocal(fechaHasta)})
+            </strong>
+            <span style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--rc-muted)' }}>
+              {datosFiltrados.length} choferes
+            </span>
+          </div>
+          <div className="table-responsive" style={{ margin: 0, border: 'none' }}>
+            <table className="tzl-rc-table">
+              <thead>
+                <tr>
+                  <th style={{ textAlign: 'left' }}>Conductor</th>
+                  <th style={{ textAlign: 'center' }}>Viajes</th>
+                  <th style={{ textAlign: 'right' }}>Litros Finca</th>
+                  <th style={{ textAlign: 'right' }}>Litros Entregados</th>
+                  <th style={{ textAlign: 'right' }}>Pérdida Bruta</th>
+                  <th style={{ textAlign: 'right' }}>Sobrante</th>
+                  <th style={{ textAlign: 'right' }}>Merma Neta</th>
+                  <th style={{ textAlign: 'center' }}>% Merma</th>
+                </tr>
+              </thead>
+              <tbody>
+                {datosFiltrados.map((r: any, idx: number) => {
+                  const lRuta = Number(r.litrosRuta || 0);
+                  const lQuesera = Number(r.litrosQuesera || 0);
+                  const diff = Number(r.diferencias != null ? r.diferencias : (lRuta - lQuesera));
+                  const pct = lRuta > 0 ? ((Math.abs(diff) / lRuta) * 100).toFixed(2) : '0.00';
+                  const mBruta = Number(r.mermaBrutaLitros ?? (diff > 0 ? diff : 0));
+                  const sob = Number(r.sobranteLitros ?? (diff < 0 ? Math.abs(diff) : 0));
+                  const conf = Number(r.ticketsConfirmados ?? (r.detalleDiario || r.DetalleDiario || []).filter((d: any) => d.confirmado !== false).length);
+                  return (
+                    <tr key={idx}>
+                      <td style={{ fontWeight: 800 }}>{(r.chofer || 'OTROS').toUpperCase()}</td>
+                      <td style={{ textAlign: 'center', fontWeight: 700 }}>{conf}</td>
+                      <td style={{ textAlign: 'right', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{formatearNumero(lRuta)} L</td>
+                      <td style={{ textAlign: 'right', fontWeight: 700, color: '#2563eb', fontVariantNumeric: 'tabular-nums' }}>{formatearNumero(lQuesera)} L</td>
+                      <td style={{ textAlign: 'right', fontWeight: 700, color: mBruta > 0 ? '#dc2626' : 'var(--rc-muted)', fontVariantNumeric: 'tabular-nums' }}>
+                        {mBruta > 0 ? `-${formatearNumero(mBruta)} L` : '0 L'}
+                      </td>
+                      <td style={{ textAlign: 'right', fontWeight: 700, color: sob > 0 ? '#059669' : 'var(--rc-muted)', fontVariantNumeric: 'tabular-nums' }}>
+                        {sob > 0 ? `+${formatearNumero(sob)} L` : '0 L'}
+                      </td>
+                      <td style={{ textAlign: 'right', fontWeight: 900, color: diff > 0 ? '#dc2626' : diff < 0 ? '#059669' : 'var(--rc-muted)', fontVariantNumeric: 'tabular-nums' }}>
+                        {formatearBalanceLitros(diff)}
+                      </td>
+                      <td style={{ textAlign: 'center' }}>
+                        <span
+                          style={{
+                            padding: '2px 8px',
+                            borderRadius: '999px',
+                            fontSize: '11px',
+                            fontWeight: 800,
+                            background: diff > 0 && parseFloat(pct) > 1.0 ? 'rgba(239, 68, 68, 0.14)' : diff > 0 ? 'rgba(245, 158, 11, 0.14)' : 'rgba(16, 185, 129, 0.14)',
+                            color: diff > 0 && parseFloat(pct) > 1.0 ? '#dc2626' : diff > 0 ? '#d97706' : '#059669',
+                          }}
+                        >
+                          {pct}%
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td>TOTAL GENERAL DEL PERÍODO</td>
+                  <td style={{ textAlign: 'center' }}>{resumenGlobal.sumConfirmados}</td>
+                  <td style={{ textAlign: 'right' }}>{formatearNumero(resumenGlobal.sumLitrosRuta)} L</td>
+                  <td style={{ textAlign: 'right', color: '#2563eb' }}>{formatearNumero(resumenGlobal.sumLitrosQuesera)} L</td>
+                  <td style={{ textAlign: 'right', color: resumenGlobal.sumMermaBruta > 0 ? '#dc2626' : 'var(--rc-muted)' }}>
+                    {resumenGlobal.sumMermaBruta > 0 ? `-${formatearNumero(resumenGlobal.sumMermaBruta)} L` : '0 L'}
+                  </td>
+                  <td style={{ textAlign: 'right', color: resumenGlobal.sumSobrante > 0 ? '#059669' : 'var(--rc-muted)' }}>
+                    {resumenGlobal.sumSobrante > 0 ? `+${formatearNumero(resumenGlobal.sumSobrante)} L` : '0 L'}
+                  </td>
+                  <td style={{ textAlign: 'right', color: resumenGlobal.sumDiferencias > 0 ? '#dc2626' : resumenGlobal.sumDiferencias < 0 ? '#059669' : 'var(--rc-text)' }}>
+                    {formatearBalanceLitros(resumenGlobal.sumDiferencias)}
+                  </td>
+                  <td style={{ textAlign: 'center' }}>{resumenGlobal.pctTotalMerma}%</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* TARJETAS DETALLADAS POR CHOFER */}
       {datosFiltrados.length === 0 ? (
-        <div style={{ textAlign: 'center', padding: '30px', background: '#f8fafc', borderRadius: '12px', border: '1.5px dashed #cbd5e1', color: '#64748b', fontSize: '13.5px', fontWeight: 600 }}>
-          <i className="fa-solid fa-magnifying-glass" style={{ fontSize: '24px', marginBottom: '8px', display: 'block', color: '#94a3b8' }}></i>
-          No se encontraron fincas o conductores que coincidan con <strong>"{filtroTermino}"</strong>.
+        <div style={{ textAlign: 'center', padding: '30px', background: 'var(--rc-surface)', borderRadius: '12px', border: '1.5px dashed var(--rc-border-strong)', color: 'var(--rc-muted)', fontSize: '13.5px', fontWeight: 600 }}>
+          <i className="fa-solid fa-magnifying-glass" style={{ fontSize: '24px', marginBottom: '8px', display: 'block', color: 'var(--rc-muted)' }}></i>
+          No se encontraron registros que coincidan con <strong>"{filtroTermino}"</strong>.
         </div>
       ) : (
         datosFiltrados.map((r: any, idx: number) => {
+          const cardRef = React.createRef<HTMLDivElement>();
           const lRuta = Number(r.litrosRuta || 0);
           const lQuesera = Number(r.litrosQuesera || 0);
           const diff = Number(r.diferencias != null ? r.diferencias : (lRuta - lQuesera));
           const pctMerma = lRuta > 0 ? ((Math.abs(diff) / lRuta) * 100).toFixed(2) : '0.00';
           const fincas = r.detalleFincas || r.DetalleFincas || [];
+          const diarioRaw: any[] = r.detalleDiario || r.DetalleDiario || [];
           const choferName = (r.chofer || 'OTROS').toUpperCase();
+          const mBrutaCh = Number(r.mermaBrutaLitros ?? (diff > 0 ? diff : 0));
+          const sobCh = Number(r.sobranteLitros ?? (diff < 0 ? Math.abs(diff) : 0));
+          const confCh = Number(r.ticketsConfirmados ?? diarioRaw.filter((d) => d.confirmado !== false).length);
+          const pendCh = Number(r.ticketsPendientes ?? diarioRaw.filter((d) => d.confirmado === false).length);
 
-          let badgeBg = '#ecfdf5';
-          let badgeColor = '#047857';
-          let badgeBorder = '#a7f3d0';
-          let statusLabel = 'Normal';
-          let statusIcon = <i className="fa-solid fa-circle-check" style={{ color: '#10b981' }}></i>;
+          let badgeBg = 'rgba(16, 185, 129, 0.18)';
+          let badgeColor = '#6ee7b7';
+          let badgeBorder = 'rgba(52, 211, 153, 0.42)';
+          let statusLabel = diff < 0 ? 'Sobrante' : 'Cuadrado';
+          let statusIcon = <i className="fa-solid fa-circle-check" style={{ color: '#34d399' }}></i>;
 
           if (diff > 0 && parseFloat(pctMerma) > 1.0) {
-            badgeBg = '#fef2f2';
-            badgeColor = '#b91c1c';
-            badgeBorder = '#fecaca';
+            badgeBg = 'rgba(239, 68, 68, 0.22)';
+            badgeColor = '#fca5a5';
+            badgeBorder = 'rgba(248, 113, 113, 0.45)';
             statusLabel = 'Merma Alta';
-            statusIcon = <i className="fa-solid fa-triangle-exclamation" style={{ color: '#ef4444' }}></i>;
+            statusIcon = <i className="fa-solid fa-triangle-exclamation" style={{ color: '#f87171' }}></i>;
           } else if (diff > 0 && parseFloat(pctMerma) > 0.0) {
-            badgeBg = '#fffbeb';
-            badgeColor = '#b45309';
-            badgeBorder = '#fde68a';
+            badgeBg = 'rgba(245, 158, 11, 0.2)';
+            badgeColor = '#fcd34d';
+            badgeBorder = 'rgba(251, 191, 36, 0.42)';
             statusLabel = 'Merma Leve';
-            statusIcon = <i className="fa-solid fa-circle-exclamation" style={{ color: '#f59e0b' }}></i>;
+            statusIcon = <i className="fa-solid fa-circle-exclamation" style={{ color: '#fbbf24' }}></i>;
           }
 
+          // Agrupación por Fecha si agruparPorFecha está activo
+          const filasMermaFecha = (() => {
+            if (!agruparPorFecha) {
+              return diarioRaw.map((d) => {
+                const confirmado = d.confirmado !== false;
+                const lr = Number(d.litrosRuta || d.LitrosRuta || 0);
+                const lq = Number(d.litrosQuesera || d.LitrosQuesera || 0);
+                const merma = confirmado ? (lr - lq) : 0;
+                const pct = confirmado && lr > 0 ? ((Math.abs(merma) / lr) * 100).toFixed(2) : '0.00';
+                return {
+                  key: String(d.ticketId || d.TicketId || `${d.fecha}-${lr}`),
+                  fecha: d.fecha || d.Fecha || '',
+                  ticketsLabel: d.ticketId || d.TicketId ? `#${d.ticketId || d.TicketId}` : '—',
+                  destino: d.destino || d.Destino || 'Receptoría',
+                  litrosRuta: lr,
+                  litrosQuesera: lq,
+                  merma,
+                  pct,
+                  confirmado,
+                  estado: d.estado || d.Estado || (confirmado ? 'FINALIZADO' : 'PENDIENTE'),
+                  pendientesEnFecha: confirmado ? 0 : 1,
+                };
+              });
+            }
+
+            const mapFecha = new Map<
+              string,
+              {
+                fecha: string;
+                tickets: string[];
+                destinos: Set<string>;
+                litrosRutaConf: number;
+                litrosQueseraConf: number;
+                litrosPendientes: number;
+                confirmadosCount: number;
+                pendientesCount: number;
+              }
+            >();
+
+            diarioRaw.forEach((d) => {
+              const fKey = String(d.fecha || d.Fecha || '').slice(0, 10);
+              if (!mapFecha.has(fKey)) {
+                mapFecha.set(fKey, {
+                  fecha: fKey,
+                  tickets: [],
+                  destinos: new Set<string>(),
+                  litrosRutaConf: 0,
+                  litrosQueseraConf: 0,
+                  litrosPendientes: 0,
+                  confirmadosCount: 0,
+                  pendientesCount: 0,
+                });
+              }
+              const entry = mapFecha.get(fKey)!;
+              const tkt = d.ticketId || d.TicketId;
+              if (tkt) entry.tickets.push(`#${tkt}`);
+              const dest = String(d.destino || d.Destino || 'Receptoría').trim();
+              if (dest) entry.destinos.add(dest);
+
+              const confirmado = d.confirmado !== false;
+              const lr = Number(d.litrosRuta || d.LitrosRuta || 0);
+              const lq = Number(d.litrosQuesera || d.LitrosQuesera || 0);
+              if (confirmado) {
+                entry.litrosRutaConf += lr;
+                entry.litrosQueseraConf += lq;
+                entry.confirmadosCount++;
+              } else {
+                entry.litrosPendientes += lr;
+                entry.pendientesCount++;
+              }
+            });
+
+            return Array.from(mapFecha.values())
+              .sort((a, b) => b.fecha.localeCompare(a.fecha))
+              .map((g) => {
+                const tieneConf = g.confirmadosCount > 0;
+                const merma = tieneConf ? (g.litrosRutaConf - g.litrosQueseraConf) : 0;
+                const pct = tieneConf && g.litrosRutaConf > 0 ? ((Math.abs(merma) / g.litrosRutaConf) * 100).toFixed(2) : '0.00';
+                return {
+                  key: g.fecha,
+                  fecha: g.fecha,
+                  ticketsLabel: g.tickets.length > 0 ? g.tickets.join(', ') : '—',
+                  destino: Array.from(g.destinos).join(' · ') || 'Receptoría',
+                  litrosRuta: tieneConf ? g.litrosRutaConf : g.litrosPendientes,
+                  litrosQuesera: g.litrosQueseraConf,
+                  merma,
+                  pct,
+                  confirmado: tieneConf,
+                  estado: tieneConf ? (g.pendientesCount > 0 ? `CONF. (+${g.pendientesCount} PEND.)` : 'CONFIRMADO') : 'PENDIENTE',
+                  pendientesEnFecha: g.pendientesCount,
+                };
+              });
+          })();
+
           return (
-            <div
-              key={idx}
-              style={{
-                background: '#ffffff',
-                border: '1.5px solid #e2e8f0',
-                borderRadius: '16px',
-                marginBottom: '20px',
-                boxShadow: '0 4px 16px rgba(0,0,0,0.04)',
-                overflow: 'hidden',
-              }}
-            >
-              {/* HEADER CHOFER CON DEGRADADO OSCURO 1:1 V2_3_11_26 */}
-              <div
-                style={{
-                  background: 'linear-gradient(135deg, #1e293b, #0f172a)',
-                  color: '#ffffff',
-                  padding: '14px 18px',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  flexWrap: 'wrap',
-                  gap: '10px',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <div key={idx} ref={cardRef} className="tzl-rc-card">
+              {/* HEADER CHOFER CARBONO FLEET PRO */}
+              <div className="tzl-rc-card-head">
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
                   <div
                     style={{
-                      width: '38px',
-                      height: '38px',
-                      borderRadius: '10px',
-                      background: 'rgba(37,99,235,0.25)',
-                      border: '1px solid rgba(255,255,255,0.2)',
+                      width: '40px',
+                      height: '40px',
+                      borderRadius: '11px',
+                      background: 'rgba(56, 189, 248, 0.16)',
+                      border: '1px solid rgba(56, 189, 248, 0.35)',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      fontSize: '18px',
-                      color: '#60a5fa',
+                      fontSize: '17px',
+                      color: '#7dd3fc',
                     }}
                   >
-                    <i className="fa-solid fa-user-gear"></i>
+                    <i className="fa-solid fa-user-tie"></i>
                   </div>
                   <div>
-                    <div style={{ fontSize: '16px', fontWeight: 900, letterSpacing: '0.02em', color: '#ffffff' }}>
+                    <div style={{ fontSize: '16px', fontWeight: 900, letterSpacing: '0.01em', color: '#ffffff' }}>
                       {choferName}
                     </div>
-                    <div style={{ fontSize: '11px', color: '#94a3b8', fontWeight: 600 }}>
-                      {fincas.length} recolecciones registradas
+                    <div style={{ fontSize: '11.5px', color: '#94a3b8', fontWeight: 600 }}>
+                      {confCh} {confCh === 1 ? 'viaje confirmado' : 'viajes confirmados'}
+                      {pendCh > 0 ? ` · ${pendCh} pendiente(s)` : ''} · {fincas.length} fincas
                     </div>
                   </div>
                 </div>
@@ -3360,9 +3652,11 @@ const RenderReporteRelacionChoferes: React.FC<{
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                   <span
                     style={{
-                      display: 'inline-block',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '5px',
                       padding: '4px 10px',
-                      borderRadius: '8px',
+                      borderRadius: '999px',
                       fontWeight: 800,
                       fontSize: '12px',
                       background: badgeBg,
@@ -3370,152 +3664,292 @@ const RenderReporteRelacionChoferes: React.FC<{
                       border: `1px solid ${badgeBorder}`,
                     }}
                   >
-                    Merma: {pctMerma}%
+                    {statusIcon} {statusLabel} ({pctMerma}%)
                   </span>
-                  <span
+                  <button
+                    type="button"
+                    className="no-capture"
+                    onClick={() => onCapturar(cardRef.current, `Relacion_Chofer_${choferName.replace(/\s+/g, '_')}_${fechaDesde}_al_${fechaHasta}`)}
+                    title="Capturar imagen de este chofer"
                     style={{
-                      fontSize: '12px',
+                      background: 'rgba(255, 255, 255, 0.1)',
+                      border: '1px solid rgba(148, 163, 184, 0.28)',
+                      color: '#e2e8f0',
+                      fontSize: '11.5px',
                       fontWeight: 700,
-                      color: '#ffffff',
-                      background: 'rgba(255,255,255,0.1)',
-                      padding: '4px 10px',
+                      padding: '5px 10px',
                       borderRadius: '8px',
+                      cursor: 'pointer',
                       display: 'inline-flex',
                       alignItems: 'center',
                       gap: '5px',
                     }}
                   >
-                    {statusIcon} {statusLabel}
-                  </span>
+                    <i className="fa-solid fa-camera"></i> Capturar
+                  </button>
                 </div>
               </div>
 
-              {/* RESUMEN EN CIFRAS DEL CHOFER (SIN DÓLARES) */}
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))',
-                  gap: '10px',
-                  padding: '12px 16px',
-                  background: '#f8fafc',
-                  borderBottom: '1.5px solid #e2e8f0',
-                }}
-              >
-                <div style={{ background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '10px', padding: '10px', textAlign: 'center' }}>
-                  <div style={{ fontSize: '10px', fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>Litros Recogidos (Ruta)</div>
-                  <div style={{ fontSize: '16px', fontWeight: 900, color: '#0f172a', marginTop: '2px' }}>{formatearNumero(lRuta)} L</div>
+              {/* RESUMEN EN CIFRAS DEL CHOFER */}
+              <div className="tzl-rc-card-metrics">
+                <div className="tzl-rc-metric-box">
+                  <div style={{ fontSize: '10px', fontWeight: 800, color: 'var(--rc-muted)', textTransform: 'uppercase' }}>Litros Recogidos</div>
+                  <div style={{ fontSize: '16.5px', fontWeight: 900, color: 'var(--rc-text)', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
+                    {formatearNumero(lRuta)} L
+                  </div>
                 </div>
-                <div style={{ background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '10px', padding: '10px', textAlign: 'center' }}>
-                  <div style={{ fontSize: '10px', fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>Litros Entregados (Destino)</div>
-                  <div style={{ fontSize: '16px', fontWeight: 900, color: '#2563eb', marginTop: '2px' }}>{formatearNumero(lQuesera)} L</div>
+                <div className="tzl-rc-metric-box">
+                  <div style={{ fontSize: '10px', fontWeight: 800, color: 'var(--rc-muted)', textTransform: 'uppercase' }}>Litros Entregados</div>
+                  <div style={{ fontSize: '16.5px', fontWeight: 900, color: '#2563eb', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
+                    {formatearNumero(lQuesera)} L
+                  </div>
                 </div>
-                <div style={{ background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '10px', padding: '10px', textAlign: 'center' }}>
-                  <div style={{ fontSize: '10px', fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>Diferencia / Merma</div>
-                  <div style={{ fontSize: '16px', fontWeight: 900, color: diff > 0 ? '#b91c1c' : (diff < 0 ? '#047857' : '#475569'), marginTop: '2px' }}>
-                    {diff > 0 ? `+${formatearNumero(diff)}` : (diff < 0 ? formatearNumero(diff) : '0')} L
+                <div className="tzl-rc-metric-box">
+                  <div style={{ fontSize: '10px', fontWeight: 800, color: 'var(--rc-muted)', textTransform: 'uppercase' }}>
+                    {diff > 0 ? 'Merma Neta Período' : diff < 0 ? 'Sobrante Neto' : 'Balance Neto'}
+                  </div>
+                  <div style={{ fontSize: '16.5px', fontWeight: 900, color: diff > 0 ? '#dc2626' : diff < 0 ? '#059669' : 'var(--rc-muted)', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
+                    {formatearBalanceLitros(diff)}
+                  </div>
+                </div>
+                <div className="tzl-rc-metric-box">
+                  <div style={{ fontSize: '10px', fontWeight: 800, color: 'var(--rc-muted)', textTransform: 'uppercase' }}>Pérdida / Sobrante</div>
+                  <div style={{ fontSize: '12.5px', fontWeight: 800, marginTop: '5px', fontVariantNumeric: 'tabular-nums' }}>
+                    <span style={{ color: mBrutaCh > 0 ? '#dc2626' : 'var(--rc-muted)' }}>-{formatearNumero(mBrutaCh)} L</span>
+                    <span style={{ color: 'var(--rc-muted)', margin: '0 6px' }}>·</span>
+                    <span style={{ color: sobCh > 0 ? '#059669' : 'var(--rc-muted)' }}>+{formatearNumero(sobCh)} L</span>
                   </div>
                 </div>
               </div>
 
-              {/* DESGLOSE DE FINCAS RECOGIDAS, FECHAS Y OBSERVACIONES */}
-              <div style={{ padding: '16px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
-                  <div style={{ fontSize: '13px', fontWeight: 800, color: '#1e293b', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <i className="fa-solid fa-list-check" style={{ color: '#2563eb' }}></i>
-                    FINCAS RECOGIDAS, FECHAS Y OBSERVACIONES
-                    <span style={{ fontSize: '11px', background: '#e0e7ff', color: '#3730a3', padding: '2px 8px', borderRadius: '10px', fontWeight: 800 }}>
-                      {fincas.length}
-                    </span>
+              {/* SECCIÓN 1: MERMA DESGLOSADA POR FECHA / TICKET */}
+              {(vistaSeccion === 'MERMA_FECHAS' || vistaSeccion === 'TODO') && (
+                <div style={{ padding: '16px', borderBottom: vistaSeccion === 'TODO' ? '1px solid var(--rc-border)' : undefined }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
+                    <div style={{ fontSize: '13px', fontWeight: 800, color: 'var(--rc-text)', display: 'flex', alignItems: 'center', gap: '7px' }}>
+                      <i className="fa-regular fa-calendar-days" style={{ color: '#2563eb' }}></i>
+                      {agruparPorFecha ? 'MERMA TOTAL POR FECHA' : 'MERMA DETALLADA POR TICKET / VIAJE'}
+                      <span style={{ fontSize: '11px', background: 'rgba(37, 99, 235, 0.14)', color: '#2563eb', padding: '2px 8px', borderRadius: '999px', fontWeight: 800 }}>
+                        {filasMermaFecha.length} {agruparPorFecha ? (filasMermaFecha.length === 1 ? 'día' : 'días') : (filasMermaFecha.length === 1 ? 'ticket' : 'tickets')}
+                      </span>
+                    </div>
+                    {pendCh > 0 && (
+                      <span style={{ fontSize: '11px', fontWeight: 700, color: '#d97706', background: 'rgba(245, 158, 11, 0.12)', border: '1px solid rgba(245, 158, 11, 0.35)', padding: '3px 9px', borderRadius: '999px' }}>
+                        <i className="fa-regular fa-clock" style={{ marginRight: '5px' }}></i>
+                        {pendCh} viaje(s) pendiente(s) excluido(s) del total de merma
+                      </span>
+                    )}
                   </div>
-                </div>
 
-                {/* TABLA RESPONSIVA 1:1 V2_3_11_26 */}
-                <div className="table-responsive" style={{ margin: 0, border: 'none' }}>
-                  <table className="table-reporte-demarcada" style={{ width: '100%', borderCollapse: 'collapse' }}>
-                    <thead>
-                      <tr>
-                        <th style={{ width: '15%', padding: '9px 12px', textAlign: 'center' }}>FECHA</th>
-                        <th style={{ width: '30%', padding: '9px 12px', textAlign: 'left' }}>FINCA / PROPIETARIO</th>
-                        <th style={{ width: '15%', padding: '9px 12px', textAlign: 'center' }}>TIPO LECHE</th>
-                        <th style={{ width: '15%', padding: '9px 12px', textAlign: 'right' }}>LITROS</th>
-                        <th style={{ width: '20%', padding: '9px 12px', textAlign: 'left' }}>OBSERVACIONES</th>
-                        <th style={{ width: '5%', padding: '9px 12px', textAlign: 'center' }}>TICKET</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {fincas.length === 0 ? (
+                  <div className="table-responsive" style={{ margin: 0, border: '1px solid var(--rc-border)', borderRadius: '12px', overflow: 'hidden' }}>
+                    <table className="tzl-rc-table">
+                      <thead>
                         <tr>
-                          <td colSpan={6} style={{ textAlign: 'center', padding: '18px', color: '#94a3b8', fontStyle: 'italic' }}>
-                            Sin fincas registradas en este período
-                          </td>
+                          <th style={{ textAlign: 'center', width: '13%' }}>Fecha</th>
+                          <th style={{ textAlign: 'center', width: '14%' }}>Ticket(s)</th>
+                          <th style={{ textAlign: 'left', width: '21%' }}>Destino</th>
+                          <th style={{ textAlign: 'right', width: '13%' }}>Litros Finca</th>
+                          <th style={{ textAlign: 'right', width: '13%' }}>Entregado</th>
+                          <th style={{ textAlign: 'right', width: '13%' }}>Merma / Sob.</th>
+                          <th style={{ textAlign: 'center', width: '13%' }}>% / Estado</th>
                         </tr>
-                      ) : (
-                        fincas.map((f: any, fIdx: number) => {
-                          const fLitros = Number(f.litros || f.Litros || 0);
-                          const fFecha = formatearFechaLocal(f.fecha || f.Fecha);
-                          const fNombre = (f.fincaNombre || f.FincaNombre || `Finca #${f.fincaId || f.FincaId || ''}`).toUpperCase();
-                          const fProp = (f.propietario || f.Propietario || '').trim();
-                          const fTipo = (f.tipoLeche || f.TipoLeche || 'VACA').toUpperCase();
-                          const fObs = limpiarObservacionFinca(f.observacion || f.Observacion || '');
-                          const fTicket = f.ticketControlId || f.TicketControlId || '';
-
-                          let tipoBadge = (
-                            <span style={{ background: '#e0f2fe', color: '#0369a1', padding: '2px 7px', borderRadius: '5px', fontSize: '10px', fontWeight: 800, textTransform: 'uppercase' }}>
-                              🥛 VACA
-                            </span>
-                          );
-                          if (fTipo.includes('BUF') || fTipo.includes('BÚF')) {
-                            tipoBadge = (
-                              <span style={{ background: '#f3e8ff', color: '#7e22ce', padding: '2px 7px', borderRadius: '5px', fontSize: '10px', fontWeight: 800, textTransform: 'uppercase' }}>
-                                🐃 BÚFALA
-                              </span>
+                      </thead>
+                      <tbody>
+                        {filasMermaFecha.length === 0 ? (
+                          <tr>
+                            <td colSpan={7} style={{ textAlign: 'center', padding: '20px', color: 'var(--rc-muted)', fontStyle: 'italic' }}>
+                              Sin viajes registrados en este rango de fechas.
+                            </td>
+                          </tr>
+                        ) : (
+                          filasMermaFecha.map((fila) => {
+                            const esMermaAlta = fila.confirmado && fila.merma > 0 && parseFloat(fila.pct) > 1.0;
+                            const esMermaLeve = fila.confirmado && fila.merma > 0 && !esMermaAlta;
+                            const esSobrante = fila.confirmado && fila.merma < 0;
+                            return (
+                              <tr key={fila.key}>
+                                <td style={{ textAlign: 'center', fontWeight: 800, whiteSpace: 'nowrap' }}>
+                                  <i className="fa-regular fa-calendar" style={{ color: '#2563eb', marginRight: '5px', fontSize: '11px' }}></i>
+                                  {formatearFechaLocal(fila.fecha)}
+                                </td>
+                                <td style={{ textAlign: 'center', fontSize: '11.5px', fontWeight: 700, color: 'var(--rc-text-sec)' }}>
+                                  {fila.ticketsLabel}
+                                </td>
+                                <td style={{ textAlign: 'left', fontWeight: 700, color: 'var(--rc-text-sec)' }}>
+                                  {fila.destino}
+                                </td>
+                                <td style={{ textAlign: 'right', fontWeight: 800, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                                  {formatearNumero(fila.litrosRuta)} L
+                                </td>
+                                <td style={{ textAlign: 'right', fontWeight: 800, color: fila.confirmado ? '#2563eb' : 'var(--rc-muted)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                                  {fila.confirmado ? `${formatearNumero(fila.litrosQuesera)} L` : 'Pendiente'}
+                                </td>
+                                <td
+                                  style={{
+                                    textAlign: 'right',
+                                    fontWeight: 900,
+                                    fontVariantNumeric: 'tabular-nums',
+                                    whiteSpace: 'nowrap',
+                                    color: !fila.confirmado
+                                      ? 'var(--rc-muted)'
+                                      : fila.merma > 0
+                                        ? '#dc2626'
+                                        : fila.merma < 0
+                                          ? '#059669'
+                                          : 'var(--rc-muted)',
+                                  }}
+                                >
+                                  {fila.confirmado ? formatearBalanceLitros(fila.merma) : '—'}
+                                </td>
+                                <td style={{ textAlign: 'center', whiteSpace: 'nowrap' }}>
+                                  {!fila.confirmado ? (
+                                    <span style={{ padding: '2px 8px', borderRadius: '999px', fontSize: '10.5px', fontWeight: 800, background: 'rgba(245, 158, 11, 0.14)', color: '#d97706' }}>
+                                      Pendiente
+                                    </span>
+                                  ) : esMermaAlta ? (
+                                    <span style={{ padding: '2px 8px', borderRadius: '999px', fontSize: '10.5px', fontWeight: 800, background: 'rgba(239, 68, 68, 0.14)', color: '#dc2626' }}>
+                                      {fila.pct}% Alta
+                                    </span>
+                                  ) : esMermaLeve ? (
+                                    <span style={{ padding: '2px 8px', borderRadius: '999px', fontSize: '10.5px', fontWeight: 800, background: 'rgba(245, 158, 11, 0.14)', color: '#d97706' }}>
+                                      {fila.pct}% Leve
+                                    </span>
+                                  ) : esSobrante ? (
+                                    <span style={{ padding: '2px 8px', borderRadius: '999px', fontSize: '10.5px', fontWeight: 800, background: 'rgba(16, 185, 129, 0.14)', color: '#059669' }}>
+                                      +{fila.pct}% Sob.
+                                    </span>
+                                  ) : (
+                                    <span style={{ padding: '2px 8px', borderRadius: '999px', fontSize: '10.5px', fontWeight: 800, background: 'rgba(16, 185, 129, 0.14)', color: '#059669' }}>
+                                      0.00% OK
+                                    </span>
+                                  )}
+                                </td>
+                              </tr>
                             );
-                          } else if (fTipo.includes('ACID') || fTipo.includes('ÁCID')) {
-                            tipoBadge = (
-                              <span style={{ background: '#fef3c7', color: '#b45309', padding: '2px 7px', borderRadius: '5px', fontSize: '10px', fontWeight: 800, textTransform: 'uppercase' }}>
-                                🍋 ÁCIDA
-                              </span>
-                            );
-                          }
-
-                          return (
-                            <tr key={fIdx} style={{ borderBottom: '1px solid #e2e8f0' }}>
-                              <td style={{ fontWeight: 700, color: '#334155', padding: '10px 12px', whiteSpace: 'nowrap', textAlign: 'center' }}>
-                                <i className="fa-regular fa-calendar-days" style={{ color: '#2563eb', marginRight: '4px' }}></i> {fFecha}
-                              </td>
-                              <td style={{ fontWeight: 800, color: '#0f172a', padding: '10px 12px', textAlign: 'left' }}>
-                                <div>{fNombre}</div>
-                                {fProp && <div style={{ fontSize: '11px', color: '#64748b', fontWeight: 600 }}>{fProp}</div>}
-                              </td>
-                              <td style={{ textAlign: 'center', padding: '10px 12px' }}>
-                                {tipoBadge}
-                              </td>
-                              <td style={{ fontWeight: 900, color: '#059669', padding: '10px 12px', textAlign: 'right', whiteSpace: 'nowrap' }}>
-                                {formatearNumero(fLitros)} L
-                              </td>
-                              <td style={{ padding: '10px 12px', fontSize: '12px', textAlign: 'left' }}>
-                                {fObs ? (
-                                  <div style={{ background: '#fffbeb', border: '1px solid #fde68a', borderLeft: '3px solid #f59e0b', borderRadius: '6px', padding: '4px 8px', fontWeight: 600, color: '#92400e' }}>
-                                    <i className="fa-solid fa-comment-dots" style={{ color: '#d97706', marginRight: '4px' }}></i>
-                                    {fObs}
-                                  </div>
-                                ) : (
-                                  <span style={{ fontStyle: 'italic', color: '#94a3b8' }}>Sin observaciones</span>
-                                )}
-                              </td>
-                              <td style={{ textAlign: 'center', padding: '10px 12px', fontSize: '11px', color: '#64748b', fontWeight: 700 }}>
-                                {fTicket ? (
-                                  <span style={{ background: '#f1f5f9', padding: '2px 6px', borderRadius: '4px' }}>#{fTicket}</span>
-                                ) : '-'}
-                              </td>
-                            </tr>
-                          );
-                        })
+                          })
+                        )}
+                      </tbody>
+                      {filasMermaFecha.length > 0 && (
+                        <tfoot>
+                          <tr>
+                            <td colSpan={3}>
+                              TOTAL PERÍODO ({formatearFechaLocal(fechaDesde)} al {formatearFechaLocal(fechaHasta)})
+                            </td>
+                            <td style={{ textAlign: 'right' }}>{formatearNumero(lRuta)} L</td>
+                            <td style={{ textAlign: 'right', color: '#2563eb' }}>{formatearNumero(lQuesera)} L</td>
+                            <td style={{ textAlign: 'right', color: diff > 0 ? '#dc2626' : diff < 0 ? '#059669' : 'var(--rc-text)' }}>
+                              {formatearBalanceLitros(diff)}
+                            </td>
+                            <td style={{ textAlign: 'center', color: diff > 0 && parseFloat(pctMerma) > 1.0 ? '#dc2626' : '#059669' }}>
+                              {pctMerma}%
+                            </td>
+                          </tr>
+                        </tfoot>
                       )}
-                    </tbody>
-                  </table>
+                    </table>
+                  </div>
                 </div>
-              </div>
+              )}
+
+              {/* SECCIÓN 2: DESGLOSE DE FINCAS RECOGIDAS, FECHAS Y OBSERVACIONES */}
+              {(vistaSeccion === 'FINCAS' || vistaSeccion === 'TODO') && (
+                <div style={{ padding: '16px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
+                    <div style={{ fontSize: '13px', fontWeight: 800, color: 'var(--rc-text)', display: 'flex', alignItems: 'center', gap: '7px' }}>
+                      <i className="fa-solid fa-list-check" style={{ color: '#2563eb' }}></i>
+                      FINCAS RECOGIDAS, FECHAS Y OBSERVACIONES
+                      <span style={{ fontSize: '11px', background: 'rgba(37, 99, 235, 0.14)', color: '#2563eb', padding: '2px 8px', borderRadius: '999px', fontWeight: 800 }}>
+                        {fincas.length}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="table-responsive" style={{ margin: 0, border: '1px solid var(--rc-border)', borderRadius: '12px', overflow: 'hidden' }}>
+                    <table className="tzl-rc-table">
+                      <thead>
+                        <tr>
+                          <th style={{ width: '15%', textAlign: 'center' }}>Fecha</th>
+                          <th style={{ width: '30%', textAlign: 'left' }}>Finca / Propietario</th>
+                          <th style={{ width: '15%', textAlign: 'center' }}>Tipo Leche</th>
+                          <th style={{ width: '15%', textAlign: 'right' }}>Litros</th>
+                          <th style={{ width: '20%', textAlign: 'left' }}>Observaciones</th>
+                          <th style={{ width: '5%', textAlign: 'center' }}>Ticket</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {fincas.length === 0 ? (
+                          <tr>
+                            <td colSpan={6} style={{ textAlign: 'center', padding: '18px', color: 'var(--rc-muted)', fontStyle: 'italic' }}>
+                              Sin fincas registradas en este período
+                            </td>
+                          </tr>
+                        ) : (
+                          fincas.map((f: any, fIdx: number) => {
+                            const fLitros = Number(f.litros || f.Litros || 0);
+                            const fFecha = formatearFechaLocal(f.fecha || f.Fecha);
+                            const fNombre = (f.fincaNombre || f.FincaNombre || `Finca #${f.fincaId || f.FincaId || ''}`).toUpperCase();
+                            const fProp = (f.propietario || f.Propietario || '').trim();
+                            const fTipo = (f.tipoLeche || f.TipoLeche || 'VACA').toUpperCase();
+                            const fObs = limpiarObservacionFinca(f.observacion || f.Observacion || '');
+                            const fTicket = f.ticketControlId || f.TicketControlId || '';
+
+                            let tipoBadge = (
+                              <span style={{ background: 'rgba(14, 165, 233, 0.14)', color: '#0284c7', padding: '2px 8px', borderRadius: '6px', fontSize: '10.5px', fontWeight: 800, textTransform: 'uppercase' }}>
+                                VACA
+                              </span>
+                            );
+                            if (fTipo.includes('BUF') || fTipo.includes('BÚF')) {
+                              tipoBadge = (
+                                <span style={{ background: 'rgba(139, 92, 246, 0.16)', color: '#7c3aed', padding: '2px 8px', borderRadius: '6px', fontSize: '10.5px', fontWeight: 800, textTransform: 'uppercase' }}>
+                                  BÚFALA
+                                </span>
+                              );
+                            } else if (fTipo.includes('ACID') || fTipo.includes('ÁCID')) {
+                              tipoBadge = (
+                                <span style={{ background: 'rgba(245, 158, 11, 0.16)', color: '#d97706', padding: '2px 8px', borderRadius: '6px', fontSize: '10.5px', fontWeight: 800, textTransform: 'uppercase' }}>
+                                  ÁCIDA
+                                </span>
+                              );
+                            }
+
+                            return (
+                              <tr key={fIdx}>
+                                <td style={{ fontWeight: 700, whiteSpace: 'nowrap', textAlign: 'center' }}>
+                                  <i className="fa-regular fa-calendar-days" style={{ color: '#2563eb', marginRight: '5px', fontSize: '11px' }}></i>
+                                  {fFecha}
+                                </td>
+                                <td style={{ fontWeight: 800, textAlign: 'left' }}>
+                                  <div>{fNombre}</div>
+                                  {fProp && <div style={{ fontSize: '11px', color: 'var(--rc-muted)', fontWeight: 600 }}>{fProp}</div>}
+                                </td>
+                                <td style={{ textAlign: 'center' }}>{tipoBadge}</td>
+                                <td style={{ fontWeight: 900, color: '#059669', textAlign: 'right', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+                                  {formatearNumero(fLitros)} L
+                                </td>
+                                <td style={{ fontSize: '12px', textAlign: 'left' }}>
+                                  {fObs ? (
+                                    <div style={{ background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.35)', borderLeft: '3px solid #f59e0b', borderRadius: '6px', padding: '4px 8px', fontWeight: 600, color: 'var(--rc-text-sec)' }}>
+                                      <i className="fa-solid fa-comment-dots" style={{ color: '#d97706', marginRight: '4px' }}></i>
+                                      {fObs}
+                                    </div>
+                                  ) : (
+                                    <span style={{ fontStyle: 'italic', color: 'var(--rc-muted)' }}>Sin observaciones</span>
+                                  )}
+                                </td>
+                                <td style={{ textAlign: 'center', fontSize: '11px', color: 'var(--rc-muted)', fontWeight: 700 }}>
+                                  {fTicket ? (
+                                    <span style={{ background: 'var(--rc-surface-alt)', border: '1px solid var(--rc-border)', padding: '2px 6px', borderRadius: '5px' }}>#{fTicket}</span>
+                                  ) : '-'}
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
             </div>
           );
         })
@@ -3523,6 +3957,14 @@ const RenderReporteRelacionChoferes: React.FC<{
 
       {/* BOTONES INFERIORES */}
       <div style={{ marginTop: '16px', display: 'flex', gap: '10px', justifyContent: 'flex-end', flexWrap: 'wrap' }} className="no-capture">
+        <button
+          type="button"
+          className="btn btn-outline"
+          onClick={() => onCapturar(containerRef.current, `Relacion_Choferes_${fechaDesde}_al_${fechaHasta}`)}
+          style={{ fontWeight: 700, borderRadius: '8px', padding: '8px 16px' }}
+        >
+          <i className="fa-solid fa-camera"></i> Capturar Imagen
+        </button>
         <button
           type="button"
           className="btn btn-outline"

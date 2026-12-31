@@ -21,12 +21,12 @@ export interface VersionInfo {
 
 export const VERSION_DATA: VersionInfo = {
   major: 3,
-  minor: 114,
-  patch: 6,
-  tag: 'v3.114.6',
-  ultimaActualizacion: '2026-12-30',
-  tipoUltimoCambio: 'DISEÑO',
-  descripcion: 'v3.114.6: Rediseño Carbono Fleet Pro del modal Validación de Litros y Recibos por Finca en Portal (Modo Claro/Oscuro), incorporación de Fecha del Ticket y resolución real del nombre del conductor (corrigiendo "Asignado"), z-index seguro para SweetAlert2 sobre modales Portal.',
+  minor: 115,
+  patch: 0,
+  tag: 'v3.115.0',
+  ultimaActualizacion: '2026-12-31',
+  tipoUltimoCambio: 'DISEÑO_LOGICA',
+  descripcion: 'v3.115.0: Mejora integral de 7. RELACIÓN CHOFER con cálculo exacto de mermas en Backend (sin doble conteo ni viajes abiertos), tabla de Merma Total por Fecha y por Ticket, comparativo Todos los Choferes o individual, desglose Pérdida/Sobrante y soporte Modo Claro/Oscuro.',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

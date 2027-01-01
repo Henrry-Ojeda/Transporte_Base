@@ -22,11 +22,11 @@ export interface VersionInfo {
 export const VERSION_DATA: VersionInfo = {
   major: 3,
   minor: 115,
-  patch: 2,
-  tag: 'v3.115.2',
+  patch: 3,
+  tag: 'v3.115.3',
   ultimaActualizacion: '2026-12-31',
   tipoUltimoCambio: 'DISEÑO',
-  descripcion: 'v3.115.2: Reordenamiento ejecutivo del panel de filtros en Reportes Generales: 1) Selector de Tipo de Reporte en 1 clic agrupado en Operación y Pagos, 2) Período y Fechas con atajos rápidos (Semana Activa, Hoy, 7 días, Este Mes, Mes Pasado, Todo el Año), 3) Filtros específicos solo cuando aplican, con soporte nativo Modo Claro y Modo Oscuro.',
+  descripcion: 'v3.115.3: Barra superior única y compacta de filtros en Reportes Generales (Tipo de Reporte desplegable + Sub-filtro contextual + Semana + Desde + Hasta + Buscar/Limpiar en 1 sola fila, sin atajos ni bloques apilados, Modo Claro y Oscuro).',
 };
 
 export const APP_VERSION = VERSION_DATA.tag;

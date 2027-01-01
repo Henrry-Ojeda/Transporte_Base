@@ -144,69 +144,12 @@ export const ReportesPage: React.FC = () => {
     }
   }, [cicloActivo]);
 
-  const [presetPeriodo, setPresetPeriodo] = useState<'SEMANA_ACTIVA' | 'HOY' | 'ULT7' | 'MES_ACTUAL' | 'MES_PASADO' | 'ANIO_ACTUAL' | 'MANUAL'>('SEMANA_ACTIVA');
-
-  const aplicarPresetPeriodo = (preset: 'SEMANA_ACTIVA' | 'HOY' | 'ULT7' | 'MES_ACTUAL' | 'MES_PASADO' | 'ANIO_ACTUAL') => {
-    const hoy = new Date();
-    setPresetPeriodo(preset);
-    if (preset === 'SEMANA_ACTIVA') {
-      fechasEditadasManualRef.current = false;
-      if (cicloActivo?.fechaInicio && cicloActivo?.fechaFin) {
-        setCicloSeleccionadoId(cicloActivo.id ? String(cicloActivo.id) : '');
-        setFechaInicio(String(cicloActivo.fechaInicio).split('T')[0]);
-        setFechaFin(String(cicloActivo.fechaFin).split('T')[0]);
-        return;
-      }
-      const d = new Date();
-      const day = d.getDay();
-      const diffToTuesday = (day - 2 + 7) % 7;
-      const martes = new Date(d);
-      martes.setDate(d.getDate() - diffToTuesday);
-      const lunes = new Date(martes);
-      lunes.setDate(martes.getDate() + 6);
-      setCicloSeleccionadoId('');
-      setFechaInicio(formatLocalYMD(martes));
-      setFechaFin(formatLocalYMD(lunes));
-      return;
-    }
-
-    fechasEditadasManualRef.current = true;
-    setCicloSeleccionadoId('');
-    if (preset === 'HOY') {
-      const ymd = formatLocalYMD(hoy);
-      setFechaInicio(ymd);
-      setFechaFin(ymd);
-    } else if (preset === 'ULT7') {
-      const ini = new Date(hoy);
-      ini.setDate(hoy.getDate() - 6);
-      setFechaInicio(formatLocalYMD(ini));
-      setFechaFin(formatLocalYMD(hoy));
-    } else if (preset === 'MES_ACTUAL') {
-      const ini = new Date(hoy.getFullYear(), hoy.getMonth(), 1);
-      setFechaInicio(formatLocalYMD(ini));
-      setFechaFin(formatLocalYMD(hoy));
-    } else if (preset === 'MES_PASADO') {
-      const ini = new Date(hoy.getFullYear(), hoy.getMonth() - 1, 1);
-      const fin = new Date(hoy.getFullYear(), hoy.getMonth(), 0);
-      setFechaInicio(formatLocalYMD(ini));
-      setFechaFin(formatLocalYMD(fin));
-    } else if (preset === 'ANIO_ACTUAL') {
-      const ini = new Date(hoy.getFullYear(), 0, 1);
-      setFechaInicio(formatLocalYMD(ini));
-      setFechaFin(formatLocalYMD(hoy));
-    }
-  };
-
   const handleSeleccionarSemanaReporte = (val: string) => {
     setCicloSeleccionadoId(val);
-    if (!val) {
-      setPresetPeriodo('MANUAL');
-      return;
-    }
+    if (!val) return;
     const found = ciclosLista.find((c: any) => String(c.id ?? c.Id) === val);
     if (found) {
       fechasEditadasManualRef.current = true;
-      setPresetPeriodo(cicloActivo?.id && String(cicloActivo.id) === val ? 'SEMANA_ACTIVA' : 'MANUAL');
       const fi = found.fechaInicio ?? found.FechaInicio;
       const ff = found.fechaFin ?? found.FechaFin;
       if (fi) setFechaInicio(String(fi).split('T')[0]);
@@ -216,7 +159,6 @@ export const ReportesPage: React.FC = () => {
 
   const limpiarFiltrosReportes = () => {
     fechasEditadasManualRef.current = false;
-    setPresetPeriodo('SEMANA_ACTIVA');
     setFinca1Id('');
     setFinca2Id('');
     setCompaniaId('');
@@ -866,427 +808,339 @@ export const ReportesPage: React.FC = () => {
         </div>
       </div>
 
-      {/* PANEL DE FILTROS REORDENADO: 1. TIPO DE REPORTE · 2. PERÍODO Y FECHAS · 3. FILTROS ESPECÍFICOS */}
-      {(() => {
-        const repOperacion = catalogosDisponibles.filter((r) => r.grupo === 'OPERACION');
-        const repFinanzas = catalogosDisponibles.filter((r) => r.grupo === 'FINANZAS');
-        const reporteActivoMeta = catalogosDisponibles.find((r) => r.value === tipoReporte);
-        const tieneSubFiltros = tipoReporte !== 'DIARIOS';
-
-        return (
-          <div className="tzl-rep-panel">
-            {/* NIVEL 1: SELECTOR DE TIPO DE REPORTE EN 1 CLIC (OPERACIÓN vs FINANZAS) */}
-            <div className="tzl-rep-section">
-              <div className="tzl-rep-section-head">
-                <span className="tzl-rep-section-title">
-                  <i className="fa-solid fa-layer-group" style={{ color: '#2563eb' }}></i>
-                  1. Tipo de Reporte
-                </span>
-                {reporteActivoMeta && (
-                  <span style={{ fontSize: '11.5px', color: 'var(--rep-muted)', fontWeight: 600 }}>
-                    {reporteActivoMeta.desc}
-                  </span>
-                )}
-              </div>
-
-              <div className="tzl-rep-type-groups" role="tablist" aria-label="Tipo de reporte">
-                <div className="tzl-rep-type-group">
-                  <span className="tzl-rep-group-tag">Operación</span>
-                  {repOperacion.map((rep) => (
-                    <button
-                      key={rep.value}
-                      type="button"
-                      role="tab"
-                      aria-selected={tipoReporte === rep.value}
-                      className={`tzl-rep-type-btn ${tipoReporte === rep.value ? 'is-active' : ''}`}
-                      onClick={() => setTipoReporte(rep.value)}
-                    >
-                      <i className={`fa-solid ${rep.icon}`}></i>
-                      <span>{rep.shortLabel}</span>
-                    </button>
-                  ))}
-                </div>
-
-                {repFinanzas.length > 0 && (
-                  <>
-                    <div className="tzl-rep-group-divider" aria-hidden="true" />
-                    <div className="tzl-rep-type-group">
-                      <span className="tzl-rep-group-tag">Pagos</span>
-                      {repFinanzas.map((rep) => (
-                        <button
-                          key={rep.value}
-                          type="button"
-                          role="tab"
-                          aria-selected={tipoReporte === rep.value}
-                          className={`tzl-rep-type-btn is-finance ${tipoReporte === rep.value ? 'is-active' : ''}`}
-                          onClick={() => setTipoReporte(rep.value)}
-                        >
-                          <i className={`fa-solid ${rep.icon}`}></i>
-                          <span>{rep.shortLabel}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </>
-                )}
-              </div>
-            </div>
-
-            {/* NIVEL 2: PERÍODO Y RANGO DE FECHAS + ATAJOS RÁPIDOS */}
-            <div className="tzl-rep-section">
-              <div className="tzl-rep-section-head">
-                <span className="tzl-rep-section-title">
-                  <i className="fa-regular fa-calendar-days" style={{ color: '#0284c7' }}></i>
-                  2. Período y Fechas
-                </span>
-                <div className="tzl-rep-presets">
-                  {[
-                    { id: 'SEMANA_ACTIVA', label: 'Semana Activa', icon: 'fa-star' },
-                    { id: 'HOY', label: 'Hoy', icon: 'fa-clock' },
-                    { id: 'ULT7', label: 'Últimos 7 días', icon: 'fa-calendar-week' },
-                    { id: 'MES_ACTUAL', label: 'Este Mes', icon: 'fa-calendar' },
-                    { id: 'MES_PASADO', label: 'Mes Pasado', icon: 'fa-backward-step' },
-                    { id: 'ANIO_ACTUAL', label: 'Todo el Año', icon: 'fa-calendar-check' },
-                  ].map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      className={`tzl-rep-preset-btn ${presetPeriodo === p.id ? 'is-active' : ''}`}
-                      onClick={() => aplicarPresetPeriodo(p.id as any)}
-                    >
-                      <i className={`fa-solid ${p.icon}`} style={{ fontSize: '10px' }}></i>
-                      {p.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="tzl-rep-date-grid">
-                <div>
-                  <label className="tzl-rep-label">
-                    <i className="fa-regular fa-calendar-check" style={{ color: '#2563eb' }}></i>
-                    Semana Operativa
-                  </label>
-                  <SearchableSelect
-                    options={[
-                      { value: '', label: 'Rango Manual / Personalizado' },
-                      ...ciclosLista.map((c: any) => ({
-                        value: String(c.id ?? c.Id),
-                        label: `${c.codigo || c.Codigo || `Semana #${c.numeroSemana || c.id}`}${String(c.estado || c.Estado || '').toUpperCase() === 'ABIERTO' ? ' ★' : ''}`,
-                      })),
-                    ]}
-                    value={cicloSeleccionadoId}
-                    onChange={(val) => handleSeleccionarSemanaReporte(String(val ?? ''))}
-                    placeholder="Seleccionar semana..."
-                    style={{ minHeight: '40px' }}
-                  />
-                </div>
-                <div>
-                  <label className="tzl-rep-label">Desde</label>
-                  <input
-                    type="date"
-                    className="form-input"
-                    value={fechaInicio}
-                    onChange={(e) => {
-                      fechasEditadasManualRef.current = true;
-                      setCicloSeleccionadoId('');
-                      setPresetPeriodo('MANUAL');
-                      setFechaInicio(e.target.value);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        refetch();
-                      }
-                    }}
-                    style={{ height: '40px', fontSize: '13px', fontWeight: 700, width: '100%', borderRadius: '9px' }}
-                  />
-                </div>
-                <div>
-                  <label className="tzl-rep-label">Hasta</label>
-                  <input
-                    type="date"
-                    className="form-input"
-                    value={fechaFin}
-                    onChange={(e) => {
-                      fechasEditadasManualRef.current = true;
-                      setCicloSeleccionadoId('');
-                      setPresetPeriodo('MANUAL');
-                      setFechaFin(e.target.value);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        refetch();
-                      }
-                    }}
-                    style={{ height: '40px', fontSize: '13px', fontWeight: 700, width: '100%', borderRadius: '9px' }}
-                  />
-                </div>
-                <div style={{ display: 'flex', gap: '8px' }}>
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={() => refetch()}
-                    style={{
-                      height: '40px',
-                      padding: '0 18px',
-                      fontWeight: 800,
-                      fontSize: '13px',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: '7px',
-                      borderRadius: '9px',
-                    }}
-                  >
-                    <i className="fa-solid fa-magnifying-glass"></i> Consultar
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-outline"
-                    onClick={limpiarFiltrosReportes}
-                    title="Volver a la semana activa y limpiar filtros"
-                    style={{
-                      height: '40px',
-                      padding: '0 13px',
-                      fontWeight: 700,
-                      fontSize: '12.5px',
-                      borderRadius: '9px',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '6px',
-                    }}
-                  >
-                    <i className="fa-solid fa-rotate-left"></i> Limpiar
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* NIVEL 3: FILTROS ESPECÍFICOS DEL REPORTE SELECCIONADO (SOLO SI APLICA) */}
-            {tieneSubFiltros && (
-              <div className="tzl-rep-section is-alt">
-                <div className="tzl-rep-section-head">
-                  <span className="tzl-rep-section-title">
-                    <i className="fa-solid fa-filter" style={{ color: '#10b981' }}></i>
-                    3. Filtros de {reporteActivoMeta?.shortLabel || 'Reporte'}
-                  </span>
-                </div>
-
-                {/* Subfiltro FINCAS: Finca 1 y Finca 2 */}
-                {tipoReporte === 'FINCAS' && (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '16px' }}>
-                    <div>
-                      <label className="tzl-rep-label">
-                        <i className="fa-solid fa-cow" style={{ color: '#2563eb' }}></i>
-                        Finca Principal (buscar por nombre o dueño)
-                      </label>
-                      <SearchableSelect
-                        options={fincasOptions}
-                        value={finca1Id}
-                        onChange={(val) => setFinca1Id(String(val || ''))}
-                        placeholder="Seleccionar Finca Principal..."
-                        searchPlaceholder="Buscar finca por nombre o productor..."
-                      />
-                    </div>
-                    <div>
-                      <label className="tzl-rep-label">
-                        <i className="fa-solid fa-code-compare" style={{ color: '#10b981' }}></i>
-                        Comparar con 2da Finca (Opcional)
-                      </label>
-                      <SearchableSelect
-                        options={fincasOptions}
-                        value={finca2Id}
-                        onChange={(val) => setFinca2Id(String(val || ''))}
-                        placeholder="Seleccionar 2da Finca (Opcional)..."
-                        searchPlaceholder="Buscar finca por nombre o productor..."
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {/* Subfiltro RECEPTORIAS: Receptoría / Planta */}
-                {tipoReporte === 'RECEPTORIAS' && (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'minmax(260px, 440px)', gap: '16px' }}>
-                    <div>
-                      <label className="tzl-rep-label">
-                        <i className="fa-solid fa-warehouse" style={{ color: '#10b981' }}></i>
-                        Receptoría / Planta
-                      </label>
-                      <SearchableSelect
-                        options={companiasOptions}
-                        value={companiaId}
-                        onChange={(val) => setCompaniaId(String(val || ''))}
-                        placeholder="Seleccionar Receptoría / Planta..."
-                        searchPlaceholder="Buscar receptoría..."
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {/* Subfiltro CHOFERES: Conductor */}
-                {tipoReporte === 'CHOFERES' && (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'minmax(260px, 440px)', gap: '16px' }}>
-                    <div>
-                      <label className="tzl-rep-label">
-                        <i className="fa-solid fa-id-badge" style={{ color: '#0284c7' }}></i>
-                        Conductor / Chofer
-                      </label>
-                      <SearchableSelect
-                        options={choferesOptions}
-                        value={choferId}
-                        onChange={(val) => setChoferId(String(val || ''))}
-                        placeholder="Seleccionar conductor..."
-                        searchPlaceholder="Buscar conductor..."
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {/* Subfiltro RELACION CHOFER: Conductor (opcional Todos o 1) */}
-                {tipoReporte === 'RELACION_CHOFER' && (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'minmax(260px, 480px)', gap: '16px' }}>
-                    <div>
-                      <label className="tzl-rep-label">
-                        <i className="fa-solid fa-truck-arrow-right" style={{ color: '#ea580c' }}></i>
-                        Conductor / Chofer (dejar en Todos para comparativo general)
-                      </label>
-                      <SearchableSelect
-                        options={esChofer ? choferesOptions : [{ value: '', label: '— Todos los Choferes (Comparativo de Mermas) —' }, ...choferesOptions]}
-                        value={choferId}
-                        onChange={(val) => setChoferId(String(val || ''))}
-                        placeholder="Todos los Choferes..."
-                        searchPlaceholder="Buscar chofer..."
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {/* Subfiltro BANCOS: Banco y Tasa BCV */}
-                {tipoReporte === 'BANCOS' && (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px', alignItems: 'flex-end' }}>
-                    <div>
-                      <label className="tzl-rep-label">
-                        <i className="fa-solid fa-building-columns" style={{ color: '#d97706' }}></i>
-                        Entidad Bancaria
-                      </label>
-                      <SearchableSelect
-                        options={bancosOptions}
-                        value={bancoId}
-                        onChange={(val) => setBancoId(String(val || ''))}
-                        placeholder="Seleccionar Banco..."
-                        searchPlaceholder="Buscar banco..."
-                      />
-                    </div>
-                    <div>
-                      <label className="tzl-rep-label">
-                        <i className="fa-solid fa-coins" style={{ color: '#059669' }}></i>
-                        Tasa BCV (Bs/$) — Opcional
-                      </label>
-                      <input
-                        type="number"
-                        step="0.0001"
-                        className="form-input"
-                        placeholder={`Tasa actual: ${formatearNumero(bcvHoy?.tasaDolarBs || bcvHoy?.tasa || 0, 2)}`}
-                        value={tasaManual}
-                        onChange={(e) => setTasaManual(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            refetch();
-                          }
-                        }}
-                        style={{ height: '40px', fontSize: '13.5px', fontWeight: 700, width: '100%', borderRadius: '9px' }}
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {/* Subfiltro RELACION DE PAGOS COMPAÑIAS: Compañía y Tasa BCV */}
-                {tipoReporte === 'RELACION_PAGOS_COMPANIAS' && (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px', alignItems: 'flex-end' }}>
-                    <div>
-                      <label className="tzl-rep-label">
-                        <i className="fa-solid fa-building-wheat" style={{ color: '#9333ea' }}></i>
-                        Compañía / Planta
-                      </label>
-                      <SearchableSelect
-                        options={companiasOptions}
-                        value={companiaId}
-                        onChange={(val) => setCompaniaId(String(val || ''))}
-                        placeholder="Todas las Compañías (o buscar una)..."
-                        searchPlaceholder="Buscar compañía..."
-                        allowClear
-                      />
-                    </div>
-                    <div>
-                      <label className="tzl-rep-label">
-                        <i className="fa-solid fa-coins" style={{ color: '#059669' }}></i>
-                        Tasa BCV (Bs/$) — Opcional
-                      </label>
-                      <input
-                        type="number"
-                        step="0.0001"
-                        className="form-input"
-                        placeholder={`Tasa actual: ${formatearNumero(bcvHoy?.tasaDolarBs || bcvHoy?.tasa || 0, 2)}`}
-                        value={tasaManual}
-                        onChange={(e) => setTasaManual(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            refetch();
-                          }
-                        }}
-                        style={{ height: '40px', fontSize: '13.5px', fontWeight: 700, width: '100%', borderRadius: '9px' }}
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {/* ACCIONES EXCLUSIVAS DE REPORTES FINCAS (COMPARATIVA) */}
-                {tipoReporte === 'FINCAS' && finca1Id && finca2Id && (
-                  <div style={{ marginTop: '12px', display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-                    <button
-                      type="button"
-                      onClick={() => setMostrarConsolidadoManual(!mostrarConsolidadoManual)}
-                      className="btn btn-outline"
-                      style={{ fontWeight: 700, fontSize: '12px', padding: '6px 12px', borderRadius: '8px' }}
-                    >
-                      <i className={`fa-solid ${mostrarConsolidadoManual ? 'fa-eye-slash' : 'fa-calculator'}`}></i>
-                      {mostrarConsolidadoManual ? 'Ocultar Suma' : 'Sumar Totales (Opcional)'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => window.print()}
-                      className="btn btn-outline"
-                      style={{ fontWeight: 700, fontSize: '12px', padding: '6px 12px', borderRadius: '8px' }}
-                    >
-                      <i className="fa-solid fa-print"></i> Imprimir Ambas Tablas
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => ejecutarCaptura(contenedorRef.current, `Consolidado_Fincas_${fechaInicio}_al_${fechaFin}`)}
-                      className="btn"
-                      style={{
-                        background: 'linear-gradient(135deg, #0284c7, #2563eb)',
-                        color: '#ffffff',
-                        border: 'none',
-                        fontWeight: 700,
-                        fontSize: '12px',
-                        padding: '6px 14px',
-                        borderRadius: '8px',
-                        boxShadow: '0 2px 6px rgba(37,99,235,0.3)',
-                      }}
-                    >
-                      <i className="fa-solid fa-camera"></i> Capturar Imagen Ambas
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
+      {/* BARRA SUPERIOR COMPACTA EN 1 SOLA FILA: TIPO DE REPORTE + SUB-FILTRO + SEMANA + DESDE + HASTA + BUSCAR */}
+      <div className="tzl-rep-panel">
+        <div className="tzl-rep-toolbar">
+          {/* 1. TIPO DE REPORTE (Desplegable SearchableSelect) */}
+          <div className="tzl-rep-field" style={{ flex: '1.25 1 205px' }}>
+            <label className="tzl-rep-label">
+              <i className="fa-solid fa-layer-group" style={{ color: '#2563eb' }}></i>
+              Tipo de Reporte
+            </label>
+            <SearchableSelect
+              options={catalogosDisponibles.map((r) => ({ value: r.value, label: r.label }))}
+              value={tipoReporte}
+              onChange={(val) => {
+                if (val) setTipoReporte(val as TipoReporteOficial);
+              }}
+              placeholder="Tipo de Reporte..."
+              allowClear={false}
+              style={{ minHeight: '38px' }}
+            />
           </div>
-        );
-      })()}
+
+          {/* 2. SUB-FILTRO CONTEXTUAL EN LA MISMA FILA */}
+          {tipoReporte === 'FINCAS' && (
+            <>
+              <div className="tzl-rep-field" style={{ flex: '1.15 1 180px' }}>
+                <label className="tzl-rep-label">
+                  <i className="fa-solid fa-cow" style={{ color: '#2563eb' }}></i>
+                  Finca Principal
+                </label>
+                <SearchableSelect
+                  options={fincasOptions}
+                  value={finca1Id}
+                  onChange={(val) => setFinca1Id(String(val || ''))}
+                  placeholder="Seleccionar Finca..."
+                  searchPlaceholder="Buscar finca o dueño..."
+                  style={{ minHeight: '38px' }}
+                />
+              </div>
+              <div className="tzl-rep-field" style={{ flex: '1.05 1 165px' }}>
+                <label className="tzl-rep-label">
+                  <i className="fa-solid fa-code-compare" style={{ color: '#10b981' }}></i>
+                  2da Finca (Opc.)
+                </label>
+                <SearchableSelect
+                  options={fincasOptions}
+                  value={finca2Id}
+                  onChange={(val) => setFinca2Id(String(val || ''))}
+                  placeholder="Comparar (Opcional)..."
+                  searchPlaceholder="Buscar 2da finca..."
+                  style={{ minHeight: '38px' }}
+                />
+              </div>
+            </>
+          )}
+
+          {tipoReporte === 'RECEPTORIAS' && (
+            <div className="tzl-rep-field" style={{ flex: '1.15 1 185px' }}>
+              <label className="tzl-rep-label">
+                <i className="fa-solid fa-warehouse" style={{ color: '#10b981' }}></i>
+                Receptoría / Planta
+              </label>
+              <SearchableSelect
+                options={companiasOptions}
+                value={companiaId}
+                onChange={(val) => setCompaniaId(String(val || ''))}
+                placeholder="Seleccionar Receptoría..."
+                searchPlaceholder="Buscar receptoría..."
+                style={{ minHeight: '38px' }}
+              />
+            </div>
+          )}
+
+          {tipoReporte === 'CHOFERES' && (
+            <div className="tzl-rep-field" style={{ flex: '1.1 1 180px' }}>
+              <label className="tzl-rep-label">
+                <i className="fa-solid fa-id-badge" style={{ color: '#0284c7' }}></i>
+                Conductor
+              </label>
+              <SearchableSelect
+                options={choferesOptions}
+                value={choferId}
+                onChange={(val) => setChoferId(String(val || ''))}
+                placeholder="Seleccionar chofer..."
+                searchPlaceholder="Buscar chofer..."
+                style={{ minHeight: '38px' }}
+              />
+            </div>
+          )}
+
+          {tipoReporte === 'RELACION_CHOFER' && (
+            <div className="tzl-rep-field" style={{ flex: '1.15 1 190px' }}>
+              <label className="tzl-rep-label">
+                <i className="fa-solid fa-truck-arrow-right" style={{ color: '#ea580c' }}></i>
+                Conductor
+              </label>
+              <SearchableSelect
+                options={esChofer ? choferesOptions : [{ value: '', label: 'Todos los Choferes' }, ...choferesOptions]}
+                value={choferId}
+                onChange={(val) => setChoferId(String(val || ''))}
+                placeholder="Todos los Choferes..."
+                searchPlaceholder="Buscar chofer..."
+                style={{ minHeight: '38px' }}
+              />
+            </div>
+          )}
+
+          {tipoReporte === 'BANCOS' && (
+            <>
+              <div className="tzl-rep-field" style={{ flex: '1.1 1 175px' }}>
+                <label className="tzl-rep-label">
+                  <i className="fa-solid fa-building-columns" style={{ color: '#d97706' }}></i>
+                  Banco
+                </label>
+                <SearchableSelect
+                  options={bancosOptions}
+                  value={bancoId}
+                  onChange={(val) => setBancoId(String(val || ''))}
+                  placeholder="Seleccionar Banco..."
+                  searchPlaceholder="Buscar banco..."
+                  style={{ minHeight: '38px' }}
+                />
+              </div>
+              <div className="tzl-rep-field" style={{ flex: '0 1 112px' }}>
+                <label className="tzl-rep-label">
+                  <i className="fa-solid fa-coins" style={{ color: '#059669' }}></i>
+                  Tasa BCV
+                </label>
+                <input
+                  type="number"
+                  step="0.0001"
+                  className="form-input"
+                  placeholder={formatearNumero(bcvHoy?.tasaDolarBs || bcvHoy?.tasa || 0, 2)}
+                  value={tasaManual}
+                  onChange={(e) => setTasaManual(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      refetch();
+                    }
+                  }}
+                  style={{ height: '38px', fontSize: '13px', fontWeight: 700, width: '100%', borderRadius: '8px' }}
+                />
+              </div>
+            </>
+          )}
+
+          {tipoReporte === 'RELACION_PAGOS_COMPANIAS' && (
+            <>
+              <div className="tzl-rep-field" style={{ flex: '1.1 1 180px' }}>
+                <label className="tzl-rep-label">
+                  <i className="fa-solid fa-building-wheat" style={{ color: '#9333ea' }}></i>
+                  Compañía
+                </label>
+                <SearchableSelect
+                  options={companiasOptions}
+                  value={companiaId}
+                  onChange={(val) => setCompaniaId(String(val || ''))}
+                  placeholder="Todas las Compañías..."
+                  searchPlaceholder="Buscar compañía..."
+                  allowClear
+                  style={{ minHeight: '38px' }}
+                />
+              </div>
+              <div className="tzl-rep-field" style={{ flex: '0 1 112px' }}>
+                <label className="tzl-rep-label">
+                  <i className="fa-solid fa-coins" style={{ color: '#059669' }}></i>
+                  Tasa BCV
+                </label>
+                <input
+                  type="number"
+                  step="0.0001"
+                  className="form-input"
+                  placeholder={formatearNumero(bcvHoy?.tasaDolarBs || bcvHoy?.tasa || 0, 2)}
+                  value={tasaManual}
+                  onChange={(e) => setTasaManual(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      refetch();
+                    }
+                  }}
+                  style={{ height: '38px', fontSize: '13px', fontWeight: 700, width: '100%', borderRadius: '8px' }}
+                />
+              </div>
+            </>
+          )}
+
+          {/* 3. SEMANA OPERATIVA */}
+          <div className="tzl-rep-field" style={{ flex: '1.05 1 175px' }}>
+            <label className="tzl-rep-label">
+              <i className="fa-regular fa-calendar-check" style={{ color: '#0284c7' }}></i>
+              Semana
+            </label>
+            <SearchableSelect
+              options={[
+                { value: '', label: 'Rango Manual' },
+                ...ciclosLista.map((c: any) => ({
+                  value: String(c.id ?? c.Id),
+                  label: `${c.codigo || c.Codigo || `Semana #${c.numeroSemana || c.id}`}${String(c.estado || c.Estado || '').toUpperCase() === 'ABIERTO' ? ' ★' : ''}`,
+                })),
+              ]}
+              value={cicloSeleccionadoId}
+              onChange={(val) => handleSeleccionarSemanaReporte(String(val ?? ''))}
+              placeholder="Semana..."
+              style={{ minHeight: '38px' }}
+            />
+          </div>
+
+          {/* 4. DESDE */}
+          <div className="tzl-rep-field" style={{ flex: '0 1 136px' }}>
+            <label className="tzl-rep-label">Desde</label>
+            <input
+              type="date"
+              className="form-input"
+              value={fechaInicio}
+              onChange={(e) => {
+                fechasEditadasManualRef.current = true;
+                setCicloSeleccionadoId('');
+                setFechaInicio(e.target.value);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  refetch();
+                }
+              }}
+              style={{ height: '38px', fontSize: '12.5px', fontWeight: 700, width: '100%', borderRadius: '8px' }}
+            />
+          </div>
+
+          {/* 5. HASTA */}
+          <div className="tzl-rep-field" style={{ flex: '0 1 136px' }}>
+            <label className="tzl-rep-label">Hasta</label>
+            <input
+              type="date"
+              className="form-input"
+              value={fechaFin}
+              onChange={(e) => {
+                fechasEditadasManualRef.current = true;
+                setCicloSeleccionadoId('');
+                setFechaFin(e.target.value);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  refetch();
+                }
+              }}
+              style={{ height: '38px', fontSize: '12.5px', fontWeight: 700, width: '100%', borderRadius: '8px' }}
+            />
+          </div>
+
+          {/* 6. BUSCAR + LIMPIAR */}
+          <div className="tzl-rep-actions">
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => refetch()}
+              style={{
+                height: '38px',
+                padding: '0 15px',
+                fontWeight: 800,
+                fontSize: '12.5px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                borderRadius: '8px',
+              }}
+            >
+              <i className="fa-solid fa-magnifying-glass"></i> Buscar
+            </button>
+            <button
+              type="button"
+              className="btn btn-outline"
+              onClick={limpiarFiltrosReportes}
+              title="Volver a la semana activa y limpiar filtros"
+              aria-label="Limpiar filtros"
+              style={{
+                height: '38px',
+                padding: '0 11px',
+                fontWeight: 700,
+                fontSize: '12.5px',
+                borderRadius: '8px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <i className="fa-solid fa-rotate-left"></i>
+            </button>
+          </div>
+        </div>
+
+        {/* ACCIONES EXCLUSIVAS DE REPORTES FINCAS (SOLO AL COMPARAR 2 FINCAS) */}
+        {tipoReporte === 'FINCAS' && finca1Id && finca2Id && (
+          <div className="tzl-rep-subactions">
+            <button
+              type="button"
+              onClick={() => setMostrarConsolidadoManual(!mostrarConsolidadoManual)}
+              className="btn btn-outline"
+              style={{ fontWeight: 700, fontSize: '12px', padding: '5px 12px', borderRadius: '8px' }}
+            >
+              <i className={`fa-solid ${mostrarConsolidadoManual ? 'fa-eye-slash' : 'fa-calculator'}`}></i>
+              {mostrarConsolidadoManual ? 'Ocultar Suma' : 'Sumar Totales (Opcional)'}
+            </button>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="btn btn-outline"
+              style={{ fontWeight: 700, fontSize: '12px', padding: '5px 12px', borderRadius: '8px' }}
+            >
+              <i className="fa-solid fa-print"></i> Imprimir Ambas Tablas
+            </button>
+            <button
+              type="button"
+              onClick={() => ejecutarCaptura(contenedorRef.current, `Consolidado_Fincas_${fechaInicio}_al_${fechaFin}`)}
+              className="btn"
+              style={{
+                background: 'linear-gradient(135deg, #0284c7, #2563eb)',
+                color: '#ffffff',
+                border: 'none',
+                fontWeight: 700,
+                fontSize: '12px',
+                padding: '5px 13px',
+                borderRadius: '8px',
+                boxShadow: '0 2px 6px rgba(37,99,235,0.3)',
+              }}
+            >
+              <i className="fa-solid fa-camera"></i> Capturar Imagen Ambas
+            </button>
+          </div>
+        )}
+      </div>
 
       {/* =======================================================================
           CONTENEDOR DE RESULTADOS SEGÚN EL REPORTE (1:1 V2_3_11_26)
